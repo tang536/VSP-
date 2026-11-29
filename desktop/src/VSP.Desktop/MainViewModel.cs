@@ -382,9 +382,11 @@ public sealed class MainViewModel : BindableBase
     // ---------------- 局域网互传与远控 ----------------
     private LanService? _lan;
     public ObservableCollection<LanDevice> LanDevices { get; } = [];
+    private readonly HashSet<string> _lanKnownDeviceIds = [];
+    private bool _lanDevicesSeeded;
     public bool HasNoLanDevices => LanDevices.Count == 0;
     public ObservableCollection<LanFileEntry> LanRemoteFiles { get; } = [];
-    public LanDevice? SelectedLanDevice { get => _selectedLan; set { if (Set(ref _selectedLan, value)) { _lanDirStack.Clear(); _ = RefreshLanFilesAsync(); Raise(nameof(HasSelectedLanDevice)); Raise(nameof(LanBreadcrumb)); } } }
+    public LanDevice? SelectedLanDevice { get => _selectedLan; set { if (Set(ref _selectedLan, value)) { _lanDirStack.Clear(); LanFilesVisible = false; _ = RefreshLanFilesAsync(); Raise(nameof(HasSelectedLanDevice)); Raise(nameof(LanBreadcrumb)); } } }
     private LanDevice? _selectedLan;
     public bool HasSelectedLanDevice => _selectedLan is not null;
     public string LanLocalIp => _lan?.LocalIp ?? "启动中…";
@@ -399,6 +401,30 @@ public sealed class MainViewModel : BindableBase
     private double _lanTransferProgress;
     public bool LanTransferring { get => _lanTransferring; private set => Set(ref _lanTransferring, value); }
     private bool _lanTransferring;
+
+    // 与手机端一致的两个手动开关 + 设备提醒，设置持久化在 SettingsService。
+    public bool LanTransferEnabled
+    {
+        get => _services.Settings.LanTransferEnabled;
+        set { _services.Settings.LanTransferEnabled = value; Raise(nameof(LanTransferEnabled)); Raise(nameof(LanAnyEnabled)); }
+    }
+
+    public bool LanRemoteEnabled
+    {
+        get => _services.Settings.LanRemoteEnabled;
+        set { _services.Settings.LanRemoteEnabled = value; Raise(nameof(LanRemoteEnabled)); Raise(nameof(LanAnyEnabled)); }
+    }
+
+    public bool LanNotifyAvailable
+    {
+        get => _services.Settings.LanNotifyAvailable;
+        set { _services.Settings.LanNotifyAvailable = value; Raise(nameof(LanNotifyAvailable)); }
+    }
+
+    public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
+    /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
+    public bool LanFilesVisible { get => _lanFilesVisible; set => Set(ref _lanFilesVisible, value); }
+    private bool _lanFilesVisible;
     /// <summary>收到文件时的通知，MainWindow 用它弹应用内通知（即使停在别的页面也能看到）。</summary>
     public Action<string>? LanNotification;
     /// <summary>远控画面：JPEG 在后台解码成 Bitmap，UI 线程只负责显示。</summary>
@@ -435,6 +461,10 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanAcceptControlCommand { get; }
     public ICommand LanRejectControlCommand { get; }
     public ICommand LanDisconnectCommand { get; }
+    public ICommand LanShowDevicesCommand { get; }
+    public ICommand LanShowFilesCommand { get; }
+    public ICommand LanRefreshCommand { get; }
+    public ICommand LanSettingsCommand { get; }
     private CancellationTokenSource? _lanConnectCts;
     private CancellationTokenSource? _lanControlCts;
     private string? _lanControlCid;
@@ -449,6 +479,8 @@ public sealed class MainViewModel : BindableBase
     private bool _lanPairing;
     /// <summary>UI 事件：请求打开「附近设备」弹窗。</summary>
     public event Action? RequestOpenLanDevices;
+    /// <summary>UI 事件：请求打开局域网设置窗口。</summary>
+    public event Action? RequestLanSettings;
     /// <summary>UI 事件：收到连接申请，请求弹窗确认。</summary>
     public event Action? RequestPairDialog;
     /// <summary>UI 事件：收到远程控制申请，请求弹窗确认。</summary>
@@ -526,6 +558,10 @@ public sealed class MainViewModel : BindableBase
         LanAcceptControlCommand = new RelayCommand(() => DecideIncomingControl(true));
         LanRejectControlCommand = new RelayCommand(() => DecideIncomingControl(false));
         LanDisconnectCommand = new RelayCommand(DisconnectLan);
+        LanShowDevicesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice = null; LanFilesVisible = false; });
+        LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LanFilesVisible = true; });
+        LanRefreshCommand = new RelayCommand(() => RefreshLanDevices());
+        LanSettingsCommand = new RelayCommand(() => RequestLanSettings?.Invoke());
         StartLan();
 
         _services.Downloads.Tasks.CollectionChanged += (_, _) =>
@@ -1167,16 +1203,13 @@ public sealed class MainViewModel : BindableBase
         foreach (var d in list)
             if (!LanDevices.Any(x => x.Id == d.Id)) LanDevices.Add(d);
         Raise(nameof(HasNoLanDevices));
-        if (!string.IsNullOrEmpty(_lan.ServiceError))
-        {
-            LanStatus = _lan.ServiceError + "（请检查防火墙或端口 45320/45321 是否被占用）";
-            return;
-        }
-        // 已连接/正在连接时不要被周期性的设备发现刷掉状态
-        if (_lan.ConnectedPeer is not null || LanPairing) return;
-        LanStatus = list.Count == 0
-            ? "未发现设备，请确保两端在同一 Wi-Fi"
-            : $"发现 {list.Count} 台设备，点击连接（对方同意后两端同时已连接）";
+
+        // 与手机端一致：新设备出现且用户打开提醒时弹通知；首次渲染只记录，不打扰。
+        var added = false;
+        foreach (var d in list) if (_lanKnownDeviceIds.Add(d.Id)) added = true;
+        if (!_lanDevicesSeeded) { _lanDevicesSeeded = true; return; }
+        if (added && LanNotifyAvailable && _lan.ConnectedPeer is null)
+            LanNotification?.Invoke("附近有设备可以连接，打开互传与远控查看");
     }
 
     private async Task RefreshLanFilesAsync()
@@ -1253,6 +1286,7 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null || SelectedLanDevice is null) return;
         if (IsRemoteControlling || LanControlPending) return;
         var dev = SelectedLanDevice;
+        LanFilesVisible = false;
         _lanControlCts?.Cancel();
         var cts = new CancellationTokenSource();
         _lanControlCts = cts;

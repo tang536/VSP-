@@ -15,6 +15,9 @@ public sealed class SettingsService
         public string NameTemplate { get; set; } = "{title} [{quality}]";
         public bool ClassifyAfterDownload { get; set; } = true;
         public int ParseTtlSeconds { get; set; } = 600;
+        public bool LanTransferEnabled { get; set; }
+        public bool LanRemoteEnabled { get; set; }
+        public bool LanNotifyAvailable { get; set; }
 
     }
 
@@ -71,6 +74,24 @@ public sealed class SettingsService
     {
         get => Math.Max(0, _data.ParseTtlSeconds);
         set { _data.ParseTtlSeconds = Math.Max(0, value); Save(); }
+    }
+
+    public bool LanTransferEnabled
+    {
+        get => _data.LanTransferEnabled;
+        set { _data.LanTransferEnabled = value; Save(); }
+    }
+
+    public bool LanRemoteEnabled
+    {
+        get => _data.LanRemoteEnabled;
+        set { _data.LanRemoteEnabled = value; Save(); }
+    }
+
+    public bool LanNotifyAvailable
+    {
+        get => _data.LanNotifyAvailable;
+        set { _data.LanNotifyAvailable = value; Save(); }
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;

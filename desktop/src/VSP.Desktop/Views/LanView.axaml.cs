@@ -27,6 +27,7 @@ public partial class LanView : UserControl
         UnbindEvents();
         _bound = vm;
         vm.RequestOpenLanDevices += OpenDevicesWindow;
+        vm.RequestLanSettings += OpenLanSettingsWindow;
         vm.RequestPairDialog += OpenPairWindow;
         vm.RequestControlDialog += OpenControlWindow;
     }
@@ -35,6 +36,7 @@ public partial class LanView : UserControl
     {
         if (_bound is null) return;
         _bound.RequestOpenLanDevices -= OpenDevicesWindow;
+        _bound.RequestLanSettings -= OpenLanSettingsWindow;
         _bound.RequestPairDialog -= OpenPairWindow;
         _bound.RequestControlDialog -= OpenControlWindow;
         _bound = null;
@@ -52,6 +54,15 @@ public partial class LanView : UserControl
         foreach (var w in owner.OwnedWindows)
             if (w is LanDevicesWindow) { w.Activate(); return; }
         new LanDevicesWindow(_bound!).Show(owner);
+    }
+
+    private void OpenLanSettingsWindow()
+    {
+        var owner = OwnerWindow();
+        if (owner is null) return;
+        foreach (var w in owner.OwnedWindows)
+            if (w is LanSettingsWindow) { w.Activate(); return; }
+        new LanSettingsWindow(_bound!).Show(owner);
     }
 
     private void OpenPairWindow()

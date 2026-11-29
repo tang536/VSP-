@@ -145,15 +145,16 @@
                         android:textSize="12sp" />
                     <Button
                         android:id="@+id/lan_find_devices"
-                        android:layout_width="wrap_content"
-                        android:layout_height="30dp"
+                        android:layout_width="64dp"
+                        android:layout_height="34dp"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
+                        android:gravity="center"
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp"
                         android:text="刷新"
                         android:tag="soft"
-                        android:textSize="11sp" />
+                        android:textSize="12sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -196,6 +197,7 @@
                     android:text=""
                     android:tag="dim"
                     android:textSize="12sp"
+                    android:visibility="gone"
                     android:layout_marginTop="8dp" />
             </LinearLayout>
         </LinearLayout>

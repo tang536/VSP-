@@ -1938,9 +1938,10 @@ public class MainActivity extends Activity {
         Button refresh = new Button(this);
         refresh.setText("刷新");
         refresh.setTextSize(11);
-        refresh.setMinWidth(0);
+        refresh.setMinWidth(dp(56));
         refresh.setMinHeight(0);
-        refresh.setPadding(dp(10), dp(4), dp(10), dp(4));
+        refresh.setPadding(dp(2), dp(2), dp(2), dp(2));
+        refresh.setGravity(android.view.Gravity.CENTER);
         refresh.setOnClickListener(v -> {
             if (lanAnyEnabled()) ensureLan();
             ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
@@ -2011,23 +2012,14 @@ public class MainActivity extends Activity {
     private void fillDeviceList(LinearLayout container) {
         container.removeAllViews();
         java.util.List<LanCore.Device> list = lan.getDevices();
-        if (list.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("未发现设备，请确保两端在同一 Wi-Fi 并已打开本功能");
-            empty.setTextColor(P.dim);
-            empty.setTextSize(12);
-            empty.setGravity(android.view.Gravity.CENTER);
-            empty.setPadding(0, 20, 0, 20);
-            container.addView(empty);
-        } else {
-            for (final LanCore.Device d : list) {
-                View row = getLayoutInflater().inflate(R.layout.item_lan_device, container, false);
-                ((TextView) row.findViewById(R.id.ld_name)).setText(d.name);
-                ((TextView) row.findViewById(R.id.ld_ip)).setText(d.ip
-                        + (d.isAndroid() ? " · 手机" : " · 电脑") + (d.connected ? " · 已连接" : ""));
-                row.setOnClickListener(v -> connectLanDevice(d));
-                container.addView(row);
-            }
+        if (list.isEmpty()) return;
+        for (final LanCore.Device d : list) {
+            View row = getLayoutInflater().inflate(R.layout.item_lan_device, container, false);
+            ((TextView) row.findViewById(R.id.ld_name)).setText(d.name);
+            ((TextView) row.findViewById(R.id.ld_ip)).setText(d.ip
+                    + (d.isAndroid() ? " · 手机" : " · 电脑") + (d.connected ? " · 已连接" : ""));
+            row.setOnClickListener(v -> connectLanDevice(d));
+            container.addView(row);
         }
     }
 
