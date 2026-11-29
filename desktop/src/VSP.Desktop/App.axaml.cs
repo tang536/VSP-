@@ -71,13 +71,6 @@ public partial class App : Application
             e.Cancel = true;
             HideToTray(window);
         };
-        // 最小化也收进托盘：只把窗口缩到任务栏时，托盘里没有可点的图标，
-        // 用户从后台找不到入口。托盘图标在窗口 Opened 后才会真正注册。
-        window.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == Window.WindowStateProperty && window.WindowState == WindowState.Minimized)
-                HideToTray(window);
-        };
 
         var created = false;
         window.Opened += (_, _) =>

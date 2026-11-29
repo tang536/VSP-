@@ -72,16 +72,14 @@
             <!-- 已连接设备页：主区域画设备，点远控后画面覆盖 -->
             <Border Classes="card" Padding="18" IsVisible="{Binding HasSelectedLanDevice}">
                 <Grid RowDefinitions="Auto,*,Auto">
-                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,10"
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10"
                           VerticalAlignment="Center">
                         <Button Grid.Column="0" Classes="ghost small" Content="← 附近设备"
                                 Command="{Binding LanShowDevicesCommand}" />
                         <TextBlock Grid.Column="1" Text="{Binding SelectedLanDevice.Name}" Classes="h2"
                                    Margin="12,0,0,0" VerticalAlignment="Center" />
-                        <Button Grid.Column="2" Classes="ghost small" Content="附近设备" Height="30"
+                        <Button Grid.Column="2" Classes="ghost small" Content="附近设备" Width="80" Height="30"
                                 Command="{Binding OpenLanDevicesCommand}" />
-                        <Button Grid.Column="3" Classes="ghost small" Content="断开连接" Height="30" Margin="8,0,0,0"
-                                Command="{Binding LanDisconnectCommand}" />
                     </Grid>
 
                     <Grid Grid.Row="1">
@@ -91,7 +89,7 @@
                                                    IsVisible="{Binding !IsRemoteControlling}" />
 
                             <!-- 远控面板：覆盖设备示意图 -->
-                            <Grid RowDefinitions="*,Auto,Auto,Auto,Auto"
+                            <Grid RowDefinitions="*,Auto,Auto"
                                   IsVisible="{Binding IsRemoteControlling}">
                                 <Border Grid.Row="0" Background="#000000" CornerRadius="6" ClipToBounds="True"
                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinHeight="180">
@@ -103,50 +101,33 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
                                 <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-                                    <TextBlock Grid.Column="0" Text="手指移动即可移动对方鼠标，轻点单击，拖动拖拽"
+                                    <TextBlock Grid.Column="0" Text="手指移动鼠标 · 轻点单击 · 拖动拖拽"
                                                Classes="dim" FontSize="11" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="1" Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
                                                Foreground="{DynamicResource Accent}" FontSize="12"
                                                VerticalAlignment="Center" Margin="8,0,0,0" />
                                 </Grid>
-                                <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-                                    <TextBox x:Name="RemoteText" Grid.Column="0" PlaceholderText="输入文字，发送到对方输入框"
-                                             AcceptsReturn="False" Height="32" FontSize="12" />
-                                    <Button Grid.Column="1" Classes="primary small" Content="发送文字" Height="32"
-                                            Margin="8,0,0,0" Click="SendText_Click" />
-                                </Grid>
-                                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
-                                    <Button Classes="ghost small" Content="回车" Command="{Binding LanKeyCommand}" CommandParameter="enter" />
-                                    <Button Classes="ghost small" Content="退格" Command="{Binding LanKeyCommand}" CommandParameter="backspace" />
-                                    <Button Classes="ghost small" Content="← 返回" Command="{Binding LanKeyCommand}" CommandParameter="back" />
-                                    <Button Classes="ghost small" Content="⌂ 主页" Command="{Binding LanKeyCommand}" CommandParameter="home" />
-                                    <Button Classes="ghost small" Content="▤ 多任务" Command="{Binding LanKeyCommand}" CommandParameter="recent" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
-                                    <Button Classes="ghost small" Content="⛶ 全屏" Click="FullScreen_Click" />
-                                    <Button Classes="ghost small" Content="■ 停止远控" Command="{Binding LanStopControlCommand}" />
-                                </StackPanel>
+                                <Button Grid.Row="2" Classes="ghost small" Content="⛶ 横屏全屏"
+                                        HorizontalAlignment="Stretch" Height="32" Margin="0,8,0,0"
+                                        Click="FullScreen_Click" />
                             </Grid>
                         </Grid>
 
                         <ScrollViewer IsVisible="{Binding LanFilesVisible}" MaxHeight="240"
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="2">
-                                <TextBlock Text="{Binding LanBreadcrumb}" Classes="dim" Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding LanFileTitle}" Classes="dim" Margin="0,0,0,4" />
                                 <ItemsControl ItemsSource="{Binding LanRemoteFiles}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="8,6">
-                                                <Grid ColumnDefinitions="Auto,*,Auto">
-                                                    <TextBlock Grid.Column="0" Width="16" VerticalAlignment="Center"
-                                                               Text="▸" IsVisible="{Binding IsDir}" Foreground="{DynamicResource Accent}" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="rowLabel" VerticalAlignment="Center" />
-                                                    <Button Grid.Column="2" Classes="ghost small" Content="打开" IsVisible="{Binding IsDir}"
-                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).LanOpenDirCommand}"
-                                                            CommandParameter="{Binding}" />
-                                                    <Button Grid.Column="2" Classes="ghost small" Content="接收" IsVisible="{Binding !IsDir}"
-                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).LanDownloadCommand}"
-                                                            CommandParameter="{Binding}" />
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Grid.Column="0" Text="{Binding Name}"
+                                                               Foreground="{DynamicResource Ink}" FontSize="13"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Size, StringFormat={}{0} B}"
+                                                               Foreground="{DynamicResource InkDim}" FontSize="11"
+                                                               VerticalAlignment="Center" />
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>
@@ -156,16 +137,18 @@
                         </ScrollViewer>
                     </Grid>
 
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0"
-                                HorizontalAlignment="Center">
-                        <Button Classes="ghost small" Content="查看文件" Command="{Binding LanShowFilesCommand}" />
-                        <Button Classes="ghost small" Content="发送文件" Command="{Binding LanUploadCommand}" />
-                        <Button Classes="primary small" Content="远程控制" Command="{Binding LanStartControlCommand}"
-                                IsVisible="{Binding !LanControlPending}" />
-                        <TextBlock Text="正在等待对方授权…" Classes="sub" VerticalAlignment="Center"
-                                   IsVisible="{Binding LanControlPending}" />
-                        <Button Classes="ghost small" Content="取消申请" Command="{Binding LanStopControlCommand}"
-                                IsVisible="{Binding LanControlPending}" />
+                    <StackPanel Grid.Row="2" Spacing="8" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                            <Button Classes="ghost small" Content="查看文件" Width="90"
+                                    Command="{Binding LanShowFilesCommand}" />
+                            <Button Classes="ghost small" Content="发送文件" Width="90"
+                                    Command="{Binding LanUploadCommand}" />
+                            <Button Classes="ghost small" Content="断开连接" Width="90"
+                                    Command="{Binding LanDisconnectCommand}" />
+                        </StackPanel>
+                        <Button Classes="primary small" Content="{Binding LanControlToggleText}"
+                                HorizontalAlignment="Stretch" Height="38"
+                                Command="{Binding LanToggleControlCommand}" />
                     </StackPanel>
                 </Grid>
             </Border>

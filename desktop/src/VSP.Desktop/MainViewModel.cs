@@ -423,8 +423,9 @@ public sealed class MainViewModel : BindableBase
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
     /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
-    public bool LanFilesVisible { get => _lanFilesVisible; set => Set(ref _lanFilesVisible, value); }
+    public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) Raise(nameof(LanFileTitle)); } }
     private bool _lanFilesVisible;
+    public string LanFileTitle => LanFilesVisible ? "收到的文件" : LanBreadcrumb;
     /// <summary>收到文件时的通知，MainWindow 用它弹应用内通知（即使停在别的页面也能看到）。</summary>
     public Action<string>? LanNotification;
     /// <summary>远控画面：JPEG 在后台解码成 Bitmap，UI 线程只负责显示。</summary>
@@ -438,11 +439,12 @@ public sealed class MainViewModel : BindableBase
     // 网络线程只把最新一帧放进这个槽位，解码任务跟不上时自动丢旧帧。
     private byte[]? _lanLatestFrameBytes;
     private int _lanDecodeBusy;
-    public bool IsRemoteControlling { get => _remoteCtl; private set => Set(ref _remoteCtl, value); }
+    public bool IsRemoteControlling { get => _remoteCtl; private set { if (Set(ref _remoteCtl, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _remoteCtl;
     /// <summary>正在等待对方同意远控申请（尚未开始拉画面）。</summary>
-    public bool LanControlPending { get => _lanControlPending; private set => Set(ref _lanControlPending, value); }
+    public bool LanControlPending { get => _lanControlPending; private set { if (Set(ref _lanControlPending, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _lanControlPending;
+    public string LanControlToggleText => IsRemoteControlling || LanControlPending ? "停止远控" : "远程控制";
     public ICommand ShowLanCommand { get; }
     public ICommand SelectLanDeviceCommand { get; }
     public ICommand LanOpenDirCommand { get; }
@@ -450,6 +452,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanDownloadCommand { get; }
     public ICommand LanUploadCommand { get; }
     public ICommand LanStartControlCommand { get; }
+    public ICommand LanToggleControlCommand { get; }
     public ICommand LanStopControlCommand { get; }
     public ICommand LanTapCommand { get; }
     public ICommand LanSwipeCommand { get; }
@@ -547,6 +550,11 @@ public sealed class MainViewModel : BindableBase
         LanDownloadCommand = new RelayCommand(p => { if (p is LanFileEntry e && !e.IsDir) _ = DownloadLanAsync(e); });
         LanUploadCommand = new RelayCommand(() => _ = UploadLanAsync());
         LanStartControlCommand = new RelayCommand(() => _ = StartLanControlAsync());
+        LanToggleControlCommand = new RelayCommand(() =>
+        {
+            if (IsRemoteControlling || LanControlPending) StopLanControl();
+            else _ = StartLanControlAsync();
+        });
         LanStopControlCommand = new RelayCommand(StopLanControl);
         LanTapCommand = new RelayCommand(p => _ = LanTapAsync(p));
         LanSwipeCommand = new RelayCommand(p => _ = LanSwipeAsync(p));
@@ -559,7 +567,7 @@ public sealed class MainViewModel : BindableBase
         LanRejectControlCommand = new RelayCommand(() => DecideIncomingControl(false));
         LanDisconnectCommand = new RelayCommand(DisconnectLan);
         LanShowDevicesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice = null; LanFilesVisible = false; });
-        LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LanFilesVisible = true; });
+        LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LoadReceivedFiles(); LanFilesVisible = true; });
         LanRefreshCommand = new RelayCommand(() => RefreshLanDevices());
         LanSettingsCommand = new RelayCommand(() => RequestLanSettings?.Invoke());
         StartLan();
@@ -1069,6 +1077,7 @@ public sealed class MainViewModel : BindableBase
                 LanTransferProgress = 0;
                 LanStatus = $"已接收：{name}";
                 LanNotification?.Invoke($"已接收：{name}");
+                if (LanFilesVisible) LoadReceivedFiles();
                 RefreshLocal();
             });
             _lan.Start();
@@ -1210,6 +1219,31 @@ public sealed class MainViewModel : BindableBase
         if (!_lanDevicesSeeded) { _lanDevicesSeeded = true; return; }
         if (added && LanNotifyAvailable && _lan.ConnectedPeer is null)
             LanNotification?.Invoke("附近有设备可以连接，打开互传与远控查看");
+    }
+
+    /// <summary>查看文件显示的是本机收到的文件（手机传过来的），不是对方共享目录。</summary>
+    private void LoadReceivedFiles()
+    {
+        LanRemoteFiles.Clear();
+        if (_lan is null) return;
+        try
+        {
+            var root = _lan.ShareRoot;
+            if (!Directory.Exists(root)) return;
+            foreach (var file in Directory.GetFiles(root)
+                         .Select(f => new FileInfo(f))
+                         .OrderByDescending(f => f.LastWriteTime))
+            {
+                LanRemoteFiles.Add(new LanFileEntry
+                {
+                    Name = file.Name,
+                    Path = "",
+                    IsDir = false,
+                    Size = file.Length
+                });
+            }
+        }
+        catch { }
     }
 
     private async Task RefreshLanFilesAsync()
@@ -1445,13 +1479,6 @@ public sealed class MainViewModel : BindableBase
     {
         if (_lan is null || SelectedLanDevice is null) return;
         await _lan.SendInputAsync(SelectedLanDevice, new { a = "key", k = key });
-    }
-
-    /// <summary>把桌面输入框里的文字发到手机当前焦点输入框。</summary>
-    public async Task SendLanTextAsync(string text)
-    {
-        if (_lan is null || SelectedLanDevice is null || string.IsNullOrEmpty(text)) return;
-        await _lan.SendInputAsync(SelectedLanDevice, new { a = "text", t = text });
     }
 
     private static string EncodeLan(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));

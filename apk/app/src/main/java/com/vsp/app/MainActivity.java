@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
     private DeviceGlyphView lanDeviceGlyph;
     private TextView lanDeviceName;
     private android.widget.ScrollView lanFileScroll;
-    private EditText lanTextInput;
+    private android.widget.Button lanControlButton;
     private float lanLegacyDownX, lanLegacyDownY;
     private boolean lanLegacyMoved;
     private boolean lanTransferEnabled, lanRemoteEnabled, lanNotifyAvailable;
@@ -270,9 +270,6 @@ public class MainActivity extends Activity {
     private volatile boolean lanInputRunning;
     private Thread lanInputThread;
     private volatile boolean lanInputErrorShown;
-    private volatile boolean lanTextFocusRunning;
-    private Thread lanTextFocusThread;
-    private volatile boolean lanImeShownForFocus;
     // 首页
     private EditText urlInput;
     private Button btnParse;
@@ -1797,7 +1794,7 @@ public class MainActivity extends Activity {
         lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
         lanStreamFpsText = pageLanDevice.findViewById(R.id.lan_stream_fps);
         lanStreamFpsFullText = pageLanDevice.findViewById(R.id.lan_stream_fps_full);
-        lanTextInput = pageLanDevice.findViewById(R.id.lan_text_input);
+        lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
         pageLanDevice.findViewById(R.id.lan_device_nearby).setOnClickListener(v -> showLanDevicesDialog());
@@ -1813,26 +1810,18 @@ public class MainActivity extends Activity {
             refreshLanFiles();
         });
         pageLanDevice.findViewById(R.id.lan_btn_upload).setOnClickListener(v -> pickLanUpload());
-        pageLanDevice.findViewById(R.id.lan_btn_control).setOnClickListener(v -> startLanControl());
-        pageLanDevice.findViewById(R.id.lan_control_stop).setOnClickListener(v -> {
-            stopLanControl(true);
-            lanControlPanel.setVisibility(View.GONE);
-            lanDeviceGlyph.setVisibility(View.VISIBLE);
-            showLanFiles(false);
+        lanControlButton.setOnClickListener(v -> {
+            if (lanControlling) {
+                stopLanControl(true);
+                lanControlPanel.setVisibility(View.GONE);
+                lanDeviceGlyph.setVisibility(View.VISIBLE);
+                showLanFiles(false);
+            } else {
+                startLanControl();
+            }
         });
-        pageLanDevice.findViewById(R.id.lan_key_back).setOnClickListener(v -> sendLanKey("back"));
-        pageLanDevice.findViewById(R.id.lan_key_home).setOnClickListener(v -> sendLanKey("home"));
-        pageLanDevice.findViewById(R.id.lan_key_recent).setOnClickListener(v -> sendLanKey("recent"));
-        pageLanDevice.findViewById(R.id.lan_key_enter).setOnClickListener(v -> sendLanKey("enter"));
-        pageLanDevice.findViewById(R.id.lan_key_backspace).setOnClickListener(v -> sendLanKey("backspace"));
         pageLanDevice.findViewById(R.id.lan_fullscreen).setOnClickListener(v -> setLanFullscreen(true));
-        pageLanDevice.findViewById(R.id.lan_keyboard).setOnClickListener(v -> toggleLanIme());
         pageLanDevice.findViewById(R.id.lan_fullscreen_exit).setOnClickListener(v -> setLanFullscreen(false));
-        pageLanDevice.findViewById(R.id.lan_text_send).setOnClickListener(v -> sendLanText());
-        lanTextInput.setOnEditorActionListener((v, actionId, event) -> {
-            sendLanText();
-            return true;
-        });
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
         // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
@@ -2366,6 +2355,7 @@ public class MainActivity extends Activity {
         lanControlCid = cid;
         // 旧版被控端只认 tap/swipe；等 /screen-stream 握手成功后再切到 down/move/up。
         lanLegacyPeer = true;
+        if (lanControlButton != null) lanControlButton.setText("退出远控");
         lanControlPanel.setVisibility(View.VISIBLE);
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.GONE);
         showLanFiles(false);
@@ -2379,7 +2369,6 @@ public class MainActivity extends Activity {
         if (lanScreenFull != null) { lanScreenFull.setCursorVisible(true); lanScreenFull.resetCursor(); }
         startLanInputLoop();
         startLanScreenStream(dev, token);
-        startLanTextFocusPoll(dev, token);
     }
 
     /**
@@ -2543,6 +2532,7 @@ public class MainActivity extends Activity {
             lanControlCid = null;
             if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
             if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
+            if (lanControlButton != null) lanControlButton.setText("远程控制");
             showLanFiles(false);
             if (lanStatusText != null) lanStatusText.setText(message);
         });
@@ -2576,7 +2566,6 @@ public class MainActivity extends Activity {
         lanControlling = false;
         stopLanScreenStream();
         stopLanInputLoop();
-        stopLanTextFocusPoll();
         setLanFullscreen(false);
         if (lanScreen != null) lanScreen.setCursorVisible(false);
         if (lanScreenFull != null) lanScreenFull.setCursorVisible(false);
@@ -2584,6 +2573,7 @@ public class MainActivity extends Activity {
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
         resetLanFps();
         releaseLanScreenBitmap();
+        if (lanControlButton != null) lanControlButton.setText("远程控制");
     }
 
     /** 主控端实际显示帧率：每秒刷新一次；界面卡顿时数字会跟着掉，便于判断真实流畅度。 */
@@ -2745,85 +2735,6 @@ public class MainActivity extends Activity {
             lanPendingMoveY = y;
             lanPendingMove = true;
         }
-    }
-
-    /**
-     * 轮询对方焦点：对方把光标放进输入框时，本机自动聚焦文字框并弹出输入法。
-     * 只在 false→true 的瞬间弹一次，用户手动收起后不会反复打扰。
-     */
-    private void startLanTextFocusPoll(final LanCore.Device dev, final int token) {
-        stopLanTextFocusPoll();
-        lanTextFocusRunning = true;
-        lanImeShownForFocus = false;
-        lanTextFocusThread = new Thread(() -> {
-            while (lanTextFocusRunning && lanControlling && token == lanControlToken) {
-                boolean focused = lan != null && lan.getTextFocus(dev);
-                if (focused != lanImeShownForFocus) {
-                    lanImeShownForFocus = focused;
-                    if (focused) ui.post(this::showLanImeForRemoteInput);
-                }
-                try { Thread.sleep(700); } catch (InterruptedException e) { return; }
-            }
-        }, "lan-text-focus");
-        lanTextFocusThread.start();
-    }
-
-    private void stopLanTextFocusPoll() {
-        lanTextFocusRunning = false;
-        Thread t = lanTextFocusThread;
-        lanTextFocusThread = null;
-        if (t != null) t.interrupt();
-    }
-
-    private void showLanImeForRemoteInput() {
-        if (!lanControlling || lanTextInput == null || lanFullscreen) return;
-        lanTextInput.requestFocus();
-        lanTextInput.postDelayed(() -> {
-            try {
-                android.view.inputmethod.InputMethodManager imm =
-                        (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) imm.showSoftInput(lanTextInput,
-                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            } catch (Throwable ignored) { }
-        }, 80);
-    }
-
-    /** 键盘按钮：没弹出就弹出，已经弹出就收起，方便在远控画面和输入法之间切换。 */
-    private void toggleLanIme() {
-        if (lanTextInput == null) return;
-        android.view.inputmethod.InputMethodManager imm =
-                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm == null) return;
-        if (imm.isActive(lanTextInput)) {
-            imm.hideSoftInputFromWindow(lanTextInput.getWindowToken(), 0);
-            lanTextInput.clearFocus();
-        } else {
-            showLanImeForRemoteInput();
-        }
-    }
-
-    private void sendLanKey(String key) {
-        if (lan == null || lanSelected == null) return;
-        new Thread(() -> {
-            try {
-                JSONObject o = new JSONObject(); o.put("a", "key"); o.put("k", key);
-                lan.input(lanSelected, o);
-            } catch (Throwable ignored) { }
-        }, "lan-key").start();
-    }
-
-    /** 把本机输入框里的文字发到对方当前焦点输入框。 */
-    private void sendLanText() {
-        if (lan == null || lanSelected == null || lanTextInput == null) return;
-        final String text = lanTextInput.getText().toString();
-        if (text.isEmpty()) return;
-        lanTextInput.setText("");
-        new Thread(() -> {
-            try {
-                JSONObject o = new JSONObject(); o.put("a", "text"); o.put("t", text);
-                lan.input(lanSelected, o);
-            } catch (Throwable ignored) { }
-        }, "lan-text").start();
     }
 
     /** 旧版被控端只认 tap/swipe：抬手时合成点击，拖动时合成滑动。 */
