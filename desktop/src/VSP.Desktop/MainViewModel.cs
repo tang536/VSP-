@@ -1413,6 +1413,13 @@ public sealed class MainViewModel : BindableBase
         await _lan.SendInputAsync(SelectedLanDevice, new { a = "key", k = key });
     }
 
+    /// <summary>把桌面输入框里的文字发到手机当前焦点输入框。</summary>
+    public async Task SendLanTextAsync(string text)
+    {
+        if (_lan is null || SelectedLanDevice is null || string.IsNullOrEmpty(text)) return;
+        await _lan.SendInputAsync(SelectedLanDevice, new { a = "text", t = text });
+    }
+
     private static string EncodeLan(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
     private static string? DecodeLan(string? s)
     {

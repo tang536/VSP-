@@ -239,6 +239,9 @@ public final class LanCore {
     }
 
     public String getLocalIp() { return localIp; }
+
+    /** 不启动服务也能展示本机 Wi-Fi 地址，设置页在开关关闭时也有内容可看。 */
+    public static String previewLocalIp() { return findPrivateIp(); }
     public List<Device> getDevices() {
         List<Device> list = new ArrayList<>(devices.values());
         list.sort(Comparator.comparing((Device d) -> d.isAndroid()).thenComparing(d -> d.name));
@@ -709,6 +712,15 @@ public final class LanCore {
                 }
                 boolean ok = applyInput(body);
                 respond(out, ok ? 200 : 503, "text/plain", (ok ? "ok" : "no accessibility").getBytes());
+            } else if ("/text-focus".equals(path)) {
+                // 主控端轮询：当前焦点是不是可编辑输入框，用来决定是否自动弹输入法。
+                if (!isControlActiveFor(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "control not allowed".getBytes());
+                    return;
+                }
+                LanAccessibilityService acc = LanAccessibilityService.getInstance();
+                boolean focused = acc != null && acc.hasEditableFocus();
+                respond(out, 200, "text/plain", (focused ? "1" : "0").getBytes());
             } else {
                 respond(out, 404, "text/plain", "not found".getBytes());
             }
@@ -962,6 +974,8 @@ public final class LanCore {
                 return acc.tap(x, y);
             } else if ("key".equals(a)) {
                 return acc.key(o.optString("k"));
+            } else if ("text".equals(a)) {
+                return acc.typeText(o.optString("t"));
             }
         } catch (Throwable ignored) { }
         return false;
@@ -1266,6 +1280,11 @@ public final class LanCore {
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         // 输入事件不能套 30 秒文件超时：网络一抖就会堵住后续手势。
         return httpPostUrl(signedUrl(d, "/input", null, "POST", body), body, 4000);
+    }
+
+    /** 对方当前焦点是否在输入框；手机端据此自动弹出输入法。 */
+    public boolean getTextFocus(Device d) {
+        return "1".equals(httpGetRaw(signedUrl(d, "/text-focus", null, "GET", null)).trim());
     }
 
     public interface ProgressListener { void onProgress(double p); }

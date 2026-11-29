@@ -74,6 +74,15 @@ public partial class LanView : UserControl
 
     private void FullScreen_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ToggleFullscreen();
 
+    private void SendText_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        var text = RemoteText.Text;
+        if (string.IsNullOrEmpty(text)) return;
+        RemoteText.Text = "";
+        _ = vm.SendLanTextAsync(text);
+    }
+
     private void ToggleFullscreen()
     {
         var window = OwnerWindow();

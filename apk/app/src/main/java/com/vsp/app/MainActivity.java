@@ -135,7 +135,8 @@ public class MainActivity extends Activity {
     private static final int PAGE_SCAN = 7;
     private static final int PAGE_BROWSER = 8;
     private static final int PAGE_LAN = 9;
-    private static final int PAGE_COUNT = 10;
+    private static final int PAGE_LAN_DEVICE = 10;
+    private static final int PAGE_COUNT = 11;
 
     // 多选归属：首页=批量下载；下载中 / 已完成两段队列各自独立选择
     private static final int SEL_ACTIVE = 10;
@@ -216,20 +217,30 @@ public class MainActivity extends Activity {
     /** 软键盘弹起时隐藏底部标签，避免三个标签被顶到键盘上方。 */
     private boolean keyboardVisible;
 
-    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan;
+    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice;
     private View topBar, btnHistory, btnMore, bottomTab, selectionBar, playerPanel;
 
     // 局域网互传与远控
     private LanCore lan;
     private LinearLayout lanFileList;
-    private View lanOps, lanFileBar, lanControlPanel, lanDiscovery;
+    private View lanFileBar, lanControlPanel, lanDiscovery, lanFooter;
     private LinearLayout lanDeviceList;
     private AlertDialog lanDevicesDialog;
     private LinearLayout lanDialogList;
     private LanCore.Device lanConnecting;
     private android.widget.ProgressBar lanPairingBar, lanTransferBar;
-    private TextView lanStatusText, lanLocalIpText, lanSelectedName, lanBreadcrumbText;
+    private TextView lanStatusText, lanBreadcrumbText;
     private TextView lanStreamFpsText, lanStreamFpsFullText;
+    private android.widget.Switch lanToggleTransfer, lanToggleControl;
+    private DeviceGlyphView lanDeviceGlyph;
+    private TextView lanDeviceName;
+    private android.widget.ScrollView lanFileScroll;
+    private EditText lanTextInput;
+    private float lanLegacyDownX, lanLegacyDownY;
+    private boolean lanLegacyMoved;
+    private boolean lanTransferEnabled, lanRemoteEnabled, lanNotifyAvailable;
+    private volatile boolean lanLegacyPeer;
+    private final java.util.Set<String> lanKnownDeviceIds = new java.util.HashSet<>();
     private long lanFpsWindowStart;
     private int lanFpsFrames;
     private RemoteScreenView lanScreen;
@@ -238,12 +249,12 @@ public class MainActivity extends Activity {
     private android.graphics.Bitmap lanScreenBitmap;
     private byte[] lanLastFrameBytes;
     private boolean lanFullscreen = false;
-    private LanCore.Device lanSelected;
+    private volatile LanCore.Device lanSelected;
     private final java.util.Stack<String> lanDirStack = new java.util.Stack<>();
     private volatile boolean lanControlling = false;
     private volatile boolean lanControlRequesting = false;
     private volatile int lanControlToken = 0;
-    private String lanControlCid;
+    private volatile String lanControlCid;
     private String lanPendingControlCid;
     private AlertDialog lanControlDialog;
     private boolean lanAwaitingAccessibility;
@@ -258,6 +269,10 @@ public class MainActivity extends Activity {
     private boolean lanPendingMove;
     private volatile boolean lanInputRunning;
     private Thread lanInputThread;
+    private volatile boolean lanInputErrorShown;
+    private volatile boolean lanTextFocusRunning;
+    private Thread lanTextFocusThread;
+    private volatile boolean lanImeShownForFocus;
     // 首页
     private EditText urlInput;
     private Button btnParse;
@@ -681,6 +696,7 @@ public class MainActivity extends Activity {
             pageScan = getLayoutInflater().inflate(R.layout.page_scan, null);
             pageBrowser = getLayoutInflater().inflate(R.layout.page_browser, null);
             pageLan = getLayoutInflater().inflate(R.layout.page_lan, null);
+            pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, null);
             FrameLayout content = findViewById(R.id.content);
             content.addView(pageHome);
             content.addView(pageMe);
@@ -692,6 +708,7 @@ public class MainActivity extends Activity {
             content.addView(pageScan);
             content.addView(pageBrowser);
             content.addView(pageLan);
+            content.addView(pageLanDevice);
             topBar = findViewById(R.id.top_bar);
             btnHistory = findViewById(R.id.btn_history);
             btnMore = findViewById(R.id.btn_more);
@@ -924,7 +941,7 @@ public class MainActivity extends Activity {
 
         pageMe.findViewById(R.id.row_queue).setOnClickListener(v -> switchPage(PAGE_QUEUE));
         pageMe.findViewById(R.id.row_browser).setOnClickListener(v -> switchPage(PAGE_BROWSER));
-        pageMe.findViewById(R.id.row_lan).setOnClickListener(v -> { ensureLan(); switchPage(PAGE_LAN); });
+        pageMe.findViewById(R.id.row_lan).setOnClickListener(v -> switchPage(PAGE_LAN));
         View rowDir = pageMe.findViewById(R.id.row_dir);
         rowDir.setOnClickListener(v -> openDir());
         rowDir.setOnLongClickListener(v -> {
@@ -1671,6 +1688,28 @@ public class MainActivity extends Activity {
 
     // ---------------- 局域网互传与远控 ----------------
 
+    private static final String PREFS_LAN = "vsp_lan";
+    private static final String PREF_LAN_TRANSFER = "transfer_enabled";
+    private static final String PREF_LAN_CONTROL = "control_enabled";
+    private static final String PREF_LAN_NOTIFY = "notify_available";
+
+    private void loadLanSettings() {
+        android.content.SharedPreferences sp = getSharedPreferences(PREFS_LAN, MODE_PRIVATE);
+        lanTransferEnabled = sp.getBoolean(PREF_LAN_TRANSFER, false);
+        lanRemoteEnabled = sp.getBoolean(PREF_LAN_CONTROL, false);
+        lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
+    }
+
+    private void saveLanSettings() {
+        getSharedPreferences(PREFS_LAN, MODE_PRIVATE).edit()
+                .putBoolean(PREF_LAN_TRANSFER, lanTransferEnabled)
+                .putBoolean(PREF_LAN_CONTROL, lanRemoteEnabled)
+                .putBoolean(PREF_LAN_NOTIFY, lanNotifyAvailable)
+                .apply();
+    }
+
+    private boolean lanAnyEnabled() { return lanTransferEnabled || lanRemoteEnabled; }
+
     private void ensureLan() {
         if (lan != null) return;
         File share = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
@@ -1709,76 +1748,263 @@ public class MainActivity extends Activity {
         });
         ensureNotificationPermission();
         lan.start();
-        if (lanLocalIpText != null) lanLocalIpText.setText("本机地址：" + lan.getLocalIp());
     }
 
     private void bindLan() {
+        loadLanSettings();
+
+        // ---------- 列表页 ----------
         lanPairingBar = pageLan.findViewById(R.id.lan_pairing);
         lanTransferBar = pageLan.findViewById(R.id.lan_transfer_progress);
         lanDiscovery = pageLan.findViewById(R.id.lan_discovery);
+        lanFooter = pageLan.findViewById(R.id.lan_footer);
         lanDeviceList = pageLan.findViewById(R.id.lan_device_list);
+        lanStatusText = pageLan.findViewById(R.id.lan_status);
+        lanToggleTransfer = pageLan.findViewById(R.id.lan_toggle_transfer);
+        lanToggleControl = pageLan.findViewById(R.id.lan_toggle_control);
+        tintLanSwitch(lanToggleTransfer);
+        tintLanSwitch(lanToggleControl);
+        lanToggleTransfer.setChecked(lanTransferEnabled);
+        lanToggleControl.setChecked(lanRemoteEnabled);
+        lanToggleTransfer.setOnCheckedChangeListener((b, checked) -> {
+            lanTransferEnabled = checked;
+            saveLanSettings();
+            applyLanToggleUi();
+        });
+        lanToggleControl.setOnCheckedChangeListener((b, checked) -> {
+            lanRemoteEnabled = checked;
+            saveLanSettings();
+            applyLanToggleUi();
+        });
         pageLan.findViewById(R.id.lan_find_devices).setOnClickListener(v -> {
             ensureLan();
             renderLanDevices();
         });
-        pageLan.findViewById(R.id.lan_disconnect).setOnClickListener(v -> {
-            lanConnecting = null;
-            if (lan != null) lan.disconnect();
-            if (lanStatusText != null) lanStatusText.setText("已断开连接");
+        pageLan.findViewById(R.id.lan_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        pageLan.findViewById(R.id.lan_settings).setOnClickListener(v -> showLanSettingsDialog());
+
+        // ---------- 已连接设备页 ----------
+        lanDeviceName = pageLanDevice.findViewById(R.id.lan_device_name);
+        lanDeviceGlyph = pageLanDevice.findViewById(R.id.lan_device_glyph);
+        lanDeviceGlyph.setColors(P.accent, P.dim, P.text);
+        lanFileScroll = pageLanDevice.findViewById(R.id.lan_file_scroll);
+        lanFileBar = pageLanDevice.findViewById(R.id.lan_file_bar);
+        lanFileList = (LinearLayout) pageLanDevice.findViewById(R.id.lan_file_list);
+        lanControlPanel = pageLanDevice.findViewById(R.id.lan_control_panel);
+        lanBreadcrumbText = pageLanDevice.findViewById(R.id.lan_breadcrumb);
+        lanScreen = pageLanDevice.findViewById(R.id.lan_screen);
+        lanScreenFull = pageLanDevice.findViewById(R.id.lan_screen_full);
+        lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
+        lanStreamFpsText = pageLanDevice.findViewById(R.id.lan_stream_fps);
+        lanStreamFpsFullText = pageLanDevice.findViewById(R.id.lan_stream_fps_full);
+        lanTextInput = pageLanDevice.findViewById(R.id.lan_text_input);
+
+        pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
+        pageLanDevice.findViewById(R.id.lan_device_nearby).setOnClickListener(v -> showLanDevicesDialog());
+        pageLanDevice.findViewById(R.id.lan_disconnect).setOnClickListener(v -> disconnectLan());
+        pageLanDevice.findViewById(R.id.lan_dir_up).setOnClickListener(v -> {
+            if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
         });
-        lanOps = pageLan.findViewById(R.id.lan_ops);
-        lanFileBar = pageLan.findViewById(R.id.lan_file_bar);
-        lanFileList = (LinearLayout) pageLan.findViewById(R.id.lan_file_list);
-        lanControlPanel = pageLan.findViewById(R.id.lan_control_panel);
-        lanStatusText = pageLan.findViewById(R.id.lan_status);
-        lanLocalIpText = pageLan.findViewById(R.id.lan_local_ip);
-        lanSelectedName = pageLan.findViewById(R.id.lan_selected_name);
-        lanBreadcrumbText = pageLan.findViewById(R.id.lan_breadcrumb);
-        lanScreen = pageLan.findViewById(R.id.lan_screen);
-        lanScreenFull = pageLan.findViewById(R.id.lan_screen_full);
-        lanFullscreenHost = pageLan.findViewById(R.id.lan_fullscreen_host);
-        lanStreamFpsText = pageLan.findViewById(R.id.lan_stream_fps);
-        lanStreamFpsFullText = pageLan.findViewById(R.id.lan_stream_fps_full);
-        pageLan.findViewById(R.id.lan_fullscreen).setOnClickListener(v -> setLanFullscreen(true));
-        pageLan.findViewById(R.id.lan_fullscreen_exit).setOnClickListener(v -> setLanFullscreen(false));
+        pageLanDevice.findViewById(R.id.lan_btn_files).setOnClickListener(v -> {
+            stopLanControl(true);
+            lanControlPanel.setVisibility(View.GONE);
+            lanDeviceGlyph.setVisibility(View.VISIBLE);
+            showLanFiles(true);
+            refreshLanFiles();
+        });
+        pageLanDevice.findViewById(R.id.lan_btn_upload).setOnClickListener(v -> pickLanUpload());
+        pageLanDevice.findViewById(R.id.lan_btn_control).setOnClickListener(v -> startLanControl());
+        pageLanDevice.findViewById(R.id.lan_control_stop).setOnClickListener(v -> {
+            stopLanControl(true);
+            lanControlPanel.setVisibility(View.GONE);
+            lanDeviceGlyph.setVisibility(View.VISIBLE);
+            showLanFiles(false);
+        });
+        pageLanDevice.findViewById(R.id.lan_key_back).setOnClickListener(v -> sendLanKey("back"));
+        pageLanDevice.findViewById(R.id.lan_key_home).setOnClickListener(v -> sendLanKey("home"));
+        pageLanDevice.findViewById(R.id.lan_key_recent).setOnClickListener(v -> sendLanKey("recent"));
+        pageLanDevice.findViewById(R.id.lan_key_enter).setOnClickListener(v -> sendLanKey("enter"));
+        pageLanDevice.findViewById(R.id.lan_key_backspace).setOnClickListener(v -> sendLanKey("backspace"));
+        pageLanDevice.findViewById(R.id.lan_fullscreen).setOnClickListener(v -> setLanFullscreen(true));
+        pageLanDevice.findViewById(R.id.lan_keyboard).setOnClickListener(v -> toggleLanIme());
+        pageLanDevice.findViewById(R.id.lan_fullscreen_exit).setOnClickListener(v -> setLanFullscreen(false));
+        pageLanDevice.findViewById(R.id.lan_text_send).setOnClickListener(v -> sendLanText());
+        lanTextInput.setOnEditorActionListener((v, actionId, event) -> {
+            sendLanText();
+            return true;
+        });
+
+        // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
+        // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
         RemoteScreenView.Listener lanTouch = new RemoteScreenView.Listener() {
-            @Override public void onPointerDown(float x, float y) { queueLanInput("down", x, y); }
-            @Override public void onPointerMove(float x, float y) { queueLanMove(x, y); }
-            @Override public void onPointerUp(float x, float y, boolean moved) { queueLanInput("up", x, y); }
+            @Override public void onPointerDown(float x, float y) {
+                if (lanLegacyPeer) {
+                    lanLegacyDownX = x;
+                    lanLegacyDownY = y;
+                    lanLegacyMoved = false;
+                } else {
+                    queueLanInput("down", x, y);
+                }
+            }
+            @Override public void onPointerMove(float x, float y) {
+                if (lanLegacyPeer) {
+                    if (Math.abs(x - lanLegacyDownX) > 0.012f || Math.abs(y - lanLegacyDownY) > 0.012f)
+                        lanLegacyMoved = true;
+                } else {
+                    queueLanMove(x, y);
+                }
+            }
+            @Override public void onPointerUp(float x, float y, boolean moved) {
+                if (lanLegacyPeer) {
+                    if (lanLegacyMoved || moved)
+                        sendLanLegacySwipe(lanLegacyDownX, lanLegacyDownY, x, y);
+                    else
+                        sendLanLegacyTap(x, y);
+                } else {
+                    queueLanInput("up", x, y);
+                }
+            }
         };
         lanScreen.setListener(lanTouch);
         lanScreenFull.setListener(lanTouch);
 
-        pageLan.findViewById(R.id.lan_back).setOnClickListener(v -> switchPage(PAGE_ME));
-        pageLan.findViewById(R.id.lan_dir_up).setOnClickListener(v -> {
-            if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
-        });
-        pageLan.findViewById(R.id.lan_btn_files).setOnClickListener(v -> {
-            stopLanControl(true);
-            lanControlPanel.setVisibility(View.GONE);
-            showLanFiles(true);
-            refreshLanFiles();
-        });
-        pageLan.findViewById(R.id.lan_btn_upload).setOnClickListener(v -> pickLanUpload());
-        pageLan.findViewById(R.id.lan_btn_control).setOnClickListener(v -> startLanControl());
-        pageLan.findViewById(R.id.lan_control_stop).setOnClickListener(v -> {
-            stopLanControl(true);
-            lanControlPanel.setVisibility(View.GONE);
-            showLanFiles(true);
-        });
-        pageLan.findViewById(R.id.lan_key_back).setOnClickListener(v -> sendLanKey("back"));
-        pageLan.findViewById(R.id.lan_key_home).setOnClickListener(v -> sendLanKey("home"));
-        pageLan.findViewById(R.id.lan_key_recent).setOnClickListener(v -> sendLanKey("recent"));
+        applyLanToggleUi();
+    }
 
-        // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
-        // 坐标以归一化值排队发给对方，移动事件只保留最新位置。
+    private void tintLanSwitch(android.widget.Switch s) {
+        if (s == null) return;
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
+        };
+        s.setThumbTintList(new android.content.res.ColorStateList(states,
+                new int[]{P.accent, P.dim}));
+        s.setTrackTintList(new android.content.res.ColorStateList(states,
+                new int[]{Color.argb(90, Color.red(P.accent), Color.green(P.accent), Color.blue(P.accent)),
+                        P.divider}));
+    }
+
+    /** 开关状态变化：两个都关时下方完全不展示，只保留顶部开关卡片。 */
+    private void applyLanToggleUi() {
+        if (lanDiscovery == null) return;
+        boolean any = lanAnyEnabled();
+        lanDiscovery.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (lanFooter != null) lanFooter.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (any) {
+            ensureLan();
+            renderLanDevices();
+        } else if (lanDeviceList != null) {
+            lanDeviceList.removeAllViews();
+        }
+        if (pageLanDevice != null) {
+            View files = pageLanDevice.findViewById(R.id.lan_btn_files);
+            View upload = pageLanDevice.findViewById(R.id.lan_btn_upload);
+            View control = pageLanDevice.findViewById(R.id.lan_btn_control);
+            if (files != null) files.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
+            if (upload != null) upload.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
+            if (control != null) control.setVisibility(lanRemoteEnabled ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /** 设置：附近有设备时提醒 + 本机 IP 与刷新。 */
+    private void showLanSettingsDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(18);
+        box.setPadding(pad, dp(6), pad, dp(2));
+
+        android.widget.Switch notifySwitch = new android.widget.Switch(this);
+        notifySwitch.setText("附近有设备可连接时提示我");
+        notifySwitch.setTextColor(P.text);
+        notifySwitch.setTextSize(14);
+        notifySwitch.setChecked(lanNotifyAvailable);
+        tintLanSwitch(notifySwitch);
+        notifySwitch.setOnCheckedChangeListener((b, checked) -> {
+            lanNotifyAvailable = checked;
+            saveLanSettings();
+            if (checked) ensureNotificationPermission();
+        });
+        box.addView(notifySwitch);
+
+        LinearLayout ipRow = new LinearLayout(this);
+        ipRow.setOrientation(LinearLayout.HORIZONTAL);
+        ipRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        ipRow.setPadding(0, dp(14), 0, 0);
+        TextView ip = new TextView(this);
+        ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
+        ip.setTextColor(P.dim);
+        ip.setTextSize(12);
+        ipRow.addView(ip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button refresh = new Button(this);
+        refresh.setText("刷新");
+        refresh.setTextSize(11);
+        refresh.setMinWidth(0);
+        refresh.setMinHeight(0);
+        refresh.setPadding(dp(10), dp(4), dp(10), dp(4));
+        refresh.setOnClickListener(v -> {
+            if (lanAnyEnabled()) ensureLan();
+            ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
+        });
+        ipRow.addView(refresh);
+        box.addView(ipRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle("互传与远控设置")
+                .setView(box)
+                .setPositiveButton("完成", null)
+                .show();
     }
 
     private void renderLanDevices() {
         if (lan == null || lanDeviceList == null) return;
-        // 未连接时附近设备直接显示在页面上；同时兼容旧弹窗（切换设备时才会用到）
-        fillDeviceList(lanDeviceList);
+        // 开关都关闭时列表不展示，避免界面出现“下面还有内容”的错觉
+        if (lanAnyEnabled()) {
+            fillDeviceList(lanDeviceList);
+            notifyNewLanDevices();
+        }
         if (lanDevicesDialog != null && lanDevicesDialog.isShowing()) fillLanDialogList();
+    }
+
+    /** 新设备出现且用户打开提醒时发系统通知；首次渲染只记录已有设备，避免开应用就弹。 */
+    private boolean lanDevicesSeeded;
+    private void notifyNewLanDevices() {
+        if (lan == null) return;
+        boolean added = false;
+        for (LanCore.Device d : lan.getDevices()) {
+            if (lanKnownDeviceIds.add(d.id)) added = true;
+        }
+        if (!lanDevicesSeeded) { lanDevicesSeeded = true; return; }
+        if (!added || !lanNotifyAvailable) return;
+        if (lan.getConnectedDevice() != null) return;
+        showLanAvailableNotification();
+    }
+
+    private void showLanAvailableNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String channel = "vsp_lan_devices";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(channel, "附近设备提醒",
+                        NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setDescription("附近有设备可以连接时提醒");
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(this, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = Build.VERSION.SDK_INT >= 31
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, 1, open, flags);
+            androidx.core.app.NotificationCompat.Builder b =
+                    new androidx.core.app.NotificationCompat.Builder(this, channel)
+                            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                            .setContentTitle("附近有设备可以连接")
+                            .setContentText("打开「互传与远控」查看附近设备")
+                            .setContentIntent(pi)
+                            .setAutoCancel(true);
+            nm.notify(0x5A18, b.build());
+        } catch (Throwable ignored) { }
     }
 
     /** 把附近设备填进指定容器，每行点击即发起握手。 */
@@ -1805,7 +2031,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 连接状态变化：两端同步切换"附近设备列表 / 已连接操作区"。 */
+    /** 连接状态变化：连接成功跳到设备页，断开后回到列表页。 */
     private void applyLanConnection() {
         if (lan == null) return;
         LanCore.Device peer = lan.getConnectedDevice();
@@ -1814,28 +2040,40 @@ public class MainActivity extends Activity {
             lanConnecting = null;
             lanSelected = peer;
             lanDirStack.clear();
-            lanSelectedName.setText("已连接：" + peer.name);
-            lanOps.setVisibility(View.VISIBLE);
-            if (lanDiscovery != null) lanDiscovery.setVisibility(View.GONE);
-            showLanFiles(true);
-            refreshLanFiles();
-            if (lanStatusText != null) lanStatusText.setText("已连接 " + peer.name + "，可互传文件或远程控制");
+            lanDeviceName.setText(peer.name);
+            lanDeviceGlyph.setDevice(peer.isAndroid(), peer.name, peer.isAndroid() ? "手机" : "电脑");
+            lanDeviceGlyph.setVisibility(View.VISIBLE);
+            lanControlPanel.setVisibility(View.GONE);
+            showLanFiles(false);
+            if (lanStatusText != null) lanStatusText.setText("已连接 " + peer.name);
+            applyLanToggleUi();
+            switchPage(PAGE_LAN_DEVICE);
         } else {
             if (lanSelected != null) {
                 lanSelected = null;
                 lanDirStack.clear();
                 stopLanControl(false); // 对端已经通过 /unpair 清理，无需再发停止请求
                 lanControlPanel.setVisibility(View.GONE);
+                lanDeviceGlyph.setVisibility(View.VISIBLE);
             }
             lanPendingControlCid = null;
             if (lanControlDialog != null) {
                 try { lanControlDialog.dismiss(); } catch (Throwable ignored) { }
                 lanControlDialog = null;
             }
-            lanOps.setVisibility(View.GONE);
-            if (lanDiscovery != null) lanDiscovery.setVisibility(View.VISIBLE);
+            showLanFiles(false);
+            if (currentPage == PAGE_LAN_DEVICE) switchPage(PAGE_LAN);
+            if (lanDiscovery != null) lanDiscovery.setVisibility(lanAnyEnabled() ? View.VISIBLE : View.GONE);
             renderLanDevices();
         }
+    }
+
+    private void disconnectLan() {
+        lanConnecting = null;
+        stopLanControl(true);
+        if (lan != null) lan.disconnect();
+        if (lanStatusText != null) lanStatusText.setText("已断开连接");
+        switchPage(PAGE_LAN);
     }
 
     /** 弹出「附近设备」对话框：只有自动发现的设备列表。 */
@@ -1861,7 +2099,7 @@ public class MainActivity extends Activity {
     private void connectLanDevice(final LanCore.Device d) {
         if (lan == null) return;
         if (lan.isConnectedTo(d.id)) {
-            if (lanStatusText != null) lanStatusText.setText("已连接 " + d.name + "，可互传文件或远程控制");
+            if (lanStatusText != null) lanStatusText.setText("已连接 " + d.name);
             applyLanConnection();
             return;
         }
@@ -1981,8 +2219,10 @@ public class MainActivity extends Activity {
     }
 
     private void showLanFiles(boolean show) {
-        lanFileBar.setVisibility(show ? View.VISIBLE : View.GONE);
-        lanFileList.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (lanFileScroll != null) lanFileScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+        // 查看文件时让列表占满主区域；返回设备页时恢复设备示意图。
+        View stage = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_device_stage);
+        if (stage != null) stage.setVisibility(show ? View.GONE : View.VISIBLE);
     }
 
     private void refreshLanFiles() {
@@ -2132,7 +2372,10 @@ public class MainActivity extends Activity {
         lanControlRequesting = false;
         lanControlling = true;
         lanControlCid = cid;
+        // 旧版被控端只认 tap/swipe；等 /screen-stream 握手成功后再切到 down/move/up。
+        lanLegacyPeer = true;
         lanControlPanel.setVisibility(View.VISIBLE);
+        if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.GONE);
         showLanFiles(false);
         if (lanStatusText != null) lanStatusText.setText("正在加载 " + dev.name + " 的屏幕…");
         stopLanScreenStream();
@@ -2144,6 +2387,7 @@ public class MainActivity extends Activity {
         if (lanScreenFull != null) { lanScreenFull.setCursorVisible(true); lanScreenFull.resetCursor(); }
         startLanInputLoop();
         startLanScreenStream(dev, token);
+        startLanTextFocusPoll(dev, token);
     }
 
     /**
@@ -2160,6 +2404,8 @@ public class MainActivity extends Activity {
                 LanCore.ScreenStream stream = core.openScreenStream(dev);
                 if (stream == null) {
                     if (!usedStream) {
+                        // 旧版被控端没有 /screen-stream，只认 tap/swipe：切换输入方式。
+                        lanLegacyPeer = true;
                         lanScreenPollFallback(dev, token, core);
                         return;
                     }
@@ -2182,6 +2428,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 lanScreenStream = stream;
+                lanLegacyPeer = false;
                 boolean gotFrame = false;
                 while (lanControlling && token == lanControlToken && lanSelected == dev) {
                     final byte[] shot = stream.readFrame();
@@ -2303,7 +2550,8 @@ public class MainActivity extends Activity {
             lanControlling = false;
             lanControlCid = null;
             if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
-            showLanFiles(true);
+            if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
+            showLanFiles(false);
             if (lanStatusText != null) lanStatusText.setText(message);
         });
     }
@@ -2336,9 +2584,12 @@ public class MainActivity extends Activity {
         lanControlling = false;
         stopLanScreenStream();
         stopLanInputLoop();
+        stopLanTextFocusPoll();
         setLanFullscreen(false);
         if (lanScreen != null) lanScreen.setCursorVisible(false);
         if (lanScreenFull != null) lanScreenFull.setCursorVisible(false);
+        if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
+        if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
         resetLanFps();
         releaseLanScreenBitmap();
     }
@@ -2430,6 +2681,7 @@ public class MainActivity extends Activity {
     private void startLanInputLoop() {
         if (lanInputRunning) return;
         lanInputRunning = true;
+        lanInputErrorShown = false;
         synchronized (lanInputLock) {
             lanInputQueue.clear();
             lanPendingMove = false;
@@ -2451,8 +2703,15 @@ public class MainActivity extends Activity {
                     }
                 }
                 if (evt != null && lan != null && lanSelected != null) {
-                    lan.input(lanSelected, evt);
-                    if ("move".equals(evt.optString("a"))) {
+                    boolean ok = lan.input(lanSelected, evt);
+                    String a = evt.optString("a");
+                    if (!ok && ("down".equals(a) || "up".equals(a)) && !lanInputErrorShown) {
+                        lanInputErrorShown = true;
+                        ui.post(() -> Toast.makeText(MainActivity.this,
+                                "输入发送失败：请确认对方已允许远控，且无障碍服务已开启",
+                                Toast.LENGTH_LONG).show());
+                    }
+                    if ("move".equals(a)) {
                         try { Thread.sleep(22); } catch (InterruptedException e) { return; }
                     }
                 } else {
@@ -2496,6 +2755,61 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 轮询对方焦点：对方把光标放进输入框时，本机自动聚焦文字框并弹出输入法。
+     * 只在 false→true 的瞬间弹一次，用户手动收起后不会反复打扰。
+     */
+    private void startLanTextFocusPoll(final LanCore.Device dev, final int token) {
+        stopLanTextFocusPoll();
+        lanTextFocusRunning = true;
+        lanImeShownForFocus = false;
+        lanTextFocusThread = new Thread(() -> {
+            while (lanTextFocusRunning && lanControlling && token == lanControlToken) {
+                boolean focused = lan != null && lan.getTextFocus(dev);
+                if (focused != lanImeShownForFocus) {
+                    lanImeShownForFocus = focused;
+                    if (focused) ui.post(this::showLanImeForRemoteInput);
+                }
+                try { Thread.sleep(700); } catch (InterruptedException e) { return; }
+            }
+        }, "lan-text-focus");
+        lanTextFocusThread.start();
+    }
+
+    private void stopLanTextFocusPoll() {
+        lanTextFocusRunning = false;
+        Thread t = lanTextFocusThread;
+        lanTextFocusThread = null;
+        if (t != null) t.interrupt();
+    }
+
+    private void showLanImeForRemoteInput() {
+        if (!lanControlling || lanTextInput == null || lanFullscreen) return;
+        lanTextInput.requestFocus();
+        lanTextInput.postDelayed(() -> {
+            try {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(lanTextInput,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            } catch (Throwable ignored) { }
+        }, 80);
+    }
+
+    /** 键盘按钮：没弹出就弹出，已经弹出就收起，方便在远控画面和输入法之间切换。 */
+    private void toggleLanIme() {
+        if (lanTextInput == null) return;
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        if (imm.isActive(lanTextInput)) {
+            imm.hideSoftInputFromWindow(lanTextInput.getWindowToken(), 0);
+            lanTextInput.clearFocus();
+        } else {
+            showLanImeForRemoteInput();
+        }
+    }
+
     private void sendLanKey(String key) {
         if (lan == null || lanSelected == null) return;
         new Thread(() -> {
@@ -2504,6 +2818,44 @@ public class MainActivity extends Activity {
                 lan.input(lanSelected, o);
             } catch (Throwable ignored) { }
         }, "lan-key").start();
+    }
+
+    /** 把本机输入框里的文字发到对方当前焦点输入框。 */
+    private void sendLanText() {
+        if (lan == null || lanSelected == null || lanTextInput == null) return;
+        final String text = lanTextInput.getText().toString();
+        if (text.isEmpty()) return;
+        lanTextInput.setText("");
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject(); o.put("a", "text"); o.put("t", text);
+                lan.input(lanSelected, o);
+            } catch (Throwable ignored) { }
+        }, "lan-text").start();
+    }
+
+    /** 旧版被控端只认 tap/swipe：抬手时合成点击，拖动时合成滑动。 */
+    private void sendLanLegacyTap(float x, float y) {
+        if (lan == null || lanSelected == null) return;
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("a", "tap"); o.put("x", x); o.put("y", y);
+                lan.input(lanSelected, o);
+            } catch (Throwable ignored) { }
+        }, "lan-tap").start();
+    }
+
+    private void sendLanLegacySwipe(float x1, float y1, float x2, float y2) {
+        if (lan == null || lanSelected == null) return;
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("a", "swipe");
+                o.put("x1", x1); o.put("y1", y1); o.put("x2", x2); o.put("y2", y2);
+                lan.input(lanSelected, o);
+            } catch (Throwable ignored) { }
+        }, "lan-swipe").start();
     }
 
     private void requestProjection() {
@@ -2944,6 +3296,9 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(P.card);
         applyStatusBarIcons();
         applyThemeToTree(root);
+        if (lanDeviceGlyph != null) lanDeviceGlyph.setColors(P.accent, P.dim, P.text);
+        tintLanSwitch(lanToggleTransfer);
+        tintLanSwitch(lanToggleControl);
         if (playerPanel != null) applyThemeToTree(playerPanel);
 
         suppressThemeSwitch = true;
@@ -3130,6 +3485,10 @@ public class MainActivity extends Activity {
     private void switchPage(int page) {
         if (selectionMode && page != selectionOwner) exitSelection();
         if (fullscreen && page != currentPage) exitWatch();
+        // 离开已连接设备页时停止远控，避免看不到画面却还在推流/注入输入。
+        if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanControlling) {
+            stopLanControl(true);
+        }
         // 切页时收起播放器，避免看不到面板却还在播放
         if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
             ui.removeCallbacks(hideOverlay);
@@ -3147,8 +3506,9 @@ public class MainActivity extends Activity {
         pageScan.setVisibility(page == PAGE_SCAN ? View.VISIBLE : View.GONE);
         pageBrowser.setVisibility(page == PAGE_BROWSER ? View.VISIBLE : View.GONE);
         pageLan.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
-        // 打开互传与远控页面就启动局域网发现，找到的设备随时能在弹窗刷新里看到
-        if (page == PAGE_LAN) ensureLan();
+        pageLanDevice.setVisibility(page == PAGE_LAN_DEVICE ? View.VISIBLE : View.GONE);
+        // 打开互传与远控页面时，只有开关已打开才启动发现；两个都关就什么都不做
+        if (page == PAGE_LAN && lanAnyEnabled()) ensureLan();
 
         // 最高级页面（首页 / 本地 / 我的）才显示 VSP 解析标题栏与底部标签；
         // 浏览器已从主标签改为「我的」里的独立页面，自带返回栏，不显示底栏；
@@ -3194,6 +3554,11 @@ public class MainActivity extends Activity {
         if (currentPage == PAGE_BROWSER) {
             if (browserView != null && browserView.canGoBack()) browserView.goBack();
             else switchPage(PAGE_ME);
+            return;
+        }
+        if (currentPage == PAGE_LAN_DEVICE) {
+            // 返回列表但保持连接；真正断开用设备页里的「断开」
+            switchPage(PAGE_LAN);
             return;
         }
         if (currentPage == PAGE_QUEUE || currentPage == PAGE_STORAGE || currentPage == PAGE_LAN) {

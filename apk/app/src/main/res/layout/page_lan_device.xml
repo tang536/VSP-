@@ -1,0 +1,375 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 已连接设备页：主区域展示设备示意图，点远程控制后画面覆盖示意图 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:tag="bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <!-- 返回 + 设备名 + 附近设备 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <LinearLayout
+                android:id="@+id/lan_device_back"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:clickable="true"
+                android:focusable="true">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@drawable/ic_back"
+                    android:tag="icon" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/lan_device_name"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="已连接"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginStart="4dp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <Button
+                android:id="@+id/lan_device_nearby"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="附近设备"
+                android:tag="soft"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- 设备示意图 / 远控画面 -->
+        <FrameLayout
+            android:id="@+id/lan_device_stage"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:minHeight="200dp"
+            android:layout_marginTop="4dp">
+
+            <com.vsp.app.DeviceGlyphView
+                android:id="@+id/lan_device_glyph"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <!-- 远控面板：覆盖设备示意图 -->
+            <LinearLayout
+                android:id="@+id/lan_control_panel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:background="#000000"
+                android:visibility="gone">
+
+                <com.vsp.app.RemoteScreenView
+                    android:id="@+id/lan_screen"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="#000000"
+                    android:contentDescription="对方屏幕" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="2dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="手指移动即可移动对方鼠标，轻点单击，拖动拖拽"
+                        android:tag="overlay_text"
+                        android:textSize="11sp"
+                        android:gravity="center" />
+                    <TextView
+                        android:id="@+id/lan_stream_fps"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0 FPS"
+                        android:textColor="#5ee7a8"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+
+                <!-- 输入法联动：手机端在这里打字，直接发送到对方输入框 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="4dp">
+                    <EditText
+                        android:id="@+id/lan_text_input"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:hint="点这里输入文字，发送到对方输入框"
+                        android:textSize="12sp"
+                        android:tag="input"
+                        android:singleLine="true"
+                        android:inputType="text"
+                        android:imeOptions="actionSend"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp" />
+                    <Button
+                        android:id="@+id/lan_text_send"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="发送"
+                        android:tag="accent_bg"
+                        android:textSize="12sp"
+                        android:layout_marginStart="6dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+                    <Button
+                        android:id="@+id/lan_key_enter"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="回车"
+                        android:tag="soft"
+                        android:textSize="11sp" />
+                    <Button
+                        android:id="@+id/lan_key_backspace"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="退格"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                    <Button
+                        android:id="@+id/lan_key_back"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="返回"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                    <Button
+                        android:id="@+id/lan_key_home"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="主页"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                    <Button
+                        android:id="@+id/lan_key_recent"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="多任务"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+                    <Button
+                        android:id="@+id/lan_keyboard"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="键盘"
+                        android:tag="soft"
+                        android:textSize="11sp" />
+                    <Button
+                        android:id="@+id/lan_fullscreen"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="横屏全屏"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                    <Button
+                        android:id="@+id/lan_control_stop"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="停止远控"
+                        android:tag="soft"
+                        android:textSize="11sp"
+                        android:layout_marginStart="6dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- 连接后的操作：查看 / 发送 / 远程控制（远控作为主按钮单独一行） -->
+        <LinearLayout
+            android:id="@+id/lan_device_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/lan_btn_files"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="查看文件"
+                    android:tag="soft"
+                    android:textSize="12sp" />
+                <Button
+                    android:id="@+id/lan_btn_upload"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="发送文件"
+                    android:tag="soft"
+                    android:textSize="12sp"
+                    android:layout_marginStart="6dp" />
+                <Button
+                    android:id="@+id/lan_disconnect"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="断开"
+                    android:tag="soft"
+                    android:textSize="12sp"
+                    android:layout_marginStart="6dp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/lan_btn_control"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="远程控制"
+                android:tag="accent_bg"
+                android:textSize="14sp"
+                android:layout_marginTop="6dp" />
+        </LinearLayout>
+
+        <!-- 文件浏览 -->
+        <ScrollView
+            android:id="@+id/lan_file_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:visibility="gone"
+            android:layout_marginTop="6dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/lan_file_bar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:id="@+id/lan_breadcrumb"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="共享目录"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                    <TextView
+                        android:id="@+id/lan_dir_up"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="上级"
+                        android:textColor="#f97316"
+                        android:textSize="12sp"
+                        android:padding="6dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/lan_file_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="4dp" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- 横屏全屏层：放在设备页内，避免被列表页盖住 -->
+    <FrameLayout
+        android:id="@+id/lan_fullscreen_host"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone">
+        <com.vsp.app.RemoteScreenView
+            android:id="@+id/lan_screen_full"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:contentDescription="对方屏幕（横屏全屏）" />
+        <TextView
+            android:id="@+id/lan_stream_fps_full"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="12dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:background="#99000000"
+            android:text="0 FPS"
+            android:textColor="#5ee7a8"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <Button
+            android:id="@+id/lan_fullscreen_exit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="12dp"
+            android:text="退出全屏"
+            android:tag="soft"
+            android:textSize="12sp" />
+    </FrameLayout>
+</FrameLayout>

@@ -531,6 +531,12 @@ public sealed class LanService : IDisposable
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ReceiveInputAsync(stream, body);
                     break;
+                case "/text-focus":
+                    // 手机端轮询当前焦点是否是输入框，用来决定何时自动弹出输入法。
+                    if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    { Respond(stream, 403, "control not allowed"); break; }
+                    Respond(stream, 200, IsTextInputFocused() ? "1" : "0");
+                    break;
                 case "/pair":
                     {
                         // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
@@ -1143,7 +1149,16 @@ public sealed class LanService : IDisposable
                             keybd_event(VK_MENU, 0, 0, UIntPtr.Zero); keybd_event(VK_TAB, 0, 0, UIntPtr.Zero);
                             keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
                             break;
+                        case "enter": keybd_event(VK_RETURN, 0, 0, UIntPtr.Zero); keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); break;
+                        case "backspace": keybd_event(VK_BACK, 0, 0, UIntPtr.Zero); keybd_event(VK_BACK, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); break;
+                        case "tab": keybd_event(VK_TAB, 0, 0, UIntPtr.Zero); keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); break;
                     }
+                    break;
+                }
+                case "text":
+                {
+                    // 手机输入法把整段文字发过来，用 Unicode 注入，中文/emoji 都能落进当前焦点输入框。
+                    SendUnicodeText(root.GetProperty("t").GetString() ?? "");
                     break;
                 }
             }
@@ -1321,6 +1336,17 @@ public sealed class LanService : IDisposable
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
             var resp = await _client.PostAsync(url, content);
             return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>对方当前焦点是否在输入框（用于电脑端自动定位文字输入）。</summary>
+    public async Task<bool> GetTextFocusAsync(LanDevice dev)
+    {
+        try
+        {
+            var text = await _client.GetStringAsync(SignedUrl(dev, "/text-focus"));
+            return text.Trim() == "1";
         }
         catch { return false; }
     }
@@ -1598,6 +1624,89 @@ public sealed class LanService : IDisposable
     [DllImport("user32.dll")] private static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int n);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left, top, right, bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    /// <summary>前台窗口是否有光标（输入框获得焦点），用于手机端自动弹输入法。</summary>
+    private static bool IsTextInputFocused()
+    {
+        try
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            var tid = GetWindowThreadProcessId(hwnd, out _);
+            var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+            return GetGUIThreadInfo(tid, ref info) && info.hwndCaret != IntPtr.Zero;
+        }
+        catch { return false; }
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion U;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
+
+    /// <summary>逐字符发送 Unicode 键盘输入，避免中文只能靠剪贴板粘贴。</summary>
+    private static void SendUnicodeText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var inputs = new INPUT[text.Length * 2];
+        for (var i = 0; i < text.Length; i++)
+        {
+            inputs[i * 2] = new INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new InputUnion { ki = new KEYBDINPUT { wScan = text[i], dwFlags = KEYEVENTF_UNICODE } }
+            };
+            inputs[i * 2 + 1] = new INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new InputUnion { ki = new KEYBDINPUT { wScan = text[i], dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } }
+            };
+        }
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
 
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -1606,6 +1715,8 @@ public sealed class LanService : IDisposable
     private const byte VK_LWIN = 0x5B;
     private const byte VK_MENU = 0x12;
     private const byte VK_TAB = 0x09;
+    private const byte VK_RETURN = 0x0D;
+    private const byte VK_BACK = 0x08;
     private const uint KEYEVENTF_KEYUP = 0x0002;
 
     public void Dispose()

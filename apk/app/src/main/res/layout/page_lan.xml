@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 互传与远控：局域网设备直连，全程走局域网 IP，不耗流量 -->
+<!-- 互传与远控：顶部手动开关，打开后才展示附近设备；连接后跳到独立设备页 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -21,94 +21,139 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" />
 
-            <!-- 返回：与文件页/存储页一致，左侧箭头右侧写当前页面名称 -->
+            <!-- 返回 + 标题 + 设置 -->
             <LinearLayout
-                android:id="@+id/lan_back"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="40dp"
                 android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_back"
-                    android:tag="icon" />
+                android:gravity="center_vertical">
+
+                <LinearLayout
+                    android:id="@+id/lan_back"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_back"
+                        android:tag="icon" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="互传与远控"
+                        android:tag="text"
+                        android:textSize="15sp"
+                        android:layout_marginStart="4dp" />
+                </LinearLayout>
+
                 <TextView
+                    android:id="@+id/lan_settings"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="互传与远控"
-                    android:tag="text"
-                    android:textSize="15sp"
-                    android:layout_marginStart="4dp" />
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="4dp"
+                    android:text="设置"
+                    android:tag="accent"
+                    android:textSize="13sp"
+                    android:clickable="true"
+                    android:focusable="true" />
             </LinearLayout>
 
-            <!-- 状态卡片：本机地址 + 发现状态 -->
+            <!-- 功能开关：关闭时下方完全不展示 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:background="#171a21"
                 android:tag="card"
-                android:padding="14dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:layout_marginTop="4dp">
-                <!-- 顶部返回行已有“互传与远控”标题，这里只保留状态与本机地址 -->
-                <TextView
-                    android:id="@+id/lan_status"
+
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="正在发现附近设备…"
-                    android:tag="dim"
-                    android:textSize="12sp"
-                    android:layout_marginTop="6dp" />
-                <TextView
-                    android:id="@+id/lan_local_ip"
+                    android:layout_height="48dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="互传文件"
+                        android:tag="text"
+                        android:textSize="14sp" />
+                    <Switch
+                        android:id="@+id/lan_toggle_transfer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="本机地址：—"
-                    android:tag="dim"
-                    android:textSize="12sp"
-                    android:layout_marginTop="2dp" />
+                    android:layout_height="1dp"
+                    android:background="#2a2e38"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="远程控制"
+                        android:tag="text"
+                        android:textSize="14sp" />
+                    <Switch
+                        android:id="@+id/lan_toggle_control"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 互传进度：发送方实时百分比，接收方也有明确反馈 -->
-            <ProgressBar
-                android:id="@+id/lan_transfer_progress"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="100"
-                android:visibility="gone"
-                android:layout_marginTop="6dp" />
-
-            <!-- 未连接：附近设备直接显示在页面上，不再靠按钮弹窗 -->
+            <!-- 附近设备：两个开关都关闭时整体隐藏 -->
             <LinearLayout
                 android:id="@+id/lan_discovery"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginTop="8dp">
+                android:layout_marginTop="10dp"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
 
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="附近设备（点击连接，对方同意后两端同时已连接）"
+                        android:text="附近设备"
                         android:tag="dim"
                         android:textSize="12sp" />
                     <Button
                         android:id="@+id/lan_find_devices"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="30dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:text="刷新"
                         android:tag="soft"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -117,260 +162,42 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:layout_marginTop="6dp" />
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="#2a2e38"
-                    android:tag="divider"
-                    android:layout_marginTop="10dp" />
             </LinearLayout>
 
-            <ProgressBar
-                android:id="@+id/lan_pairing"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:indeterminate="true"
-                android:visibility="gone"
-                android:layout_marginTop="8dp" />
-            <!-- 已选设备操作区 -->
             <LinearLayout
-                android:id="@+id/lan_ops"
+                android:id="@+id/lan_footer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:visibility="gone"
-                android:layout_marginTop="8dp">
+                android:visibility="gone">
 
-                <LinearLayout
+                <ProgressBar
+                    android:id="@+id/lan_pairing"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-                    <TextView
-                        android:id="@+id/lan_selected_name"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="已连接"
-                        android:textColor="#e8eaed"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                    <Button
-                        android:id="@+id/lan_disconnect"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="断开"
-                        android:tag="soft"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                    android:indeterminate="true"
+                    android:visibility="gone"
+                    android:layout_marginTop="8dp" />
 
-                <LinearLayout
+                <!-- 互传进度：发送方实时百分比，接收方也有明确反馈 -->
+                <ProgressBar
+                    android:id="@+id/lan_transfer_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
-                        <Button
-                            android:id="@+id/lan_btn_files"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="查看文件"
-                            android:tag="soft"
-                            android:textSize="12sp" />
-                        <Button
-                            android:id="@+id/lan_btn_upload"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="发送文件"
-                            android:tag="soft"
-                            android:textSize="12sp"
-                            android:layout_marginStart="6dp" />
-                        <Button
-                            android:id="@+id/lan_btn_control"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="远程控制"
-                            android:tag="accent_bg"
-                            android:textSize="12sp"
-                            android:layout_marginStart="6dp" />
-                    </LinearLayout>
+                    android:max="100"
+                    android:visibility="gone"
+                    android:layout_marginTop="6dp" />
 
-                    <!-- 目录面包屑 + 返回上级 -->
-                    <LinearLayout
-                        android:id="@+id/lan_file_bar"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:visibility="gone"
-                        android:layout_marginTop="6dp">
-                        <TextView
-                            android:id="@+id/lan_breadcrumb"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="共享目录"
-                            android:tag="dim"
-                            android:textSize="12sp" />
-                        <TextView
-                            android:id="@+id/lan_dir_up"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="上级"
-                            android:textColor="#f97316"
-                            android:textSize="12sp"
-                            android:padding="6dp" />
-                    </LinearLayout>
-
-                    <!-- 文件列表 -->
-                    <LinearLayout
-                        android:id="@+id/lan_file_list"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone"
-                        android:layout_marginTop="4dp" />
-
-                    <!-- 远控面板 -->
-                    <LinearLayout
-                        android:id="@+id/lan_control_panel"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone"
-                        android:layout_marginTop="6dp">
-                        <com.vsp.app.RemoteScreenView
-                            android:id="@+id/lan_screen"
-                            android:layout_width="match_parent"
-                            android:layout_height="260dp"
-                            android:background="#000000"
-                            android:contentDescription="对方屏幕" />
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:layout_marginTop="4dp">
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="手指移动即可移动对方鼠标，轻点单击，拖动拖拽"
-                                android:tag="dim"
-                                android:textSize="11sp"
-                                android:gravity="center" />
-                            <TextView
-                                android:id="@+id/lan_stream_fps"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="0 FPS"
-                                android:textColor="#5ee7a8"
-                                android:textSize="11sp"
-                                android:textStyle="bold"
-                                android:layout_marginStart="8dp" />
-                        </LinearLayout>
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:layout_marginTop="8dp">
-                                <Button
-                                    android:id="@+id/lan_key_back"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="返回"
-                                    android:tag="soft"
-                        android:textSize="12sp" />
-                                <Button
-                                    android:id="@+id/lan_key_home"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="主页"
-                                    android:tag="soft"
-                        android:textSize="12sp"
-                                    android:layout_marginStart="6dp" />
-                                <Button
-                                    android:id="@+id/lan_key_recent"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="多任务"
-                                    android:tag="soft"
-                        android:textSize="12sp"
-                                    android:layout_marginStart="6dp" />
-                                <Button
-                                    android:id="@+id/lan_fullscreen"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="横屏全屏"
-                                    android:tag="soft"
-                        android:textSize="11sp"
-                                    android:layout_marginStart="6dp" />
-                                <Button
-                                    android:id="@+id/lan_control_stop"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="停止"
-                                    android:tag="soft"
-                        android:textSize="12sp"
-                                    android:layout_marginStart="6dp" />
-                        </LinearLayout>
-                        </LinearLayout>
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="全程局域网直连 · 不消耗移动流量"
-                        android:tag="dim"
-                        android:textSize="11sp"
-                        android:gravity="center"
-                        android:paddingTop="10dp" />
-                </LinearLayout>
+                <TextView
+                    android:id="@+id/lan_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text=""
+                    android:tag="dim"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
-
-    <!-- 远控全屏层 -->
-    <FrameLayout
-        android:id="@+id/lan_fullscreen_host"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#000000"
-        android:visibility="gone">
-        <com.vsp.app.RemoteScreenView
-            android:id="@+id/lan_screen_full"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#000000"
-            android:contentDescription="对方屏幕（横屏全屏）" />
-        <TextView
-            android:id="@+id/lan_stream_fps_full"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_margin="12dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:background="#99000000"
-            android:text="0 FPS"
-            android:textColor="#5ee7a8"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-        <Button
-            android:id="@+id/lan_fullscreen_exit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="12dp"
-            android:text="退出全屏"
-            android:tag="soft"
-                        android:textSize="12sp" />
-    </FrameLayout>
 </FrameLayout>
