@@ -5,19 +5,19 @@
     android:orientation="vertical"
     android:tag="bg">
 
-    <!-- 概览：一行统计，替代原来的一堆说明行 -->
+    <!-- 概览：有扫描结果时显示一行统计 -->
     <TextView
         android:id="@+id/local_summary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="还没有扫描结果 · 右上角菜单里可以扫描"
         android:textColor="#8b909a"
         android:tag="dim"
         android:textSize="12sp"
         android:paddingStart="14dp"
         android:paddingEnd="14dp"
         android:paddingTop="12dp"
-        android:paddingBottom="10dp" />
+        android:paddingBottom="6dp"
+        android:visibility="gone" />
 
     <FrameLayout
         android:id="@+id/player_slot"
@@ -36,19 +36,58 @@
             android:layout_height="match_parent"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="12dp"
             android:clipToPadding="false"
             android:scrollbars="none" />
-        <TextView
+
+        <LinearLayout
             android:id="@+id/local_empty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:orientation="vertical"
             android:gravity="center"
-            android:text="本地还没有媒体文件\n点右上角 ⋮ 扫描手机里的视频、音频和图片"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="13sp"
-            android:lineSpacingExtra="4dp"
-            android:visibility="gone" />
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp">
+            <ImageView
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:src="@drawable/ic_scan"
+                android:tag="accent_icon"
+                android:scaleType="fitCenter"
+                android:contentDescription="扫描" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="还没有本地媒体"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginTop="14dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="扫描手机里的视频、音频和图片"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12sp"
+                android:layout_marginTop="6dp" />
+            <Button
+                android:id="@+id/local_scan"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:gravity="center"
+                android:text="扫描媒体"
+                android:textColor="#ffffff"
+                android:tag="accent_bg"
+                android:textSize="13sp"
+                android:layout_marginTop="18dp" />
+        </LinearLayout>
     </FrameLayout>
 </LinearLayout>

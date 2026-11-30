@@ -47,18 +47,6 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="长按任务可多选删除 · 下载中可暂停，暂停后可继续，失败可重试"
-        android:textColor="#8b909a"
-        android:tag="dim"
-        android:textSize="11sp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="6dp" />
-
     <FrameLayout
         android:id="@+id/player_slot"
         android:layout_width="match_parent"
@@ -73,9 +61,24 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="14dp">
 
             <TextView
+                android:id="@+id/queue_empty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="还没有下载任务\n去首页粘贴链接即可开始解析"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="13sp"
+                android:gravity="center"
+                android:lineSpacingExtra="4dp"
+                android:paddingTop="48dp"
+                android:paddingBottom="48dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/queue_active_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="下载中"
@@ -83,7 +86,7 @@
                 android:tag="text"
                 android:textSize="13sp"
                 android:textStyle="bold"
-                android:paddingBottom="6dp" />
+                android:paddingBottom="8dp" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/downloading_list"
@@ -92,18 +95,7 @@
                 android:nestedScrollingEnabled="false" />
 
             <TextView
-                android:id="@+id/no_downloading"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="暂无下载中任务"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="13sp"
-                android:gravity="center"
-                android:padding="20dp"
-                android:visibility="gone" />
-
-            <TextView
+                android:id="@+id/queue_done_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="已完成"
@@ -112,7 +104,7 @@
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:paddingTop="18dp"
-                android:paddingBottom="6dp" />
+                android:paddingBottom="8dp" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/task_list"
@@ -120,17 +112,6 @@
                 android:layout_height="wrap_content"
                 android:nestedScrollingEnabled="false" />
 
-            <TextView
-                android:id="@+id/no_task"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="暂无已完成下载"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="13sp"
-                android:gravity="center"
-                android:padding="20dp"
-                android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

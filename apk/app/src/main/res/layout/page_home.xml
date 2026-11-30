@@ -4,14 +4,14 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:tag="bg"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <!-- 解析入口 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginBottom="12dp">
+        android:layout_marginBottom="10dp">
         <EditText
             android:id="@+id/url_input"
             android:layout_width="0dp"
@@ -76,11 +76,11 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:background="#171a21"
-        android:tag="card"
+        android:tag="panel"
         android:gravity="center_vertical"
         android:padding="10dp"
         android:visibility="gone"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="10dp">
         <ImageView
             android:id="@+id/result_thumb"
             android:layout_width="104dp"
@@ -118,51 +118,59 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 视频 / 音频 / 图片：分段切换，选中项用主色填充 -->
     <LinearLayout
         android:id="@+id/tabs"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="40dp"
         android:orientation="horizontal"
+        android:background="#1f232c"
+        android:tag="segmented"
+        android:padding="3dp"
         android:visibility="gone"
-        android:layout_marginBottom="2dp">
+        android:layout_marginBottom="8dp">
         <TextView
             android:id="@+id/tab_videos"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:text="视频"
-            android:textColor="#f97316"
+            android:textColor="#8b909a"
             android:tag="fmt_tab"
             android:textSize="13sp"
-            android:padding="10dp" />
+            android:gravity="center" />
         <TextView
             android:id="@+id/tab_audios"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:text="音频"
             android:textColor="#8b909a"
             android:tag="fmt_tab"
             android:textSize="13sp"
-            android:padding="10dp" />
+            android:gravity="center" />
         <TextView
             android:id="@+id/tab_images"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:text="图片"
             android:textColor="#8b909a"
             android:tag="fmt_tab"
             android:textSize="13sp"
-            android:padding="10dp" />
+            android:gravity="center" />
     </LinearLayout>
 
+    <!-- 只在当前分类没有格式时显示 -->
     <TextView
         android:id="@+id/format_hint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="点击条目在上方预览区播放 · 长按可批量下载"
+        android:text="这个分类下暂无可用格式"
         android:textColor="#8b909a"
         android:tag="dim"
-        android:textSize="11sp"
-        android:paddingStart="10dp"
+        android:textSize="12sp"
+        android:paddingStart="4dp"
         android:paddingBottom="8dp"
         android:visibility="gone" />
 

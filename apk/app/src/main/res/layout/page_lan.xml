@@ -15,7 +15,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="10dp">
+            android:padding="12dp">
 
             <!-- 播放器挂载点 -->
             <FrameLayout
@@ -73,7 +73,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:background="#171a21"
-                android:tag="card"
+                android:tag="panel"
                 android:paddingStart="14dp"
                 android:paddingEnd="10dp"
                 android:paddingTop="4dp"
@@ -155,7 +155,7 @@
                         android:paddingStart="2dp"
                         android:paddingEnd="2dp"
                         android:text="刷新"
-                        android:tag="soft"
+                        android:tag="soft_btn"
                         android:textSize="12sp" />
                 </LinearLayout>
 

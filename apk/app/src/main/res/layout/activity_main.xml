@@ -12,7 +12,7 @@
     <LinearLayout
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="48dp"
         android:background="#171a21"
         android:tag="card"
         android:gravity="center_vertical"
@@ -70,7 +70,7 @@
     <LinearLayout
         android:id="@+id/selection_bar"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="50dp"
         android:background="#1f232c"
         android:tag="card"
         android:orientation="horizontal"
@@ -120,7 +120,7 @@
     <LinearLayout
         android:id="@+id/bottom_tab"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="54dp"
         android:background="#171a21"
         android:tag="card"
         android:orientation="horizontal">

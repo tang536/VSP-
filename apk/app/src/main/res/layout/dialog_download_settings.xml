@@ -44,12 +44,16 @@
         <EditText
             android:id="@+id/name_template_input"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="44dp"
             android:text="{title} [{quality}]"
             android:textColor="#e8eaed"
             android:textSize="13sp"
             android:hint="{title} [{quality}]"
             android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:layout_marginTop="8dp" />
 
         <TextView
@@ -74,12 +78,16 @@
         <EditText
             android:id="@+id/parse_ttl_input"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="44dp"
             android:inputType="number"
             android:text="600"
             android:textColor="#e8eaed"
             android:textSize="13sp"
             android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:layout_marginTop="8dp" />
 
     </LinearLayout>

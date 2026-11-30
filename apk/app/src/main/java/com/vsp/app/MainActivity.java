@@ -348,14 +348,15 @@ public class MainActivity extends Activity {
     // 丢掉全部 ViewHolder，缩略图先变占位图再异步回来，队列就会一直闪。
     private RecyclerView downloadingList, taskList;
     private TaskAdapter downloadingAdapter, finishedAdapter;
-    private TextView dlCount, noDownloading, noTask;
+    private TextView dlCount, queueEmpty, queueActiveTitle, queueDoneTitle;
 
     // 本地 / 视频 / 扫描 / 文件
     private RecyclerView localGrid, videoGrid, filesList;
     private MediaAdapter localAdapter, videoAdapter;
     private FileAdapter fileAdapter;
     private FormatAdapter formatAdapter;
-    private TextView localEmpty, localSummary, videoEmpty, filesEmpty, filesTotal;
+    private View localEmpty;
+    private TextView localSummary, videoEmpty, filesEmpty, filesTotal;
     private TextView scanStatus, scanCount, scanScope, btnScanStart;
     private ProgressBar scanProgress, scanBtnProgress;
     private volatile boolean scanning = false;
@@ -988,6 +989,7 @@ public class MainActivity extends Activity {
     /** 独立弹窗编辑命名模板与解析缓存，附带占位符和缓存语义说明，避免主界面误触。 */
     private void showDownloadSettingsDialog() {
         View view = getLayoutInflater().inflate(R.layout.dialog_download_settings, null);
+        applyThemeToTree(view);
         EditText tpl = view.findViewById(R.id.name_template_input);
         EditText ttl = view.findViewById(R.id.parse_ttl_input);
         tpl.setText(nameTemplate());
@@ -1024,10 +1026,11 @@ public class MainActivity extends Activity {
 
     private void bindQueue() {
         downloadingList = pageQueue.findViewById(R.id.downloading_list);
-        noDownloading = pageQueue.findViewById(R.id.no_downloading);
+        queueEmpty = pageQueue.findViewById(R.id.queue_empty);
+        queueActiveTitle = pageQueue.findViewById(R.id.queue_active_title);
+        queueDoneTitle = pageQueue.findViewById(R.id.queue_done_title);
         dlCount = pageQueue.findViewById(R.id.dl_count);
         taskList = pageQueue.findViewById(R.id.task_list);
-        noTask = pageQueue.findViewById(R.id.no_task);
         downloadingList.setLayoutManager(new LinearLayoutManager(this));
         taskList.setLayoutManager(new LinearLayoutManager(this));
         downloadingAdapter = new TaskAdapter(new ArrayList<>(), true);
@@ -1045,6 +1048,10 @@ public class MainActivity extends Activity {
         localAdapter = new MediaAdapter(new ArrayList<>(), false);
         localGrid.setAdapter(localAdapter);
         localEmpty.setVisibility(View.VISIBLE);
+        pageLocal.findViewById(R.id.local_scan).setOnClickListener(v -> {
+            switchPage(PAGE_SCAN);
+            startScan();
+        });
     }
 
     private void bindVideos() {
@@ -2016,6 +2023,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> connectLanDevice(d));
             container.addView(row);
         }
+        applyThemeToTree(container);
     }
 
     /** 连接状态变化：连接成功跳到设备页，断开后回到列表页。 */
@@ -2067,6 +2075,7 @@ public class MainActivity extends Activity {
     private void showLanDevicesDialog() {
         if (lan == null) return;
         View view = getLayoutInflater().inflate(R.layout.dialog_lan_devices, null);
+        applyThemeToTree(view);
         lanDialogList = view.findViewById(R.id.ldd_list);
         fillLanDialogList();
         lanDevicesDialog = new AlertDialog.Builder(this)
@@ -2240,11 +2249,12 @@ public class MainActivity extends Activity {
                 if (files.isEmpty()) {
                     TextView empty = new TextView(this);
                     empty.setText("（空目录或读取失败）");
-                    empty.setTextColor(0xFF8B909A);
+                    empty.setTextColor(P.dim);
                     empty.setTextSize(12);
                     empty.setPadding(0, 12, 0, 12);
                     lanFileList.addView(empty);
                 }
+                applyThemeToTree(lanFileList);
             });
         });
     }
@@ -3270,12 +3280,26 @@ public class MainActivity extends Activity {
             case "card":
                 v.setBackgroundColor(P.card);
                 break;
+            case "panel":
+                roundBg(v, P.card, 14, true);
+                break;
+            case "segmented":
+                roundBg(v, P.soft, 12, false);
+                break;
             case "divider":
                 v.setBackgroundColor(P.divider);
                 break;
             case "soft":
                 v.setBackgroundColor(P.soft);
                 if (v instanceof TextView) ((TextView) v).setTextColor(P.text);
+                break;
+            case "soft_btn":
+                roundBg(v, P.soft, 12, false);
+                if (v instanceof TextView) ((TextView) v).setTextColor(P.text);
+                break;
+            case "danger_btn":
+                roundBg(v, P.errorBg, 12, false);
+                if (v instanceof TextView) ((TextView) v).setTextColor(P.danger);
                 break;
             case "text":
                 if (v instanceof TextView) ((TextView) v).setTextColor(P.text);
@@ -3290,18 +3314,18 @@ public class MainActivity extends Activity {
                 if (v instanceof TextView) ((TextView) v).setTextColor(P.danger);
                 break;
             case "accent_bg":
-                v.setBackgroundColor(P.accent);
+                roundBg(v, P.accent, 12, false);
                 if (v instanceof TextView) ((TextView) v).setTextColor(Color.WHITE);
                 break;
             case "input":
-                v.setBackgroundColor(P.input);
+                roundBg(v, P.input, 12, false);
                 if (v instanceof TextView) {
                     ((TextView) v).setTextColor(P.text);
                     if (v instanceof EditText) ((EditText) v).setHintTextColor(P.dim);
                 }
                 break;
             case "error":
-                v.setBackgroundColor(P.errorBg);
+                roundBg(v, P.errorBg, 12, false);
                 if (v instanceof TextView) ((TextView) v).setTextColor(P.errorText);
                 break;
             case "icon":
@@ -3321,7 +3345,7 @@ public class MainActivity extends Activity {
                 if (v instanceof ImageView) ((ImageView) v).setColorFilter(P.danger);
                 break;
             case "thumb":
-                v.setBackgroundColor(P.divider);
+                roundBg(v, P.divider, 10, false);
                 if (v instanceof ImageView) {
                     ImageView iv = (ImageView) v;
                     if (iv.getDrawable() instanceof BitmapDrawable) iv.clearColorFilter();
@@ -3348,6 +3372,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 统一圆角背景：卡片、输入框、按钮和缩略图共用同一套视觉。 */
+    private void roundBg(View v, int fill, int radiusDp, boolean stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radiusDp));
+        if (stroke) d.setStroke(1, P.divider);
+        v.setBackground(d);
+        try {
+            v.setClipToOutline(true);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void setActiveColor(View v, boolean active) {
         if (v == null) return;
         int c = active ? P.accent : P.dim;
@@ -3366,9 +3403,17 @@ public class MainActivity extends Activity {
 
     private void refreshFormatTabColors() {
         if (tabVideos == null) return;
-        tabVideos.setTextColor("videos".equals(currentTab) ? P.accent : P.dim);
-        tabAudios.setTextColor("audios".equals(currentTab) ? P.accent : P.dim);
-        tabImages.setTextColor("images".equals(currentTab) ? P.accent : P.dim);
+        TextView[] tabs = {tabVideos, tabAudios, tabImages};
+        String[] keys = {"videos", "audios", "images"};
+        for (int i = 0; i < tabs.length; i++) {
+            boolean active = keys[i].equals(currentTab);
+            tabs[i].setTextColor(active ? Color.WHITE : P.dim);
+            if (active) {
+                roundBg(tabs[i], P.accent, 9, false);
+            } else {
+                tabs[i].setBackground(null);
+            }
+        }
     }
 
     // ---------------- 页面 ----------------
@@ -3898,7 +3943,10 @@ public class MainActivity extends Activity {
         final String key = url == null ? "" : url;
         boolean same = key.equals(iv.getTag(R.id.thumb_url));
         iv.setTag(R.id.thumb_url, key);
-        if (!same) iv.setBackgroundColor(P.divider);
+        if (!same) {
+            if ("thumb".equals(iv.getTag())) roundBg(iv, P.divider, 10, false);
+            else iv.setBackgroundColor(P.divider);
+        }
         if (key.isEmpty()) {
             iv.setImageResource(R.drawable.ic_image);
             iv.setColorFilter(P.icon);
@@ -4131,7 +4179,7 @@ public class MainActivity extends Activity {
             row.setPadding(0, dp(8), 0, dp(8));
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackgroundColor(P.divider);
+            roundBg(iv, P.divider, 8, false);
             row.addView(iv, new LinearLayout.LayoutParams(dp(50), dp(50)));
             loadThumb(iv, o.optString("thumb", ""));
 
@@ -4228,7 +4276,6 @@ public class MainActivity extends Activity {
                     currentThumb = data.optString("thumbnail", "");
                     resultMeta.setVisibility(View.VISIBLE);
                     tabs.setVisibility(View.VISIBLE);
-                    formatHint.setVisibility(View.VISIBLE);
                     resultTitle.setText(data.optString("title", ""));
                     resultUploader.setText(data.optString("uploader", ""));
                     loadThumb(resultThumb, currentThumb);
@@ -4326,9 +4373,10 @@ public class MainActivity extends Activity {
             syncList(formatAdapter.data, items);
             formatAdapter.notifyDataSetChanged();
         }
-        formatHint.setText(items.isEmpty()
-                ? "这个分类下没有可用格式，换个分类看看"
-                : "点击预览 · 长按批量下载 · 同清晰度可能有多条线路/编码，右侧为文件大小");
+        if (formatHint != null) {
+            formatHint.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+            if (items.isEmpty()) formatHint.setText("这个分类下暂无可用格式");
+        }
     }
 
     private void startDownload(JSONObject fmt, boolean quiet) {
@@ -7427,7 +7475,6 @@ public class MainActivity extends Activity {
                 pendingReparse = true;
             resultMeta.setVisibility(View.VISIBLE);
             tabs.setVisibility(View.VISIBLE);
-            formatHint.setVisibility(View.VISIBLE);
             resultTitle.setText(data.optString("title", ""));
             resultUploader.setText(data.optString("uploader", ""));
             loadThumb(resultThumb, currentThumb);
@@ -7543,9 +7590,10 @@ public class MainActivity extends Activity {
     private void renderLocal() {
         if (localFiles.isEmpty()) {
             localEmpty.setVisibility(View.VISIBLE);
-            localSummary.setText("还没有扫描结果 · 右上角 ⋮ 可以扫描");
+            localSummary.setVisibility(View.GONE);
         } else {
             localEmpty.setVisibility(View.GONE);
+            localSummary.setVisibility(View.VISIBLE);
             localSummary.setText("共 " + localFiles.size() + " 个 · 视频 "
                     + countType(localFiles, TYPE_VIDEO) + " / 音频 "
                     + countType(localFiles, TYPE_AUDIO) + " / 图片 "
@@ -7883,7 +7931,7 @@ public class MainActivity extends Activity {
         ProgressBar bar = cache ? clearCacheProgress : clearAllProgress;
         if (btn != null) {
             btn.setEnabled(!busy);
-            btn.setText(busy ? "" : (cache ? "清空缓存" : "全部清空"));
+            btn.setText(busy ? "" : (cache ? "清空" : "清空全部"));
         }
         if (bar != null) bar.setVisibility(busy ? View.VISIBLE : View.GONE);
     }
@@ -9223,10 +9271,16 @@ public class MainActivity extends Activity {
         if (finishedAdapter != null && syncList(finishedAdapter.data, finished)) {
             finishedAdapter.notifyDataSetChanged();
         }
-        noDownloading.setVisibility(active.isEmpty() ? View.VISIBLE : View.GONE);
-        noTask.setVisibility(finished.isEmpty() ? View.VISIBLE : View.GONE);
-        dlCount.setText(active.size() + " 下载中 · " + finished.size() + " 已完成");
-        queueSummary.setText(active.size() + " 下载中 / " + finished.size() + " 已完成 ›");
+        boolean empty = active.isEmpty() && finished.isEmpty();
+        boolean hasActive = !active.isEmpty();
+        boolean hasFinished = !finished.isEmpty();
+        queueEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+        queueActiveTitle.setVisibility(hasActive ? View.VISIBLE : View.GONE);
+        downloadingList.setVisibility(hasActive ? View.VISIBLE : View.GONE);
+        queueDoneTitle.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
+        taskList.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
+        dlCount.setText(empty ? "" : active.size() + " 下载中 · " + finished.size() + " 已完成");
+        queueSummary.setText(empty ? "›" : active.size() + " 下载中 / " + finished.size() + " 已完成 ›");
 
         Set<String> alive = new HashSet<>();
         for (JSONObject o : active) alive.add(o.optString("taskId", ""));

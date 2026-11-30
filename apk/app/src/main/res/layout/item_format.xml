@@ -6,8 +6,8 @@
     android:gravity="center_vertical"
     android:padding="12dp"
     android:background="#171a21"
-    android:tag="card"
-    android:layout_marginBottom="1px">
+    android:tag="panel"
+    android:layout_marginBottom="6dp">
     <CheckBox
         android:id="@+id/f_check"
         android:layout_width="32dp"

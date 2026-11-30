@@ -46,8 +46,8 @@
         android:paddingEnd="28dp">
 
         <ImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
             android:src="@drawable/ic_scan"
             android:tag="accent_icon"
             android:scaleType="fitCenter" />
@@ -128,7 +128,7 @@
                 android:orientation="horizontal"
                 android:gravity="center"
                 android:background="#1f232c"
-                android:tag="soft"
+                android:tag="soft_btn"
                 android:clickable="true"
                 android:focusable="true">
                 <ImageView
@@ -155,7 +155,7 @@
                 android:orientation="horizontal"
                 android:gravity="center"
                 android:background="#1f232c"
-                android:tag="soft"
+                android:tag="soft_btn"
                 android:clickable="true"
                 android:focusable="true">
                 <ImageView

@@ -14,7 +14,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="14dp">
 
             <FrameLayout
                 android:id="@+id/player_slot"
@@ -28,13 +28,13 @@
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:background="#171a21"
-                android:tag="card"
-                android:padding="16dp"
+                android:tag="panel"
+                android:padding="14dp"
                 android:layout_marginBottom="18dp">
                 <ImageView
                     android:id="@+id/avatar"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
                     android:src="@drawable/ic_avatar_default"
                     android:scaleType="centerCrop"
                     android:background="#1f232c"
@@ -57,7 +57,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="点击查看大图 · 长按大图可更换头像"
+                        android:text="点击查看 · 长按更换头像"
                         android:textColor="#8b909a"
                         android:tag="dim"
                         android:textSize="11sp"
@@ -65,387 +65,424 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 下载队列：入口，点击打开新页面展示下载中 / 已完成 -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="下载"
+                android:text="工具"
                 android:textColor="#8b909a"
                 android:tag="dim"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:layout_marginBottom="8dp" />
 
             <LinearLayout
-                android:id="@+id/row_queue"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
                 android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="18dp"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_queue"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="下载队列"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:id="@+id/queue_summary"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="查看 ›"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
+                android:tag="panel">
+
+                <LinearLayout
+                    android:id="@+id/row_queue"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_queue"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="下载队列"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <TextView
+                        android:id="@+id/queue_summary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_browser"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_browser"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="内置浏览器"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_lan"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_share"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="互传与远控"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 内置浏览器：独立页面，沙箱 WebView + 实时资源嗅探 -->
-            <LinearLayout
-                android:id="@+id/row_browser"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="18dp"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_browser"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="内置浏览器"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="打开 ›"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <!-- 互传与远控：局域网设备直连，不耗流量 -->
-            <LinearLayout
-                android:id="@+id/row_lan"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="18dp"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_share"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="互传与远控"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="局域网直连 ›"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <!-- 设置 -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="设置"
                 android:textColor="#8b909a"
                 android:tag="dim"
-                android:textSize="13sp"
+                android:textSize="12sp"
+                android:layout_marginTop="18dp"
                 android:layout_marginBottom="8dp" />
 
             <LinearLayout
-                android:id="@+id/row_dir"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="1px">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_folder"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="下载目录"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:id="@+id/dir_path"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="查看"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/row_theme"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="1px">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_theme"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="深色模式"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <Switch
-                    android:id="@+id/theme_switch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true" />
-            </LinearLayout>
-
-            <!-- 一键静音：打开后 VSP 内所有声音强制为 0，不受系统音量影响 -->
-            <LinearLayout
-                android:id="@+id/row_silent"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="1px">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_volume"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="一键静音"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="始终静音，无视系统音量"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="10sp"
-                    android:layout_marginEnd="8dp" />
-                <Switch
-                    android:id="@+id/silent_switch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="false" />
-            </LinearLayout>
-
-            <!-- 下载命名模板 / 解析缓存有效期放到独立设置弹窗，主界面只留入口，避免误触 -->
-            <LinearLayout
-                android:id="@+id/row_download_settings"
-                android:layout_width="match_parent"
-                android:layout_height="60dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="1px">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_download"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:layout_marginStart="12dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="下载与解析设置"
-                        android:textColor="#e8eaed"
-                        android:tag="text"
-                        android:textSize="14sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="命名模板、解析缓存有效期"
-                        android:textColor="#8b909a"
-                        android:tag="dim"
-                        android:textSize="11sp" />
-                </LinearLayout>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="设置 ›"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/row_storage"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginBottom="1px">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_storage"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="存储空间"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="管理 ›"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <!-- 检查更新：右侧显示版本号，点击检查是否有新版本 -->
-            <LinearLayout
-                android:id="@+id/row_update"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#171a21"
-                android:tag="card"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_update"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="检查更新"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp"
-                    android:layout_marginStart="12dp" />
-                <ProgressBar
-                    android:id="@+id/update_progress"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:indeterminate="true"
-                    android:indeterminateTint="#f97316"
-                    android:visibility="gone"
-                    android:layout_marginEnd="6dp" />
-                <TextView
-                    android:id="@+id/update_version"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="待检查"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="全能工具箱 v1.3 · yt-dlp + 局域网互传远控"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:gravity="center"
-                android:paddingTop="28dp" />
+                android:orientation="vertical"
+                android:background="#171a21"
+                android:tag="panel">
+
+                <LinearLayout
+                    android:id="@+id/row_dir"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_folder"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="下载目录"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <TextView
+                        android:id="@+id/dir_path"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="打开 ›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_theme"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_theme"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="深色模式"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <Switch
+                        android:id="@+id/theme_switch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_silent"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_volume"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="一键静音"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <Switch
+                        android:id="@+id/silent_switch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="false" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_download_settings"
+                    android:layout_width="match_parent"
+                    android:layout_height="58dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_download"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:layout_marginStart="12dp">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="下载与解析设置"
+                            android:textColor="#e8eaed"
+                            android:tag="text"
+                            android:textSize="14sp" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="命名模板 · 缓存有效期"
+                            android:textColor="#8b909a"
+                            android:tag="dim"
+                            android:textSize="11sp"
+                            android:layout_marginTop="2dp" />
+                    </LinearLayout>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_storage"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_storage"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="存储空间"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#262b34"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_update"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_update"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="检查更新"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp"
+                        android:layout_marginStart="12dp" />
+                    <ProgressBar
+                        android:id="@+id/update_progress"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:indeterminate="true"
+                        android:indeterminateTint="#f97316"
+                        android:visibility="gone"
+                        android:layout_marginEnd="6dp" />
+                    <TextView
+                        android:id="@+id/update_version"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="待检查"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>
