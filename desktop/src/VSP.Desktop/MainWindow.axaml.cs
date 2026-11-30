@@ -1,9 +1,11 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Media.Transformation;
 using Avalonia.Platform;
@@ -17,6 +19,52 @@ public partial class MainWindow : Window
     private MainViewModel? _vm;
     private bool _ready;
     private WindowNotificationManager? _notifications;
+
+    // 自定义标题栏去掉了系统标题栏，左上角 V 图标改用手绘的原生弹出菜单补回这些命令。
+    private const uint MF_STRING = 0x00000000;
+    private const uint MF_SEPARATOR = 0x00000800;
+    private const uint MF_ENABLED = 0x00000000;
+    private const uint MF_GRAYED = 0x00000001;
+    private const uint TPM_LEFTALIGN = 0x0000;
+    private const uint TPM_TOPALIGN = 0x0000;
+    private const uint TPM_RETURNCMD = 0x0100;
+    private const uint WM_NULL = 0x0000;
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private const uint SC_RESTORE = 0xF120;
+    private const uint SC_MOVE = 0xF010;
+    private const uint SC_SIZE = 0xF000;
+    private const uint SC_MINIMIZE = 0xF020;
+    private const uint SC_MAXIMIZE = 0xF030;
+    private const uint SC_CLOSE = 0xF060;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyMenu(IntPtr hMenu);
+
+    [DllImport("user32.dll")]
+    private static extern int TrackPopupMenu(IntPtr hMenu, uint uFlags, int x, int y, int nReserved,
+        IntPtr hWnd, IntPtr prcRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT pt);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
 
     public MainWindow()
     {
@@ -33,12 +81,17 @@ public partial class MainWindow : Window
         Opened += (_, _) =>
         {
             FitToScreen();
+            UpdateWindowChrome();
             PlayEntrance();
             _notifications ??= new WindowNotificationManager(this)
             {
                 Position = NotificationPosition.BottomRight,
                 MaxItems = 3,
             };
+        };
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty) UpdateWindowChrome();
         };
         DataContextChanged += (_, _) => BindViewModel();
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
@@ -160,6 +213,105 @@ public partial class MainWindow : Window
             page.Opacity = 1;
             page.RenderTransform = TransformOperations.Parse("translateY(0px)");
         }, DispatcherPriority.Render);
+    }
+
+    /// <summary>顶栏空白处按住左键拖动窗口；双击切换最大化；右键打开系统菜单。</summary>
+    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(this).Properties;
+        if (props.IsRightButtonPressed)
+        {
+            ShowSystemMenu();
+            e.Handled = true;
+            return;
+        }
+        if (!props.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximize();
+            return;
+        }
+        if (WindowState == WindowState.Normal) BeginMoveDrag(e);
+    }
+
+    private void OnSystemMenuClick(object? sender, RoutedEventArgs e) => ShowSystemMenu();
+
+    /// <summary>
+    /// 用原生 Win32 弹出菜单补回系统标题栏的“还原/移动/大小/最小化/最大化/关闭”，
+    /// 这样自定义顶栏既不会重复标题，也不会丢窗口功能。
+    /// </summary>
+    private void ShowSystemMenu()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return;
+
+        var menu = CreatePopupMenu();
+        if (menu == IntPtr.Zero) return;
+        try
+        {
+            var constrained = WindowState is WindowState.Maximized or WindowState.FullScreen;
+            AppendMenuW(menu, MF_STRING | (constrained ? MF_ENABLED : MF_GRAYED),
+                (UIntPtr)SC_RESTORE, "还原(&R)");
+            AppendMenuW(menu, MF_STRING | (constrained ? MF_GRAYED : MF_ENABLED),
+                (UIntPtr)SC_MOVE, "移动(&M)");
+            AppendMenuW(menu, MF_STRING | (constrained ? MF_GRAYED : MF_ENABLED),
+                (UIntPtr)SC_SIZE, "大小(&S)");
+            AppendMenuW(menu, MF_STRING | MF_ENABLED, (UIntPtr)SC_MINIMIZE, "最小化(&N)");
+            AppendMenuW(menu, MF_STRING | (constrained ? MF_GRAYED : MF_ENABLED),
+                (UIntPtr)SC_MAXIMIZE, "最大化(&X)");
+            AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
+            AppendMenuW(menu, MF_STRING | MF_ENABLED, (UIntPtr)SC_CLOSE, "关闭(&C)");
+
+            GetCursorPos(out var pt);
+            SetForegroundWindow(hwnd);
+            var cmd = (uint)TrackPopupMenu(menu,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.X, pt.Y, 0, hwnd, IntPtr.Zero);
+            PostMessage(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            if (cmd == 0) return;
+
+            switch (cmd)
+            {
+                case SC_RESTORE:
+                    WindowState = WindowState.Normal;
+                    break;
+                case SC_MINIMIZE:
+                    WindowState = WindowState.Minimized;
+                    break;
+                case SC_MAXIMIZE:
+                    WindowState = WindowState.Maximized;
+                    break;
+                case SC_CLOSE:
+                    Close();
+                    break;
+                default:
+                    PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)cmd, IntPtr.Zero);
+                    break;
+            }
+        }
+        finally
+        {
+            DestroyMenu(menu);
+        }
+    }
+
+    private void OnMinimizeClick(object? sender, RoutedEventArgs e)
+        => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object? sender, RoutedEventArgs e)
+        => ToggleMaximize();
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    private void ToggleMaximize()
+        => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    /// <summary>最大化后按钮图标从“方框”换成“两个叠放的方框”。</summary>
+    private void UpdateWindowChrome()
+    {
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeGlyph.IsVisible = !maximized;
+        RestoreGlyph.IsVisible = maximized;
     }
 
     /// <summary>

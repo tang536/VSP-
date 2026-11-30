@@ -88,28 +88,45 @@
                             <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}"
                                                    IsVisible="{Binding !IsRemoteControlling}" />
 
-                            <!-- 远控面板：覆盖设备示意图 -->
-                            <Grid RowDefinitions="*,Auto,Auto"
-                                  IsVisible="{Binding IsRemoteControlling}">
-                                <Border Grid.Row="0" Background="#000000" CornerRadius="6" ClipToBounds="True"
+                            <!-- 远控面板：覆盖设备示意图，操作提示和全屏按钮嵌在画面里 -->
+                            <Grid IsVisible="{Binding IsRemoteControlling}">
+                                <Border Background="#000000" CornerRadius="6" ClipToBounds="True"
                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinHeight="180">
-                                    <Image x:Name="RemoteScreen"
-                                           Source="{Binding LanScreenFrame}"
-                                           Stretch="Uniform" StretchDirection="Both" Cursor="Hand" />
+                                    <Panel>
+                                        <Image x:Name="RemoteScreen"
+                                               Source="{Binding LanScreenFrame}"
+                                               Stretch="Uniform" StretchDirection="Both" Cursor="Hand" />
+
+                                        <TextBlock Text="远控画面加载中…" Classes="dim"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
+
+                                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
+                                                Background="#99000000" CornerRadius="4" Padding="8,4">
+                                            <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
+                                                       Foreground="#5EE7A8" FontSize="11" FontWeight="Bold" />
+                                        </Border>
+
+                                        <Button Classes="overlay" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Margin="10" Click="FullScreen_Click"
+                                                ToolTip.Tip="全屏 / 退出全屏（双击画面）">
+                                            <Panel>
+                                                <PathIcon x:Name="FullscreenEnterIcon"
+                                                          Data="{StaticResource IconFullscreen}"
+                                                          Width="16" Height="16" />
+                                                <PathIcon x:Name="FullscreenExitIcon"
+                                                          Data="{StaticResource IconFullscreenExit}"
+                                                          Width="16" Height="16" IsVisible="False" />
+                                            </Panel>
+                                        </Button>
+
+                                        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="10"
+                                                Background="#99000000" CornerRadius="4" Padding="10,4">
+                                            <TextBlock Text="手指移动鼠标 · 轻点单击 · 拖动拖拽"
+                                                       Foreground="#B8FFFFFF" FontSize="11" />
+                                        </Border>
+                                    </Panel>
                                 </Border>
-                                <TextBlock Grid.Row="0" Text="远控画面加载中…" Classes="dim"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
-                                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-                                    <TextBlock Grid.Column="0" Text="手指移动鼠标 · 轻点单击 · 拖动拖拽"
-                                               Classes="dim" FontSize="11" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
-                                               Foreground="{DynamicResource Accent}" FontSize="12"
-                                               VerticalAlignment="Center" Margin="8,0,0,0" />
-                                </Grid>
-                                <Button Grid.Row="2" Classes="ghost small" Content="⛶ 横屏全屏"
-                                        HorizontalAlignment="Stretch" Height="32" Margin="0,8,0,0"
-                                        Click="FullScreen_Click" />
                             </Grid>
                         </Grid>
 

@@ -1,5 +1,6 @@
 package com.vsp.app;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
@@ -12,12 +13,16 @@ import java.nio.ByteBuffer;
 
 /**
  * 音视频封装工具。
- *
+
  * 用系统自带的 MediaExtractor + MediaMuxer 做「无损封装」：
  * 把两条轨道原样搬进同一个 mp4，不解码也不重编码，
  * 等价于 ffmpeg 的 -c copy，但不用把几十 MB 的 ffmpeg 打进安装包。
  */
 public final class MediaUtil {
+
+    // MediaCodec.BUFFER_FLAG_PARTIAL_FRAME 是 API 26 才公开，数值固定为 4，
+    // 这里用本地常量避免 minSdk 24 的 InlinedApi 警告。
+    private static final int BUFFER_FLAG_PARTIAL_FRAME = 4;
 
     private MediaUtil() {
     }
@@ -122,7 +127,9 @@ public final class MediaUtil {
             if (source != null && source.startsWith("content://")) {
                 ex.setDataSource(ctx, Uri.parse(source), null);
             } else {
-                ex.setDataSource(source);
+                if (source != null) {
+                    ex.setDataSource(source);
+                }
             }
             int video = -1, audio = -1;
             for (int i = 0; i < ex.getTrackCount(); i++) {
@@ -168,9 +175,10 @@ public final class MediaUtil {
         }
     }
 
+    @SuppressLint("WrongConstant")
     private static void copyRange(MediaExtractor ex, int outTrack, ByteBuffer buf,
                                   MediaCodec.BufferInfo info, MediaMuxer muxer,
-                                  long startUs, long endUs, boolean skipBeforeKey) throws Exception {
+                                  long startUs, long endUs, boolean skipBeforeKey) {
         boolean first = true;
         while (true) {
             long t = ex.getSampleTime();
@@ -178,8 +186,13 @@ public final class MediaUtil {
             int size = ex.readSampleData(buf, 0);
             if (size < 0) break;
             int flags = ex.getSampleFlags();
+            int codecFlags = 0;
+            if ((flags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+            if ((flags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0)
+                codecFlags |= BUFFER_FLAG_PARTIAL_FRAME;
             if (t < startUs) { ex.advance(); continue; }
-            if (first && skipBeforeKey && (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
+            if (first && skipBeforeKey && (codecFlags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
                 ex.advance();
                 continue;
             }
@@ -187,7 +200,7 @@ public final class MediaUtil {
             info.offset = 0;
             info.size = size;
             info.presentationTimeUs = t - startUs;
-            info.flags = flags;
+            info.flags = codecFlags;
             muxer.writeSampleData(outTrack, buf, info);
             ex.advance();
         }
@@ -201,16 +214,22 @@ public final class MediaUtil {
         }
     }
 
+    @SuppressLint("WrongConstant")
     private static void copyTrack(MediaExtractor ex, int outTrack, ByteBuffer buf,
                                   MediaCodec.BufferInfo info, MediaMuxer muxer,
-                                  boolean skipUntilKeyFrame) throws Exception {
+                                  boolean skipUntilKeyFrame) {
         boolean first = true;
         while (true) {
             int size = ex.readSampleData(buf, 0);
             if (size < 0) break;
             int flags = ex.getSampleFlags();
+            int codecFlags = 0;
+            if ((flags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+            if ((flags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0)
+                codecFlags |= BUFFER_FLAG_PARTIAL_FRAME;
             // mp4 要求画面第一帧是关键帧，否则部分播放器会黑屏
-            if (first && skipUntilKeyFrame && (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
+            if (first && skipUntilKeyFrame && (codecFlags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
                 ex.advance();
                 continue;
             }
@@ -218,7 +237,7 @@ public final class MediaUtil {
             info.offset = 0;
             info.size = size;
             info.presentationTimeUs = ex.getSampleTime();
-            info.flags = flags;
+            info.flags = codecFlags;
             muxer.writeSampleData(outTrack, buf, info);
             ex.advance();
         }
@@ -238,7 +257,9 @@ public final class MediaUtil {
             if (source != null && source.startsWith("content://")) {
                 ex.setDataSource(ctx, Uri.parse(source), null);
             } else {
-                ex.setDataSource(source);
+                if (source != null) {
+                    ex.setDataSource(source);
+                }
             }
             int track = -1;
             for (int i = 0; i < ex.getTrackCount(); i++) {

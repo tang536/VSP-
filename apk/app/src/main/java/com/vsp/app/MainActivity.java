@@ -8,7 +8,6 @@ import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.ContentUris;
 import android.content.Context;
@@ -104,6 +103,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -123,6 +123,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+@android.annotation.SuppressLint("AccessibilityServiceUsage")
 public class MainActivity extends Activity {
 
     private static final int PAGE_HOME = 0;
@@ -667,6 +668,7 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    @androidx.media3.common.util.UnstableApi
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         pendingIntent = getIntent();
@@ -683,18 +685,18 @@ public class MainActivity extends Activity {
             setContentView(R.layout.activity_main);
             root = findViewById(R.id.root);
             setupKeyboardWatcher();
-            pageHome = getLayoutInflater().inflate(R.layout.page_home, null);
-            pageMe = getLayoutInflater().inflate(R.layout.page_me, null);
-            pageQueue = getLayoutInflater().inflate(R.layout.page_queue, null);
-            pageLocal = getLayoutInflater().inflate(R.layout.page_local, null);
-            pageStorage = getLayoutInflater().inflate(R.layout.page_storage, null);
-            pageFiles = getLayoutInflater().inflate(R.layout.page_files, null);
-            pageVideos = getLayoutInflater().inflate(R.layout.page_videos, null);
-            pageScan = getLayoutInflater().inflate(R.layout.page_scan, null);
-            pageBrowser = getLayoutInflater().inflate(R.layout.page_browser, null);
-            pageLan = getLayoutInflater().inflate(R.layout.page_lan, null);
-            pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, null);
             FrameLayout content = findViewById(R.id.content);
+            pageHome = getLayoutInflater().inflate(R.layout.page_home, content, false);
+            pageMe = getLayoutInflater().inflate(R.layout.page_me, content, false);
+            pageQueue = getLayoutInflater().inflate(R.layout.page_queue, content, false);
+            pageLocal = getLayoutInflater().inflate(R.layout.page_local, content, false);
+            pageStorage = getLayoutInflater().inflate(R.layout.page_storage, content, false);
+            pageFiles = getLayoutInflater().inflate(R.layout.page_files, content, false);
+            pageVideos = getLayoutInflater().inflate(R.layout.page_videos, content, false);
+            pageScan = getLayoutInflater().inflate(R.layout.page_scan, content, false);
+            pageBrowser = getLayoutInflater().inflate(R.layout.page_browser, content, false);
+            pageLan = getLayoutInflater().inflate(R.layout.page_lan, content, false);
+            pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, content, false);
             content.addView(pageHome);
             content.addView(pageMe);
             content.addView(pageQueue);
@@ -713,7 +715,7 @@ public class MainActivity extends Activity {
             selectionBar = findViewById(R.id.selection_bar);
 
             // 播放器只 inflate 一次，按需挂载到当前页面的 slot
-            playerPanel = getLayoutInflater().inflate(R.layout.player_panel, null);
+            playerPanel = getLayoutInflater().inflate(R.layout.player_panel, content, false);
 
             bindHome();
             bindMe();
@@ -804,7 +806,11 @@ public class MainActivity extends Activity {
                     }
                 }
             } else if (type != null && (type.startsWith("video/") || type.startsWith("audio/") || type.startsWith("image/"))) {
-                Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                Uri uri;
+                if (Build.VERSION.SDK_INT >= 33)
+                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+                else
+                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 if (uri != null) importSharedMedia(uri, type);
                 return;
             }
@@ -2322,27 +2328,27 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             LanCore.ControlSession session = lan.requestControl(dev);
             if (token != lanControlToken || !lanControlRequesting) {
-                if (session != null) lan.stopControl(dev, session.cid);
+                if (session != null) lan.stopControl(dev, session.cid());
                 return;
             }
             if (session == null) { failLanControl(token, "远控请求发送失败，请确认对方在线"); return; }
-            if ("busy".equals(session.result)) { failLanControl(token, dev.name + " 正在被其他设备控制"); return; }
-            if (!"ok".equals(session.result) && !"wait".equals(session.result)) {
+            if ("busy".equals(session.result())) { failLanControl(token, dev.name + " 正在被其他设备控制"); return; }
+            if (!"ok".equals(session.result()) && !"wait".equals(session.result())) {
                 failLanControl(token, "对方没有允许远程控制");
                 return;
             }
-            lanControlCid = session.cid;
+            lanControlCid = session.cid();
             long deadline = System.currentTimeMillis() + 60000;
             while (token == lanControlToken && lanControlRequesting && System.currentTimeMillis() < deadline) {
-                String r = lan.pollControl(dev, session.cid);
-                if (token != lanControlToken) { lan.stopControl(dev, session.cid); return; }
-                if ("ok".equals(r)) { ui.post(() -> beginLanControl(dev, session.cid, token)); return; }
+                String r = lan.pollControl(dev, session.cid());
+                if (token != lanControlToken) { lan.stopControl(dev, session.cid()); return; }
+                if ("ok".equals(r)) { ui.post(() -> beginLanControl(dev, session.cid(), token)); return; }
                 if ("no".equals(r)) { failLanControl(token, "对方拒绝或未完成屏幕共享授权"); return; }
                 if ("busy".equals(r)) { failLanControl(token, "对方正在被其他设备控制"); return; }
                 try { Thread.sleep(700); } catch (InterruptedException e) { return; }
             }
             if (token == lanControlToken) {
-                lan.stopControl(dev, session.cid);
+                lan.stopControl(dev, session.cid());
                 failLanControl(token, "等待对方授权超时");
             }
         }, "lan-control-request").start();
@@ -2799,6 +2805,17 @@ public class MainActivity extends Activity {
         return String.format(Locale.CHINA, "%.1f MB", n / 1024.0 / 1024.0);
     }
 
+    /** 兼容 minSdk 24 的文件读取（java.nio.file 需要 API 26）。 */
+    private static byte[] readFileBytes(File f) throws java.io.IOException {
+        try (InputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    @androidx.media3.common.util.UnstableApi
     private void bindPlayer() {
         playerVideo = playerPanel.findViewById(R.id.player_video);
         playerExo = playerPanel.findViewById(R.id.player_exo);
@@ -3105,7 +3122,7 @@ public class MainActivity extends Activity {
                     java.util.Map<String, Integer> hashes = new java.util.HashMap<>();
                     for (File f : list) {
                         try {
-                            byte[] bytes = java.nio.file.Files.readAllBytes(f.toPath());
+                            byte[] bytes = readFileBytes(f);
                             String hash = android.util.Base64.encodeToString(
                                     java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
                                     android.util.Base64.NO_WRAP);
@@ -3560,8 +3577,8 @@ public class MainActivity extends Activity {
                 i.setType("image/*");
             } else {
                 // 旧系统走相册自己的 ACTION_PICK，同样是图片 App 的选择界面
-                i = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-                i.setType("image/*");
+                i = new Intent(Intent.ACTION_PICK);
+                i.setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
             }
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i, REQ_AVATAR);
@@ -4874,6 +4891,7 @@ public class MainActivity extends Activity {
      * FLV / MKV、DASH 分离流时就会「能下载但播不了」。
      * ExoPlayer 原生支持这些容器，MergingMediaSource 还能把画面流和音轨合起来播。
      */
+    @androidx.media3.common.util.UnstableApi
     private void startExoVideo(String source, JSONObject fmt) {
         exoSource = source;
         exoKind = previewKindOf(source, fmt);
@@ -4893,6 +4911,7 @@ public class MainActivity extends Activity {
         buildExoPlayer(source, exoKind, exoAudioUrl);
     }
 
+    @androidx.media3.common.util.UnstableApi
     private void buildExoPlayer(String videoUrl, String kind, String audioUrl) {
         releaseExoPlayer();
         if (playerExo == null || videoUrl == null || videoUrl.isEmpty()) return;
@@ -4942,6 +4961,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    @androidx.media3.common.util.UnstableApi
     private MediaSource buildMediaSource(Uri uri, String kind, Map<String, String> headers) {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(DESKTOP_UA)
@@ -5021,6 +5041,7 @@ public class MainActivity extends Activity {
         return headers;
     }
 
+    @androidx.media3.common.util.UnstableApi
     private void handleExoFailure(String note) {
         if (!exoActive) return;
         ui.removeCallbacks(exoLoadTimeout);
@@ -5181,7 +5202,7 @@ public class MainActivity extends Activity {
         if (dur <= 0 && m != null && m.duration > 0) dur = (int) m.duration;
         if (dur > 0) sb.append(fmtTime(dur));
         if (vw > 0 && vh > 0) {
-            if (sb.length() > 0) sb.append(" · ");
+            if (!sb.toString().isEmpty()) sb.append(" · ");
             sb.append(vw).append("×").append(vh);
         }
         long bytes = 0;
@@ -5193,7 +5214,7 @@ public class MainActivity extends Activity {
             }
         }
         if (bytes > 0) {
-            if (sb.length() > 0) sb.append(" · ");
+            if (!sb.toString().isEmpty()) sb.append(" · ");
             sb.append(humanSize(bytes));
         }
         playerInlineMeta.setText(sb.toString());
@@ -6977,7 +6998,7 @@ public class MainActivity extends Activity {
     /** 文件头前 4~16 字节 → 容器类型，用来判断是不是播放器支持不了的格式 */
     private String guessContainer(String hexMagic) {
         if (hexMagic == null || hexMagic.length() < 8) return "没读到数据";
-        String h = hexMagic.toLowerCase();
+        String h = hexMagic.toLowerCase(Locale.ROOT);
         if (h.contains("66747970")) return "MP4 / MOV（ftyp）";
         if (h.startsWith("1a45dfa3")) return "WebM / MKV";
         if (h.startsWith("234558544d33")) return "HLS 分片播放列表（m3u8）";
@@ -7219,7 +7240,7 @@ public class MainActivity extends Activity {
                 Log.w("VSP", "扫描失败", t);
                 failed = true;
             }
-            Collections.sort(found, (a, b) -> Long.compare(b.time, a.time));
+            found.sort((a, b) -> Long.compare(b.time, a.time));
             if (found.size() > SCAN_MAX) found = new ArrayList<>(found.subList(0, SCAN_MAX));
             final List<MediaItem> result = found;
             final boolean err = failed;
@@ -7796,7 +7817,7 @@ public class MainActivity extends Activity {
         for (File f : fs) {
             if (f.isFile() && !f.getName().startsWith(".")) out.add(f);
         }
-        Collections.sort(out, (a, b) -> Long.compare(b.length(), a.length()));
+        out.sort((a, b) -> Long.compare(b.length(), a.length()));
         return out;
     }
 

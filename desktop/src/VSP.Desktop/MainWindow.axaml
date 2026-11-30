@@ -6,73 +6,140 @@
         x:DataType="vm:MainViewModel"
         Title="全能工具箱"
         Width="1080" Height="620" MinWidth="900" MinHeight="560"
+        WindowDecorations="BorderOnly"
         WindowStartupLocation="CenterScreen"
         DragDrop.AllowDrop="True"
         Background="{DynamicResource AppBackground}">
-    <Grid x:Name="RootContent" RowDefinitions="Auto,*" Opacity="0"
-          RenderTransform="translateY(12px)">
+
+    <Window.Styles>
+        <!-- 播放器全屏时把页面铺满整个窗口，顶栏和侧边栏同时隐藏 -->
+        <Style Selector="Grid.pageHost">
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="Grid.Row" Value="1" />
+        </Style>
+        <Style Selector="Grid.pageHost.fullscreen">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.ColumnSpan" Value="2" />
+            <Setter Property="Grid.Row" Value="0" />
+            <Setter Property="Grid.RowSpan" Value="2" />
+        </Style>
+    </Window.Styles>
+
+    <Grid x:Name="RootContent" ColumnDefinitions="200,*" RowDefinitions="44,*"
+          Opacity="0" RenderTransform="translateY(12px)">
         <Grid.Transitions>
             <Transitions>
                 <DoubleTransition Property="Opacity" Duration="0:0:0.36" />
                 <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.4" />
             </Transitions>
         </Grid.Transitions>
-        <!-- 顶栏：与 Web 端 topbar 同一结构（橙色 V 品牌 + 导航 + 外观）；播放器全屏时隐藏 -->
-        <Border Grid.Row="0" Height="56" IsVisible="{Binding !IsPlayerFullScreen}"
-                Background="{DynamicResource Surface}"
-                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-            <Grid>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Margin="24,0,24,0" Spacing="10" VerticalAlignment="Center">
-                        <Border Width="26" Height="26" CornerRadius="2" Background="{DynamicResource Accent}">
-                            <TextBlock Text="V" Foreground="{DynamicResource OnAccent}" FontSize="15"
-                                       FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <TextBlock Text="全能工具箱" Classes="h2" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding AppVersion}" Classes="dim" VerticalAlignment="Center" />
-                    </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch">
-                        <Button Classes="nav" Classes.active="{Binding IsHome}" Command="{Binding ShowHomeCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <PathIcon Data="{StaticResource IconHome}" VerticalAlignment="Center" />
-                                <TextBlock Text="首页" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Classes="nav" Classes.active="{Binding IsLocal}" Command="{Binding ShowLocalCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <PathIcon Data="{StaticResource IconFolder}" VerticalAlignment="Center" />
-                                <TextBlock Text="本地文件" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Classes="nav" Classes.active="{Binding IsMeNav}" Command="{Binding ShowMeCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <PathIcon Data="{StaticResource IconUser}" VerticalAlignment="Center" />
-                                <TextBlock Text="我的" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
+        <!-- 自定义顶栏：品牌 + 历史/主题 + 窗口控制，替代系统标题栏避免重复 -->
+        <Border Grid.Row="0" Grid.ColumnSpan="2" Height="44"
+                Background="{DynamicResource Surface}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1"
+                PointerPressed="OnTitleBarPointerPressed">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="12,0,0,0">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10"
+                            VerticalAlignment="Center" Margin="4,0,0,0">
+                    <Button Classes="brand" Click="OnSystemMenuClick"
+                            ToolTip.Tip="系统菜单" AutomationProperties.Name="系统菜单">
+                        <TextBlock Text="V" Foreground="{DynamicResource OnAccent}" FontSize="13"
+                                   FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                    <TextBlock Text="全能工具箱" Classes="h2" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding AppVersion}" Classes="dim" FontSize="10"
+                               VerticalAlignment="Center" />
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
-                            Spacing="10" Margin="0,0,24,0">
-                    <Button Classes="ghost small" Command="{Binding ShowHistoryCommand}">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Stretch">
+                    <Button Classes="ghost small" Margin="0,8,4,8"
+                            Command="{Binding ShowHistoryCommand}" ToolTip.Tip="历史解析">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="{StaticResource IconHistory}" />
+                            <PathIcon Data="{StaticResource IconHistory}" Width="14" Height="14" />
                             <TextBlock Text="历史解析" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button Classes="ghost small" Command="{Binding ToggleThemeCommand}">
+                    <Button Classes="ghost small" Margin="0,8,4,8"
+                            Command="{Binding ToggleThemeCommand}" ToolTip.Tip="切换深色 / 浅色">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="{Binding ThemeIcon}" />
+                            <PathIcon Data="{Binding ThemeIcon}" Width="14" Height="14" />
                             <TextBlock Text="{Binding ThemeText}" VerticalAlignment="Center" />
                         </StackPanel>
+                    </Button>
+
+                    <Border Width="1" Height="18" Margin="8,0"
+                            Background="{DynamicResource Line}" VerticalAlignment="Center" />
+
+                    <Button Classes="caption" Click="OnMinimizeClick"
+                            ToolTip.Tip="最小化" AutomationProperties.Name="最小化">
+                        <Path Width="10" Height="10"
+                              Stroke="{DynamicResource InkDim}" StrokeThickness="1.2"
+                              Data="M1 5H9" />
+                    </Button>
+                    <Button Classes="caption" Click="OnMaximizeClick"
+                            ToolTip.Tip="最大化 / 还原" AutomationProperties.Name="最大化">
+                        <Panel>
+                            <Path x:Name="MaximizeGlyph" Width="10" Height="10"
+                                  Stroke="{DynamicResource InkDim}" StrokeThickness="1.2"
+                                  Data="M1 1H9V9H1Z" />
+                            <Path x:Name="RestoreGlyph" Width="10" Height="10"
+                                  Stroke="{DynamicResource InkDim}" StrokeThickness="1.2"
+                                  IsVisible="False" Data="M3 1H9V7 M1 3H7V9H1Z" />
+                        </Panel>
+                    </Button>
+                    <Button Classes="caption close" Click="OnCloseClick"
+                            ToolTip.Tip="关闭" AutomationProperties.Name="关闭">
+                        <Path Width="10" Height="10"
+                              Stroke="{DynamicResource InkDim}" StrokeThickness="1.2"
+                              Data="M1 1 9 9 M9 1 1 9" />
                     </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1">
+        <!-- 侧边栏：页面导航集中在这里，顶栏只保留全局操作 -->
+        <Border Grid.Row="1" Grid.Column="0" Width="200"
+                Background="{DynamicResource Surface}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0"
+                IsVisible="{Binding !IsPlayerFullScreen}">
+            <Grid RowDefinitions="Auto,*,Auto" Margin="12,16,12,12">
+                <TextBlock Text="导航" Classes="dim" FontSize="10" Margin="12,0,0,2" />
+
+                <StackPanel Grid.Row="1" Spacing="4" Margin="0,8,0,0">
+                    <Button Classes="side" Classes.active="{Binding IsHome}"
+                            Command="{Binding ShowHomeCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <PathIcon Data="{StaticResource IconHome}" Width="17" Height="17"
+                                      VerticalAlignment="Center" />
+                            <TextBlock Text="首页" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="side" Classes.active="{Binding IsLocal}"
+                            Command="{Binding ShowLocalCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <PathIcon Data="{StaticResource IconFolder}" Width="17" Height="17"
+                                      VerticalAlignment="Center" />
+                            <TextBlock Text="本地文件" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="side" Classes.active="{Binding IsMeNav}"
+                            Command="{Binding ShowMeCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <PathIcon Data="{StaticResource IconUser}" Width="17" Height="17"
+                                      VerticalAlignment="Center" />
+                            <TextBlock Text="我的" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <TextBlock Grid.Row="2" Text="本地直连 · 无需登录" Classes="dim"
+                           FontSize="10" Margin="12,0,0,0" />
+            </Grid>
+        </Border>
+
+        <Grid x:Name="PageHost" Classes="pageHost"
+              Classes.fullscreen="{Binding IsPlayerFullScreen}">
             <views:HomeView x:Name="PageHome" Classes="page" DataContext="{Binding}" IsVisible="{Binding IsHome}" />
             <views:LocalView x:Name="PageLocal" Classes="page" DataContext="{Binding}" IsVisible="{Binding IsLocal}" />
             <views:MeView x:Name="PageMe" Classes="page" DataContext="{Binding}" IsVisible="{Binding IsMePage}" />

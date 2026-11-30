@@ -21,7 +21,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
-import android.view.WindowManager;
 
 import androidx.core.app.NotificationCompat;
 
@@ -29,14 +28,13 @@ import java.nio.ByteBuffer;
 
 /**
  * 局域网远控「被控端」的屏幕共享前台服务。
- *
  * Android 14（API 34）起，MediaProjection.createVirtualDisplay() 只允许在
  * foregroundServiceType="mediaProjection" 的前台服务中调用，否则直接抛
  * SecurityException: MediaProjection requires a foreground service of type mediaProjection。
  * 因此把投影捕获整体放进本服务：先 startForeground，再 getMediaProjection + 建虚拟屏。
- *
  * 捕获到的 JPEG 帧写入静态 latestFrame，LanCore 的 /screen 接口从这里取。
  */
+@android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanScreenService extends Service {
 
     private static final String CHANNEL_ID = "vsp_lan_screen";
@@ -151,8 +149,7 @@ public final class LanScreenService extends Service {
             }, main);
 
             DisplayMetrics dm = new DisplayMetrics();
-            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-            if (wm != null) wm.getDefaultDisplay().getRealMetrics(dm);
+            LanCore.fillRealDisplayMetrics(this, dm);
             int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
             int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
             int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
@@ -167,15 +164,13 @@ public final class LanScreenService extends Service {
 
             imageReader = ImageReader.newInstance(w, h, ImageFormat.JPEG, 2);
             imageReader.setOnImageAvailableListener(reader -> {
-                Image img = reader.acquireLatestImage();
-                if (img == null) return;
-                try {
+                try (Image img = reader.acquireLatestImage()) {
+                    if (img == null) return;
                     ByteBuffer bb = img.getPlanes()[0].getBuffer();
                     byte[] jpeg = new byte[bb.remaining()];
                     bb.get(jpeg);
                     latestFrame = jpeg;
                 } catch (Throwable ignored) { }
-                finally { img.close(); }
             }, main);
 
             virtualDisplay = projection.createVirtualDisplay("Toolbox-LAN", w, h, dpi,

@@ -2,12 +2,15 @@ package com.vsp.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+
+import androidx.annotation.NonNull;
 
 import java.io.File;
+import java.util.List;
 
 /**
  * 更新下载的持久化状态。
- *
  * 下载过程中进程被系统回收、用户退出应用或息屏后服务重启时，内存里的静态变量都会丢失；
  * 把地址 / 版本 / 已下载字节 / 状态写进 SharedPreferences，重新打开更新弹窗或服务被
  * START_STICKY 拉起时就能接着原来的 .part 文件继续下载，而不是从头再来。
@@ -40,22 +43,10 @@ final class UpdateStore {
                 .getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
 
-    static void begin(Context ctx, String url, String version, long size) {
-        begin(ctx, url, null, version, size);
-    }
-
     /** 带多下载源的开始：urls 为 null/空时等价于单 url。首元素同时写进 K_URL 便于兼容旧逻辑。 */
     static void begin(Context ctx, String url, java.util.List<String> urls, String version, long size) {
         String first = url == null ? "" : url;
-        StringBuilder joined = new StringBuilder();
-        if (urls != null) {
-            for (String u : urls) {
-                if (u == null || u.trim().isEmpty()) continue;
-                if (joined.length() > 0) joined.append('\n');
-                joined.append(u.trim());
-            }
-        }
-        if (joined.length() == 0 && !first.isEmpty()) joined.append(first);
+        StringBuilder joined = createJoined(urls, first);
         prefs(ctx).edit()
                 .putString(K_STATE, STATE_DOWNLOADING)
                 .putString(K_URL, first)
@@ -67,6 +58,24 @@ final class UpdateStore {
                 .remove(K_ERROR)
                 .putLong(K_TIME, System.currentTimeMillis())
                 .apply();
+    }
+
+    @NonNull
+    private static StringBuilder createJoined(List<String> urls, String first) {
+        StringBuilder joined = new StringBuilder();
+        if (urls != null) {
+            for (String u : urls) {
+                if (u == null || u.trim().isEmpty()) continue;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    if (!joined.isEmpty()) joined.append('\n');
+                }
+                joined.append(u.trim());
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            if (joined.isEmpty() && !first.isEmpty()) joined.append(first);
+        }
+        return joined;
     }
 
     static void progress(Context ctx, long downloaded, long total) {
@@ -113,7 +122,7 @@ final class UpdateStore {
     static java.util.List<String> urls(Context ctx) {
         java.util.List<String> out = new java.util.ArrayList<>();
         String joined = prefs(ctx).getString(K_URLS, "");
-        if (joined != null && !joined.isEmpty()) {
+        if (!joined.isEmpty()) {
             for (String u : joined.split("\\n")) {
                 if (u != null && !u.trim().isEmpty() && !out.contains(u.trim())) out.add(u.trim());
             }

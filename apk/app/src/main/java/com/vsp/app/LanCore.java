@@ -13,9 +13,9 @@ import android.view.WindowManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -25,8 +25,6 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import javax.crypto.Mac;
@@ -42,7 +40,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import android.net.Uri;
 
@@ -52,6 +49,7 @@ import android.net.Uri;
  * 两端协议完全一致：全部走局域网 IP，不经公网服务器、不消耗移动流量。
  * 仅接受私网地址，且所有请求必须带配对令牌 TOKEN。
  */
+@android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanCore {
 
     public static final int UDP_PORT = 45320;
@@ -70,8 +68,10 @@ public final class LanCore {
             this.lastSeen = System.currentTimeMillis();
         }
         public boolean isAndroid() { return "android".equalsIgnoreCase(kind); }
+        public String getName() { return name; }
     }
 
+    @SuppressWarnings("ClassCanBeRecord")
     public static final class FileEntry {
         public final String name, path;
         public final boolean dir;
@@ -102,10 +102,10 @@ public final class LanCore {
         }
     }
 
-    /** 主控端发起远控后拿到的会话：cid 用于轮询，result 为 ok / wait / busy。 */
-    public static final class ControlSession {
-        public final String cid, result;
-        public ControlSession(String cid, String result) { this.cid = cid; this.result = result; }
+    /**
+     * 主控端发起远控后拿到的会话：cid 用于轮询，result 为 ok / wait / busy。
+     */
+        public record ControlSession(String cid, String result) {
     }
 
     public interface Callback {
@@ -168,11 +168,11 @@ public final class LanCore {
 
     private static String canonicalFromMap(Map<String, String> qs) {
         java.util.List<String> keys = new ArrayList<>(qs.keySet());
-        Collections.sort(keys);
+        keys.sort(null);
         StringBuilder sb = new StringBuilder();
         for (String k : keys) {
             if ("k".equalsIgnoreCase(k) || "s".equalsIgnoreCase(k)) continue;
-            if (sb.length() > 0) sb.append('&');
+            if (!sb.toString().isEmpty()) sb.append('&');
             sb.append(k).append('=').append(nullToEmpty(qs.get(k)));
         }
         return sb.toString();
@@ -186,8 +186,8 @@ public final class LanCore {
 
     private String sign(String peerId, String method, String path, String canonical, byte[] body,
                         String keyOverride) {
-        String key = keyOverride != null ? keyOverride
-                : (sessionKeys.containsKey(peerId) ? sessionKeys.get(peerId) : TOKEN);
+        String key = keyOverride != null ? keyOverride : sessionKeys.getOrDefault(peerId, TOKEN);
+        if (key == null) key = TOKEN;
         String data = method + "\n" + path + "\n" + canonical + "\n" + sha256Hex(body == null ? new byte[0] : body);
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -235,19 +235,32 @@ public final class LanCore {
         this.deviceName = deviceName;
         this.callback = callback;
         this.deviceId = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
-        try { shareDir.mkdirs(); } catch (Throwable ignored) { }
+        if (!shareDir.exists() && !shareDir.mkdirs()) Log.w(TAG, "共享目录创建失败：" + shareDir);
     }
 
     public String getLocalIp() { return localIp; }
 
     /** 不启动服务也能展示本机 Wi-Fi 地址，设置页在开关关闭时也有内容可看。 */
     public static String previewLocalIp() { return findPrivateIp(); }
+
+    /** 获取真实屏幕像素：API 30+ 用 WindowMetrics，低版本才用已弃用的 getRealMetrics。 */
+    @SuppressWarnings("deprecation")
+    public static void fillRealDisplayMetrics(Context ctx, DisplayMetrics dm) {
+        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Rect bounds = wm.getMaximumWindowMetrics().getBounds();
+            dm.widthPixels = bounds.width();
+            dm.heightPixels = bounds.height();
+        } else {
+            wm.getDefaultDisplay().getRealMetrics(dm);
+        }
+    }
     public List<Device> getDevices() {
         List<Device> list = new ArrayList<>(devices.values());
-        list.sort(Comparator.comparing((Device d) -> d.isAndroid()).thenComparing(d -> d.name));
+        list.sort(Comparator.comparing(Device::isAndroid).thenComparing(Device::getName));
         return list;
     }
-    public String getConnectedPeerId() { return connectedPeerId; }
     public Device getConnectedDevice() { return connectedPeer; }
     public boolean isConnectedTo(String id) { return id != null && id.equals(connectedPeerId); }
 
@@ -383,7 +396,7 @@ public final class LanCore {
                 try {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     udp.receive(p);
-                    String ip = p.getAddress().getHostAddress();
+                    String ip = hostOf(p.getAddress());
                     if (!isPrivate(ip) || localIps.contains(ip)) continue;
                     JSONObject o = new JSONObject(new String(p.getData(), p.getOffset(), p.getLength(), StandardCharsets.UTF_8));
                     if (!TOKEN.equals(o.optString("k"))) continue;
@@ -431,22 +444,22 @@ public final class LanCore {
                 for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
                     InetAddress addr = ia.getAddress();
                     if (!(addr instanceof java.net.Inet4Address)) continue;
-                    if (!isPrivate(addr.getHostAddress())) continue;
+                    if (!isPrivate(hostOf(addr))) continue;
                     InetAddress bc = ia.getBroadcast();
-                    if (bc != null && seen.add(bc.getHostAddress())) list.add(bc);
+                    if (bc != null && seen.add(hostOf(bc))) list.add(bc);
                 }
             }
         } catch (Throwable ignored) { }
         // 兜底：全局广播 + 从本机私网 IP 推出 /24 广播地址（只要有私网 IP，不依赖接口返回的广播值）
         try {
             InetAddress all = InetAddress.getByName("255.255.255.255");
-            if (seen.add(all.getHostAddress())) list.add(all);
+            if (seen.add(hostOf(all))) list.add(all);
         } catch (Throwable ignored) { }
         if (isPrivate(localIp)) {
             String[] b = localIp.split("\\.");
             try {
                 InetAddress bc = InetAddress.getByName(b[0] + "." + b[1] + "." + b[2] + ".255");
-                if (seen.add(bc.getHostAddress())) list.add(bc);
+                if (seen.add(hostOf(bc))) list.add(bc);
             } catch (Throwable ignored) { }
         }
         return list;
@@ -493,22 +506,23 @@ public final class LanCore {
     }
 
     private void handle(Socket s) {
-        try {
-            s.setSoTimeout(15000);
+        // Socket 实现 Closeable，用 try-with-resources 自动关闭，避免 finally 手动 close。
+        try (Socket socket = s) {
+            socket.setSoTimeout(15000);
             // 远控输入是小包高频请求，Nagle 会额外叠加几十毫秒延迟。
-            s.setTcpNoDelay(true);
-            InputStream in = s.getInputStream();
-            OutputStream out = s.getOutputStream();
+            socket.setTcpNoDelay(true);
+            InputStream in = socket.getInputStream();
+            OutputStream out = socket.getOutputStream();
             String requestLine = readLine(in);
-            if (requestLine == null || requestLine.isEmpty()) { s.close(); return; }
+            if (requestLine == null || requestLine.isEmpty()) { socket.close(); return; }
             String[] parts = requestLine.split(" ");
-            if (parts.length < 2) { s.close(); return; }
+            if (parts.length < 2) { socket.close(); return; }
             String method = parts[0];
             String target = parts[1];
 
             Uri uri = Uri.parse("http://x" + target);
             String k = uri.getQueryParameter("k");
-            if (!TOKEN.equals(k)) { respond(out, 403, "text/plain", "forbidden".getBytes()); s.close(); return; }
+            if (!TOKEN.equals(k)) { respond(out, 403, "text/plain", "forbidden".getBytes()); socket.close(); return; }
 
             int len = 0;
             String range = null;
@@ -553,8 +567,8 @@ public final class LanCore {
             } else if ("/dl".equals(path)) {
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
             } else if ("/ul".equals(path)) {
-                long off = parseLong(uri.getQueryParameter("off"), 0);
-                long total = parseLong(uri.getQueryParameter("size"), 0);
+                long off = parseLong(uri.getQueryParameter("off"));
+                long total = parseLong(uri.getQueryParameter("size"));
                 boolean last = "1".equals(uri.getQueryParameter("last"));
                 receiveUpload(decode(uri.getQueryParameter("name")), body, off, total, last);
                 respond(out, 200, "text/plain", "ok".getBytes());
@@ -578,7 +592,7 @@ public final class LanCore {
                 // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
                 // 对方自报 0.0.0.0 / VPN 地址时仍要从 socket 拿到可达地址。
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
-                String remoteIp = s.getInetAddress().getHostAddress();
+                String remoteIp = hostOf(socket.getInetAddress());
                 String rip = nullToEmpty(uri.getQueryParameter("ip"));
                 String ip = isPrivate(rip) ? rip : (isPrivate(remoteIp) ? remoteIp : rip);
                 if (rid.isEmpty() || !isPrivate(ip)) {
@@ -672,7 +686,7 @@ public final class LanCore {
                         result = "ok";
                     } else if (controlAnswers.containsKey(cid)) {
                         // 已点允许但还没拿到系统屏幕共享授权：保持 wait。
-                        result = controlAnswers.get(cid) ? "wait" : "no";
+                        result = Boolean.TRUE.equals(controlAnswers.get(cid)) ? "wait" : "no";
                     } else if (controlRequests.containsKey(cid)) {
                         ControlRequest req = controlRequests.get(cid);
                         if (req != null && System.currentTimeMillis() - req.time > 60000) {
@@ -726,8 +740,6 @@ public final class LanCore {
             }
         } catch (Throwable t) {
             Log.w(TAG, "handle: " + t.getMessage());
-        } finally {
-            try { s.close(); } catch (Throwable ignored) { }
         }
     }
 
@@ -736,7 +748,7 @@ public final class LanCore {
         try {
             File base = canonical(shareDir);
             File target = (dir == null || dir.isEmpty()) ? base : canonical(new File(shareDir, dir));
-            if (!isUnder(target, base)) return arr;
+            if (isUnder(target, base)) return arr;
             File[] files = target.listFiles();
             if (files == null) return arr;
             List<File> dirs = new ArrayList<>(), regular = new ArrayList<>();
@@ -767,7 +779,7 @@ public final class LanCore {
             long parsed = parseInt(part, 0);
             if (parsed > 0 && parsed < len) start = parsed;
         }
-        try (InputStream in = java.nio.file.Files.newInputStream(f.toPath())) {
+        try (InputStream in = new FileInputStream(f)) {
             if (start > 0) {
                 long skipped = 0;
                 while (skipped < start) {
@@ -793,7 +805,7 @@ public final class LanCore {
     private File serveFile(String rel) throws java.io.IOException {
         if (rel == null) throw new IllegalArgumentException("missing");
         File f = canonical(new File(shareDir, rel));
-        if (!isUnder(f, canonical(shareDir)) || !f.exists() || !f.isFile()) {
+        if (isUnder(f, canonical(shareDir)) || !f.exists() || !f.isFile()) {
             throw new IllegalArgumentException("missing");
         }
         return f;
@@ -812,7 +824,7 @@ public final class LanCore {
                         + (total > 0 ? " / " + formatBytes(total) : ""));
                 try { callback.onFileIncoming(fileName, received, total); } catch (Throwable ignored) { }
                 // last 由新版发送方在最后一片带上；老版本没有这个参数时按文件名去重通知一次。
-                if (last || (!last && offset == 0 && body.length < 4 * 1024 * 1024)) {
+                if (last || (offset == 0 && body.length < 4 * 1024 * 1024)) {
                     try { callback.onFileReceived(fileName, total > 0 ? total : received); }
                     catch (Throwable ignored) { }
                 }
@@ -847,8 +859,6 @@ public final class LanCore {
     public void stopProjectionService() {
         try { ctx.stopService(new Intent(ctx, LanScreenService.class)); } catch (Throwable ignored) { }
     }
-
-    public boolean isProjecting() { return LanScreenService.isProjecting(); }
 
     /** 当前取帧/输入是否来自已被用户授权的那台主控设备。 */
     public boolean isControlActiveFor(String id) {
@@ -899,8 +909,13 @@ public final class LanCore {
      */
     private void serveScreenStream(OutputStream out, String controllerId) {
         try {
-            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-                    + "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+            String head = """
+                    HTTP/1.1 200 OK\r
+                    Content-Type: application/octet-stream\r
+                    Cache-Control: no-store\r
+                    Connection: close\r
+                    \r
+                    """;
             out.write(head.getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
             byte[] last = null;
@@ -941,49 +956,55 @@ public final class LanCore {
             JSONObject o = new JSONObject(new String(body, StandardCharsets.UTF_8));
             String a = o.optString("a");
             DisplayMetrics dm = new DisplayMetrics();
-            WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
-            wm.getDefaultDisplay().getRealMetrics(dm);
-            if ("tap".equals(a)) {
-                float x = (float) (o.getDouble("x") * dm.widthPixels);
-                float y = (float) (o.getDouble("y") * dm.heightPixels);
-                return acc.tap(x, y);
-            } else if ("swipe".equals(a)) {
-                float x1 = (float) (o.getDouble("x1") * dm.widthPixels);
-                float y1 = (float) (o.getDouble("y1") * dm.heightPixels);
-                float x2 = (float) (o.getDouble("x2") * dm.widthPixels);
-                float y2 = (float) (o.getDouble("y2") * dm.heightPixels);
-                return acc.swipe(x1, y1, x2, y2);
-            } else if ("down".equals(a)) {
-                inputDownX = (float) (o.getDouble("x") * dm.widthPixels);
-                inputDownY = (float) (o.getDouble("y") * dm.heightPixels);
-                inputDown = true;
-                return true;
-            } else if ("move".equals(a)) {
-                // 无障碍不能连续注入“移动中”的指针；保留接口，抬手时按轨迹合成手势。
-                return true;
-            } else if ("up".equals(a)) {
-                float x = (float) (o.getDouble("x") * dm.widthPixels);
-                float y = (float) (o.getDouble("y") * dm.heightPixels);
-                boolean wasDown = inputDown;
-                inputDown = false;
-                if (!wasDown) return true;
-                float dx = x - inputDownX, dy = y - inputDownY;
-                float threshold = dm.widthPixels * 0.02f;
-                if (dx * dx + dy * dy > threshold * threshold)
-                    return acc.swipe(inputDownX, inputDownY, x, y);
-                return acc.tap(x, y);
-            } else if ("key".equals(a)) {
-                return acc.key(o.optString("k"));
-            } else if ("text".equals(a)) {
-                return acc.typeText(o.optString("t"));
+            LanCore.fillRealDisplayMetrics(ctx, dm);
+            switch (a) {
+                case "tap" -> {
+                    float x = (float) (o.getDouble("x") * dm.widthPixels);
+                    float y = (float) (o.getDouble("y") * dm.heightPixels);
+                    return acc.tap(x, y);
+                }
+                case "swipe" -> {
+                    float x1 = (float) (o.getDouble("x1") * dm.widthPixels);
+                    float y1 = (float) (o.getDouble("y1") * dm.heightPixels);
+                    float x2 = (float) (o.getDouble("x2") * dm.widthPixels);
+                    float y2 = (float) (o.getDouble("y2") * dm.heightPixels);
+                    return acc.swipe(x1, y1, x2, y2);
+                }
+                case "down" -> {
+                    inputDownX = (float) (o.getDouble("x") * dm.widthPixels);
+                    inputDownY = (float) (o.getDouble("y") * dm.heightPixels);
+                    inputDown = true;
+                    return true;
+                }
+                case "move" -> {
+                    // 无障碍不能连续注入“移动中”的指针；保留接口，抬手时按轨迹合成手势。
+                    return true;
+                    // 无障碍不能连续注入“移动中”的指针；保留接口，抬手时按轨迹合成手势。
+                }
+                case "up" -> {
+                    float x = (float) (o.getDouble("x") * dm.widthPixels);
+                    float y = (float) (o.getDouble("y") * dm.heightPixels);
+                    boolean wasDown = inputDown;
+                    inputDown = false;
+                    if (!wasDown) return true;
+                    float dx = x - inputDownX, dy = y - inputDownY;
+                    float threshold = dm.widthPixels * 0.02f;
+                    if (dx * dx + dy * dy > threshold * threshold)
+                        return acc.swipe(inputDownX, inputDownY, x, y);
+                    return acc.tap(x, y);
+                }
+                case "key" -> {
+                    return acc.key(o.optString("k"));
+                }
+                case "text" -> {
+                    return acc.typeText(o.optString("t"));
+                }
             }
         } catch (Throwable ignored) { }
         return false;
     }
 
     // ---------------- 客户端（主控 / 传文件） ----------------
-
-    public String hello(Device d) { return httpGet(d, "/hello?k=" + TOKEN); }
 
     // ---------------- 连接握手 ----------------
 
@@ -1026,12 +1047,13 @@ public final class LanCore {
         pairAnswerTimes.put(reqId, System.currentTimeMillis());
         if (accept) {
             sessionKeys.put(reqId, java.util.UUID.randomUUID().toString().replace("-", ""));
+            String display = req.name.isEmpty() ? req.ip : req.name;
             Device d = devices.get(req.id);
             if (d == null) {
-                d = new Device(req.id, req.name.isEmpty() ? req.ip : req.name, req.kind, req.ip, req.port);
+                d = new Device(req.id, display, req.kind, req.ip, req.port);
                 devices.put(req.id, d);
             } else {
-                d.name = req.name.isEmpty() ? req.ip : req.name;
+                d.name = display;
                 d.kind = req.kind; d.ip = req.ip; d.port = req.port;
                 d.lastSeen = System.currentTimeMillis();
             }
@@ -1166,8 +1188,6 @@ public final class LanCore {
         finally { if (in != null) try { in.close(); } catch (Throwable ignored) { } }
     }
 
-    public boolean upload(Device d, File local) { return upload(d, local, null); }
-
     /** 先向对端申请远控；对方弹窗同意并完成系统授权后才返回 ok。 */
     public ControlSession requestControl(Device d) {
         try {
@@ -1257,8 +1277,11 @@ public final class LanCore {
                 try { s.close(); } catch (Throwable ignored) { }
                 return null;
             }
-            String line;
-            while ((line = readLine(in)) != null && !line.isEmpty()) { }
+            // 读到空行表示 HTTP 头结束
+            while (true) {
+                String line = readLine(in);
+                if (line == null || line.isEmpty()) break;
+            }
             return new ScreenStream(s, in);
         } catch (Throwable t) {
             try { if (s != null) s.close(); } catch (Throwable ignored) { }
@@ -1282,16 +1305,9 @@ public final class LanCore {
         return httpPostUrl(signedUrl(d, "/input", null, "POST", body), body, 4000);
     }
 
-    /** 对方当前焦点是否在输入框；手机端据此自动弹出输入法。 */
-    public boolean getTextFocus(Device d) {
-        return "1".equals(httpGetRaw(signedUrl(d, "/text-focus", null, "GET", null)).trim());
-    }
-
     public interface ProgressListener { void onProgress(double p); }
 
     private String base(Device d) { return "http://" + d.ip + ":" + d.port; }
-
-    private String httpGet(Device d, String path) { return httpGetRaw(base(d) + path); }
 
     private String httpGetRaw(String url) {
         java.net.HttpURLConnection c = null;
@@ -1342,11 +1358,18 @@ public final class LanCore {
     private static String readLine(InputStream in) throws java.io.IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         int c;
+        boolean any = false;
         while ((c = in.read()) != -1) {
+            any = true;
             if (c == '\n') break;
             if (c != '\r') b.write(c);
         }
-        return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
+        // 连接关闭时返回 null，让调用方的 null 判断真正有意义。
+        if (!any) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return b.toString(StandardCharsets.ISO_8859_1);
+        }
+        return "";
     }
 
     private static byte[] readAll(InputStream in) throws java.io.IOException {
@@ -1354,10 +1377,6 @@ public final class LanCore {
         byte[] buf = new byte[16384]; int n;
         while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
         return b.toByteArray();
-    }
-
-    private static byte[] readAll(File f) throws java.io.IOException {
-        try (InputStream in = new java.io.FileInputStream(f)) { return readAll(in); }
     }
 
     private static void respond(OutputStream out, int code, String type, byte[] body) throws java.io.IOException {
@@ -1389,8 +1408,9 @@ public final class LanCore {
                 java.util.Enumeration<InetAddress> addrs = nis.nextElement().getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
-                    if (a instanceof java.net.Inet4Address && isPrivate(a.getHostAddress()))
-                        localIps.add(a.getHostAddress());
+                    String host = hostOf(a);
+                    if (a instanceof java.net.Inet4Address && isPrivate(host))
+                        localIps.add(host);
                 }
             }
         } catch (Throwable ignored) { }
@@ -1413,18 +1433,21 @@ public final class LanCore {
                 java.util.Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
-                    if (a instanceof java.net.Inet4Address && isPrivate(a.getHostAddress()))
-                        return a.getHostAddress();
+                    String host = hostOf(a);
+                    if (a instanceof java.net.Inet4Address && isPrivate(host))
+                        return host;
                 }
             }
-        } catch (Throwable ignored) { }
+        } catch (Throwable t) {
+            Log.w(TAG, "findPrivateIp: " + t.getMessage());
+        }
         return "0.0.0.0";
     }
 
     private static File canonical(File f) throws java.io.IOException { return f.getCanonicalFile(); }
     private static boolean isUnder(File f, File root) {
         String fp = f.getAbsolutePath(), rp = root.getAbsolutePath();
-        return fp.equals(rp) || fp.startsWith(rp + File.separator);
+        return !fp.equals(rp) && !fp.startsWith(rp + File.separator);
     }
     private String rel(File f) {
         String base = canonicalQuiet(shareDir).getAbsolutePath();
@@ -1438,13 +1461,15 @@ public final class LanCore {
         if (s == null || s.isEmpty()) return null;
         try { return new String(Base64.decode(s, Base64.DEFAULT), StandardCharsets.UTF_8); } catch (Throwable t) { return null; }
     }
-    private static String urlEnc(String s) throws java.io.IOException { return URLEncoder.encode(s, "UTF-8"); }
     private static String nullToEmpty(String s) { return s == null ? "" : s; }
+    private static String hostOf(java.net.InetAddress a) {
+        return a == null ? "" : nullToEmpty(a.getHostAddress());
+    }
     private static int parseInt(String s, int def) {
         try { return Integer.parseInt(s); } catch (Throwable t) { return def; }
     }
 
-    private static long parseLong(String s, long def) {
-        try { return Long.parseLong(s); } catch (Throwable t) { return def; }
+    private static long parseLong(String s) {
+        try { return Long.parseLong(s); } catch (Throwable t) { return 0; }
     }
 }

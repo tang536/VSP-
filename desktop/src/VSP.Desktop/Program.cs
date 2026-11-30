@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
@@ -26,7 +27,7 @@ internal static class Program
         if (!createdNew)
         {
             WriteHandoff(args);
-            SignalExistingInstance();
+            if (OperatingSystem.IsWindows()) SignalExistingInstance();
             return;
         }
 
@@ -67,6 +68,7 @@ internal static class Program
     }
 
     /// <summary>第二个进程：通知正在运行的实例显示窗口。</summary>
+    [SupportedOSPlatform("windows")]
     private static void SignalExistingInstance()
     {
         // 首个实例创建互斥体后才会创建事件，这里稍等它一下。

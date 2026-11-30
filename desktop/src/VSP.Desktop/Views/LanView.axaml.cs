@@ -89,9 +89,10 @@ public partial class LanView : UserControl
     {
         var window = OwnerWindow();
         if (window is null) return;
-        window.WindowState = window.WindowState == WindowState.FullScreen
-            ? WindowState.Normal
-            : WindowState.FullScreen;
+        var enter = window.WindowState != WindowState.FullScreen;
+        window.WindowState = enter ? WindowState.FullScreen : WindowState.Normal;
+        FullscreenEnterIcon.IsVisible = !enter;
+        FullscreenExitIcon.IsVisible = enter;
     }
 
     private bool TryGetPoint(PointerEventArgs e, out double x, out double y)

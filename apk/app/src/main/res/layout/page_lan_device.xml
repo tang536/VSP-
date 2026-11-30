@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 已连接设备页：主区域展示设备示意图，点远程控制后画面覆盖示意图 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:tag="bg">
+    android:tag="bg"
+    tools:context=".MainActivity">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -38,23 +40,27 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:minWidth="0dp"
                 android:text="已连接"
                 android:tag="text"
+                tools:text="USER247"
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:layout_marginStart="4dp"
                 android:maxLines="1"
                 android:ellipsize="end" />
 
+            <!-- 宽度按内容自适应：大字体 / 窄屏下固定 80dp 会把“附近设备”截掉 -->
             <Button
                 android:id="@+id/lan_device_nearby"
-                android:layout_width="80dp"
+                android:layout_width="wrap_content"
                 android:layout_height="32dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:gravity="center"
-                android:paddingStart="2dp"
-                android:paddingEnd="2dp"
+                android:layout_marginStart="6dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:maxLines="1"
                 android:text="附近设备"
                 android:tag="soft"
@@ -82,7 +88,8 @@
                 android:layout_height="match_parent"
                 android:orientation="vertical"
                 android:background="#000000"
-                android:visibility="gone">
+                android:visibility="gone"
+                tools:visibility="visible">
 
                 <com.vsp.app.RemoteScreenView
                     android:id="@+id/lan_screen"

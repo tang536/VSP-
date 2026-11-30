@@ -18,6 +18,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.FileProvider;
 
@@ -33,12 +34,12 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 新版本下载服务。
- *
+
  * DownloadManager 的通知由系统绘制，只能显示百分比，既不能显示下载速度，
  * 也无法把「已下载 / 总大小」写进通知栏。这里自己做流式下载 + 前台服务通知，
  * 每 400ms 刷新一次：进度条 + 「已下载 / 总大小」+「速度」，并可点通知里的
  * 「取消下载」立刻中断。
- *
+
  * 下载状态会写进 {@link UpdateStore}，.part 文件也保留：
  * - 切网 / 息屏 / 退到后台时连接断了，网络恢复后自动带 Range 续传；
  * - 进程被回收后 START_STICKY 重新拉起服务，继续下载；
@@ -111,12 +112,14 @@ public class UpdateService extends Service {
         if (ctx == null) return;
         cancelFlag.set(false);
 
-        java.util.List<String> sources = (urls == null) ? new java.util.ArrayList<String>() : urls;
+        java.util.List<String> sources = (urls == null) ? new java.util.ArrayList<>() : urls;
         String url = sources.isEmpty() ? "" : sources.get(0);
         StringBuilder joined = new StringBuilder();
         for (String u : sources) {
             if (u == null || u.isEmpty()) continue;
-            if (joined.length() > 0) joined.append('\n');
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                if (!joined.isEmpty()) joined.append('\n');
+            }
             joined.append(u);
         }
         final String urlsJoined = joined.toString();
@@ -221,6 +224,17 @@ public class UpdateService extends Service {
                 ? (int) Math.min(100L, Math.max(0L, downloaded) * 100L / totalSize) : 0;
     }
 
+    /** stopForeground(boolean) 已弃用：API 33+ 用显式标志，低版本走旧接口。 */
+    @SuppressWarnings("deprecation")
+    private void stopFg(boolean removeNotification) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            stopForeground(removeNotification
+                    ? Service.STOP_FOREGROUND_REMOVE : Service.STOP_FOREGROUND_DETACH);
+        } else {
+            stopForeground(removeNotification);
+        }
+    }
+
     private static void resetRuntimeState() {
         running = false;
         state = UpdateStore.STATE_IDLE;
@@ -252,7 +266,7 @@ public class UpdateService extends Service {
             closeQuietly();
             clearDownload();
             cancelNotification();
-            stopForeground(true);
+            stopFg(true);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -292,7 +306,7 @@ public class UpdateService extends Service {
                 startForegroundCompat(buildNotification(percent,
                         sizeLine(downloaded, totalSize), "下载已结束", null, false));
                 cancelNotification();
-                stopForeground(true);
+                stopFg(true);
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -407,8 +421,8 @@ public class UpdateService extends Service {
 
                 while (!cancelFlag.get() && !destroyed && gen == downloadGeneration.get()) {
                     try {
-                        boolean ok = downloadOnce(url, out, part, gen);
-                        if (ok) return;
+                        downloadOnce(url, out, part, gen);
+                        return;
                     } catch (InterruptedException ie) {
                         throw ie;
                     } catch (FatalDownloadException fe) {
@@ -439,7 +453,7 @@ public class UpdateService extends Service {
                         UpdateStore.progress(this, downloaded, totalSize);
 
                         // 断网：不急着失败，前台服务一直等到网络恢复；此时切源也无用
-                        if (!isNetworkAvailable()) {
+                        if (isNetworkAvailable()) {
                             failures = 0;
                             speedText = "等待网络恢复…";
                             notifyProgress(buildNotification(percent,
@@ -543,7 +557,7 @@ public class UpdateService extends Service {
 
         java.util.List<Integer> order = new java.util.ArrayList<>();
         for (int i = 0; i < sources.size(); i++) order.add(i);
-        java.util.Collections.sort(order, (a, b) -> {
+        order.sort((a, b) -> {
             long sa = speeds[a] >= 0 ? speeds[a] : -1L;
             long sb = speeds[b] >= 0 ? speeds[b] : -1L;
             if (sa == sb) return a - b; // 同速保持原始顺序（首选地址在前）
@@ -587,7 +601,7 @@ public class UpdateService extends Service {
                     continue;
                 }
                 if (code != 200 && code != 206) {
-                    if (c != null) c.disconnect();
+                    c.disconnect();
                     return -1L;
                 }
                 InputStream in = c.getInputStream();
@@ -600,7 +614,7 @@ public class UpdateService extends Service {
                     got += n;
                 }
                 long ms = Math.max(1L, System.currentTimeMillis() - t0);
-                if (c != null) c.disconnect();
+                c.disconnect();
                 if (got < 8192L) return -1L;
                 return got * 1000L / ms;
             }
@@ -633,13 +647,13 @@ public class UpdateService extends Service {
      * 尝试一轮下载。返回 true 表示已经完成并改名成功；
      * 抛出的普通异常代表可续传的网络错误，FatalDownloadException 表示重试也没用。
      */
-    private boolean downloadOnce(String url, File out, File part, long gen) throws Exception {
+    private void downloadOnce(String url, File out, File part, long gen) throws Exception {
         long have = part.isFile() ? part.length() : 0L;
         downloaded = have;
         if (totalSize > 0) percent = (int) Math.min(100L, have * 100L / totalSize);
         if (totalSize > 0 && have >= totalSize) {
             complete(out, part, gen);
-            return true;
+            return;
         }
 
         // Gitee：releases/download → attach_files/…/download → foruda.gitee.com 的 CDN，
@@ -673,7 +687,7 @@ public class UpdateService extends Service {
             if (total > 0) totalSize = total;
             if (totalSize > 0 && have >= totalSize) {
                 complete(out, part, gen);
-                return true;
+                return;
             }
             deleteQuietly(part);
             downloaded = 0L;
@@ -799,7 +813,7 @@ public class UpdateService extends Service {
             throw new IOException("连接提前结束（" + human(finalLen) + " / " + human(totalSize) + "）");
         }
         complete(out, part, gen);
-        return true;
+        return;
     }
 
     private void complete(File out, File part, long gen) throws Exception {
@@ -833,7 +847,7 @@ public class UpdateService extends Service {
         UpdateStore.done(this, savedPath, len);
         notifyProgress(buildNotification(100, human(len) + " / " + human(len),
                 "下载完成，点击安装", out, true));
-        stopForeground(false);
+        stopFg(false);
         stopSelf();
     }
 
@@ -845,7 +859,7 @@ public class UpdateService extends Service {
         UpdateStore.failed(this, errorText);
         notifyProgress(buildNotification(percent,
                 sizeLine(downloaded, totalSize), "下载中断，点开应用可继续", null, false));
-        stopForeground(false);
+        stopFg(false);
         stopSelf();
     }
 
@@ -854,7 +868,7 @@ public class UpdateService extends Service {
         UpdateStore.clear(this);
         resetRuntimeState();
         cancelNotification();
-        stopForeground(true);
+        stopFg(true);
         stopSelf();
     }
 
@@ -959,13 +973,13 @@ public class UpdateService extends Service {
         try {
             ConnectivityManager cm =
                     (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return true;
+            if (cm == null) return false;
             Network n = cm.getActiveNetwork();
-            if (n == null) return false;
+            if (n == null) return true;
             NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            return caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
         } catch (Throwable t) {
-            return true;
+            return false;
         }
     }
 
@@ -976,7 +990,7 @@ public class UpdateService extends Service {
             if (cm == null) return;
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
-                public void onAvailable(Network network) {
+                public void onAvailable(@NonNull Network network) {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
@@ -985,7 +999,7 @@ public class UpdateService extends Service {
                 }
 
                 @Override
-                public void onLost(Network network) {
+                public void onLost(@NonNull Network network) {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
@@ -993,8 +1007,7 @@ public class UpdateService extends Service {
                 }
 
                 @Override
-                public void onCapabilitiesChanged(Network network,
-                                                  NetworkCapabilities capabilities) {
+                public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities capabilities) {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
@@ -1021,7 +1034,7 @@ public class UpdateService extends Service {
     /** 断网时一直等，网络恢复自动继续；取消下载会立刻返回 */
     private void waitForNetwork() {
         synchronized (networkLock) {
-            while (!cancelFlag.get() && !destroyed && !isNetworkAvailable()) {
+            while (!cancelFlag.get() && !destroyed && isNetworkAvailable()) {
                 try {
                     networkLock.wait(2000L);
                 } catch (InterruptedException ie) {

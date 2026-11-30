@@ -19,12 +19,12 @@ if (keystorePropsFile.exists()) {
 
 android {
     namespace 'com.vsp.app'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId "com.vsp.app"
         minSdk 24
-        targetSdk 36
+        targetSdk 37
         versionCode appVersionCode
         versionName appVersion
         ndk {

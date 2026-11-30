@@ -4,10 +4,11 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.View;
+
+import androidx.annotation.NonNull;
 
 /**
  * 已连接设备示意图：电脑画显示器，手机画手机。
@@ -20,7 +21,6 @@ public final class DeviceGlyphView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF body = new RectF();
     private final RectF screen = new RectF();
-    private final Path path = new Path();
 
     private boolean phone;
     private String label = "";
@@ -63,19 +63,17 @@ public final class DeviceGlyphView extends View {
     }
 
     @Override
-    protected void onDraw(Canvas canvas) {
+    protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
 
         // 示意图占上半部分，文字在下方
         float labelArea = dp(58);
-        float areaW = w;
         float areaH = Math.max(dp(80), h - labelArea);
         float cx = w / 2f;
         float cy = areaH / 2f;
-
-        float unit = Math.min(areaW * 0.62f, areaH * 0.86f);
+        float unit = Math.min(w * 0.62f, areaH * 0.86f);
         if (phone) drawPhone(canvas, cx, cy, unit);
         else drawMonitor(canvas, cx, cy, unit);
 
@@ -91,11 +89,10 @@ public final class DeviceGlyphView extends View {
     }
 
     private void drawMonitor(Canvas canvas, float cx, float cy, float unit) {
-        float sw = unit;
         float sh = unit * 0.60f;
-        float left = cx - sw / 2f;
+        float left = cx - unit / 2f;
         float top = cy - sh / 2f - unit * 0.06f;
-        body.set(left, top, left + sw, top + sh);
+        body.set(left, top, left + unit, top + sh);
 
         fill.setColor(Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent)));
         fill.setStyle(Paint.Style.FILL);
@@ -114,10 +111,9 @@ public final class DeviceGlyphView extends View {
         // 支架与底座
         float standTop = body.bottom;
         float standBottom = body.bottom + unit * 0.10f;
-        float standW = sw * 0.10f;
         stroke.setColor(line);
         canvas.drawLine(cx, standTop, cx, standBottom, stroke);
-        float baseW = sw * 0.34f;
+        float baseW = unit * 0.34f;
         canvas.drawLine(cx - baseW / 2f, standBottom, cx + baseW / 2f, standBottom, stroke);
     }
 

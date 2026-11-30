@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 互传与远控：顶部手动开关，打开后才展示附近设备；连接后跳到独立设备页 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:tag="bg">
+    android:tag="bg"
+    tools:context=".MainActivity">
 
     <ScrollView
         android:layout_width="match_parent"
@@ -162,7 +164,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:layout_marginTop="6dp" />
+                    android:layout_marginTop="6dp"
+                    tools:listitem="@layout/item_lan_device" />
             </LinearLayout>
 
             <LinearLayout

@@ -7,8 +7,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.annotation.NonNull;
 
 /** 局域网远控的被控端：用无障碍手势注入点击 / 滑动 / 系统按键 / 文字。 */
+@SuppressWarnings({"AccessibilityServiceUsage", "AccessibilityServiceApiUsage"})
+@android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanAccessibilityService extends AccessibilityService {
 
     private static volatile LanAccessibilityService instance;
@@ -16,7 +19,7 @@ public final class LanAccessibilityService extends AccessibilityService {
 
     @Override public void onServiceConnected() { super.onServiceConnected(); instance = this; }
     @Override public void onDestroy() { instance = null; super.onDestroy(); }
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onAccessibilityEvent(@NonNull AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
 
     public boolean tap(float x, float y) {
@@ -49,22 +52,15 @@ public final class LanAccessibilityService extends AccessibilityService {
     /** 当前焦点是否是可编辑输入框；主控端据此自动弹出输入法。 */
     public boolean hasEditableFocus() {
         AccessibilityNodeInfo node = focusedInput();
-        try {
-            return node != null && node.isEditable();
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            if (node != null) { try { node.recycle(); } catch (Throwable ignored) { } }
-        }
+        return node != null && node.isEditable();
     }
 
     /** 把文字追加到当前焦点输入框；没有焦点输入框时返回 false。 */
     public boolean typeText(String text) {
         if (text == null || text.isEmpty()) return true;
         AccessibilityNodeInfo node = focusedInput();
-        if (node == null) return false;
+        if (node == null || !node.isEditable()) return false;
         try {
-            if (!node.isEditable()) return false;
             CharSequence old = node.getText();
             String merged = (old == null ? "" : old.toString()) + text;
             Bundle args = new Bundle();
@@ -72,16 +68,13 @@ public final class LanAccessibilityService extends AccessibilityService {
             return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         } catch (Throwable ignored) {
             return false;
-        } finally {
-            try { node.recycle(); } catch (Throwable ignored) { }
         }
     }
 
     private boolean backspace() {
         AccessibilityNodeInfo node = focusedInput();
-        if (node == null) return false;
+        if (node == null || !node.isEditable()) return false;
         try {
-            if (!node.isEditable()) return false;
             CharSequence old = node.getText();
             String s = old == null ? "" : old.toString();
             if (s.isEmpty()) return true;
@@ -93,24 +86,18 @@ public final class LanAccessibilityService extends AccessibilityService {
             return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         } catch (Throwable ignored) {
             return false;
-        } finally {
-            try { node.recycle(); } catch (Throwable ignored) { }
         }
     }
 
     private boolean imeEnter() {
+        if (Build.VERSION.SDK_INT < 30) return false;
         AccessibilityNodeInfo node = focusedInput();
         if (node == null) return false;
         try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                // AccessibilityNodeInfo.ACTION_IME_ENTER（API 30），编译 SDK 较低时用常量值。
-                return node.performAction(0x01000000);
-            }
-            return false;
+            // AccessibilityNodeInfo.ACTION_IME_ENTER（API 30），编译 SDK 较低时用常量值。
+            return node.performAction(0x01000000);
         } catch (Throwable ignored) {
             return false;
-        } finally {
-            try { node.recycle(); } catch (Throwable ignored) { }
         }
     }
 
@@ -120,9 +107,7 @@ public final class LanAccessibilityService extends AccessibilityService {
             if (node != null) return node;
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null) return null;
-            AccessibilityNodeInfo found = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-            root.recycle();
-            return found;
+            return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         } catch (Throwable ignored) {
             return null;
         }
