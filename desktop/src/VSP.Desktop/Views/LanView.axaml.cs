@@ -18,7 +18,7 @@ public partial class LanView : UserControl
         RemoteScreen.PointerReleased += OnScreenReleased;
         RemoteScreen.DoubleTapped += (_, _) => ToggleFullscreen();
         AttachedToVisualTree += (_, _) => BindEvents();
-        DetachedFromVisualTree += (_, _) => UnbindEvents();
+        DetachedFromVisualTree += (_, _) => { SetWindowFullscreen(false); UnbindEvents(); };
     }
 
     private void BindEvents()
@@ -30,6 +30,9 @@ public partial class LanView : UserControl
         vm.RequestLanSettings += OpenLanSettingsWindow;
         vm.RequestPairDialog += OpenPairWindow;
         vm.RequestControlDialog += OpenControlWindow;
+        vm.PropertyChanged += OnViewModelPropertyChanged;
+        if (OwnerWindow() is { } window)
+            window.PropertyChanged += OnWindowPropertyChanged;
     }
 
     private void UnbindEvents()
@@ -39,7 +42,23 @@ public partial class LanView : UserControl
         _bound.RequestLanSettings -= OpenLanSettingsWindow;
         _bound.RequestPairDialog -= OpenPairWindow;
         _bound.RequestControlDialog -= OpenControlWindow;
+        _bound.PropertyChanged -= OnViewModelPropertyChanged;
+        if (OwnerWindow() is { } window)
+            window.PropertyChanged -= OnWindowPropertyChanged;
         _bound = null;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(MainViewModel.IsRemoteControlling) or nameof(MainViewModel.IsLanPage))) return;
+        if (_bound is null || !_bound.IsRemoteControlling || !_bound.IsLanPage)
+            SetWindowFullscreen(false);
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != Window.WindowStateProperty || sender is not Window window) return;
+        UpdateFullscreenUi(window.WindowState == WindowState.FullScreen);
     }
 
     private static Window? OwnerWindow() =>
@@ -87,12 +106,28 @@ public partial class LanView : UserControl
 
     private void ToggleFullscreen()
     {
+        if (DataContext is not MainViewModel vm || !vm.IsRemoteControlling || !vm.IsLanPage) return;
         var window = OwnerWindow();
         if (window is null) return;
-        var enter = window.WindowState != WindowState.FullScreen;
-        window.WindowState = enter ? WindowState.FullScreen : WindowState.Normal;
-        FullscreenEnterIcon.IsVisible = !enter;
-        FullscreenExitIcon.IsVisible = enter;
+        SetWindowFullscreen(window.WindowState != WindowState.FullScreen);
+    }
+
+    private void SetWindowFullscreen(bool enter)
+    {
+        if (enter && (DataContext is not MainViewModel vm || !vm.IsRemoteControlling || !vm.IsLanPage))
+            enter = false;
+        var window = OwnerWindow();
+        if (window is null) return;
+        var wanted = enter ? WindowState.FullScreen : WindowState.Normal;
+        if (window.WindowState != wanted) window.WindowState = wanted;
+        UpdateFullscreenUi(enter);
+    }
+
+    private void UpdateFullscreenUi(bool fullscreen)
+    {
+        FullscreenEnterIcon.IsVisible = !fullscreen;
+        FullscreenExitIcon.IsVisible = fullscreen;
+        FullscreenLabel.Text = fullscreen ? "退出全屏" : "全屏";
     }
 
     private bool TryGetPoint(PointerEventArgs e, out double x, out double y)

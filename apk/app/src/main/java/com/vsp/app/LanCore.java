@@ -57,6 +57,26 @@ public final class LanCore {
     public static final String TOKEN = "TBOX2026";
     private static final String TAG = "LanCore";
 
+    /** 远控画质档位：流畅 / 均衡 / 高清。旧版不带 q 参数时保持原有采集规格。 */
+    public static final String QUALITY_LOW = "low";
+    public static final String QUALITY_MEDIUM = "medium";
+    public static final String QUALITY_HIGH = "high";
+
+    public static String normalizeQuality(String quality) {
+        if (QUALITY_LOW.equals(quality)) return QUALITY_LOW;
+        if (QUALITY_HIGH.equals(quality)) return QUALITY_HIGH;
+        return QUALITY_MEDIUM;
+    }
+
+    /** 采集长边上限：低档省带宽，高档给手机/平板更清晰的画面。 */
+    public static int maxSideForQuality(String quality) {
+        switch (normalizeQuality(quality)) {
+            case QUALITY_LOW: return 960;
+            case QUALITY_HIGH: return 1600;
+            default: return 1280;
+        }
+    }
+
     public static final class Device {
         // 发现循环会复用同一个实例并刷新字段：UI 列表按引用缓存，新建对象会让“已连接”标记刷新不到。
         public String id, name, kind, ip;
@@ -578,6 +598,8 @@ public final class LanCore {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
+                String quality = uri.getQueryParameter("q");
+                LanScreenService.setQuality(quality);
                 byte[] shot = captureScreen();
                 if (shot == null) respond(out, 503, "text/plain", "no projection".getBytes());
                 else respond(out, 200, "image/jpeg", shot);
@@ -587,7 +609,7 @@ public final class LanCore {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
-                serveScreenStream(out, uri.getQueryParameter("id"));
+                serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"));
             } else if ("/pair".equals(path)) {
                 // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
                 // 对方自报 0.0.0.0 / VPN 地址时仍要从 socket 拿到可达地址。
@@ -907,8 +929,10 @@ public final class LanCore {
      * 持续把最新帧写给主控端。手机屏幕由系统直接产出 JPEG，这里只控制发送节奏：
      * 有新帧最多 16ms 发一次（约 60fps），画面静止时每秒补一帧保活。
      */
-    private void serveScreenStream(OutputStream out, String controllerId) {
+    private void serveScreenStream(OutputStream out, String controllerId, String quality) {
         try {
+            // 主控端带画质档位时在推流开始时切换采集规格；旧版不带 q 则回到默认档位。
+            LanScreenService.setQuality(quality);
             String head = """
                     HTTP/1.1 200 OK\r
                     Content-Type: application/octet-stream\r
@@ -1224,7 +1248,15 @@ public final class LanCore {
     }
 
     public byte[] screen(Device d) {
-        try { return httpGetBytes(signedUrl(d, "/screen", null, "GET", null)); } catch (Throwable t) { return null; }
+        return screen(d, QUALITY_MEDIUM);
+    }
+
+    public byte[] screen(Device d, String quality) {
+        try {
+            Map<String, String> p = new HashMap<>();
+            p.put("q", normalizeQuality(quality));
+            return httpGetBytes(signedUrl(d, "/screen", p, "GET", null));
+        } catch (Throwable t) { return null; }
     }
 
     /** 主控端的长连接推流；失败返回 null，由调用方退回 /screen 轮询。 */
@@ -1258,9 +1290,15 @@ public final class LanCore {
     }
 
     public ScreenStream openScreenStream(Device d) {
+        return openScreenStream(d, QUALITY_MEDIUM);
+    }
+
+    public ScreenStream openScreenStream(Device d, String quality) {
         Socket s = null;
         try {
-            java.net.URL u = new java.net.URL(signedUrl(d, "/screen-stream", null, "GET", null));
+            Map<String, String> p = new HashMap<>();
+            p.put("q", normalizeQuality(quality));
+            java.net.URL u = new java.net.URL(signedUrl(d, "/screen-stream", p, "GET", null));
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);

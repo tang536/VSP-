@@ -18,6 +18,7 @@ public sealed class SettingsService
         public bool LanTransferEnabled { get; set; }
         public bool LanRemoteEnabled { get; set; }
         public bool LanNotifyAvailable { get; set; }
+        public string LanQuality { get; set; } = "medium";
 
     }
 
@@ -92,6 +93,12 @@ public sealed class SettingsService
     {
         get => _data.LanNotifyAvailable;
         set { _data.LanNotifyAvailable = value; Save(); }
+    }
+
+    public string LanQuality
+    {
+        get => _data.LanQuality is "low" or "medium" or "high" ? _data.LanQuality : "medium";
+        set { _data.LanQuality = value is "low" or "medium" or "high" ? value : "medium"; Save(); }
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;

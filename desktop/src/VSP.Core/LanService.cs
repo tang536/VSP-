@@ -122,6 +122,7 @@ public sealed class LanService : IDisposable
     private CancellationTokenSource? _screenCaptureCts;
     private volatile byte[]? _screenFrame;
     private long _screenFrameStamp;
+    private string? _screenQuality;
     private int _screenStreamClients;
     // 采集线程发布新帧时唤醒所有推流连接，替代 15ms 级别的轮询等待。
     private readonly object _frameSignalLock = new();
@@ -516,7 +517,7 @@ public sealed class LanService : IDisposable
                     // 只有当前被授权的主控端才能取帧，防止配对后任意设备直接窥屏。
                     if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
-                    await ServeScreenAsync(stream);
+                    await ServeScreenAsync(stream, qs.GetValueOrDefault("q"));
                     break;
                 case "/screen-stream":
                     // 长连接持续推帧：每帧 4 字节大端长度 + JPEG。
@@ -524,7 +525,8 @@ public sealed class LanService : IDisposable
                     // 流式连接只在授权期间保持一次握手。
                     if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
-                    await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "");
+                    await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "",
+                        qs.GetValueOrDefault("q"));
                     break;
                 case "/input":
                     if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
@@ -841,20 +843,47 @@ public sealed class LanService : IDisposable
         catch (Exception ex) { Respond(stream, 500, ex.Message); }
     }
 
-    private async Task ServeScreenAsync(NetworkStream stream)
+    private async Task ServeScreenAsync(NetworkStream stream, string? quality)
     {
         try
         {
+            ApplyScreenQuality(quality);
             EnsureScreenCapture();
+            var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
             TryGetScreenFrame(out var frame, out var stamp);
             var age = Stopwatch.GetTimestamp() - stamp;
             // 缓存超过 2 秒就现场补一帧，避免老客户端拿到很久以前的画面。
             if (frame is null || age > Stopwatch.Frequency * 2)
-                frame = CaptureScreenJpeg();
+                frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
             if (frame is null) { Respond(stream, 503, "no screen"); return; }
             await RespondBytesAsync(stream, 200, "image/jpeg", frame);
         }
         catch { }
+    }
+
+    /// <summary>
+    /// 画质档位来自主控端的 q=low|medium|high。缺省 q 时保持旧版 1024/55，
+    /// 这样新主控端能提升画质，旧主控端也不会因为协议变化被降级。
+    /// </summary>
+    private static (int MaxWidth, long JpegQuality) ScreenProfile(string? quality) => quality switch
+    {
+        "low" => (960, 48),
+        "medium" => (1280, 66),
+        "high" => (1600, 80),
+        _ => (DesktopCaptureWidth, 55),
+    };
+
+    private void ApplyScreenQuality(string? quality)
+    {
+        // 缺省 q 视为旧版主控端：回到 1024/55 的原始规格，避免沿用上一台设备选的高画质。
+        string? normalized = string.IsNullOrEmpty(quality)
+            ? null
+            : quality is "low" or "medium" or "high" ? quality : "medium";
+        if (string.Equals(Volatile.Read(ref _screenQuality), normalized, StringComparison.Ordinal)) return;
+        Volatile.Write(ref _screenQuality, normalized);
+        // 丢掉旧档位编码的缓存帧，避免切换后还先闪一帧低画质。
+        _screenFrame = null;
+        Volatile.Write(ref _screenFrameStamp, 0);
     }
 
     /// <summary>
@@ -883,12 +912,13 @@ public sealed class LanService : IDisposable
             while (!ct.IsCancellationRequested && _activeControlCid is not null)
             {
                 byte[]? frame = null;
+                var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
                 if (dxgi is not null && dxgi.IsAvailable)
                 {
                     // 有主控端在拉流时按 90fps 采集（高刷屏实际约 60~80fps）；
                     // 只有旧版 /screen 轮询时降到 25fps，避免白烧 CPU。
                     var targetFps = Volatile.Read(ref _screenStreamClients) > 0 ? 90 : 25;
-                    frame = dxgi.TryCaptureJpeg(DesktopCaptureWidth, targetFps);
+                    frame = dxgi.TryCaptureJpeg(profile.MaxWidth, targetFps, profile.JpegQuality);
                     if (!dxgi.IsAvailable)
                     {
                         dxgi.Dispose();
@@ -906,7 +936,7 @@ public sealed class LanService : IDisposable
                     }
                     if (dxgi is null || !dxgi.IsAvailable)
                     {
-                        frame = CaptureScreenJpeg();
+                        frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
                         // GDI 单帧约 30~80ms，不加延迟也会自然限速。
                     }
                 }
@@ -939,16 +969,15 @@ public sealed class LanService : IDisposable
     }
 #pragma warning restore CA1416
 
-    /// <summary>GDI 兜底截屏：宽度限制在 1024，质量 58，尽量跟上推流节奏。</summary>
+    /// <summary>GDI 兜底截屏：按主控端档位限制宽度与 JPEG 质量。</summary>
 #pragma warning disable CA1416 // 桌面端只发布 Windows x64，System.Drawing 的屏幕捕获在目标平台可用
-    private static byte[]? CaptureScreenJpeg()
+    private static byte[]? CaptureScreenJpeg(int maxWidth, long jpegQuality)
     {
         try
         {
             var w = GetSystemMetrics(0);
             var h = GetSystemMetrics(1);
             if (w <= 0 || h <= 0) return null;
-            const int maxWidth = DesktopCaptureWidth;
             var scale = Math.Min(1.0, (double)maxWidth / w);
             var outW = Math.Max(2, (int)Math.Round(w * scale));
             var outH = Math.Max(2, (int)Math.Round(h * scale));
@@ -960,7 +989,8 @@ public sealed class LanService : IDisposable
             using var ms = new MemoryStream(128 * 1024);
             var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
             using var ep = new EncoderParameters(1);
-            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 58L);
+            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,
+                Math.Clamp(jpegQuality, 30, 95));
             if (scale < 0.999)
             {
                 using var scaled = new Bitmap(outW, outH);
@@ -982,11 +1012,12 @@ public sealed class LanService : IDisposable
 #pragma warning restore CA1416
 
     /// <summary>持续推送最新帧；画面没变化时每秒重发一次，客户端可据此判断连接仍然有效。</summary>
-    private async Task ServeScreenStreamAsync(NetworkStream stream, string controllerId)
+    private async Task ServeScreenStreamAsync(NetworkStream stream, string controllerId, string? quality)
     {
         Interlocked.Increment(ref _screenStreamClients);
         try
         {
+            ApplyScreenQuality(quality);
             EnsureScreenCapture();
             var head = Encoding.ASCII.GetBytes(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
@@ -1274,9 +1305,13 @@ public sealed class LanService : IDisposable
         return true;
     }
 
-    public async Task<byte[]?> GetScreenAsync(LanDevice dev)
+    public async Task<byte[]?> GetScreenAsync(LanDevice dev, string? quality = null)
     {
-        try { return await _client.GetByteArrayAsync(SignedUrl(dev, "/screen")); }
+        try
+        {
+            var query = string.IsNullOrEmpty(quality) ? null : new Dictionary<string, string> { ["q"] = quality };
+            return await _client.GetByteArrayAsync(SignedUrl(dev, "/screen", query));
+        }
         catch { return null; }
     }
 
@@ -1284,12 +1319,14 @@ public sealed class LanService : IDisposable
     /// 主控端持续读取对方推送的屏幕帧。返回 true 表示流式接口可用（至少收到过一帧），
     /// false 表示对方是旧版、只能退回 /screen 轮询。取消令牌用于停止远控。
     /// </summary>
-    public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], Task> onFrame, CancellationToken ct)
+    public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], Task> onFrame, string? quality,
+        CancellationToken ct)
     {
         var gotFrame = false;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, SignedUrl(dev, "/screen-stream"));
+            var query = string.IsNullOrEmpty(quality) ? null : new Dictionary<string, string> { ["q"] = quality };
+            using var request = new HttpRequestMessage(HttpMethod.Get, SignedUrl(dev, "/screen-stream", query));
             using var response = await _streamClient.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode) return false;

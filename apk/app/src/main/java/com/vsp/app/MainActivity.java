@@ -232,6 +232,9 @@ public class MainActivity extends Activity {
     private android.widget.ProgressBar lanPairingBar, lanTransferBar;
     private TextView lanStatusText, lanBreadcrumbText;
     private TextView lanStreamFpsText, lanStreamFpsFullText;
+    private TextView lanQualityLow, lanQualityMedium, lanQualityHigh;
+    private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
+    private volatile int lanQualityGeneration;
     private android.widget.Switch lanToggleTransfer, lanToggleControl;
     private DeviceGlyphView lanDeviceGlyph;
     private TextView lanDeviceName;
@@ -1702,12 +1705,14 @@ public class MainActivity extends Activity {
     private static final String PREF_LAN_TRANSFER = "transfer_enabled";
     private static final String PREF_LAN_CONTROL = "control_enabled";
     private static final String PREF_LAN_NOTIFY = "notify_available";
+    private static final String PREF_LAN_QUALITY = "stream_quality";
 
     private void loadLanSettings() {
         android.content.SharedPreferences sp = getSharedPreferences(PREFS_LAN, MODE_PRIVATE);
         lanTransferEnabled = sp.getBoolean(PREF_LAN_TRANSFER, false);
         lanRemoteEnabled = sp.getBoolean(PREF_LAN_CONTROL, false);
         lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
+        lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_MEDIUM));
     }
 
     private void saveLanSettings() {
@@ -1715,6 +1720,7 @@ public class MainActivity extends Activity {
                 .putBoolean(PREF_LAN_TRANSFER, lanTransferEnabled)
                 .putBoolean(PREF_LAN_CONTROL, lanRemoteEnabled)
                 .putBoolean(PREF_LAN_NOTIFY, lanNotifyAvailable)
+                .putString(PREF_LAN_QUALITY, lanQuality)
                 .apply();
     }
 
@@ -1807,6 +1813,9 @@ public class MainActivity extends Activity {
         lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
         lanStreamFpsText = pageLanDevice.findViewById(R.id.lan_stream_fps);
         lanStreamFpsFullText = pageLanDevice.findViewById(R.id.lan_stream_fps_full);
+        lanQualityLow = pageLanDevice.findViewById(R.id.lan_quality_low);
+        lanQualityMedium = pageLanDevice.findViewById(R.id.lan_quality_medium);
+        lanQualityHigh = pageLanDevice.findViewById(R.id.lan_quality_high);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
@@ -1835,6 +1844,10 @@ public class MainActivity extends Activity {
         });
         pageLanDevice.findViewById(R.id.lan_fullscreen).setOnClickListener(v -> setLanFullscreen(true));
         pageLanDevice.findViewById(R.id.lan_fullscreen_exit).setOnClickListener(v -> setLanFullscreen(false));
+        lanQualityLow.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_LOW));
+        lanQualityMedium.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_MEDIUM));
+        lanQualityHigh.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_HIGH));
+        refreshLanQualityUi();
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
         // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
@@ -1906,6 +1919,33 @@ public class MainActivity extends Activity {
             if (upload != null) upload.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
             if (control != null) control.setVisibility(lanRemoteEnabled ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /** 远控画质：只影响主控端请求的采集规格，旧版被控端忽略该参数时仍按原画质工作。 */
+    private void setLanQuality(String quality) {
+        String normalized = LanCore.normalizeQuality(quality);
+        if (normalized.equals(lanQuality)) return;
+        lanQuality = normalized;
+        lanQualityGeneration++;
+        getSharedPreferences(PREFS_LAN, MODE_PRIVATE).edit()
+                .putString(PREF_LAN_QUALITY, lanQuality).apply();
+        refreshLanQualityUi();
+        // 关闭当前长连接，拉流线程会用新画质自动重连；轮询回退则下一帧就生效。
+        LanCore.ScreenStream stream = lanScreenStream;
+        if (stream != null) stream.close();
+    }
+
+    private void refreshLanQualityUi() {
+        if (P == null) return;
+        styleLanQualityTab(lanQualityLow, LanCore.QUALITY_LOW.equals(lanQuality));
+        styleLanQualityTab(lanQualityMedium, LanCore.QUALITY_MEDIUM.equals(lanQuality));
+        styleLanQualityTab(lanQualityHigh, LanCore.QUALITY_HIGH.equals(lanQuality));
+    }
+
+    private void styleLanQualityTab(TextView tab, boolean active) {
+        if (tab == null) return;
+        roundBg(tab, active ? P.accent : P.soft, 10, false);
+        tab.setTextColor(active ? Color.WHITE : P.dim);
     }
 
     /** 设置：附近有设备时提醒 + 本机 IP 与刷新。 */
@@ -2373,6 +2413,7 @@ public class MainActivity extends Activity {
         lanLegacyPeer = true;
         if (lanControlButton != null) lanControlButton.setText("退出远控");
         lanControlPanel.setVisibility(View.VISIBLE);
+        refreshLanQualityUi();
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.GONE);
         showLanFiles(false);
         if (lanStatusText != null) lanStatusText.setText("正在加载 " + dev.name + " 的屏幕…");
@@ -2398,8 +2439,10 @@ public class MainActivity extends Activity {
             boolean statusShown = false;
             int failures = 0;
             while (lanControlling && token == lanControlToken && lanSelected == dev) {
-                LanCore.ScreenStream stream = core.openScreenStream(dev);
+                final int qGen = lanQualityGeneration;
+                LanCore.ScreenStream stream = core.openScreenStream(dev, lanQuality);
                 if (stream == null) {
+                    if (qGen != lanQualityGeneration) continue;
                     if (!usedStream) {
                         // 旧版被控端没有 /screen-stream，只认 tap/swipe：切换输入方式。
                         lanLegacyPeer = true;
@@ -2426,6 +2469,13 @@ public class MainActivity extends Activity {
                 }
                 lanScreenStream = stream;
                 lanLegacyPeer = false;
+                // 打开连接期间用户切了画质：立即关掉旧档位连接重连，避免一直停在旧画质。
+                if (qGen != lanQualityGeneration) {
+                    stream.close();
+                    if (lanScreenStream == stream) lanScreenStream = null;
+                    failures = 0;
+                    continue;
+                }
                 boolean gotFrame = false;
                 while (lanControlling && token == lanControlToken && lanSelected == dev) {
                     final byte[] shot = stream.readFrame();
@@ -2452,8 +2502,13 @@ public class MainActivity extends Activity {
                     });
                 }
                 stream.close();
-                lanScreenStream = null;
-                if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+                if (lanScreenStream == stream) lanScreenStream = null;
+                if (!lanControlling || token != lanControlToken || lanSelected == null || lanSelected != dev) return;
+                // 画质切换导致主动断流：立即用新档位重连，不判成旧版被控端。
+                if (qGen != lanQualityGeneration) {
+                    failures = 0;
+                    continue;
+                }
                 if (gotFrame) { usedStream = true; failures = 0; }
                 String cid = lanControlCid;
                 String state = cid == null ? "no" : core.pollControl(dev, cid);
@@ -2490,7 +2545,7 @@ public class MainActivity extends Activity {
     /** 兼容旧版被控端：没有流式接口时仍能看画面。 */
     private void lanScreenPollFallback(final LanCore.Device dev, final int token, final LanCore core) {
         while (lanControlling && token == lanControlToken && lanSelected == dev) {
-            final byte[] shot = core.screen(dev);
+            final byte[] shot = core.screen(dev, lanQuality);
             if (shot != null && !lanFramePostPending) {
                 final android.graphics.Bitmap bmp = decodeLanFrame(shot);
                 if (bmp != null) {
@@ -2642,6 +2697,11 @@ public class MainActivity extends Activity {
      */
     private void setLanFullscreen(boolean on) {
         if (lanFullscreenHost == null) return;
+        // 只有“正在远控且设备页可见”时才允许进入全屏，页面隐藏/停止远控后立即收起。
+        if (on && (!lanControlling || currentPage != PAGE_LAN_DEVICE
+                || lanControlPanel == null || lanControlPanel.getVisibility() != View.VISIBLE)) {
+            return;
+        }
         if (on == lanFullscreen) return;
         lanFullscreen = on;
         lanFullscreenHost.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -3227,6 +3287,7 @@ public class MainActivity extends Activity {
         applyStatusBarIcons();
         applyThemeToTree(root);
         if (lanDeviceGlyph != null) lanDeviceGlyph.setColors(P.accent, P.dim, P.text);
+        refreshLanQualityUi();
         tintLanSwitch(lanToggleTransfer);
         tintLanSwitch(lanToggleControl);
         if (playerPanel != null) applyThemeToTree(playerPanel);
@@ -3453,6 +3514,9 @@ public class MainActivity extends Activity {
         // 离开已连接设备页时停止远控，避免看不到画面却还在推流/注入输入。
         if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanControlling) {
             stopLanControl(true);
+        }
+        if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanFullscreen) {
+            setLanFullscreen(false);
         }
         // 切页时收起播放器，避免看不到面板却还在播放
         if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {

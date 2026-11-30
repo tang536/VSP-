@@ -421,6 +421,44 @@ public sealed class MainViewModel : BindableBase
         set { _services.Settings.LanNotifyAvailable = value; Raise(nameof(LanNotifyAvailable)); }
     }
 
+    /// <summary>远控画质：low / medium / high；修改后当前拉流会立即用新档位重连。</summary>
+    public string LanQuality
+    {
+        get => _services.Settings.LanQuality;
+        set
+        {
+            var normalized = value is "low" or "medium" or "high" ? value : "medium";
+            if (normalized == _services.Settings.LanQuality) return;
+            _services.Settings.LanQuality = normalized;
+            Raise(nameof(LanQuality));
+            Raise(nameof(LanQualityLow));
+            Raise(nameof(LanQualityMedium));
+            Raise(nameof(LanQualityHigh));
+            if (IsRemoteControlling)
+            {
+                try { _lanStreamCts?.Cancel(); } catch { }
+            }
+        }
+    }
+
+    public bool LanQualityLow
+    {
+        get => LanQuality == "low";
+        set { if (value) LanQuality = "low"; }
+    }
+
+    public bool LanQualityMedium
+    {
+        get => LanQuality == "medium";
+        set { if (value) LanQuality = "medium"; }
+    }
+
+    public bool LanQualityHigh
+    {
+        get => LanQuality == "high";
+        set { if (value) LanQuality = "high"; }
+    }
+
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
     /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
     public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) Raise(nameof(LanFileTitle)); } }
@@ -470,6 +508,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanSettingsCommand { get; }
     private CancellationTokenSource? _lanConnectCts;
     private CancellationTokenSource? _lanControlCts;
+    private CancellationTokenSource? _lanStreamCts;
     private string? _lanControlCid;
     /// <summary>收到的连接申请（弹窗显示）。</summary>
     public LanPairRequest? IncomingPair { get => _incomingPair; private set => Set(ref _incomingPair, value); }
@@ -594,6 +633,8 @@ public sealed class MainViewModel : BindableBase
 
     private void Go(int page)
     {
+        if (_page == 6 && page != 6 && (IsRemoteControlling || LanControlPending))
+            StopLanControl();
         if (_page == 5 && page != 5) DisposePreview();
         _page = page;
         Raise(nameof(IsHome)); Raise(nameof(IsLocal)); Raise(nameof(IsMePage));
@@ -1371,36 +1412,52 @@ public sealed class MainViewModel : BindableBase
             var reconnectFailures = 0;
             while (IsRemoteControlling && !cts.IsCancellationRequested)
             {
-                var gotFrame = await _lan.StreamScreenAsync(dev, bytes =>
+                var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                _lanStreamCts = streamCts;
+                try
                 {
-                    if (IsRemoteControlling && !cts.IsCancellationRequested)
-                        ShowLanScreenFrame(bytes);
-                    return Task.CompletedTask;
-                }, cts.Token);
-                if (cts.IsCancellationRequested || !IsRemoteControlling) return;
-                if (gotFrame)
-                {
-                    usedStream = true;
-                    reconnectFailures = 0;
+                    var gotFrame = await _lan.StreamScreenAsync(dev, bytes =>
+                    {
+                        if (IsRemoteControlling && !cts.IsCancellationRequested)
+                            ShowLanScreenFrame(bytes);
+                        return Task.CompletedTask;
+                    }, LanQuality, streamCts.Token);
+                    if (cts.IsCancellationRequested || !IsRemoteControlling) return;
+                    // 画质切换只取消当前拉流，保留授权会话，立即用新档位重连。
+                    if (streamCts.IsCancellationRequested)
+                    {
+                        reconnectFailures = 0;
+                        continue;
+                    }
+                    if (gotFrame)
+                    {
+                        usedStream = true;
+                        reconnectFailures = 0;
+                    }
+
+                    // 流断开后先确认会话：对方主动停止就立刻收尾，网络抖动则短暂重连。
+                    var state = await _lan.PollControlAsync(dev, start.Cid);
+                    if (cts.IsCancellationRequested || !IsRemoteControlling) return;
+                    if (state == "no") { LanStatus = "对方已停止屏幕共享"; return; }
+                    if (state == "busy") { LanStatus = "对方正在被其他设备控制"; return; }
+
+                    if (!usedStream) break; // 旧版被控端没有 /screen-stream，退回单帧轮询
+                    if (++reconnectFailures >= 5) { LanStatus = "远控画面连接中断"; return; }
+                    try { await Task.Delay(400, cts.Token); }
+                    catch (OperationCanceledException) { return; }
                 }
-
-                // 流断开后先确认会话：对方主动停止就立刻收尾，网络抖动则短暂重连。
-                var state = await _lan.PollControlAsync(dev, start.Cid);
-                if (cts.IsCancellationRequested || !IsRemoteControlling) return;
-                if (state == "no") { LanStatus = "对方已停止屏幕共享"; return; }
-                if (state == "busy") { LanStatus = "对方正在被其他设备控制"; return; }
-
-                if (!usedStream) break; // 旧版被控端没有 /screen-stream，退回单帧轮询
-                if (++reconnectFailures >= 5) { LanStatus = "远控画面连接中断"; return; }
-                try { await Task.Delay(400, cts.Token); }
-                catch (OperationCanceledException) { return; }
+                finally
+                {
+                    if (ReferenceEquals(_lanStreamCts, streamCts)) _lanStreamCts = null;
+                    streamCts.Dispose();
+                }
             }
 
             if (cts.IsCancellationRequested || !IsRemoteControlling) return;
             var ticks = 0;
             while (IsRemoteControlling && !cts.IsCancellationRequested)
             {
-                var bytes = await _lan.GetScreenAsync(dev);
+                var bytes = await _lan.GetScreenAsync(dev, LanQuality);
                 if (cts.IsCancellationRequested || !IsRemoteControlling) break;
                 if (bytes is not null) ShowLanScreenFrame(bytes);
                 // 每 2 秒确认一次对方是否已停止共享，避免画面卡在最后一帧。
@@ -1436,6 +1493,8 @@ public sealed class MainViewModel : BindableBase
     {
         _lanControlCts?.Cancel();
         _lanControlCts = null;
+        try { _lanStreamCts?.Cancel(); } catch { }
+        _lanStreamCts = null;
         var cid = _lanControlCid;
         _lanControlCid = null;
         var dev = SelectedLanDevice;
@@ -1452,6 +1511,8 @@ public sealed class MainViewModel : BindableBase
     {
         _lanControlCts?.Cancel();
         _lanControlCts = null;
+        try { _lanStreamCts?.Cancel(); } catch { }
+        _lanStreamCts = null;
         _lanControlCid = null;
         LanControlPending = false;
         IsRemoteControlling = false;

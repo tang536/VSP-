@@ -31,6 +31,7 @@ internal sealed class DxgiScreenCapture : IDisposable
     private MemoryStream? _jpegBuffer;
     private ImageCodecInfo? _jpegCodec;
     private EncoderParameters? _jpegParams;
+    private long _jpegQuality = 55;
     private int _screenW;
     private int _screenH;
     private long _lastFrameStamp;
@@ -118,19 +119,20 @@ internal sealed class DxgiScreenCapture : IDisposable
 
         _jpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
         _jpegParams = new EncoderParameters(1);
-        _jpegParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
+        _jpegParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, _jpegQuality);
         _jpegBuffer = new MemoryStream(256 * 1024);
     }
 
     /// <summary>
     /// 等待并抓取一帧。没有新画面时返回 null（不重复编码静止画面）。
-    /// 返回的字节是 JPEG，可直接推给主控端。
+    /// 返回的字节是 JPEG，可直接推给主控端。jpegQuality 由主控端画质档位决定。
     /// </summary>
-    public byte[]? TryCaptureJpeg(int maxWidth, int maxFps)
+    public byte[]? TryCaptureJpeg(int maxWidth, int maxFps, long jpegQuality)
     {
         lock (_gate)
         {
             if (_failed || _duplication is null || _context is null || _device is null) return null;
+            SetJpegQuality(jpegQuality);
 
             while (true)
             {
@@ -242,6 +244,17 @@ internal sealed class DxgiScreenCapture : IDisposable
         {
             target.UnlockBits(data);
         }
+    }
+
+    private void SetJpegQuality(long quality)
+    {
+        quality = Math.Clamp(quality, 30, 95);
+        if (quality == _jpegQuality || _jpegCodec is null || _jpegBuffer is null) return;
+        var parameters = new EncoderParameters(1);
+        parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+        _jpegParams?.Dispose();
+        _jpegParams = parameters;
+        _jpegQuality = quality;
     }
 
     private byte[]? EncodeJpeg(Bitmap full, int maxWidth)

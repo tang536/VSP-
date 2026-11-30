@@ -13,17 +13,18 @@
         android:orientation="vertical"
         android:padding="12dp">
 
-        <!-- 返回 + 设备名 + 附近设备 -->
+        <!-- 返回 + 设备名 + 附近设备：高度随字体缩放，避免固定 32dp 裁掉按钮下半部分 -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
             <LinearLayout
                 android:id="@+id/lan_device_back"
                 android:layout_width="wrap_content"
-                android:layout_height="match_parent"
+                android:layout_height="40dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:clickable="true"
@@ -46,21 +47,25 @@
                 tools:text="USER247"
                 android:textSize="15sp"
                 android:textStyle="bold"
+                android:gravity="center_vertical"
                 android:layout_marginStart="4dp"
                 android:maxLines="1"
                 android:ellipsize="end" />
 
-            <!-- 宽度按内容自适应：大字体 / 窄屏下固定 80dp 会把“附近设备”截掉 -->
+            <!-- 宽度按内容自适应；上下不留 Button 默认内边距，字体放大时也不会被裁切 -->
             <Button
                 android:id="@+id/lan_device_nearby"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:minWidth="0dp"
-                android:minHeight="0dp"
+                android:minHeight="34dp"
                 android:gravity="center"
                 android:layout_marginStart="6dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="0dp"
+                android:paddingBottom="0dp"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="附近设备"
                 android:tag="soft_btn"
@@ -125,6 +130,77 @@
                         android:layout_marginStart="8dp" />
                 </LinearLayout>
 
+                <!-- 画质切换：只属于远控面板，停止远控后整块隐藏 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="4dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="画质"
+                        android:tag="dim"
+                        android:textSize="11sp" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:padding="2dp"
+                        android:layout_marginStart="8dp"
+                        android:tag="segmented"
+                        tools:ignore="NestedWeights">
+                        <TextView
+                            android:id="@+id/lan_quality_low"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="28dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="流畅"
+                            android:tag="soft_btn"
+                            android:textSize="11sp"
+                            android:clickable="true"
+                            android:focusable="true" />
+                        <TextView
+                            android:id="@+id/lan_quality_medium"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="28dp"
+                            android:layout_weight="1"
+                            android:layout_marginStart="2dp"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="均衡"
+                            android:tag="soft_btn"
+                            android:textSize="11sp"
+                            android:clickable="true"
+                            android:focusable="true" />
+                        <TextView
+                            android:id="@+id/lan_quality_high"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="28dp"
+                            android:layout_weight="1"
+                            android:layout_marginStart="2dp"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="高清"
+                            android:tag="soft_btn"
+                            android:textSize="11sp"
+                            android:clickable="true"
+                            android:focusable="true" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -133,12 +209,16 @@
                     <Button
                         android:id="@+id/lan_fullscreen"
                         android:layout_width="match_parent"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:minWidth="0dp"
-                        android:minHeight="0dp"
+                        android:minHeight="36dp"
                         android:gravity="center"
                         android:paddingStart="2dp"
                         android:paddingEnd="2dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
                         android:text="横屏全屏"
                         android:tag="soft_btn"
                         android:textSize="12sp" />

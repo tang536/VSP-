@@ -46,6 +46,8 @@ public final class LanScreenService extends Service {
 
     private static volatile LanScreenService instance;
     private static volatile byte[] latestFrame;
+    /** 当前远控画质档位，由 /screen-stream、/screen 的 q 参数切换。 */
+    private static volatile String quality = LanCore.QUALITY_MEDIUM;
     /** 系统/用户在通知栏停止共享时通知 LanCore 清理远控会话。 */
     public static volatile Runnable onStopped;
     /** 系统授权/前台服务失败时把原因回传给 LanCore，避免静默停掉后 UI 一直等。 */
@@ -58,10 +60,19 @@ public final class LanScreenService extends Service {
         return s != null && s.projection != null && s.virtualDisplay != null;
     }
 
+    /** 主控端切换画质时重建虚拟屏；旧帧会清空，避免先看到旧规格画面。 */
+    public static void setQuality(String q) {
+        String normalized = LanCore.normalizeQuality(q);
+        if (normalized.equals(quality)) return;
+        quality = normalized;
+        LanScreenService s = instance;
+        if (s != null) s.main.post(s::applyQuality);
+    }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile MediaProjection projection;
-    private ImageReader imageReader;
-    private VirtualDisplay virtualDisplay;
+    private volatile ImageReader imageReader;
+    private volatile VirtualDisplay virtualDisplay;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -148,35 +159,7 @@ public final class LanScreenService extends Service {
                 @Override public void onStop() { main.post(() -> { release(); stopSelf(); }); }
             }, main);
 
-            DisplayMetrics dm = new DisplayMetrics();
-            LanCore.fillRealDisplayMetrics(this, dm);
-            int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
-            int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
-            int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
-
-            // 远控不需要原分辨率：限制长边 1280 能显著降低系统 JPEG 编码耗时和推流带宽，
-            // 输入坐标仍是 0~1 归一化值，按真实屏幕尺寸换算，不受这里缩放影响。
-            final int maxSide = 1280;
-            float scale = Math.min(1f, maxSide / (float) Math.max(realW, realH));
-            int w = Math.max(2, Math.round(realW * scale));
-            int h = Math.max(2, Math.round(realH * scale));
-            dpi = Math.max(120, Math.round(dpi * scale));
-
-            imageReader = ImageReader.newInstance(w, h, ImageFormat.JPEG, 2);
-            imageReader.setOnImageAvailableListener(reader -> {
-                try (Image img = reader.acquireLatestImage()) {
-                    if (img == null) return;
-                    ByteBuffer bb = img.getPlanes()[0].getBuffer();
-                    byte[] jpeg = new byte[bb.remaining()];
-                    bb.get(jpeg);
-                    latestFrame = jpeg;
-                } catch (Throwable ignored) { }
-            }, main);
-
-            virtualDisplay = projection.createVirtualDisplay("Toolbox-LAN", w, h, dpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    imageReader.getSurface(), null, main);
-            if (virtualDisplay == null) throw new IllegalStateException("系统未能建立屏幕捕获");
+            createDisplay(false);
         } catch (Throwable t) {
             Log.e(TAG, "setupProjection failed", t);
             reportError(t.getMessage() == null ? "屏幕共享开启失败" : t.getMessage());
@@ -185,12 +168,98 @@ public final class LanScreenService extends Service {
         }
     }
 
-    private void release() {
-        try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) { }
-        try { if (imageReader != null) imageReader.close(); } catch (Throwable ignored) { }
-        try { if (projection != null) projection.stop(); } catch (Throwable ignored) { }
-        virtualDisplay = null; imageReader = null; projection = null;
+    /** 画质切换：保留投影授权，只调整虚拟屏尺寸并切换采集表面。 */
+    private void applyQuality() {
+        if (projection == null) return;
+        try {
+            createDisplay(true);
+        } catch (Throwable t) {
+            Log.e(TAG, "applyQuality failed", t);
+            reportError(t.getMessage() == null ? "屏幕共享切换画质失败" : t.getMessage());
+            release();
+            stopSelf();
+        }
+    }
+
+    /** 应用当前画质档位；首次建立虚拟屏，之后只调整尺寸并切换采集 surface。 */
+    private void createDisplay(boolean reuseDisplay) {
+        MediaProjection active = projection;
+        if (active == null) throw new IllegalStateException("屏幕共享授权已失效，请重新授权");
+
+        DisplayMetrics dm = new DisplayMetrics();
+        LanCore.fillRealDisplayMetrics(this, dm);
+        int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
+        int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
+        int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
+
+        // 输入坐标始终是 0~1 归一化值，按真实屏幕尺寸换算，不受这里缩放影响。
+        final int maxSide = LanCore.maxSideForQuality(quality);
+        float scale = Math.min(1f, maxSide / (float) Math.max(realW, realH));
+        int w = Math.max(2, Math.round(realW * scale));
+        int h = Math.max(2, Math.round(realH * scale));
+        dpi = Math.max(120, Math.round(dpi * scale));
+
+        final ImageReader reader = ImageReader.newInstance(w, h, ImageFormat.JPEG, 2);
+        reader.setOnImageAvailableListener(r -> {
+            // 切换画质期间旧 reader 可能还会回调一次，只接收当前 reader 的帧。
+            if (r != imageReader) return;
+            try (Image img = r.acquireLatestImage()) {
+                if (img == null) return;
+                ByteBuffer bb = img.getPlanes()[0].getBuffer();
+                byte[] jpeg = new byte[bb.remaining()];
+                bb.get(jpeg);
+                latestFrame = jpeg;
+            } catch (Throwable ignored) { }
+        }, main);
+
+        VirtualDisplay display = virtualDisplay;
+        if (display == null || !reuseDisplay) {
+            // 首次建立（或换了新的 MediaProjection）：释放旧表面后重建虚拟屏。
+            // Android 14+ 对同一个 MediaProjection 只允许建一次虚拟屏，画质切换不能走这里。
+            releaseDisplay();
+            imageReader = reader;
+            try {
+                display = active.createVirtualDisplay("Toolbox-LAN", w, h, dpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        reader.getSurface(), null, main);
+                if (display == null) throw new IllegalStateException("系统未能建立屏幕捕获");
+            } catch (Throwable t) {
+                imageReader = null;
+                try { reader.close(); } catch (Throwable ignored) { }
+                throw t;
+            }
+            virtualDisplay = display;
+        } else {
+            // 复用已有虚拟屏：改尺寸 + 换 surface，远控授权和会话都不中断。
+            ImageReader old = imageReader;
+            latestFrame = null;
+            imageReader = reader;
+            try {
+                display.resize(w, h, dpi);
+                display.setSurface(reader.getSurface());
+            } catch (Throwable t) {
+                imageReader = old;
+                try { reader.close(); } catch (Throwable ignored) { }
+                throw t;
+            }
+            try { if (old != null) old.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void releaseDisplay() {
+        VirtualDisplay display = virtualDisplay;
+        ImageReader reader = imageReader;
+        virtualDisplay = null;
+        imageReader = null;
         latestFrame = null;
+        try { if (display != null) display.release(); } catch (Throwable ignored) { }
+        try { if (reader != null) reader.close(); } catch (Throwable ignored) { }
+    }
+
+    private void release() {
+        releaseDisplay();
+        try { if (projection != null) projection.stop(); } catch (Throwable ignored) { }
+        projection = null;
     }
 
     @Override
