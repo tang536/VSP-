@@ -583,7 +583,13 @@ public final class LanCore {
                 respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
             } else if ("/files".equals(path)) {
                 String dir = decode(uri.getQueryParameter("dir"));
-                respond(out, 200, "application/json; charset=utf-8", listFiles(dir).toString().getBytes(StandardCharsets.UTF_8));
+                JSONArray files = listFiles(dir);
+                if (files == null) {
+                    // 读取失败返回 500，客户端才能和「空目录」区分开。
+                    respond(out, 500, "text/plain", "read failed".getBytes(StandardCharsets.UTF_8));
+                } else {
+                    respond(out, 200, "application/json; charset=utf-8", files.toString().getBytes(StandardCharsets.UTF_8));
+                }
             } else if ("/dl".equals(path)) {
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
             } else if ("/ul".equals(path)) {
@@ -765,14 +771,15 @@ public final class LanCore {
         }
     }
 
+    /** 读取共享目录；null 表示路径非法或读取失败，空数组表示目录确实为空。 */
     private JSONArray listFiles(String dir) {
         JSONArray arr = new JSONArray();
         try {
             File base = canonical(shareDir);
             File target = (dir == null || dir.isEmpty()) ? base : canonical(new File(shareDir, dir));
-            if (isUnder(target, base)) return arr;
+            if (isUnder(target, base)) return null;
             File[] files = target.listFiles();
-            if (files == null) return arr;
+            if (files == null) return null;
             List<File> dirs = new ArrayList<>(), regular = new ArrayList<>();
             for (File f : files) (f.isDirectory() ? dirs : regular).add(f);
             dirs.sort(Comparator.comparing(File::getName));
@@ -787,7 +794,7 @@ public final class LanCore {
                 o.put("name", f.getName()); o.put("path", encode(rel(f))); o.put("dir", false); o.put("size", f.length());
                 arr.put(o);
             }
-        } catch (Throwable ignored) { }
+        } catch (Throwable ignored) { return null; }
         return arr;
     }
 
@@ -1141,9 +1148,10 @@ public final class LanCore {
         try { callback.onDevicesChanged(); } catch (Throwable ignored) { }
     }
 
+    /** 读取对端目录；返回 null 表示请求失败，空列表表示目录确实为空。 */
     public List<FileEntry> listRemote(Device d, String dirB64) {
-        List<FileEntry> list = new ArrayList<>();
         try {
+            List<FileEntry> list = new ArrayList<>();
             Map<String, String> p = new HashMap<>();
             p.put("dir", nullToEmpty(dirB64));
             String json = httpGetRaw(signedUrl(d, "/files", p, "GET", null));
@@ -1153,8 +1161,10 @@ public final class LanCore {
                 list.add(new FileEntry(o.getString("name"), o.getString("path"),
                         o.getBoolean("dir"), o.optLong("size")));
             }
-        } catch (Throwable ignored) { }
-        return list;
+            return list;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public boolean download(Device d, FileEntry e, File local, ProgressListener progress) {

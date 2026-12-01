@@ -1,0 +1,18 @@
+<Project>
+  <!--
+    版本号单一来源仍然是仓库根目录 version.json。
+    MSI 升级时会比较 exe/dll 的文件版本；如果程序集一直停留在默认 1.0.0.0，
+    Windows Installer 可能跳过替换旧文件，界面就会一直显示旧版本号。
+    这里在编译期把 desktop.version 写进程序集版本，保证每次发版都能覆盖安装。
+  -->
+  <PropertyGroup>
+    <_VspVersionJson>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\version.json'))</_VspVersionJson>
+    <_VspDesktopVersion>$([System.Text.RegularExpressions.Regex]::Match($(_VspVersionJson), '&quot;desktop&quot;\s*:\s*\{[^}]*?&quot;version&quot;\s*:\s*&quot;([^&quot;]+)&quot;').Groups[1].Value)</_VspDesktopVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_VspDesktopVersion)' != ''">
+    <Version>$(_VspDesktopVersion)</Version>
+    <FileVersion>$(_VspDesktopVersion).0</FileVersion>
+    <AssemblyVersion>$(_VspDesktopVersion).0</AssemblyVersion>
+  </PropertyGroup>
+</Project>

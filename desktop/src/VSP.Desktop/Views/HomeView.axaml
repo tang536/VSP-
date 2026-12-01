@@ -5,8 +5,8 @@
              x:Class="VSP.Desktop.Views.HomeView"
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <Grid Margin="28,24" MaxWidth="1024">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <Grid Margin="28,24">
             <StackPanel Spacing="0">
                 <!-- 与 Web 首页一致的解析框：按钮固定在右侧，输入框自适应 -->
                 <DockPanel LastChildFill="True">

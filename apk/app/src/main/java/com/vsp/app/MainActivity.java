@@ -233,8 +233,12 @@ public class MainActivity extends Activity {
     private TextView lanStatusText, lanBreadcrumbText;
     private TextView lanStreamFpsText, lanStreamFpsFullText;
     private TextView lanQualityLow, lanQualityMedium, lanQualityHigh;
+    private TextView lanQualityLowFull, lanQualityMediumFull, lanQualityHighFull;
     private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
     private volatile int lanQualityGeneration;
+    private boolean lanLocalDisconnect;
+    private boolean lanFullscreenChanging;
+    private String lanConnectedName;
     private android.widget.Switch lanToggleTransfer, lanToggleControl;
     private DeviceGlyphView lanDeviceGlyph;
     private TextView lanDeviceName;
@@ -1816,11 +1820,14 @@ public class MainActivity extends Activity {
         lanQualityLow = pageLanDevice.findViewById(R.id.lan_quality_low);
         lanQualityMedium = pageLanDevice.findViewById(R.id.lan_quality_medium);
         lanQualityHigh = pageLanDevice.findViewById(R.id.lan_quality_high);
+        lanQualityLowFull = pageLanDevice.findViewById(R.id.lan_quality_low_full);
+        lanQualityMediumFull = pageLanDevice.findViewById(R.id.lan_quality_medium_full);
+        lanQualityHighFull = pageLanDevice.findViewById(R.id.lan_quality_high_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
         pageLanDevice.findViewById(R.id.lan_device_nearby).setOnClickListener(v -> showLanDevicesDialog());
-        pageLanDevice.findViewById(R.id.lan_disconnect).setOnClickListener(v -> disconnectLan());
+        pageLanDevice.findViewById(R.id.lan_disconnect).setOnClickListener(v -> confirmDisconnectLan());
         pageLanDevice.findViewById(R.id.lan_dir_up).setOnClickListener(v -> {
             if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
         });
@@ -1847,6 +1854,9 @@ public class MainActivity extends Activity {
         lanQualityLow.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_LOW));
         lanQualityMedium.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_MEDIUM));
         lanQualityHigh.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_HIGH));
+        lanQualityLowFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_LOW));
+        lanQualityMediumFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_MEDIUM));
+        lanQualityHighFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_HIGH));
         refreshLanQualityUi();
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
@@ -1923,6 +1933,7 @@ public class MainActivity extends Activity {
 
     /** 远控画质：只影响主控端请求的采集规格，旧版被控端忽略该参数时仍按原画质工作。 */
     private void setLanQuality(String quality) {
+        if (isFinishing() || isDestroyed()) return;
         String normalized = LanCore.normalizeQuality(quality);
         if (normalized.equals(lanQuality)) return;
         lanQuality = normalized;
@@ -1940,6 +1951,9 @@ public class MainActivity extends Activity {
         styleLanQualityTab(lanQualityLow, LanCore.QUALITY_LOW.equals(lanQuality));
         styleLanQualityTab(lanQualityMedium, LanCore.QUALITY_MEDIUM.equals(lanQuality));
         styleLanQualityTab(lanQualityHigh, LanCore.QUALITY_HIGH.equals(lanQuality));
+        styleLanQualityTab(lanQualityLowFull, LanCore.QUALITY_LOW.equals(lanQuality));
+        styleLanQualityTab(lanQualityMediumFull, LanCore.QUALITY_MEDIUM.equals(lanQuality));
+        styleLanQualityTab(lanQualityHighFull, LanCore.QUALITY_HIGH.equals(lanQuality));
     }
 
     private void styleLanQualityTab(TextView tab, boolean active) {
@@ -2068,10 +2082,12 @@ public class MainActivity extends Activity {
 
     /** 连接状态变化：连接成功跳到设备页，断开后回到列表页。 */
     private void applyLanConnection() {
-        if (lan == null) return;
+        if (lan == null || isFinishing() || isDestroyed()) return;
         LanCore.Device peer = lan.getConnectedDevice();
         if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
         if (peer != null) {
+            lanLocalDisconnect = false;
+            lanConnectedName = peer.name;
             lanConnecting = null;
             lanSelected = peer;
             lanDirStack.clear();
@@ -2084,6 +2100,13 @@ public class MainActivity extends Activity {
             applyLanToggleUi();
             switchPage(PAGE_LAN_DEVICE);
         } else {
+            // 本机主动断开与对端断开要分开提示：后者必须让用户知道连接已经没了。
+            String droppedName = lanSelected != null ? lanSelected.name
+                    : (lanConnectedName != null ? lanConnectedName : "对方");
+            boolean hadPeer = lanSelected != null || lanConnectedName != null;
+            lanConnectedName = null;
+            boolean local = lanLocalDisconnect;
+            lanLocalDisconnect = false;
             if (lanSelected != null) {
                 lanSelected = null;
                 lanDirStack.clear();
@@ -2100,11 +2123,29 @@ public class MainActivity extends Activity {
             if (currentPage == PAGE_LAN_DEVICE) switchPage(PAGE_LAN);
             if (lanDiscovery != null) lanDiscovery.setVisibility(lanAnyEnabled() ? View.VISIBLE : View.GONE);
             renderLanDevices();
+            if (lanStatusText != null)
+                lanStatusText.setText(local ? "已断开连接" : "对方已断开连接");
+            if (!local && hadPeer)
+                Toast.makeText(this, droppedName + " 已断开连接", Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** 断开前确认，避免误触后直接丢失连接。 */
+    private void confirmDisconnectLan() {
+        if (lan == null) return;
+        if (lan.getConnectedDevice() == null && lanSelected == null) return;
+        String name = lanSelected != null ? lanSelected.name : "当前设备";
+        new AlertDialog.Builder(this)
+                .setTitle("断开连接")
+                .setMessage("确定要断开与 " + name + " 的连接吗？断开后需要重新申请。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("断开", (dialog, which) -> disconnectLan())
+                .show();
     }
 
     private void disconnectLan() {
         lanConnecting = null;
+        lanLocalDisconnect = true;
         stopLanControl(true);
         if (lan != null) lan.disconnect();
         if (lanStatusText != null) lanStatusText.setText("已断开连接");
@@ -2273,8 +2314,20 @@ public class MainActivity extends Activity {
             final java.util.List<LanCore.FileEntry> files = lan.listRemote(dev, dir);
             ui.post(() -> {
                 // 用户可能已切换设备/离开页面，避免用过期数据覆盖当前列表
+                if (isFinishing() || isDestroyed()) return;
                 if (lanSelected != dev || lanFileList == null) return;
                 lanFileList.removeAllViews();
+                if (files == null) {
+                    // 网络/协议失败和空目录必须分开提示，否则用户会误以为对方目录没文件。
+                    TextView error = new TextView(this);
+                    error.setText("读取失败，请检查连接后重试");
+                    error.setTextColor(P.dim);
+                    error.setTextSize(12);
+                    error.setPadding(0, 12, 0, 12);
+                    lanFileList.addView(error);
+                    applyThemeToTree(lanFileList);
+                    return;
+                }
                 for (LanCore.FileEntry f : files) {
                     View row = getLayoutInflater().inflate(R.layout.item_lan_file, lanFileList, false);
                     ((TextView) row.findViewById(R.id.lf_name)).setText(f.name + (f.dir ? "/" : ""));
@@ -2288,7 +2341,7 @@ public class MainActivity extends Activity {
                 }
                 if (files.isEmpty()) {
                     TextView empty = new TextView(this);
-                    empty.setText("（空目录或读取失败）");
+                    empty.setText("（空目录）");
                     empty.setTextColor(P.dim);
                     empty.setTextSize(12);
                     empty.setPadding(0, 12, 0, 12);
@@ -2597,6 +2650,7 @@ public class MainActivity extends Activity {
 
     private void failLanControl(int token, String message) {
         ui.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
             if (token != lanControlToken) return;
             lanControlRequesting = false;
             lanControlling = false;
@@ -2696,13 +2750,20 @@ public class MainActivity extends Activity {
      * 退出时恢复系统方向和状态栏，不影响其他页面的播放全屏。
      */
     private void setLanFullscreen(boolean on) {
-        if (lanFullscreenHost == null) return;
+        if (lanFullscreenHost == null || isFinishing() || isDestroyed()) return;
         // 只有“正在远控且设备页可见”时才允许进入全屏，页面隐藏/停止远控后立即收起。
         if (on && (!lanControlling || currentPage != PAGE_LAN_DEVICE
                 || lanControlPanel == null || lanControlPanel.getVisibility() != View.VISIBLE)) {
             return;
         }
         if (on == lanFullscreen) return;
+        // 连点“进入全屏”会在旋转尚未完成时再次改方向，部分机型会重建 Activity；
+        // 退出全屏必须始终放行，否则停止远控时可能把全屏层留在页面上。
+        if (on && lanFullscreenChanging) return;
+        if (on) {
+            lanFullscreenChanging = true;
+            ui.postDelayed(() -> lanFullscreenChanging = false, 500);
+        }
         lanFullscreen = on;
         lanFullscreenHost.setVisibility(on ? View.VISIBLE : View.GONE);
         try {
@@ -2727,7 +2788,11 @@ public class MainActivity extends Activity {
             final android.graphics.Bitmap bmp = decodeLanFrame(shot);
             if (bmp == null) return;
             ui.post(() -> {
-                if (!lanFullscreen || !lanControlling) { bmp.recycle(); return; }
+                if (isFinishing() || isDestroyed()
+                        || !lanFullscreen || !lanControlling) {
+                    bmp.recycle();
+                    return;
+                }
                 if (lanLastFrameBytes != shot && lanLastFrameBytes != null) { bmp.recycle(); return; }
                 setLanScreenBitmap(bmp);
             });

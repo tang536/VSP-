@@ -4,8 +4,8 @@
              x:Class="VSP.Desktop.Views.StorageView"
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <Grid Margin="28,22" MaxWidth="1024">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <Grid Margin="28,22">
             <StackPanel>
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">

@@ -394,6 +394,28 @@ public sealed class MainViewModel : BindableBase
     private string _lanStatus = "正在发现附近设备…";
     public string LanBreadcrumb => _lanDirStack.Count == 0 ? "共享目录" : "共享目录 / " + string.Join(" / ", _lanDirStack);
     private readonly Stack<string> _lanDirStack = new();
+    /// <summary>文件列表的空目录 / 读取失败提示，和「没有选中设备」区分开。</summary>
+    public string LanFilesMessage
+    {
+        get => _lanFilesMessage;
+        private set
+        {
+            if (Set(ref _lanFilesMessage, value)) Raise(nameof(HasLanFilesMessage));
+        }
+    }
+    private string _lanFilesMessage = "";
+    public bool HasLanFilesMessage => !string.IsNullOrEmpty(LanFilesMessage);
+    /// <summary>断开前先弹确认；确认后才真正通知对端。</summary>
+    public bool LanDisconnectConfirmVisible
+    {
+        get => _lanDisconnectConfirmVisible;
+        private set => Set(ref _lanDisconnectConfirmVisible, value);
+    }
+    private bool _lanDisconnectConfirmVisible;
+    /// <summary>区分本机主动断开与对端断开，后者需要弹通知。</summary>
+    private bool _lanLocalDisconnect;
+    /// <summary>记住当前/最近一次连接的名字；用户切到设备列表后 SelectedLanDevice 会被清空。</summary>
+    private string? _lanConnectedName;
     public bool LanBusy { get => _lanBusy; private set => Set(ref _lanBusy, value); }
     private bool _lanBusy;
     /// <summary>互传进度（0~1），由 LanView 显示为进度条。</summary>
@@ -502,6 +524,9 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanAcceptControlCommand { get; }
     public ICommand LanRejectControlCommand { get; }
     public ICommand LanDisconnectCommand { get; }
+    public ICommand LanDisconnectRequestCommand { get; }
+    public ICommand LanDisconnectConfirmCommand { get; }
+    public ICommand LanDisconnectCancelCommand { get; }
     public ICommand LanShowDevicesCommand { get; }
     public ICommand LanShowFilesCommand { get; }
     public ICommand LanRefreshCommand { get; }
@@ -605,6 +630,13 @@ public sealed class MainViewModel : BindableBase
         LanAcceptControlCommand = new RelayCommand(() => DecideIncomingControl(true));
         LanRejectControlCommand = new RelayCommand(() => DecideIncomingControl(false));
         LanDisconnectCommand = new RelayCommand(DisconnectLan);
+        LanDisconnectRequestCommand = new RelayCommand(RequestDisconnectLan);
+        LanDisconnectConfirmCommand = new RelayCommand(() =>
+        {
+            LanDisconnectConfirmVisible = false;
+            DisconnectLan();
+        });
+        LanDisconnectCancelCommand = new RelayCommand(() => LanDisconnectConfirmVisible = false);
         LanShowDevicesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice = null; LanFilesVisible = false; });
         LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LoadReceivedFiles(); LanFilesVisible = true; });
         LanRefreshCommand = new RelayCommand(() => RefreshLanDevices());
@@ -769,10 +801,19 @@ public sealed class MainViewModel : BindableBase
     public async Task PreviewLocalAsync(LocalMedia media)
     {
         await Task.CompletedTask;
-        var isImage = MediaUtil.IsImage(media.Path);
-        var isAudio = !isImage && MediaUtil.IsAudio(media.Path);
-        var url = isImage ? new Uri(media.Path).AbsoluteUri : _services.Preview.Register("file:///" + media.Path.Replace('\\', '/'));
-        ShowPreview(new PreviewRequest(media.Name, url, isImage, isAudio));
+        try
+        {
+            var isImage = MediaUtil.IsImage(media.Path);
+            var isAudio = !isImage && MediaUtil.IsAudio(media.Path);
+            // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
+            // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
+            var url = new Uri(Path.GetFullPath(media.Path)).AbsoluteUri;
+            ShowPreview(new PreviewRequest(media.Name, url, isImage, isAudio));
+        }
+        catch (Exception ex)
+        {
+            Status = "失败：无法预览本地文件：" + ex.Message;
+        }
     }
 
     private void ShowPreview(PreviewRequest request)
@@ -1182,25 +1223,54 @@ public sealed class MainViewModel : BindableBase
                 _lanConnectCts?.Cancel();
                 SelectedLanDevice = peer;
             }
+            _lanConnectedName = peer.Name;
+            _lanLocalDisconnect = false;
+            LanDisconnectConfirmVisible = false;
             LanStatus = $"已连接 {peer.Name}，可互传文件或远程控制";
             RequestCloseLanDevices?.Invoke();
         }
         else
         {
+            // 对端主动断开时保留名字，断开提示才说得清是谁。
+            var droppedName = SelectedLanDevice?.Name ?? _lanConnectedName ?? "对方";
+            var hadPeer = SelectedLanDevice is not null || _lanConnectedName is not null;
+            _lanConnectedName = null;
+            var local = _lanLocalDisconnect;
+            _lanLocalDisconnect = false;
+            LanDisconnectConfirmVisible = false;
             AbortLanControl();
             if (SelectedLanDevice is not null) SelectedLanDevice = null;
-            LanStatus = "已断开连接";
+            if (local)
+            {
+                LanStatus = "已断开连接";
+            }
+            else
+            {
+                LanStatus = "对方已断开连接";
+                if (hadPeer) LanNotification?.Invoke($"{droppedName} 已断开连接");
+            }
         }
         RefreshLanDevices();
+    }
+
+    /// <summary>断开前弹确认，避免误触。</summary>
+    private void RequestDisconnectLan()
+    {
+        if (_lan?.ConnectedPeer is null && SelectedLanDevice is null) return;
+        // 「附近设备」是独立窗口，先关掉它，主窗口里的确认浮层才看得见。
+        RequestCloseLanDevices?.Invoke();
+        LanDisconnectConfirmVisible = true;
     }
 
     /// <summary>断开当前连接，并通知对端同步断开。</summary>
     private void DisconnectLan()
     {
         _lanConnectCts?.Cancel();
+        _lanLocalDisconnect = true;
         _lan?.Disconnect();
         if (_lan?.ConnectedPeer is null)
         {
+            _lanConnectedName = null;
             SelectedLanDevice = null;
             LanStatus = "已断开连接";
         }
@@ -1266,11 +1336,16 @@ public sealed class MainViewModel : BindableBase
     private void LoadReceivedFiles()
     {
         LanRemoteFiles.Clear();
+        LanFilesMessage = "";
         if (_lan is null) return;
         try
         {
             var root = _lan.ShareRoot;
-            if (!Directory.Exists(root)) return;
+            if (!Directory.Exists(root))
+            {
+                LanFilesMessage = "还没有收到文件";
+                return;
+            }
             foreach (var file in Directory.GetFiles(root)
                          .Select(f => new FileInfo(f))
                          .OrderByDescending(f => f.LastWriteTime))
@@ -1283,13 +1358,18 @@ public sealed class MainViewModel : BindableBase
                     Size = file.Length
                 });
             }
+            if (LanRemoteFiles.Count == 0) LanFilesMessage = "还没有收到文件";
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LanFilesMessage = "读取失败：" + ex.Message;
+        }
     }
 
     private async Task RefreshLanFilesAsync()
     {
         LanRemoteFiles.Clear();
+        LanFilesMessage = "";
         if (_lan is null || SelectedLanDevice is null) return;
         LanBusy = true;
         LanStatus = "正在读取对方文件…";
@@ -1297,10 +1377,29 @@ public sealed class MainViewModel : BindableBase
         {
             var dir = _lanDirStack.Count == 0 ? "" : EncodeLan(string.Join("/", _lanDirStack));
             var files = await _lan.ListRemoteAsync(SelectedLanDevice, dir);
+            if (files is null)
+            {
+                // 空数组代表目录确实为空；null 代表请求失败，两者不能混在一起。
+                LanFilesMessage = "读取失败，请检查连接后重试";
+                LanStatus = LanFilesMessage;
+                return;
+            }
             foreach (var f in files) LanRemoteFiles.Add(f);
-            LanStatus = $"文件 {files.Count} 项";
+            if (files.Count == 0)
+            {
+                LanFilesMessage = "该目录为空";
+                LanStatus = "该目录为空";
+            }
+            else
+            {
+                LanStatus = $"文件 {files.Count} 项";
+            }
         }
-        catch (Exception ex) { LanStatus = "读取失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            LanFilesMessage = "读取失败：" + ex.Message;
+            LanStatus = LanFilesMessage;
+        }
         finally { LanBusy = false; }
     }
 

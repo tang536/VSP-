@@ -35,9 +35,9 @@
                                             IsVisible="{Binding !IsConnected}"
                                             Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).LanConnectCommand}"
                                             CommandParameter="{Binding}" />
-                                    <Button Grid.Column="2" Classes="ghost small" Width="64" Height="32" Content="已连接"
+                                    <Button Grid.Column="2" Classes="ghost small" Width="64" Height="32" Content="断开"
                                             IsVisible="{Binding IsConnected}"
-                                            Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).LanDisconnectCommand}" />
+                                            Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).LanDisconnectRequestCommand}" />
                                 </Grid>
                             </Border>
                         </DataTemplate>

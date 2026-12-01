@@ -88,9 +88,9 @@
                             <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}"
                                                    IsVisible="{Binding !IsRemoteControlling}" />
 
-                            <!-- 远控面板：画面 + 画质 / 全屏操作条，整块只在远控时显示 -->
-                            <Grid IsVisible="{Binding IsRemoteControlling}" RowDefinitions="*,Auto">
-                                <Border Grid.Row="0" Background="#000000" CornerRadius="6" ClipToBounds="True"
+                            <!-- 远控面板：画质与全屏入口作为画面内浮层，不再占用独立控制条 -->
+                            <Grid IsVisible="{Binding IsRemoteControlling}">
+                                <Border Background="#000000" CornerRadius="6" ClipToBounds="True"
                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinHeight="180">
                                     <Panel>
                                         <Image x:Name="RemoteScreen"
@@ -107,42 +107,44 @@
                                                        Foreground="#5EE7A8" FontSize="11" FontWeight="Bold" />
                                         </Border>
 
-                                        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="10"
+                                        <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10"
                                                 Background="#99000000" CornerRadius="4" Padding="10,4">
-                                            <TextBlock Text="手指移动鼠标 · 轻点单击 · 拖动拖拽"
+                                            <TextBlock Text="轻点单击 · 拖动拖拽"
                                                        Foreground="#B8FFFFFF" FontSize="11" />
                                         </Border>
-                                    </Panel>
-                                </Border>
 
-                                <!-- 画质与横屏全屏入口都放在控制页内；离开页面/停止远控时随面板一起隐藏 -->
-                                <Border Grid.Row="1" Classes="card" Padding="10,8" Margin="0,8,0,0">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-                                        <TextBlock Grid.Column="0" Text="画质" Classes="dim" FontSize="12"
-                                                   VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14"
-                                                    Margin="14,0,0,0" VerticalAlignment="Center">
-                                            <RadioButton GroupName="LanQuality" Content="流畅" FontSize="12"
-                                                         IsChecked="{Binding LanQualityLow, Mode=TwoWay}" />
-                                            <RadioButton GroupName="LanQuality" Content="均衡" FontSize="12"
-                                                         IsChecked="{Binding LanQualityMedium, Mode=TwoWay}" />
-                                            <RadioButton GroupName="LanQuality" Content="高清" FontSize="12"
-                                                         IsChecked="{Binding LanQualityHigh, Mode=TwoWay}" />
-                                        </StackPanel>
-                                        <Button Grid.Column="2" x:Name="LanFullscreenButton" Classes="ghost small"
-                                                Click="FullScreen_Click"
-                                                ToolTip.Tip="全屏 / 退出全屏（双击画面）">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <PathIcon x:Name="FullscreenEnterIcon"
-                                                          Data="{StaticResource IconFullscreen}"
-                                                          Width="14" Height="14" />
-                                                <PathIcon x:Name="FullscreenExitIcon"
-                                                          Data="{StaticResource IconFullscreenExit}"
-                                                          Width="14" Height="14" IsVisible="False" />
-                                                <TextBlock x:Name="FullscreenLabel" Text="全屏" />
+                                        <!-- 直播式浮层：画质切换 + 横屏全屏都嵌在画面底部 -->
+                                        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="10"
+                                                Background="#B3000000" CornerRadius="6" Padding="10,5">
+                                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                <TextBlock Text="画质" Foreground="#B8FFFFFF" FontSize="11"
+                                                           VerticalAlignment="Center" />
+                                                <RadioButton GroupName="LanQuality" Content="流畅" FontSize="11"
+                                                             Foreground="#E8FFFFFF"
+                                                             IsChecked="{Binding LanQualityLow, Mode=TwoWay}" />
+                                                <RadioButton GroupName="LanQuality" Content="均衡" FontSize="11"
+                                                             Foreground="#E8FFFFFF"
+                                                             IsChecked="{Binding LanQualityMedium, Mode=TwoWay}" />
+                                                <RadioButton GroupName="LanQuality" Content="高清" FontSize="11"
+                                                             Foreground="#E8FFFFFF"
+                                                             IsChecked="{Binding LanQualityHigh, Mode=TwoWay}" />
+                                                <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" />
+                                                <Button x:Name="LanFullscreenButton" Classes="ghost small"
+                                                        Click="FullScreen_Click"
+                                                        ToolTip.Tip="全屏 / 退出全屏（双击画面）">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <PathIcon x:Name="FullscreenEnterIcon"
+                                                                  Data="{StaticResource IconFullscreen}"
+                                                                  Width="14" Height="14" />
+                                                        <PathIcon x:Name="FullscreenExitIcon"
+                                                                  Data="{StaticResource IconFullscreenExit}"
+                                                                  Width="14" Height="14" IsVisible="False" />
+                                                        <TextBlock x:Name="FullscreenLabel" Text="全屏" />
+                                                    </StackPanel>
+                                                </Button>
                                             </StackPanel>
-                                        </Button>
-                                    </Grid>
+                                        </Border>
+                                    </Panel>
                                 </Border>
                             </Grid>
                         </Grid>
@@ -151,6 +153,9 @@
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="{Binding LanFileTitle}" Classes="dim" Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding LanFilesMessage}" Classes="dim" FontSize="12"
+                                           Margin="8,10,0,10" TextWrapping="Wrap"
+                                           IsVisible="{Binding HasLanFilesMessage}" />
                                 <ItemsControl ItemsSource="{Binding LanRemoteFiles}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -178,12 +183,31 @@
                             <Button Classes="ghost small" Content="发送文件" Width="90"
                                     Command="{Binding LanUploadCommand}" />
                             <Button Classes="ghost small" Content="断开连接" Width="90"
-                                    Command="{Binding LanDisconnectCommand}" />
+                                    Command="{Binding LanDisconnectRequestCommand}" />
                         </StackPanel>
                         <Button Classes="primary small" Content="{Binding LanControlToggleText}"
                                 HorizontalAlignment="Stretch" Height="38"
                                 Command="{Binding LanToggleControlCommand}" />
                     </StackPanel>
+
+                    <!-- 断开确认：避免误触后直接失去连接 -->
+                    <Border Grid.RowSpan="3" IsVisible="{Binding LanDisconnectConfirmVisible}"
+                            Background="#99000000" CornerRadius="6">
+                        <Border Classes="card" Padding="24" MaxWidth="380"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="断开连接" Classes="h2" />
+                                <TextBlock Text="断开后需要重新申请连接，确定继续吗？"
+                                           Classes="sub" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                    <Button Classes="ghost" Content="取消"
+                                            Command="{Binding LanDisconnectCancelCommand}" />
+                                    <Button Classes="primary" Content="断开"
+                                            Command="{Binding LanDisconnectConfirmCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

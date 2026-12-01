@@ -9,6 +9,8 @@ echo [1/4] Preparing embedded Python runtime...
 if errorlevel 1 goto :fail
 
 echo [2/4] Publishing self-contained win-x64 app...
+rem Clean the publish folder so stale files from the previous build are not packed into the MSI.
+if exist "%ROOT%publish\win-x64" rmdir /S /Q "%ROOT%publish\win-x64"
 "%DOTNET%" publish "%ROOT%src\VSP.Desktop\VSP.Desktop.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false --nologo -o "%ROOT%publish\win-x64"
 if errorlevel 1 goto :fail
 

@@ -507,7 +507,14 @@ public sealed class LanService : IDisposable
             switch (path)
             {
                 case "/hello": Respond(stream, 200, $"{_deviceName}|pc"); break;
-                case "/files": await RespondJsonAsync(stream, ListFiles(qs.GetValueOrDefault("dir"))); break;
+                case "/files":
+                    {
+                        // 返回 null 表示目录读取失败；空列表只代表目录确实为空。
+                        var files = ListFiles(qs.GetValueOrDefault("dir"));
+                        if (files is null) Respond(stream, 500, "read failed");
+                        else await RespondJsonAsync(stream, files);
+                        break;
+                    }
                 case "/dl": await ServeDownloadAsync(stream, qs.GetValueOrDefault("path"), headers.GetValueOrDefault("Range")); break;
                 case "/ul": await ReceiveUploadAsync(stream, qs.GetValueOrDefault("name"), body,
                                long.TryParse(qs.GetValueOrDefault("off"), out var off) ? off : 0,
@@ -750,14 +757,15 @@ public sealed class LanService : IDisposable
         return result;
     }
 
-    private List<LanFileEntry> ListFiles(string? dirB64)
+    /// <summary>读取共享目录；null 表示路径非法或读取失败，空列表表示目录确实为空。</summary>
+    private List<LanFileEntry>? ListFiles(string? dirB64)
     {
         var result = new List<LanFileEntry>();
         try
         {
             var dir = DecodePath(dirB64);
             var full = Path.GetFullPath(string.IsNullOrEmpty(dir) ? _shareRoot : Path.Combine(_shareRoot, dir));
-            if (!IsUnderRoot(full)) return result;
+            if (!IsUnderRoot(full)) return null;
             foreach (var f in Directory.EnumerateDirectories(full))
                 result.Add(new LanFileEntry
                 {
@@ -773,7 +781,7 @@ public sealed class LanService : IDisposable
                 });
             }
         }
-        catch { }
+        catch { return null; }
         return result.OrderBy(x => !x.IsDir).ThenBy(x => x.Name).ToList();
     }
 
@@ -1206,7 +1214,8 @@ public sealed class LanService : IDisposable
         catch { return null; }
     }
 
-    public async Task<List<LanFileEntry>> ListRemoteAsync(LanDevice dev, string? dirB64 = null)
+    /// <summary>读取对端目录；返回 null 表示请求失败，空列表表示目录确实为空。</summary>
+    public async Task<List<LanFileEntry>?> ListRemoteAsync(LanDevice dev, string? dirB64 = null)
     {
         try
         {
@@ -1214,7 +1223,7 @@ public sealed class LanService : IDisposable
                 new() { ["dir"] = dirB64 ?? "" }));
             return JsonSerializer.Deserialize<List<LanFileEntry>>(json) ?? [];
         }
-        catch { return []; }
+        catch { return null; }
     }
 
     public async Task<bool> DownloadAsync(LanDevice dev, LanFileEntry entry, string localPath,
