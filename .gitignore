@@ -47,6 +47,7 @@ desktop/shots/
 desktop/publish/
 desktop/packaging/runtime/
 desktop/packaging/cache/
+desktop/packaging/VSPDesktop.wxs
 # 只有更新索引入库；安装包走 GitHub Release 资产分发，不进仓库
 # （单包 ~84MB，进 git 会永久撑大历史，GitHub 也会报 GH001 大文件告警）
 !desktop/dist/

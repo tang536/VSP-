@@ -17,8 +17,10 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 
@@ -70,9 +72,20 @@ public final class LanScreenService extends Service {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** 图像回调放在独立线程：60fps 的 JPEG 拷贝绝不能占用主线程，否则远控久了会 ANR/被系统杀。 */
+    private HandlerThread captureThread;
+    private Handler captureHandler;
+    /** 屏幕可能是 120Hz，限制到约 60fps，避免每帧都分配大 JPEG 数组拖垮 GC。 */
+    private volatile long lastFrameAt;
+    /** 每次授权/释放递增；旧 MediaProjection 的 onStop 不能误停新会话。 */
+    private volatile int sessionGen;
     private volatile MediaProjection projection;
     private volatile ImageReader imageReader;
     private volatile VirtualDisplay virtualDisplay;
+    /** onStop 与 onDestroy 都会触发收尾，确保只回调一次。 */
+    private volatile boolean stoppedNotified;
+    /** 只有真正建起虚拟屏后才算共享成功；启动失败不要用「已停止」覆盖错误提示。 */
+    private volatile boolean projectionReady;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -80,11 +93,15 @@ public final class LanScreenService extends Service {
         // onStartCommand 里的任何异常都会直接杀进程：这里统一兜住并转成状态提示。
         try {
             if (!startForegroundCompat()) {
+                stopPrepareService();
                 reportError("无法启动屏幕共享前台服务，请检查通知权限");
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            if (intent == null) return START_STICKY; // 服务被系统重建，等新的授权 Intent。
+            // 真正的屏幕共享前台服务已经接管，结束系统授权期间的占位服务，
+            // 通知栏只保留一条「正在共享屏幕」。
+            stopPrepareService();
+            if (intent == null) { stopSelf(); return START_NOT_STICKY; } // 服务被系统重建，授权 Intent 已丢失，不能假装还在共享。
             int code = intent.getIntExtra(EXTRA_CODE, 0);
             Intent data;
             if (Build.VERSION.SDK_INT >= 33) data = intent.getParcelableExtra(EXTRA_DATA, Intent.class);
@@ -97,12 +114,13 @@ public final class LanScreenService extends Service {
             setupProjection(code, data);
         } catch (Throwable t) {
             Log.e(TAG, "onStartCommand failed", t);
+            stopPrepareService();
             reportError(t.getMessage() == null ? "屏幕共享启动失败" : t.getMessage());
             release();
             stopSelf();
             return START_NOT_STICKY;
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     /** 整个构建过程都要兜住：NotificationCompat 类初始化失败也属于可恢复故障，不能崩掉进程。 */
@@ -145,8 +163,36 @@ public final class LanScreenService extends Service {
         try { cb.accept(message); } catch (Throwable ignored) { }
     }
 
+    private void stopPrepareService() {
+        try { stopService(new Intent(this, LanPrepareService.class)); } catch (Throwable ignored) { }
+    }
+
+    /** 用户/系统停止共享后通知 LanCore 清理会话；onStop 和 onDestroy 只生效一次。 */
+    private void notifyStopped() {
+        if (stoppedNotified) return;
+        stoppedNotified = true;
+        Runnable cb = onStopped;
+        if (cb != null) {
+            try { cb.run(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 懒加载采集线程；只会在主线程创建。 */
+    private Handler captureHandler() {
+        if (captureHandler == null) {
+            captureThread = new HandlerThread("vsp-screen-capture");
+            captureThread.start();
+            captureHandler = new Handler(captureThread.getLooper());
+        }
+        return captureHandler;
+    }
+
     private void setupProjection(int code, Intent data) {
         try {
+            // 同一个服务实例可能收到第二次授权：先把旧投影彻底释放，避免旧回调误停新会话。
+            if (projection != null) release();
+            stoppedNotified = false;
+            final int gen = ++sessionGen;
             MediaProjectionManager mpm =
                     (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) throw new IllegalStateException("系统不支持屏幕共享");
@@ -156,10 +202,19 @@ public final class LanScreenService extends Service {
             projection = granted;
             // Android 14+ 要求在 createVirtualDisplay 之前注册回调，否则系统会拒绝捕获。
             projection.registerCallback(new MediaProjection.Callback() {
-                @Override public void onStop() { main.post(() -> { release(); stopSelf(); }); }
+                @Override public void onStop() {
+                    main.post(() -> {
+                        // 旧投影的回调晚到时不能把新会话一起停掉。
+                        if (gen != sessionGen) return;
+                        notifyStopped();
+                        release();
+                        stopSelf();
+                    });
+                }
             }, main);
 
             createDisplay(false);
+            projectionReady = true;
         } catch (Throwable t) {
             Log.e(TAG, "setupProjection failed", t);
             reportError(t.getMessage() == null ? "屏幕共享开启失败" : t.getMessage());
@@ -205,12 +260,15 @@ public final class LanScreenService extends Service {
             if (r != imageReader) return;
             try (Image img = r.acquireLatestImage()) {
                 if (img == null) return;
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastFrameAt < 16) return; // 仍在 try 内，Image 会被自动关闭
+                lastFrameAt = now;
                 ByteBuffer bb = img.getPlanes()[0].getBuffer();
                 byte[] jpeg = new byte[bb.remaining()];
                 bb.get(jpeg);
                 latestFrame = jpeg;
             } catch (Throwable ignored) { }
-        }, main);
+        }, captureHandler());
 
         VirtualDisplay display = virtualDisplay;
         if (display == null || !reuseDisplay) {
@@ -252,23 +310,33 @@ public final class LanScreenService extends Service {
         virtualDisplay = null;
         imageReader = null;
         latestFrame = null;
+        lastFrameAt = 0;
+        // 先摘掉监听再 close，避免采集线程在 close 之后继续收到原生回调。
+        try { if (reader != null) reader.setOnImageAvailableListener(null, null); } catch (Throwable ignored) { }
         try { if (display != null) display.release(); } catch (Throwable ignored) { }
         try { if (reader != null) reader.close(); } catch (Throwable ignored) { }
     }
 
     private void release() {
+        // 先让所有旧回调失效，再释放捕获和投影，避免 onStop 重入当前会话。
+        sessionGen++;
+        projectionReady = false;
         releaseDisplay();
-        try { if (projection != null) projection.stop(); } catch (Throwable ignored) { }
+        MediaProjection old = projection;
         projection = null;
+        try { if (old != null) old.stop(); } catch (Throwable ignored) { }
     }
 
     @Override
     public void onDestroy() {
+        if (projectionReady) notifyStopped();
         release();
-        instance = null;
-        Runnable cb = onStopped;
-        if (cb != null) {
-            try { cb.run(); } catch (Throwable ignored) { }
+        if (instance == this) instance = null;
+        HandlerThread t = captureThread;
+        captureThread = null;
+        captureHandler = null;
+        if (t != null) {
+            try { t.quitSafely(); } catch (Throwable ignored) { }
         }
         super.onDestroy();
     }

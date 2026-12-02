@@ -456,6 +456,7 @@ public sealed class MainViewModel : BindableBase
             Raise(nameof(LanQualityLow));
             Raise(nameof(LanQualityMedium));
             Raise(nameof(LanQualityHigh));
+            Raise(nameof(LanQualityIndex));
             if (IsRemoteControlling)
             {
                 try { _lanStreamCts?.Cancel(); } catch { }
@@ -479,6 +480,17 @@ public sealed class MainViewModel : BindableBase
     {
         get => LanQuality == "high";
         set { if (value) LanQuality = "high"; }
+    }
+
+    /// <summary>远控浮层画质选择器索引：0 流畅 / 1 均衡 / 2 高清。</summary>
+    public int LanQualityIndex
+    {
+        get => LanQuality switch { "low" => 0, "high" => 2, _ => 1 };
+        set
+        {
+            if (value is < 0 or > 2) return;
+            LanQuality = value switch { 0 => "low", 2 => "high", _ => "medium" };
+        }
     }
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
@@ -567,8 +579,22 @@ public sealed class MainViewModel : BindableBase
     private int _returnPage;
     private Views.PreviewViewModel? _preview;
     public Views.PreviewViewModel? Preview { get => _preview; private set => Set(ref _preview, value); }
-    public bool IsPlayerFullScreen { get => _isPlayerFullScreen; private set => Set(ref _isPlayerFullScreen, value); }
+    public bool IsPlayerFullScreen
+    {
+        get => _isPlayerFullScreen;
+        private set { if (Set(ref _isPlayerFullScreen, value)) Raise(nameof(IsPageFullScreen)); }
+    }
     private bool _isPlayerFullScreen;
+
+    /// <summary>远控画面全屏：与播放器全屏一样隐藏顶栏、侧边栏并让页面铺满窗口。</summary>
+    public bool IsLanFullScreen
+    {
+        get => _isLanFullScreen;
+        set { if (Set(ref _isLanFullScreen, value)) Raise(nameof(IsPageFullScreen)); }
+    }
+    private bool _isLanFullScreen;
+
+    public bool IsPageFullScreen => IsPlayerFullScreen || IsLanFullScreen;
 
     public MainViewModel(AppServices services)
     {
@@ -1689,7 +1715,7 @@ public sealed class MainViewModel : BindableBase
                     LanScreenFrame = frame;
                     // 等这一轮渲染结束后再释放旧帧，避免渲染线程仍持有旧位图。
                     if (old is not null)
-                        Avalonia.Threading.Dispatcher.UIThread.Post(old.Dispose, Avalonia.Threading.DispatcherPriority.Background);
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => { try { old.Dispose(); } catch { } }, Avalonia.Threading.DispatcherPriority.Background);
                     CountLanFrame();
                 });
             }
@@ -1727,15 +1753,24 @@ public sealed class MainViewModel : BindableBase
             _lanFpsWindowStart = 0;
             _lanFpsFrames = 0;
             if (old is not null)
-                Avalonia.Threading.Dispatcher.UIThread.Post(old.Dispose, Avalonia.Threading.DispatcherPriority.Background);
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { try { old.Dispose(); } catch { } }, Avalonia.Threading.DispatcherPriority.Background);
         });
     }
 
     private static void Dispatch(Action a)
     {
-        var app = Application.Current;
-        if (app is null) { a(); return; }
-        var disp = Avalonia.Threading.Dispatcher.UIThread;
-        if (disp.CheckAccess()) a(); else disp.Invoke(a);
+        // 应用正在退出/尚未初始化时，后台解码线程绝不能直接碰 Avalonia 对象：
+        // 旧实现会在 Application.Current 为 null 时原地执行，导致后台线程初始化 Dispatcher 崩溃。
+        if (Application.Current is null) return;
+        try
+        {
+            var disp = Avalonia.Threading.Dispatcher.UIThread;
+            if (disp.CheckAccess()) a();
+            else disp.Invoke(a);
+        }
+        catch
+        {
+            // 窗口关闭/Dispatcher 停止时丢弃这一帧，不能让解码线程带崩进程。
+        }
     }
 }

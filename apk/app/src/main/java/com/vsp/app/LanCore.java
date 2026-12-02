@@ -300,8 +300,8 @@ public final class LanCore {
                 multicastLock.acquire();
             }
         } catch (Throwable ignored) { }
-        new Thread(this::discoverLoop, "lan-discover").start();
-        new Thread(this::httpLoop, "lan-http").start();
+        startLanThread("lan-discover", this::discoverLoop);
+        startLanThread("lan-http", this::httpLoop);
         // 用户在系统通知/设置里停掉屏幕共享时，同步清掉远控会话，避免主控端一直等待。
         LanScreenService.onStopped = () -> {
             if (activeControlCid != null) {
@@ -333,6 +333,7 @@ public final class LanCore {
         LanScreenService.onStopped = null;
         LanScreenService.onError = null;
         clearControlState();
+        stopPrepareService();
         stopProjectionService();
         pool.shutdownNow();
     }
@@ -355,61 +356,63 @@ public final class LanCore {
                 }
             }
             if (sock == null) { status("发现服务启动失败：端口不可用"); return; }
+            // start()/stop() 可能在绑定期间并发发生；停止后不要把 socket 留在后台占着端口。
+            if (!running) { try { sock.close(); } catch (Throwable ignored) { } return; }
             udp = sock;
 
-        // Android 10+ 对受限广播 255.255.255.255 有系统限制，很多机型直接丢弃，
-        // 导致 PC 永远收不到 hello。改用每个网卡的子网定向广播地址（如 192.168.1.255），
-        // 这是 Android 上可靠发送 UDP 广播的标准做法；全局广播仅作为兜底保留。
-        final java.util.List<InetAddress> broadcastTargets = broadcastAddresses();
-        pool.execute(() -> {
-            int round = 0;
-            while (running) {
-                // 每次重建 hello，使其携带最新的已连接对端 id
-                byte[] hello = helloJson().getBytes(StandardCharsets.UTF_8);
-                for (InetAddress target : broadcastTargets) {
-                    try {
-                        udp.send(new DatagramPacket(hello, hello.length, target, UDP_PORT));
-                    } catch (Throwable ignored) { }
+            // Android 10+ 对受限广播 255.255.255.255 有系统限制，很多机型直接丢弃，
+            // 导致 PC 永远收不到 hello。改用每个网卡的子网定向广播地址（如 192.168.1.255），
+            // 这是 Android 上可靠发送 UDP 广播的标准做法；全局广播仅作为兜底保留。
+            final java.util.List<InetAddress> broadcastTargets = broadcastAddresses();
+            pool.execute(() -> {
+                int round = 0;
+                while (running) {
+                    // 每次重建 hello，使其携带最新的已连接对端 id
+                    byte[] hello = helloJson().getBytes(StandardCharsets.UTF_8);
+                    for (InetAddress target : broadcastTargets) {
+                        try {
+                            udp.send(new DatagramPacket(hello, hello.length, target, UDP_PORT));
+                        } catch (Throwable ignored) { }
+                    }
+                    // 跨网段/AP 隔离时广播不可达；对已知设备补定向 hello，解决单向发现。
+                    for (Device d : new ArrayList<>(devices.values())) {
+                        try {
+                            udp.send(new DatagramPacket(hello, hello.length,
+                                    InetAddress.getByName(d.ip), UDP_PORT));
+                        } catch (Throwable ignored) { }
+                    }
+                    // 兜底：部分路由器/Android 版本会把广播丢掉，但允许同网段单播。
+                    // 没发现任何设备时，每隔约 12 秒对本机 /24 发一轮定向 hello。
+                    if ((++round % 6 == 0) && devices.isEmpty()) sweepSubnet(hello);
+                    sleep(2000);
                 }
-                // 跨网段/AP 隔离时广播不可达；对已知设备补定向 hello，解决单向发现。
-                for (Device d : new ArrayList<>(devices.values())) {
-                    try {
-                        udp.send(new DatagramPacket(hello, hello.length,
-                                InetAddress.getByName(d.ip), UDP_PORT));
-                    } catch (Throwable ignored) { }
-                }
-                // 兜底：部分路由器/Android 版本会把广播丢掉，但允许同网段单播。
-                // 没发现任何设备时，每隔约 12 秒对本机 /24 发一轮定向 hello。
-                if ((++round % 6 == 0) && devices.isEmpty()) sweepSubnet(hello);
-                sleep(2000);
-            }
-        });
+            });
 
-        // 超时剔除线程（必须在阻塞的 receive 循环之前启动，否则永远执行不到）
-        pool.execute(() -> {
-            while (running) {
-                sleep(3000);
-                long cutoff = System.currentTimeMillis() - 30000;
-                boolean removed = false;
-                Iterator<Map.Entry<String, Device>> it = devices.entrySet().iterator();
-                while (it.hasNext()) {
-                    Map.Entry<String, Device> e = it.next();
-                    if (e.getValue().lastSeen < cutoff) {
-                        // 已连接设备不因超时自动断开；断开由 /unpair 或下面的心跳兜底处理。
-                        it.remove(); removed = true;
+            // 超时剔除线程（必须在阻塞的 receive 循环之前启动，否则永远执行不到）
+            pool.execute(() -> {
+                while (running) {
+                    sleep(3000);
+                    long cutoff = System.currentTimeMillis() - 30000;
+                    boolean removed = false;
+                    Iterator<Map.Entry<String, Device>> it = devices.entrySet().iterator();
+                    while (it.hasNext()) {
+                        Map.Entry<String, Device> e = it.next();
+                        if (e.getValue().lastSeen < cutoff) {
+                            // 已连接设备不因超时自动断开；断开由 /unpair 或下面的心跳兜底处理。
+                            it.remove(); removed = true;
+                        }
+                    }
+                    if (removed) changed();
+                    if (connectedPeerId != null) {
+                        long last = peerClaimsMeAt;
+                        if (last == 0) peerClaimsMeAt = System.currentTimeMillis();
+                        else if (System.currentTimeMillis() - last > 12000) {
+                            status("对方已断开连接");
+                            clearConnected();
+                        }
                     }
                 }
-                if (removed) changed();
-                if (connectedPeerId != null) {
-                    long last = peerClaimsMeAt;
-                    if (last == 0) peerClaimsMeAt = System.currentTimeMillis();
-                    else if (System.currentTimeMillis() - last > 12000) {
-                        status("对方已断开连接");
-                        clearConnected();
-                    }
-                }
-            }
-        });
+            });
 
             byte[] buf = new byte[4096];
             while (running) {
@@ -448,6 +451,11 @@ public final class LanCore {
             }
         } catch (Throwable t) {
             status("发现服务运行失败：" + t.getMessage());
+        } finally {
+            // 退出发现循环后释放 UDP 端口；否则 Activity 重建时新实例会绑定失败。
+            DatagramSocket old = udp;
+            udp = null;
+            try { if (old != null) old.close(); } catch (Throwable ignored) { }
         }
     }
 
@@ -517,10 +525,16 @@ public final class LanCore {
         try {
             http = new ServerSocket(HTTP_PORT);
         } catch (Throwable t) { status("HTTP 服务启动失败：" + t.getMessage()); return; }
+        if (!running) { try { http.close(); } catch (Throwable ignored) { } return; }
         while (running) {
             try {
                 Socket s = http.accept();
-                pool.execute(() -> handle(s));
+                // 连接在读取请求/回包时可能被对端重置；异常若逃出线程池会触发
+                // 默认未捕获异常处理器直接杀进程，这里必须就地吞掉。
+                pool.execute(() -> {
+                    try { handle(s); }
+                    catch (Throwable t) { Log.e(TAG, "request failed", t); }
+                });
             } catch (Throwable ignored) { }
         }
     }
@@ -869,6 +883,19 @@ public final class LanCore {
 
     // ---------------- 被控：截屏与输入 ----------------
 
+    /** 拉起系统屏幕共享选择界面前，用占位前台服务把进程维持在可见优先级。 */
+    public void startPrepareService() {
+        try {
+            Intent i = new Intent(ctx, LanPrepareService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (Throwable ignored) { }
+    }
+
+    public void stopPrepareService() {
+        try { ctx.stopService(new Intent(ctx, LanPrepareService.class)); } catch (Throwable ignored) { }
+    }
+
     /** 由 Activity 在拿到 MediaProjection 授权回调后调用：转交 mediaProjection 前台服务。 */
     public boolean startProjection(int resultCode, Intent data) {
         try {
@@ -880,6 +907,7 @@ public final class LanCore {
             status("屏幕共享已开启，电脑可查看并控制本手机");
             return true;
         } catch (Throwable t) {
+            stopPrepareService();
             status("屏幕共享开启失败：" + t.getMessage());
             return false;
         }
@@ -1400,6 +1428,22 @@ public final class LanCore {
 
     private void status(String s) { if (callback != null) main.post(() -> callback.onStatus(s)); }
     private void changed() { if (callback != null) main.post(callback::onDevicesChanged); }
+
+    /**
+     * 发现/HTTP 服务线程必须自行兜底：Android 的默认未捕获异常处理器会直接杀掉整个进程。
+     * 网络异常、Socket 关闭时的竞态都只应结束当前线程，不能把用户正在进行的远控带崩。
+     */
+    private void startLanThread(String name, Runnable body) {
+        Thread t = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                Log.e(TAG, name + " stopped", e);
+            }
+        }, name);
+        t.setDaemon(true);
+        t.start();
+    }
 
     private static void sleep(long ms) { try { Thread.sleep(ms); } catch (Throwable ignored) { } }
 

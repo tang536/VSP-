@@ -5,8 +5,9 @@
              x:Class="VSP.Desktop.Views.LanView"
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
-    <Grid Margin="28,24" RowDefinitions="Auto,*">
-        <StackPanel Grid.Row="0" Margin="0,0,0,18" Orientation="Horizontal">
+    <Grid x:Name="LanRoot" Margin="28,24" RowDefinitions="Auto,*">
+        <StackPanel Grid.Row="0" Margin="0,0,0,18" Orientation="Horizontal"
+                    IsVisible="{Binding !IsRemoteControlling}">
             <StackPanel>
                 <TextBlock Text="互传与远控" Classes="h1" />
                 <ProgressBar Height="4" Minimum="0" Maximum="1" Margin="0,8,0,0"
@@ -70,10 +71,10 @@
             </Border>
 
             <!-- 已连接设备页：主区域画设备，点远控后画面覆盖 -->
-            <Border Classes="card" Padding="18" IsVisible="{Binding HasSelectedLanDevice}">
+            <Border x:Name="DeviceCard" Classes="card" Padding="18" IsVisible="{Binding HasSelectedLanDevice}">
                 <Grid RowDefinitions="Auto,*,Auto">
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10"
-                          VerticalAlignment="Center">
+                          VerticalAlignment="Center" IsVisible="{Binding !IsRemoteControlling}">
                         <Button Grid.Column="0" Classes="ghost small" Content="← 附近设备"
                                 Command="{Binding LanShowDevicesCommand}" />
                         <TextBlock Grid.Column="1" Text="{Binding SelectedLanDevice.Name}" Classes="h2"
@@ -88,7 +89,7 @@
                             <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}"
                                                    IsVisible="{Binding !IsRemoteControlling}" />
 
-                            <!-- 远控面板：画质与全屏入口作为画面内浮层，不再占用独立控制条 -->
+                            <!-- 远控面板：画面占满主区域，操作按钮放在自动隐藏的浮层里 -->
                             <Grid IsVisible="{Binding IsRemoteControlling}">
                                 <Border Background="#000000" CornerRadius="6" ClipToBounds="True"
                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinHeight="180">
@@ -101,46 +102,52 @@
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
 
-                                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
-                                                Background="#99000000" CornerRadius="4" Padding="8,4">
-                                            <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
-                                                       Foreground="#5EE7A8" FontSize="11" FontWeight="Bold" />
-                                        </Border>
-
-                                        <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10"
-                                                Background="#99000000" CornerRadius="4" Padding="10,4">
-                                            <TextBlock Text="轻点单击 · 拖动拖拽"
-                                                       Foreground="#B8FFFFFF" FontSize="11" />
-                                        </Border>
-
-                                        <!-- 直播式浮层：画质切换 + 横屏全屏都嵌在画面底部 -->
-                                        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="10"
-                                                Background="#B3000000" CornerRadius="6" Padding="10,5">
+                                        <!-- 远控浮层：只保留画质选择器与图标按钮，5 秒无操作自动隐藏 -->
+                                        <Border x:Name="ControlOverlay"
+                                                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="10"
+                                                Background="#CC000000" CornerRadius="8" Padding="10,6">
+                                            <Border.Transitions>
+                                                <Transitions>
+                                                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                                                </Transitions>
+                                            </Border.Transitions>
                                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
+                                                           Foreground="#5EE7A8" FontSize="11" FontWeight="Bold"
+                                                           VerticalAlignment="Center" />
+                                                <Border Width="1" Height="18" Background="#33FFFFFF" />
                                                 <TextBlock Text="画质" Foreground="#B8FFFFFF" FontSize="11"
                                                            VerticalAlignment="Center" />
-                                                <RadioButton GroupName="LanQuality" Content="流畅" FontSize="11"
-                                                             Foreground="#E8FFFFFF"
-                                                             IsChecked="{Binding LanQualityLow, Mode=TwoWay}" />
-                                                <RadioButton GroupName="LanQuality" Content="均衡" FontSize="11"
-                                                             Foreground="#E8FFFFFF"
-                                                             IsChecked="{Binding LanQualityMedium, Mode=TwoWay}" />
-                                                <RadioButton GroupName="LanQuality" Content="高清" FontSize="11"
-                                                             Foreground="#E8FFFFFF"
-                                                             IsChecked="{Binding LanQualityHigh, Mode=TwoWay}" />
-                                                <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" />
-                                                <Button x:Name="LanFullscreenButton" Classes="ghost small"
+                                                <ComboBox x:Name="QualitySelector"
+                                                          SelectedIndex="{Binding LanQualityIndex, Mode=TwoWay}"
+                                                          Width="92" Height="28" FontSize="12"
+                                                          VerticalAlignment="Center"
+                                                          ToolTip.Tip="画质">
+                                                    <ComboBoxItem Content="流畅" />
+                                                    <ComboBoxItem Content="均衡" />
+                                                    <ComboBoxItem Content="高清" />
+                                                </ComboBox>
+                                                <Border Width="1" Height="18" Background="#33FFFFFF" />
+                                                <Button x:Name="LanFullscreenButton" Classes="player"
+                                                        Width="32" Height="30" Padding="0"
                                                         Click="FullScreen_Click"
-                                                        ToolTip.Tip="全屏 / 退出全屏（双击画面）">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        ToolTip.Tip="全屏 / 退出全屏（双击画面）"
+                                                        AutomationProperties.Name="全屏">
+                                                    <Panel>
                                                         <PathIcon x:Name="FullscreenEnterIcon"
                                                                   Data="{StaticResource IconFullscreen}"
-                                                                  Width="14" Height="14" />
+                                                                  Width="16" Height="16" />
                                                         <PathIcon x:Name="FullscreenExitIcon"
                                                                   Data="{StaticResource IconFullscreenExit}"
-                                                                  Width="14" Height="14" IsVisible="False" />
-                                                        <TextBlock x:Name="FullscreenLabel" Text="全屏" />
-                                                    </StackPanel>
+                                                                  Width="16" Height="16" IsVisible="False" />
+                                                    </Panel>
+                                                </Button>
+                                                <Button Classes="player" Width="32" Height="30" Padding="0"
+                                                        Click="StopControl_Click"
+                                                        ToolTip.Tip="停止远控"
+                                                        AutomationProperties.Name="停止远控">
+                                                    <PathIcon Data="{StaticResource IconClose}"
+                                                              Width="15" Height="15" />
                                                 </Button>
                                             </StackPanel>
                                         </Border>
@@ -176,7 +183,8 @@
                         </ScrollViewer>
                     </Grid>
 
-                    <StackPanel Grid.Row="2" Spacing="8" Margin="0,12,0,0">
+                    <StackPanel Grid.Row="2" Spacing="8" Margin="0,12,0,0"
+                                IsVisible="{Binding !IsRemoteControlling}">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
                             <Button Classes="ghost small" Content="查看文件" Width="90"
                                     Command="{Binding LanShowFilesCommand}" />

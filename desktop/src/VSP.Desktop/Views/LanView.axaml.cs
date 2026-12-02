@@ -1,14 +1,21 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace VSP.Desktop.Views;
 
 public partial class LanView : UserControl
 {
+    private static readonly TimeSpan OverlayIdleTimeout = TimeSpan.FromSeconds(5);
+
     private bool _pressing;
     private double _downX, _downY;
     private MainViewModel? _bound;
+    private readonly DispatcherTimer _overlayTimer;
+    private DateTime _overlayTouchedAt = DateTime.MinValue;
+    private bool _overlayShown = true;
 
     public LanView()
     {
@@ -17,8 +24,26 @@ public partial class LanView : UserControl
         RemoteScreen.PointerMoved += OnScreenMoved;
         RemoteScreen.PointerReleased += OnScreenReleased;
         RemoteScreen.DoubleTapped += (_, _) => ToggleFullscreen();
-        AttachedToVisualTree += (_, _) => BindEvents();
-        DetachedFromVisualTree += (_, _) => { SetWindowFullscreen(false); UnbindEvents(); };
+
+        // 鼠标一动就重新计时；5 秒无操作后把远控浮层淡出，画面保持干净。
+        _overlayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _overlayTimer.Tick += (_, _) => UpdateOverlayVisibility();
+        PointerMoved += (_, _) => ShowOverlay();
+        PointerPressed += (_, _) => ShowOverlay();
+
+        AttachedToVisualTree += (_, _) =>
+        {
+            BindEvents();
+            _overlayTimer.Start();
+            if (DataContext is MainViewModel vm) UpdateRemoteLayout(vm.IsRemoteControlling);
+            ShowOverlay();
+        };
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _overlayTimer.Stop();
+            SetWindowFullscreen(false);
+            UnbindEvents();
+        };
     }
 
     private void BindEvents()
@@ -50,9 +75,74 @@ public partial class LanView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is not (nameof(MainViewModel.IsRemoteControlling) or nameof(MainViewModel.IsLanPage))) return;
-        if (_bound is null || !_bound.IsRemoteControlling || !_bound.IsLanPage)
+        if (e.PropertyName == nameof(MainViewModel.IsRemoteControlling))
+        {
+            var controlling = _bound is { IsRemoteControlling: true, IsLanPage: true };
+            UpdateRemoteLayout(controlling);
+            if (controlling)
+            {
+                ShowOverlay();
+            }
+            else
+            {
+                SetWindowFullscreen(false);
+                HideOverlay();
+            }
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsLanPage) && (_bound is null || !_bound.IsLanPage))
+        {
+            UpdateRemoteLayout(false);
             SetWindowFullscreen(false);
+            HideOverlay();
+        }
+    }
+
+    /// <summary>远控时去掉页面外边距和卡片留白，让画面尽量铺满。</summary>
+    private void UpdateRemoteLayout(bool controlling)
+    {
+        LanRoot.Margin = controlling ? new Thickness(0) : new Thickness(28, 24);
+        DeviceCard.Padding = controlling ? new Thickness(0) : new Thickness(18);
+        DeviceCard.BorderThickness = controlling ? new Thickness(0) : new Thickness(1);
+    }
+
+    /// <summary>显示远控浮层并重置 5 秒计时。</summary>
+    private void ShowOverlay()
+    {
+        if (DataContext is not MainViewModel vm || !vm.IsRemoteControlling) return;
+        _overlayTouchedAt = DateTime.UtcNow;
+
+        // ComboBox 首次加载时 SelectedIndex 可能被清成 -1，这里按模型值补一次。
+        var qualityIndex = vm.LanQualityIndex;
+        if (QualitySelector.SelectedIndex != qualityIndex) QualitySelector.SelectedIndex = qualityIndex;
+
+        if (_overlayShown) return;
+        _overlayShown = true;
+        ControlOverlay.Opacity = 1;
+        ControlOverlay.IsHitTestVisible = true;
+    }
+
+    private void HideOverlay()
+    {
+        if (!_overlayShown) return;
+        _overlayShown = false;
+        ControlOverlay.Opacity = 0;
+        ControlOverlay.IsHitTestVisible = false;
+    }
+
+    private void UpdateOverlayVisibility()
+    {
+        if (DataContext is not MainViewModel { IsRemoteControlling: true } || !_overlayShown) return;
+
+        // 画质下拉展开时保持浮层可见，避免选择到一半被隐藏。
+        if (QualitySelector.IsDropDownOpen)
+        {
+            _overlayTouchedAt = DateTime.UtcNow;
+            return;
+        }
+
+        if (DateTime.UtcNow - _overlayTouchedAt >= OverlayIdleTimeout) HideOverlay();
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -102,7 +192,13 @@ public partial class LanView : UserControl
         new LanControlWindow(_bound!).Show(owner);
     }
 
-    private void FullScreen_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ToggleFullscreen();
+    private void FullScreen_Click(object? sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void StopControl_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm && (vm.IsRemoteControlling || vm.LanControlPending))
+            vm.LanToggleControlCommand.Execute(null);
+    }
 
     private void ToggleFullscreen()
     {
@@ -110,14 +206,16 @@ public partial class LanView : UserControl
         var window = OwnerWindow();
         if (window is null) return;
         SetWindowFullscreen(window.WindowState != WindowState.FullScreen);
+        ShowOverlay();
     }
 
     private void SetWindowFullscreen(bool enter)
     {
-        if (enter && (DataContext is not MainViewModel vm || !vm.IsRemoteControlling || !vm.IsLanPage))
-            enter = false;
+        var vm = DataContext as MainViewModel;
+        if (enter && (vm is null || !vm.IsRemoteControlling || !vm.IsLanPage)) enter = false;
         var window = OwnerWindow();
         if (window is null) return;
+        if (vm is not null) vm.IsLanFullScreen = enter;
         var wanted = enter ? WindowState.FullScreen : WindowState.Normal;
         if (window.WindowState != wanted) window.WindowState = wanted;
         UpdateFullscreenUi(enter);
@@ -127,7 +225,6 @@ public partial class LanView : UserControl
     {
         FullscreenEnterIcon.IsVisible = !fullscreen;
         FullscreenExitIcon.IsVisible = fullscreen;
-        FullscreenLabel.Text = fullscreen ? "退出全屏" : "全屏";
     }
 
     private bool TryGetPoint(PointerEventArgs e, out double x, out double y)
@@ -145,6 +242,7 @@ public partial class LanView : UserControl
 
     private void OnScreenPressed(object? sender, PointerPressedEventArgs e)
     {
+        ShowOverlay();
         if (!TryGetPoint(e, out var x, out var y)) return;
         _pressing = true;
         _downX = x;
@@ -154,6 +252,7 @@ public partial class LanView : UserControl
 
     private void OnScreenMoved(object? sender, PointerEventArgs e)
     {
+        ShowOverlay();
         // 桌面端拖拽即视为滑动：抬起时统一发送 swipe，避免每帧都发请求。
         if (!_pressing) return;
     }

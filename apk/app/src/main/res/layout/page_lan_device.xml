@@ -8,6 +8,7 @@
     tools:context=".MainActivity">
 
     <LinearLayout
+        android:id="@+id/lan_device_root"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -15,6 +16,7 @@
 
         <!-- 返回 + 设备名 + 附近设备：高度随字体缩放，避免固定 32dp 裁掉按钮下半部分 -->
         <LinearLayout
+            android:id="@+id/lan_device_header"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="40dp"
@@ -86,7 +88,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <!-- 远控面板：画面铺满，画质 / 全屏控件以直播浮层形式嵌在画面内 -->
+            <!-- 远控面板：画面铺满，控件放在自动隐藏的浮层里 -->
             <FrameLayout
                 android:id="@+id/lan_control_panel"
                 android:layout_width="match_parent"
@@ -102,123 +104,175 @@
                     android:background="#000000"
                     android:contentDescription="对方屏幕" />
 
-                <!-- 左上角实时帧率 -->
                 <TextView
-                    android:id="@+id/lan_stream_fps"
+                    android:id="@+id/lan_control_loading"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="top|start"
-                    android:layout_margin="10dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"
+                    android:layout_gravity="center"
                     android:background="#99000000"
-                    android:text="0 FPS"
-                    android:textColor="#5ee7a8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <!-- 右上角横屏全屏入口 -->
-                <Button
-                    android:id="@+id/lan_fullscreen"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|end"
-                    android:layout_margin="10dp"
-                    android:minWidth="0dp"
-                    android:minHeight="34dp"
-                    android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="0dp"
-                    android:paddingBottom="0dp"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="横屏全屏"
-                    android:tag="soft_btn"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:text="正在连接对方屏幕…"
+                    android:textColor="#B8FFFFFF"
                     android:textSize="12sp" />
 
-                <!-- 底部浮层：操作提示 + 画质切换 -->
-                <LinearLayout
+                <!-- 浮层整组淡入淡出；隐藏后不拦截画面触摸 -->
+                <FrameLayout
+                    android:id="@+id/lan_control_overlay"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:layout_margin="8dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:background="#B3000000"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="6dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp">
+                    android:layout_height="match_parent"
+                    android:clickable="false"
+                    android:focusable="false">
 
+                    <!-- 左上角实时帧率 -->
                     <TextView
+                        android:id="@+id/lan_stream_fps"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:maxLines="1"
-                        android:ellipsize="end"
-                        android:text="轻点单击 · 拖动拖拽"
-                        android:textColor="#B8FFFFFF"
-                        android:textSize="10sp" />
+                        android:layout_gravity="top|start"
+                        android:layout_margin="10dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:background="#99000000"
+                        android:text="0 FPS"
+                        android:textColor="#5ee7a8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
+                    <!-- 右上角：横屏全屏 + 退出远控 -->
                     <LinearLayout
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:minHeight="30dp"
-                        android:layout_weight="1"
-                        android:layout_marginStart="8dp"
+                        android:layout_gravity="top|end"
+                        android:layout_margin="10dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
-                        android:padding="2dp"
-                        android:tag="segmented"
-                        tools:ignore="NestedWeights">
-                        <TextView
-                            android:id="@+id/lan_quality_low"
-                            android:layout_width="0dp"
+                        android:clickable="true"
+                        android:focusable="false">
+
+                        <Button
+                            android:id="@+id/lan_fullscreen"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:minHeight="26dp"
-                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:minHeight="34dp"
                             android:gravity="center"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:text="流畅"
+                            android:text="横屏全屏"
                             android:tag="soft_btn"
-                            android:textSize="11sp"
-                            android:clickable="true"
-                            android:focusable="true" />
-                        <TextView
-                            android:id="@+id/lan_quality_medium"
-                            android:layout_width="0dp"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/lan_exit"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:minHeight="26dp"
-                            android:layout_weight="1"
-                            android:layout_marginStart="2dp"
+                            android:layout_marginStart="6dp"
+                            android:minWidth="0dp"
+                            android:minHeight="34dp"
                             android:gravity="center"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:text="均衡"
-                            android:tag="soft_btn"
-                            android:textSize="11sp"
-                            android:clickable="true"
-                            android:focusable="true" />
-                        <TextView
-                            android:id="@+id/lan_quality_high"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:minHeight="26dp"
-                            android:layout_weight="1"
-                            android:layout_marginStart="2dp"
-                            android:gravity="center"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="高清"
-                            android:tag="soft_btn"
-                            android:textSize="11sp"
-                            android:clickable="true"
-                            android:focusable="true" />
+                            android:text="退出"
+                            android:tag="danger_btn"
+                            android:textSize="12sp" />
                     </LinearLayout>
-                </LinearLayout>
+
+                    <!-- 底部浮层：操作提示 + 画质切换 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="bottom"
+                        android:layout_margin="8dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="#B3000000"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="6dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="false">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text="轻点单击 · 拖动拖拽"
+                            android:textColor="#B8FFFFFF"
+                            android:textSize="10sp" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="30dp"
+                            android:layout_weight="1"
+                            android:layout_marginStart="8dp"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:padding="2dp"
+                            android:tag="segmented"
+                            tools:ignore="NestedWeights">
+                            <TextView
+                                android:id="@+id/lan_quality_low"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="26dp"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:text="流畅"
+                                android:tag="soft_btn"
+                                android:textSize="11sp"
+                                android:clickable="true"
+                                android:focusable="true" />
+                            <TextView
+                                android:id="@+id/lan_quality_medium"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="26dp"
+                                android:layout_weight="1"
+                                android:layout_marginStart="2dp"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:text="均衡"
+                                android:tag="soft_btn"
+                                android:textSize="11sp"
+                                android:clickable="true"
+                                android:focusable="true" />
+                            <TextView
+                                android:id="@+id/lan_quality_high"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="26dp"
+                                android:layout_weight="1"
+                                android:layout_marginStart="2dp"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:text="高清"
+                                android:tag="soft_btn"
+                                android:textSize="11sp"
+                                android:clickable="true"
+                                android:focusable="true" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
             </FrameLayout>
         </FrameLayout>
 
@@ -357,114 +411,153 @@
             android:layout_height="match_parent"
             android:background="#000000"
             android:contentDescription="对方屏幕（横屏全屏）" />
-        <TextView
-            android:id="@+id/lan_stream_fps_full"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_margin="12dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:background="#99000000"
-            android:text="0 FPS"
-            android:textColor="#5ee7a8"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-        <Button
-            android:id="@+id/lan_fullscreen_exit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="12dp"
-            android:minWidth="0dp"
-            android:minHeight="36dp"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:paddingTop="0dp"
-            android:paddingBottom="0dp"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="退出全屏"
-            android:tag="soft_btn"
-            android:textSize="12sp" />
 
-        <!-- 全屏时仍可在画面内切换画质，不用先退出全屏 -->
-        <LinearLayout
+        <!-- 全屏浮层：同样 5 秒无操作自动隐藏 -->
+        <FrameLayout
+            android:id="@+id/lan_fullscreen_overlay"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:layout_margin="12dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="#B3000000"
-            android:paddingStart="12dp"
-            android:paddingEnd="6dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:focusable="false">
+
             <TextView
+                android:id="@+id/lan_stream_fps_full"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="画质"
-                android:textColor="#B8FFFFFF"
-                android:textSize="11sp" />
+                android:layout_gravity="top|start"
+                android:layout_margin="12dp"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:background="#99000000"
+                android:text="0 FPS"
+                android:textColor="#5ee7a8"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minHeight="32dp"
-                android:layout_weight="1"
-                android:layout_marginStart="10dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="12dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:padding="2dp"
-                android:tag="segmented"
-                tools:ignore="NestedWeights">
-                <TextView
-                    android:id="@+id/lan_quality_low_full"
-                    android:layout_width="0dp"
+                android:clickable="true"
+                android:focusable="false">
+
+                <Button
+                    android:id="@+id/lan_fullscreen_exit"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:minHeight="28dp"
-                    android:layout_weight="1"
-                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="0dp"
+                    android:paddingBottom="0dp"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="流畅"
+                    android:text="退出全屏"
                     android:tag="soft_btn"
-                    android:textSize="11sp"
-                    android:clickable="true"
-                    android:focusable="true" />
-                <TextView
-                    android:id="@+id/lan_quality_medium_full"
-                    android:layout_width="0dp"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/lan_fullscreen_exit_control"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:minHeight="28dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="2dp"
-                    android:gravity="center"
+                    android:layout_marginStart="6dp"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="0dp"
+                    android:paddingBottom="0dp"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="均衡"
-                    android:tag="soft_btn"
-                    android:textSize="11sp"
-                    android:clickable="true"
-                    android:focusable="true" />
-                <TextView
-                    android:id="@+id/lan_quality_high_full"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:minHeight="28dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="2dp"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="高清"
-                    android:tag="soft_btn"
-                    android:textSize="11sp"
-                    android:clickable="true"
-                    android:focusable="true" />
+                    android:text="退出远控"
+                    android:tag="danger_btn"
+                    android:textSize="12sp" />
             </LinearLayout>
-        </LinearLayout>
+
+            <!-- 全屏时仍可在画面内切换画质，不用先退出全屏 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:layout_margin="12dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="#B3000000"
+                android:paddingStart="12dp"
+                android:paddingEnd="6dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:clickable="true"
+                android:focusable="false">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="画质"
+                    android:textColor="#B8FFFFFF"
+                    android:textSize="11sp" />
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="32dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:padding="2dp"
+                    android:tag="segmented"
+                    tools:ignore="NestedWeights">
+                    <TextView
+                        android:id="@+id/lan_quality_low_full"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="28dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="流畅"
+                        android:tag="soft_btn"
+                        android:textSize="11sp"
+                        android:clickable="true"
+                        android:focusable="true" />
+                    <TextView
+                        android:id="@+id/lan_quality_medium_full"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="28dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="2dp"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="均衡"
+                        android:tag="soft_btn"
+                        android:textSize="11sp"
+                        android:clickable="true"
+                        android:focusable="true" />
+                    <TextView
+                        android:id="@+id/lan_quality_high_full"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="28dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="2dp"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="高清"
+                        android:tag="soft_btn"
+                        android:textSize="11sp"
+                        android:clickable="true"
+                        android:focusable="true" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
     </FrameLayout>
 </FrameLayout>

@@ -91,6 +91,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- 系统屏幕共享选择期间占位前台，防止应用在后台被厂商省电策略清理 -->
+        <service
+            android:name=".LanPrepareService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- 局域网远控被控端：无障碍注入点击/滑动/系统按键 -->
         <service
             android:name=".LanAccessibilityService"
