@@ -47,6 +47,15 @@ public sealed class LanFileEntry
     public bool IsDir { get; set; }
     [JsonPropertyName("size")]
     public long Size { get; set; }
+    /// <summary>本机文件路径；仅“收到的文件”列表使用，不参与网络序列化。</summary>
+    [JsonIgnore]
+    public string LocalPath { get; set; } = "";
+    [JsonIgnore]
+    public bool HasLocalPath => !string.IsNullOrEmpty(LocalPath);
+    [JsonIgnore]
+    public string SizeText => Size < 1024 ? $"{Size} B"
+        : Size < 1024 * 1024 ? $"{Size / 1024.0:0.0} KB"
+        : $"{Size / 1024.0 / 1024.0:0.0} MB";
 }
 
 /// <summary>收到的连接申请（待对方同意）。</summary>
@@ -1263,6 +1272,23 @@ public sealed class LanService : IDisposable
         {
             var name = EncodePath(Path.GetFileName(localPath));
             const int chunk = 4 * 1024 * 1024;
+            // 空文件没有分片可读，远端永远不会收到 /ul；补发一次空分片让对端落盘。
+            if (new FileInfo(localPath).Length == 0)
+            {
+                var emptyQuery = new Dictionary<string, string>
+                {
+                    ["name"] = name,
+                    ["off"] = "0",
+                    ["size"] = "0",
+                    ["last"] = "1",
+                };
+                var emptyUrl = SignedUrl(dev, "/ul", emptyQuery, "POST", []);
+                using var emptyContent = new ByteArrayContent([]);
+                var emptyResp = await _client.PostAsync(emptyUrl, emptyContent);
+                emptyResp.EnsureSuccessStatusCode();
+                progress?.Report(1);
+                return true;
+            }
             await using var fs = File.OpenRead(localPath);
             var buf = new byte[chunk];
             var size = fs.Length;

@@ -154,6 +154,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF_PERM = 1004;
     private static final int REQ_LAN_PROJECTION = 1005;
     private static final int REQ_LAN_UPLOAD = 1006;
+    private static final int REQ_LAN_NETWORK = 1007;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
@@ -235,6 +236,8 @@ public class MainActivity extends Activity {
     private TextView lanStreamFpsText, lanStreamFpsFullText;
     private TextView lanQualityLow, lanQualityMedium, lanQualityHigh;
     private TextView lanQualityLowFull, lanQualityMediumFull, lanQualityHighFull;
+    private TextView lanFill, lanFillFull;
+    private boolean lanFillScreen;
     private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
     private volatile int lanQualityGeneration;
     private boolean lanLocalDisconnect;
@@ -270,6 +273,8 @@ public class MainActivity extends Activity {
     private volatile int lanControlToken = 0;
     private volatile String lanControlCid;
     private String lanPendingControlCid;
+    /** Android 17+ 本地网络权限只自动申请一次，用户点刷新时再重试 */
+    private boolean lanNetPermissionAsked;
     private AlertDialog lanControlDialog;
     private boolean lanAwaitingAccessibility;
     private volatile LanCore.ScreenStream lanScreenStream;
@@ -1716,6 +1721,7 @@ public class MainActivity extends Activity {
     private static final String PREF_LAN_CONTROL = "control_enabled";
     private static final String PREF_LAN_NOTIFY = "notify_available";
     private static final String PREF_LAN_QUALITY = "stream_quality";
+    private static final String PREF_LAN_FILL = "stream_fill";
 
     private void loadLanSettings() {
         android.content.SharedPreferences sp = getSharedPreferences(PREFS_LAN, MODE_PRIVATE);
@@ -1723,6 +1729,7 @@ public class MainActivity extends Activity {
         lanRemoteEnabled = sp.getBoolean(PREF_LAN_CONTROL, false);
         lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
         lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_MEDIUM));
+        lanFillScreen = sp.getBoolean(PREF_LAN_FILL, false);
     }
 
     private void saveLanSettings() {
@@ -1731,16 +1738,52 @@ public class MainActivity extends Activity {
                 .putBoolean(PREF_LAN_CONTROL, lanRemoteEnabled)
                 .putBoolean(PREF_LAN_NOTIFY, lanNotifyAvailable)
                 .putString(PREF_LAN_QUALITY, lanQuality)
+                .putBoolean(PREF_LAN_FILL, lanFillScreen)
                 .apply();
     }
 
     private boolean lanAnyEnabled() { return lanTransferEnabled || lanRemoteEnabled; }
 
+    /** Android 17（API 37）起访问局域网需要运行时权限；旧系统没有此限制。 */
+    private boolean hasLanNetworkPermission() {
+        if (Build.VERSION.SDK_INT < 37) return true;
+        return checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLanNetworkPermission() {
+        if (lanStatusText != null) {
+            lanStatusText.setVisibility(View.VISIBLE);
+            lanStatusText.setText("需要「附近的设备」权限才能发现并连接局域网设备");
+        }
+        if (lanNetPermissionAsked) return;
+        lanNetPermissionAsked = true;
+        try {
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_LOCAL_NETWORK},
+                    REQ_LAN_NETWORK);
+        } catch (Throwable ignored) { }
+    }
+
+    /** 权限被永久拒绝后系统不再弹窗，只能带用户去应用设置页手动开启。 */
+    private void openLanNetworkSettings() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            Toast.makeText(this, "请在「权限」中允许「附近的设备」", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "请到系统设置中允许「附近的设备」权限", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void ensureLan() {
         if (lan != null) return;
-        File share = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        if (share == null) share = new File(getFilesDir(), "lan-share");
-        lan = new LanCore(this, share, android.os.Build.MODEL, new LanCore.Callback() {
+        if (!hasLanNetworkPermission()) {
+            requestLanNetworkPermission();
+            return;
+        }
+        lan = new LanCore(this, lanDownloadDir(), android.os.Build.MODEL, new LanCore.Callback() {
             @Override public void onDevicesChanged() { ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 renderLanDevices();
@@ -1784,7 +1827,8 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setLanTransfer(false, 0, null);
-                    showLanReceivedNotification(name, total);
+                    File got = new File(lanDownloadDir(), new File(name).getName());
+                    showLanReceivedNotification(name, total, got);
                     refreshStorage();
                 });
             }
@@ -1811,15 +1855,26 @@ public class MainActivity extends Activity {
         lanToggleControl.setChecked(lanRemoteEnabled);
         lanToggleTransfer.setOnCheckedChangeListener((b, checked) -> {
             lanTransferEnabled = checked;
+            if (checked) lanNetPermissionAsked = false;
             saveLanSettings();
             applyLanToggleUi();
         });
         lanToggleControl.setOnCheckedChangeListener((b, checked) -> {
             lanRemoteEnabled = checked;
+            if (checked) lanNetPermissionAsked = false;
             saveLanSettings();
             applyLanToggleUi();
         });
         pageLan.findViewById(R.id.lan_find_devices).setOnClickListener(v -> {
+            // 系统已记住拒绝时不会再弹窗，刷新按钮改为直接打开应用权限设置。
+            if (Build.VERSION.SDK_INT >= 37 && !hasLanNetworkPermission()
+                    && lanNetPermissionAsked
+                    && !shouldShowRequestPermissionRationale(
+                            android.Manifest.permission.ACCESS_LOCAL_NETWORK)) {
+                openLanNetworkSettings();
+                return;
+            }
+            lanNetPermissionAsked = false;
             ensureLan();
             renderLanDevices();
         });
@@ -1852,6 +1907,8 @@ public class MainActivity extends Activity {
         lanQualityLowFull = pageLanDevice.findViewById(R.id.lan_quality_low_full);
         lanQualityMediumFull = pageLanDevice.findViewById(R.id.lan_quality_medium_full);
         lanQualityHighFull = pageLanDevice.findViewById(R.id.lan_quality_high_full);
+        lanFill = pageLanDevice.findViewById(R.id.lan_fill);
+        lanFillFull = pageLanDevice.findViewById(R.id.lan_fill_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
@@ -1886,13 +1943,18 @@ public class MainActivity extends Activity {
         lanQualityLowFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_LOW));
         lanQualityMediumFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_MEDIUM));
         lanQualityHighFull.setOnClickListener(v -> setLanQuality(LanCore.QUALITY_HIGH));
+        lanFill.setOnClickListener(v -> toggleLanFill());
+        lanFillFull.setOnClickListener(v -> toggleLanFill());
         refreshLanQualityUi();
+        applyLanFillUi();
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
         // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
         RemoteScreenView.Listener lanTouch = new RemoteScreenView.Listener() {
             @Override public void onPointerDown(float x, float y) {
-                pokeLanControls();
+                // 按下时只重置已显示浮层的计时；浮层隐藏时不要提前唤出，
+                // 否则抬手切换会先显示再隐藏，看起来像闪了一下。
+                pokeLanControlsIfVisible();
                 if (lanLegacyPeer) {
                     lanLegacyDownX = x;
                     lanLegacyDownY = y;
@@ -1910,7 +1972,9 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void onPointerUp(float x, float y, boolean moved) {
-                pokeLanControls();
+                // 单击切换浮层：显示时立即隐藏，隐藏时唤出；拖动只重置计时不切换。
+                if (moved || lanLegacyMoved) pokeLanControlsIfVisible();
+                else toggleLanControls();
                 if (lanLegacyPeer) {
                     if (lanLegacyMoved || moved)
                         sendLanLegacySwipe(lanLegacyDownX, lanLegacyDownY, x, y);
@@ -1976,6 +2040,23 @@ public class MainActivity extends Activity {
         // 关闭当前长连接，拉流线程会用新画质自动重连；轮询回退则下一帧就生效。
         LanCore.ScreenStream stream = lanScreenStream;
         if (stream != null) stream.close();
+    }
+
+    /** 画面缩放：适应（完整显示、可能留黑边）/ 铺满（裁掉边缘）。 */
+    private void toggleLanFill() {
+        if (isFinishing() || isDestroyed() || !lanControlling) return;
+        pokeLanControls();
+        lanFillScreen = !lanFillScreen;
+        saveLanSettings();
+        applyLanFillUi();
+    }
+
+    private void applyLanFillUi() {
+        if (lanScreen != null) lanScreen.setFillMode(lanFillScreen);
+        if (lanScreenFull != null) lanScreenFull.setFillMode(lanFillScreen);
+        String label = lanFillScreen ? "适应" : "铺满";
+        if (lanFill != null) lanFill.setText(label);
+        if (lanFillFull != null) lanFillFull.setText(label);
     }
 
     private void refreshLanQualityUi() {
@@ -2439,8 +2520,45 @@ public class MainActivity extends Activity {
         if (text != null && lanStatusText != null) lanStatusText.setText(text);
     }
 
+    /** 接收目录可能因外部存储未挂载而回退到内部存储，FileProvider 两处都已声明。 */
+    private File lanDownloadDir() {
+        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null) dir = new File(getFilesDir(), "Download");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private String lanMimeType(File f) {
+        String name = f == null ? "" : f.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && dot < name.length() - 1) {
+            String ext = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mime != null && !mime.isEmpty()) return mime;
+        }
+        return "application/octet-stream";
+    }
+
+    /** 用 FileProvider 把接收到的文件交给系统预览；APK 直接走安装流程。 */
+    private void openLanFile(File f) {
+        if (f == null || !f.exists() || f.length() < 0) return;
+        if (f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+            installApk(f);
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, lanMimeType(f));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            Toast.makeText(this, "没有可打开该文件的应用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     /** 接收完成弹系统通知：用户可能停在别的页面，不能只靠页面内的一行文字。 */
-    private void showLanReceivedNotification(String name, long size) {
+    private void showLanReceivedNotification(String name, long size, File file) {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
@@ -2451,17 +2569,25 @@ public class MainActivity extends Activity {
                 ch.setDescription("收到其他设备发来的文件时提醒");
                 nm.createNotificationChannel(ch);
             }
-            Intent open = new Intent(this, MainActivity.class);
-            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            Intent open;
+            try {
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+                open = new Intent(Intent.ACTION_VIEW);
+                open.setDataAndType(uri, lanMimeType(file));
+                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            } catch (Throwable t) {
+                open = new Intent(this, MainActivity.class);
+                open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            }
             int flags = Build.VERSION.SDK_INT >= 31
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
-            PendingIntent pi = PendingIntent.getActivity(this, 0, open, flags);
+            PendingIntent pi = PendingIntent.getActivity(this, name.hashCode() & 0x7fffffff, open, flags);
             androidx.core.app.NotificationCompat.Builder b =
                     new androidx.core.app.NotificationCompat.Builder(this, channel)
                             .setSmallIcon(android.R.drawable.stat_sys_download_done)
                             .setContentTitle("已收到文件：" + name)
-                            .setContentText(size > 0 ? formatSize(size) + " · 已保存到下载目录" : "已保存到下载目录")
+                            .setContentText((size > 0 ? formatSize(size) + " · " : "") + "点击预览")
                             .setContentIntent(pi)
                             .setAutoCancel(true);
             nm.notify(0x5A19, b.build());
@@ -2472,13 +2598,17 @@ public class MainActivity extends Activity {
         if (lan == null || lanSelected == null) return;
         setLanTransfer(true, -1, "正在接收 " + f.name + "…");
         new Thread(() -> {
-            File dest = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), f.name);
+            File dest = new File(lanDownloadDir(), new File(f.name).getName());
             boolean ok = lan.download(lanSelected, f, dest, p ->
                     ui.post(() -> setLanTransfer(true, (int) (p * 100), "正在接收 " + f.name + " · " + (int) (p * 100) + "%")));
             ui.post(() -> {
                 setLanTransfer(false, 0, null);
-                Toast.makeText(this, ok ? "已接收：" + f.name : "接收失败", Toast.LENGTH_SHORT).show();
-                if (ok) { showLanReceivedNotification(f.name, dest.length()); refreshStorage(); }
+                Toast.makeText(this, ok ? "已接收，正在打开：" + f.name : "接收失败", Toast.LENGTH_SHORT).show();
+                if (ok) {
+                    showLanReceivedNotification(f.name, dest.length(), dest);
+                    refreshStorage();
+                    openLanFile(dest);
+                }
             });
         }, "lan-dl").start();
     }
@@ -2880,6 +3010,23 @@ public class MainActivity extends Activity {
         overlay.animate().cancel();
         overlay.setAlpha(1f);
         scheduleLanControlsHide(fullscreen);
+    }
+
+    /** 已显示时重置计时，隐藏时保持隐藏；用于按下/拖动，不改变浮层显隐。 */
+    private void pokeLanControlsIfVisible() {
+        if (!lanControlling) return;
+        View overlay = lanFullscreen ? lanFullscreenOverlay : lanControlOverlay;
+        if (overlay != null && overlay.getVisibility() == View.VISIBLE) pokeLanControls();
+    }
+
+    /** 单击画面切换浮层：显示时立即隐藏，隐藏时唤出。 */
+    private void toggleLanControls() {
+        if (!lanControlling) return;
+        boolean fullscreen = lanFullscreen;
+        View overlay = fullscreen ? lanFullscreenOverlay : lanControlOverlay;
+        if (overlay == null) return;
+        if (overlay.getVisibility() == View.VISIBLE) hideLanControlsNow();
+        else showLanControls(fullscreen);
     }
 
     private void hideLanControlsNow() {
@@ -4135,6 +4282,20 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LAN_NETWORK) {
+            if (hasLanNetworkPermission()) {
+                lanNetPermissionAsked = false;
+                if (lanAnyEnabled()) {
+                    ensureLan();
+                    renderLanDevices();
+                }
+            } else {
+                Toast.makeText(this, "未授予局域网权限，无法发现和传输文件", Toast.LENGTH_LONG).show();
+                if (lanStatusText != null)
+                    lanStatusText.setText("未授予局域网权限，点「刷新」去系统设置允许「附近的设备」");
+            }
+            return;
+        }
         if (requestCode != REQ_MEDIA_PERM) return;
         if (hasMediaPermission()) {
             startScan();

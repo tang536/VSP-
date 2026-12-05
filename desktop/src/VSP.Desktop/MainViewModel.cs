@@ -499,7 +499,8 @@ public sealed class MainViewModel : BindableBase
     private bool _lanFilesVisible;
     public string LanFileTitle => LanFilesVisible ? "收到的文件" : LanBreadcrumb;
     /// <summary>收到文件时的通知，MainWindow 用它弹应用内通知（即使停在别的页面也能看到）。</summary>
-    public Action<string>? LanNotification;
+    /// <summary>第二个参数是本地文件路径；非文件通知为 null，点击通知可直接预览。</summary>
+    public Action<string, string?>? LanNotification;
     /// <summary>远控画面：JPEG 在后台解码成 Bitmap，UI 线程只负责显示。</summary>
     public Bitmap? LanScreenFrame { get => _lanScreenFrame; private set => Set(ref _lanScreenFrame, value); }
     private Bitmap? _lanScreenFrame;
@@ -522,6 +523,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanOpenDirCommand { get; }
     public ICommand LanBackDirCommand { get; }
     public ICommand LanDownloadCommand { get; }
+    public ICommand LanOpenFileCommand { get; }
+    public ICommand LanRevealFileCommand { get; }
     public ICommand LanUploadCommand { get; }
     public ICommand LanStartControlCommand { get; }
     public ICommand LanToggleControlCommand { get; }
@@ -638,6 +641,8 @@ public sealed class MainViewModel : BindableBase
         LanOpenDirCommand = new RelayCommand(p => { if (p is LanFileEntry e && e.IsDir) { _lanDirStack.Push(DecodeLan(e.Path)!); _ = RefreshLanFilesAsync(); Raise(nameof(LanBreadcrumb)); } });
         LanBackDirCommand = new RelayCommand(() => { if (_lanDirStack.Count > 0) { _lanDirStack.Pop(); _ = RefreshLanFilesAsync(); Raise(nameof(LanBreadcrumb)); } });
         LanDownloadCommand = new RelayCommand(p => { if (p is LanFileEntry e && !e.IsDir) _ = DownloadLanAsync(e); });
+        LanOpenFileCommand = new RelayCommand(p => OpenLanFile(p as LanFileEntry));
+        LanRevealFileCommand = new RelayCommand(p => RevealLanFile(p as LanFileEntry));
         LanUploadCommand = new RelayCommand(() => _ = UploadLanAsync());
         LanStartControlCommand = new RelayCommand(() => _ = StartLanControlAsync());
         LanToggleControlCommand = new RelayCommand(() =>
@@ -959,6 +964,43 @@ public sealed class MainViewModel : BindableBase
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true });
     }
 
+    /// <summary>打开局域网收到的文件；文件列表与通知共用。</summary>
+    private void OpenLanFile(LanFileEntry? entry)
+    {
+        if (entry is null || string.IsNullOrEmpty(entry.LocalPath) || !File.Exists(entry.LocalPath)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = entry.LocalPath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            LanStatus = "打开失败：" + ex.Message;
+        }
+    }
+
+    /// <summary>在资源管理器中定位收到的文件。</summary>
+    private void RevealLanFile(LanFileEntry? entry)
+    {
+        if (entry is null || string.IsNullOrEmpty(entry.LocalPath) || !File.Exists(entry.LocalPath)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{entry.LocalPath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            LanStatus = "无法打开所在位置：" + ex.Message;
+        }
+    }
+
     private void RefreshLocal()
     {
         LocalItems.Clear();
@@ -1184,7 +1226,7 @@ public sealed class MainViewModel : BindableBase
                 LanTransferring = false;
                 LanTransferProgress = 0;
                 LanStatus = $"已接收：{name}";
-                LanNotification?.Invoke($"已接收：{name}");
+                LanNotification?.Invoke($"已接收：{name}", Path.Combine(_lan.ShareRoot, name));
                 if (LanFilesVisible) LoadReceivedFiles();
                 RefreshLocal();
             });
@@ -1273,7 +1315,7 @@ public sealed class MainViewModel : BindableBase
             else
             {
                 LanStatus = "对方已断开连接";
-                if (hadPeer) LanNotification?.Invoke($"{droppedName} 已断开连接");
+                if (hadPeer) LanNotification?.Invoke($"{droppedName} 已断开连接", null);
             }
         }
         RefreshLanDevices();
@@ -1355,7 +1397,7 @@ public sealed class MainViewModel : BindableBase
         foreach (var d in list) if (_lanKnownDeviceIds.Add(d.Id)) added = true;
         if (!_lanDevicesSeeded) { _lanDevicesSeeded = true; return; }
         if (added && LanNotifyAvailable && _lan.ConnectedPeer is null)
-            LanNotification?.Invoke("附近有设备可以连接，打开互传与远控查看");
+            LanNotification?.Invoke("附近有设备可以连接，打开互传与远控查看", null);
     }
 
     /// <summary>查看文件显示的是本机收到的文件（手机传过来的），不是对方共享目录。</summary>
@@ -1380,6 +1422,7 @@ public sealed class MainViewModel : BindableBase
                 {
                     Name = file.Name,
                     Path = "",
+                    LocalPath = file.FullName,
                     IsDir = false,
                     Size = file.Length
                 });

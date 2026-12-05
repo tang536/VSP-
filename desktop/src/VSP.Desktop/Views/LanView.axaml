@@ -167,13 +167,23 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="8,6">
-                                                <Grid ColumnDefinitions="*,Auto">
+                                                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                                                     <TextBlock Grid.Column="0" Text="{Binding Name}"
                                                                Foreground="{DynamicResource Ink}" FontSize="13"
                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Size, StringFormat={}{0} B}"
+                                                    <TextBlock Grid.Column="1" Text="{Binding SizeText}"
                                                                Foreground="{DynamicResource InkDim}" FontSize="11"
-                                                               VerticalAlignment="Center" />
+                                                               Margin="8,0,0,0" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="2" Classes="ghost small" Content="打开"
+                                                            Height="24" Padding="8,0" Margin="8,0,0,0"
+                                                            IsVisible="{Binding HasLocalPath}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).LanOpenFileCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Grid.Column="3" Classes="ghost small" Content="位置"
+                                                            Height="24" Padding="8,0" Margin="4,0,0,0"
+                                                            IsVisible="{Binding HasLocalPath}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).LanRevealFileCommand}"
+                                                            CommandParameter="{Binding}" />
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>

@@ -143,14 +143,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowLanNotification(string message)
+    private void ShowLanNotification(string message, string? filePath)
     {
         Dispatcher.UIThread.Post(() =>
         {
             try
             {
-                _notifications?.Show(new Notification("局域网互传", message, NotificationType.Success,
-                    TimeSpan.FromSeconds(6)));
+                var notification = new Notification("局域网互传", message, NotificationType.Success,
+                    TimeSpan.FromSeconds(10));
+                // 收到的文件可直接点通知预览；其他通知没有本地路径，点击只关闭。
+                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+                {
+                    notification.OnClick = () =>
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                            {
+                                FileName = filePath,
+                                UseShellExecute = true
+                            });
+                        }
+                        catch { }
+                    };
+                }
+                _notifications?.Show(notification);
                 // 窗口收进托盘时应用内通知看不到，至少更新托盘提示说明刚收到文件。
                 App.SetTrayHint(message);
             }

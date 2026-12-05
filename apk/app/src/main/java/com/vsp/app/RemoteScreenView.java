@@ -36,6 +36,8 @@ public final class RemoteScreenView extends View {
     private Bitmap frame;
     private Listener listener;
     private boolean cursorVisible;
+    /** true 时按短边铺满（会裁掉边缘），false 时完整显示（可能留黑边）。 */
+    private boolean fillMode;
     private float cursorX = 0.5f, cursorY = 0.5f;
     private float downX, downY;
     private boolean moved;
@@ -89,6 +91,13 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
+    /** 切换“完整显示 / 铺满裁切”，由浮层里的「铺满」按钮控制。 */
+    public void setFillMode(boolean fill) {
+        if (fillMode == fill) return;
+        fillMode = fill;
+        invalidate();
+    }
+
     public void resetCursor() {
         cursorX = 0.5f;
         cursorY = 0.5f;
@@ -101,7 +110,9 @@ public final class RemoteScreenView extends View {
             return;
         }
         float vw = getWidth(), vh = getHeight();
-        float scale = Math.min(vw / frame.getWidth(), vh / frame.getHeight());
+        float scale = fillMode
+                ? Math.max(vw / frame.getWidth(), vh / frame.getHeight())
+                : Math.min(vw / frame.getWidth(), vh / frame.getHeight());
         float w = frame.getWidth() * scale, h = frame.getHeight() * scale;
         drawRect.set((vw - w) / 2f, (vh - h) / 2f, (vw + w) / 2f, (vh + h) / 2f);
     }

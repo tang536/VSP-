@@ -1228,6 +1228,18 @@ public final class LanCore {
         try {
             final long size = local.length();
             final int chunk = 4 * 1024 * 1024;
+            // 空文件没有分片可读，远端永远不会收到 /ul；补发一次空分片让对端落盘。
+            if (size == 0) {
+                byte[] empty = new byte[0];
+                Map<String, String> p = new HashMap<>();
+                p.put("name", encode(local.getName()));
+                p.put("off", "0");
+                p.put("size", "0");
+                p.put("last", "1");
+                boolean ok = httpPostUrl(signedUrl(d, "/ul", p, "POST", empty), empty);
+                if (ok && progress != null) progress.onProgress(1.0);
+                return ok;
+            }
             in = new java.io.FileInputStream(local);
             long off = 0;
             byte[] buf = new byte[chunk];
@@ -1458,10 +1470,9 @@ public final class LanCore {
         }
         // 连接关闭时返回 null，让调用方的 null 判断真正有意义。
         if (!any) return null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return b.toString(StandardCharsets.ISO_8859_1);
-        }
-        return "";
+        // ByteArrayOutputStream.toString(Charset) 是 API 33 才有的重载，Android 12 及以下
+        // 会走进旧分支直接返回空串，导致所有入站 HTTP 请求都被当成非法请求关闭。
+        return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
     private static byte[] readAll(InputStream in) throws java.io.IOException {
