@@ -1,12 +1,12 @@
 {
   "platform": "desktop",
-  "version": "1.4.1",
-  "msi": "dist/Toolbox-Setup-v1.4.1.msi",
-  "size": 88686294,
-  "sha256": "8704c667a5fd172730dc82a62aff8c05335b017969e9dbb4694683dbf73775e6",
+  "version": "1.5.0",
+  "msi": "dist/Toolbox-Setup-v1.5.0.msi",
+  "size": 88690390,
+  "sha256": "057a19cb2f984e861b1a2f0c233415c9dba30bd01c26537684c499b9adfce44b",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.4.1/Toolbox-Setup-v1.4.1.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.4.1/Toolbox-Setup-v1.4.1.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.0/Toolbox-Setup-v1.5.0.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.0/Toolbox-Setup-v1.5.0.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.4.1"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.0"
 }
