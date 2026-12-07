@@ -160,7 +160,10 @@ public sealed class UpdateService
             // 桌面版发布页与 App 发布页分开。
             var page = Str(root, "page");
             if (string.IsNullOrWhiteSpace(page)) page = GithubPage;
-            return new UpdateInfo(tag, download, page, Str(root, "notes"), (long)Num(root, "size"), mirrors, sha);
+            // 自家索引写 notes；GitHub / Gitee 的 Release API 里更新说明放在 body。
+            var notes = Str(root, "notes");
+            if (string.IsNullOrWhiteSpace(notes)) notes = Str(root, "body");
+            return new UpdateInfo(tag, download, page, notes, (long)Num(root, "size"), mirrors, sha);
         }
         catch { return null; }
     }
