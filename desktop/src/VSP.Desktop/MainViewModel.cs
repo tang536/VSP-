@@ -335,6 +335,30 @@ public sealed class MainViewModel : BindableBase
     public bool IsPinkAccent => _services.Settings.AccentTheme == "pink";
     public bool IsAmberAccent => !IsPinkAccent;
 
+    // 应用图标：代码里生成 ICO，窗口 / 任务栏 / 托盘 / 快捷方式同步换，
+    // exe 资源要重写，退出后生效（受 Windows 文件占用限制）。
+    public bool IsAmberIcon => _services.Settings.AppIconTheme == "amber";
+    public bool IsPinkIcon => _services.Settings.AppIconTheme == "pink";
+    public bool IsGraphiteIcon => _services.Settings.AppIconTheme == "graphite";
+    public bool IsCustomIcon => _services.Settings.AppIconTheme == "custom";
+
+    private void SetAppIcon(string theme, string? customPath = null)
+    {
+        _services.Settings.AppIconTheme = theme;
+        if (customPath is not null) _services.Settings.AppIconCustomPath = customPath;
+        try
+        {
+            IconTheme.Build(theme, _services.Settings.AppIconCustomPath);
+        }
+        catch (Exception ex)
+        {
+            Status = "换图标失败：" + ex.Message;
+            return;
+        }
+        Raise(nameof(IsAmberIcon)); Raise(nameof(IsPinkIcon));
+        Raise(nameof(IsGraphiteIcon)); Raise(nameof(IsCustomIcon));
+    }
+
     private void SetAccentTheme(string accent)
     {
         if (_services.Settings.AccentTheme == accent) return;
@@ -349,7 +373,8 @@ public sealed class MainViewModel : BindableBase
     public string UpdateStatus { get => _updateStatus; private set => Set(ref _updateStatus, value); }
     private string _updateStatus = "尚未检查更新";
     // 下载中不再显示"下载更新"按钮，进度条本身已经说明状态。
-    public bool HasUpdate => _update is not null && !IsUpdating;
+    public bool HasUpdate => _update is not null && !IsUpdating
+        && UpdateService.Compare(_update.Version, UpdateService.Version) > 0;
     public bool IsUpdating
     {
         get => _isUpdating;
@@ -405,6 +430,10 @@ public sealed class MainViewModel : BindableBase
     public ICommand ToggleThemeCommand { get; }
     public ICommand SetAmberAccentCommand { get; }
     public ICommand SetPinkAccentCommand { get; }
+    public ICommand SetAmberIconCommand { get; }
+    public ICommand SetPinkIconCommand { get; }
+    public ICommand SetGraphiteIconCommand { get; }
+    public ICommand PickCustomIconCommand { get; }
     public ICommand ToggleClassifyCommand { get; }
     public ICommand ScanDuplicatesCommand { get; }
     public ICommand ShowRulesCommand { get; }
@@ -665,6 +694,10 @@ public sealed class MainViewModel : BindableBase
         ToggleThemeCommand = new RelayCommand(ToggleTheme);
         SetAmberAccentCommand = new RelayCommand(() => SetAccentTheme("amber"));
         SetPinkAccentCommand = new RelayCommand(() => SetAccentTheme("pink"));
+        SetAmberIconCommand = new RelayCommand(() => SetAppIcon("amber"));
+        SetPinkIconCommand = new RelayCommand(() => SetAppIcon("pink"));
+        SetGraphiteIconCommand = new RelayCommand(() => SetAppIcon("graphite"));
+        PickCustomIconCommand = new RelayCommand(() => _ = PickCustomIconAsync());
         ToggleClassifyCommand = new RelayCommand(() => ClassifyAfterDownload = !ClassifyAfterDownload);
         ScanDuplicatesCommand = new RelayCommand(() => _ = ScanDuplicatesAsync());
         ShowRulesCommand = new RelayCommand(() => _ = ShowRulesAsync());
@@ -1132,6 +1165,28 @@ public sealed class MainViewModel : BindableBase
             Directory.CreateDirectory(DownloadDir);
             RefreshLocal();
         }
+    }
+
+    private async Task PickCustomIconAsync()
+    {
+        var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        if (lifetime?.MainWindow?.StorageProvider is not { } storage) return;
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择应用图标",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("图片")
+                {
+                    Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.ico"],
+                },
+            ],
+        });
+        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        SetAppIcon("custom", path);
+        Status = "已换成自定义图标";
     }
 
     private void ToggleTheme() => IsDarkTheme = !IsDarkTheme;

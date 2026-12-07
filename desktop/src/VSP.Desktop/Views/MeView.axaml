@@ -117,6 +117,36 @@
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 
+                        <!-- 应用图标：标题栏 / 任务栏 / 托盘 / 快捷方式同步，exe 资源退出时改写 -->
+                        <Border Padding="16,0" MinHeight="56">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconImage}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="应用图标" Classes="rowLabel" />
+                                    <TextBlock Text="窗口、任务栏、托盘与快捷方式一起换，exe 图标下次启动生效" Classes="sub"
+                                               TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button Content="琥珀" Classes="accentChoice"
+                                            Classes.active="{Binding IsAmberIcon}"
+                                            Command="{Binding SetAmberIconCommand}" />
+                                    <Button Content="樱花" Classes="accentChoice"
+                                            Classes.active="{Binding IsPinkIcon}"
+                                            Command="{Binding SetPinkIconCommand}" />
+                                    <Button Content="石墨" Classes="accentChoice"
+                                            Classes.active="{Binding IsGraphiteIcon}"
+                                            Command="{Binding SetGraphiteIconCommand}" />
+                                    <Button Classes="icon" Padding="6" ToolTip.Tip="上传自定义图标"
+                                            Command="{Binding PickCustomIconCommand}">
+                                        <PathIcon Data="{StaticResource IconUpload}" Width="13" Height="13" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
                         <Border Padding="16,0" MinHeight="50">
                             <Grid ColumnDefinitions="Auto,*,Auto">
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconQueue}"
@@ -227,35 +257,38 @@
                 <TextBlock Text="关于" Classes="h2" Margin="2,24,0,8" />
                 <Border Classes="card">
                     <StackPanel>
-                        <Button Classes="row" Command="{Binding CheckUpdateCommand}">
-                            <Grid ColumnDefinitions="Auto,*,Auto">
-                                <PathIcon Grid.Column="0" Data="{StaticResource IconRefresh}"
-                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="检查更新" FontSize="14" Foreground="{DynamicResource Ink}" />
-                                    <TextBlock Text="{Binding UpdateStatus}" Classes="sub" TextTrimming="CharacterEllipsis"
-                                               MaxLines="1" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding AppVersion}" Classes="rowValue" />
-                                    <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
-                                              Classes="rowArrow" />
-                                </StackPanel>
-                            </Grid>
-                        </Button>
-
-                        <ProgressBar Classes="bar" Value="{Binding UpdateProgress}" Maximum="100"
-                                     IsVisible="{Binding IsUpdating}" />
-
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="16,0,16,12"
+                        <!-- 检查更新与「下载更新」放同一行：发现新版本时按钮出现在右侧，
+                             不再单独占一行把卡片撑高 -->
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button Grid.Column="0" Classes="row" Command="{Binding CheckUpdateCommand}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <PathIcon Grid.Column="0" Data="{StaticResource IconRefresh}"
+                                              Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="检查更新" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                        <TextBlock Text="{Binding UpdateStatus}" Classes="sub" TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding AppVersion}" Classes="rowValue" />
+                                        <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                                  Classes="rowArrow" />
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                            <Button Grid.Column="1" Classes="primary small" Margin="0,8,16,8"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding DownloadUpdateCommand}"
                                     IsVisible="{Binding HasUpdate}">
-                            <Button Classes="primary small" Command="{Binding DownloadUpdateCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                     <PathIcon Data="{StaticResource IconDownload}" Width="13" Height="13" />
                                     <TextBlock Text="下载更新" FontSize="12" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                        </StackPanel>
+                        </Grid>
+
+                        <ProgressBar Classes="bar" Value="{Binding UpdateProgress}" Maximum="100"
+                                     IsVisible="{Binding IsUpdating}" />
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 

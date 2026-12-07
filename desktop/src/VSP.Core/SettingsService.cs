@@ -20,6 +20,8 @@ public sealed class SettingsService
         public bool LanRemoteEnabled { get; set; }
         public bool LanNotifyAvailable { get; set; }
         public string LanQuality { get; set; } = "medium";
+        public string AppIconTheme { get; set; } = "amber";
+        public string AppIconCustomPath { get; set; } = "";
 
     }
 
@@ -108,8 +110,19 @@ public sealed class SettingsService
         set { _data.LanQuality = value is "low" or "medium" or "high" ? value : "medium"; Save(); }
     }
 
-    public IReadOnlyList<string> Recent => _data.Recent;
+    public string AppIconTheme
+    {
+        get => _data.AppIconTheme is "pink" or "graphite" or "custom" ? _data.AppIconTheme : "amber";
+        set { _data.AppIconTheme = value; Save(); }
+    }
 
+    public string AppIconCustomPath
+    {
+        get => _data.AppIconCustomPath;
+        set { _data.AppIconCustomPath = value; Save(); }
+    }
+
+    public IReadOnlyList<string> Recent => _data.Recent;
     public void AddRecent(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return;

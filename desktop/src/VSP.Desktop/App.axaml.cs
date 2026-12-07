@@ -30,6 +30,13 @@ public partial class App : Application
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
+    /// <summary>换图标时同步通知区图标，托盘菜单不用重开。</summary>
+    public static void RefreshTrayIcon(WindowIcon? icon)
+    {
+        if (_tray is null || icon is null) return;
+        try { _tray.Icon = icon; } catch { }
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         Services = new AppServices();
@@ -46,10 +53,25 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // 上一轮换图标留下的 exe 备份，启动成功后可以删。
+            IconTheme.CleanupAfterSwap();
+            try { IconTheme.Build(Services.Settings.AppIconTheme, Services.Settings.AppIconCustomPath); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("icon build failed: " + ex.Message); }
+
+            // 之后新开的弹窗（更新说明 / 站点规则 / 重复文件…）自动继承应用图标。
+            Window.WindowOpenedEvent.AddClassHandler<Window>((w, _) =>
+            {
+                try { if (IconTheme.CurrentIcon is not null) w.Icon = IconTheme.CurrentIcon; } catch { }
+            });
+
             var vm = new MainViewModel(Services);
             var window = new MainWindow { DataContext = vm };
             desktop.MainWindow = window;
-            desktop.Exit += (_, _) => Services.Dispose();
+            desktop.Exit += (_, _) =>
+            {
+                Services.Dispose();
+                IconTheme.SwapOnExit();
+            };
 
             SetupTray(desktop, window);
             // 冷启动进场动画：先显示 Splash，播完后再显示主窗口。
@@ -119,8 +141,15 @@ public partial class App : Application
         // 先设图标再设 IsVisible，顺序反了 Windows 上有机会注册出无图标的空白托盘项。
         try
         {
-            using var stream = AssetLoader.Open(new Uri("avares://VSP.Desktop/Assets/app.png"));
-            tray.Icon = new WindowIcon(stream);
+            if (IconTheme.CurrentIcon is not null)
+            {
+                tray.Icon = IconTheme.CurrentIcon;
+            }
+            else
+            {
+                using var stream = AssetLoader.Open(new Uri("avares://VSP.Desktop/Assets/app.png"));
+                tray.Icon = new WindowIcon(stream);
+            }
         }
         catch (Exception ex)
         {

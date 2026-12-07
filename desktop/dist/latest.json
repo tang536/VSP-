@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.1",
-  "msi": "dist/Toolbox-Setup-v1.5.1.msi",
+  "version": "1.5.2",
+  "msi": "dist/Toolbox-Setup-v1.5.2.msi",
   "size": 88693237,
-  "sha256": "a26f1a3bbe19cda46d9c3b8d6ebf2965aa2ca338b213042915836db960cf13c9",
-  "notes": "· 检查更新改为弹窗展示版本说明，不再只有状态栏一行字\n· 查看站点规则可以正常列出内置与自定义规则（之前一直提示读取失败）\n· 查找重复文件会给出分组结果、文件路径和可节省的空间\n· 解析框支持直接粘贴抖音分享文案，自动提取其中的链接\n· 安装向导改为精简单页，125% 缩放下不再跑到屏幕外\n· 本地媒体新增搜索与分类，图片左右滑动进入视频/音频更顺\n· 内置浏览器可正常打开 Gitee 等站点",
+  "sha256": "d2accfc9122b4c6518c7853ecfa89a58bea340393fce6fb4b51c99c3a8e0c0bb",
+  "notes": "· 新增应用图标主题：琥珀黄 / 樱花粉 / 石墨黑，也可上传自己的图片当图标\n· 换图标会同步标题栏、任务栏、弹窗、托盘与快捷方式，exe 图标退出后自动替换\n· 换图标改为后台处理，界面不再卡顿\n· 「下载更新」按钮与「检查更新」并排显示，不再单独占一行\n· 弹窗去掉多余的「关闭」按钮，标题栏右侧的 × 已经够用\n· 检查更新弹窗展示完整版本说明\n· 查看站点规则、查找重复文件改用独立弹窗，结果看得全\n· 解析框支持直接粘贴抖音分享文案，自动提取链接\n· 安装向导改为精简单页，125% 缩放下不再跑到屏幕外\n· 本地媒体新增搜索与分类，图片左右滑动进入视频/音频更顺\n· 内置浏览器可正常打开 Gitee 等站点",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.1/Toolbox-Setup-v1.5.1.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.1/Toolbox-Setup-v1.5.1.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.2/Toolbox-Setup-v1.5.2.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.2/Toolbox-Setup-v1.5.2.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.1"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.2"
 }

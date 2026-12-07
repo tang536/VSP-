@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.6.1**（versionCode 11601）｜桌面 **1.5.1**
+当前版本：Android **1.6.1**（versionCode 11601）｜桌面 **1.5.2**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -112,6 +112,7 @@ cd web/back  && dotnet run                     # 后端
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
 
+- 桌面 1.5.2：应用图标主题（琥珀/樱花/石墨/自定义）、图标同步窗口·任务栏·托盘·快捷方式并异步改写 exe、下载更新与检查更新同行、弹窗去掉重复关闭按钮
 - 1.6.1 / 1.5.1：解析页清空、三页顶栏统一、本地媒体搜索与分类、图片滑动进入视频/音频、内置浏览器站点兼容与单窗口布局、图标联动顶栏 V 标、抖音分享文案解析；桌面端更新说明弹窗、站点规则与重复文件可用、安装向导精简单页
 - 1.6.0 / 1.5.0：粉色主题、设置收进独立页面、内置浏览器多窗口缩略图、进场动画可跳过、图标按钮统一、README 重写
 - 1.5.1 / 1.4.1：互传与远控修复、文件预览与覆盖层修复

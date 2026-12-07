@@ -53,20 +53,18 @@ public sealed class InfoWindow : Window
         Grid.SetRow(scroll, 1);
         root.Children.Add(scroll);
 
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-            Margin = new Thickness(0, 14, 0, 0),
-        };
-
-        var close = new Button { Content = "关闭", MinWidth = 84 };
-        close.Click += (_, _) => Close();
-        buttons.Children.Add(close);
-
+        // 标题栏右侧已有系统关闭按钮，底部不再重复放「关闭」；
+        // 只有需要额外动作（如「下载并安装」）时才出现按钮行。
         if (action is not null)
         {
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+                Margin = new Thickness(0, 14, 0, 0),
+            };
+
             var primary = new Button { Content = actionLabel ?? "确定", MinWidth = 108 };
             primary.Classes.Add("primary");
             primary.Click += (_, _) =>
@@ -75,10 +73,15 @@ public sealed class InfoWindow : Window
                 action();
             };
             buttons.Children.Add(primary);
+
+            Grid.SetRow(buttons, 2);
+            root.Children.Add(buttons);
+        }
+        else
+        {
+            root.Margin = new Thickness(20, 18, 20, 18);
         }
 
-        Grid.SetRow(buttons, 2);
-        root.Children.Add(buttons);
         Content = root;
     }
 }

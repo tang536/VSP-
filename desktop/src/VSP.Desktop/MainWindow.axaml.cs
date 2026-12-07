@@ -72,8 +72,15 @@ public partial class MainWindow : Window
         // 与手机端共用同一个启动图标，不再使用自造的蓝色 V。
         try
         {
-            using var stream = AssetLoader.Open(new Uri("avares://VSP.Desktop/Assets/app.png"));
-            Icon = new WindowIcon(stream);
+            if (IconTheme.CurrentIcon is not null)
+            {
+                Icon = IconTheme.CurrentIcon;
+            }
+            else
+            {
+                using var stream = AssetLoader.Open(new Uri("avares://VSP.Desktop/Assets/app.png"));
+                Icon = new WindowIcon(stream);
+            }
         }
         catch { }
 
