@@ -32,7 +32,43 @@ public sealed class PythonEngine
     }
 
     public bool IsReady => File.Exists(ScriptPath) && (File.Exists(BundledPython) ||
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VSP_PYTHON")));
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VSP_PYTHON")) || HasSystemPython());
+
+    private bool? _systemPythonReady;
+
+    /// <summary>
+    /// 开发环境（dotnet run / Debug 输出）没有随包 Python 运行时，
+    /// 此时允许回退到系统 python；正式安装包始终带 runtime，不会走到这里。
+    /// </summary>
+    private bool HasSystemPython()
+    {
+        if (_systemPythonReady is bool cached) return cached;
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = PythonExe,
+                Arguments = "--version",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (proc is null) { _systemPythonReady = false; return false; }
+            if (!proc.WaitForExit(3000))
+            {
+                try { proc.Kill(true); } catch { }
+                _systemPythonReady = false;
+                return false;
+            }
+            _systemPythonReady = proc.ExitCode == 0;
+        }
+        catch
+        {
+            _systemPythonReady = false;
+        }
+        return _systemPythonReady.Value;
+    }
 
     private ProcessStartInfo CreatePsi()
     {

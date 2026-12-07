@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 自适应图标底色：与 App 内品牌黄一致（旧图标是橙色渐变，已废弃）。 -->
+    <color name="ic_launcher_background">#FFC400</color>
+    <!-- 樱花粉图标底色，与设置里的粉色主题同色。 -->
+    <color name="ic_launcher_background_pink">#FF6FA5</color>
+    <!-- 石墨图标底色，配品牌黄 V。 -->
+    <color name="ic_launcher_background_graphite">#262523</color>
+</resources>

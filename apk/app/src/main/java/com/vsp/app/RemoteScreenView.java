@@ -12,7 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * 远控画面：按 fitCenter 绘制远端帧，并在手指位置绘制鼠标指针。
+ * 远控画面：始终按远端屏幕的原始比例完整显示，不做拉伸或裁切。
  * 触摸坐标换算成远端屏幕的归一化坐标（0~1），与 /input 协议一致；
  * 指针由本机立即绘制，不等网络回包，所以移动时不会有“拖影”滞后。
  */
@@ -36,8 +36,6 @@ public final class RemoteScreenView extends View {
     private Bitmap frame;
     private Listener listener;
     private boolean cursorVisible;
-    /** true 时按短边铺满（会裁掉边缘），false 时完整显示（可能留黑边）。 */
-    private boolean fillMode;
     private float cursorX = 0.5f, cursorY = 0.5f;
     private float downX, downY;
     private boolean moved;
@@ -91,13 +89,6 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
-    /** 切换“完整显示 / 铺满裁切”，由浮层里的「铺满」按钮控制。 */
-    public void setFillMode(boolean fill) {
-        if (fillMode == fill) return;
-        fillMode = fill;
-        invalidate();
-    }
-
     public void resetCursor() {
         cursorX = 0.5f;
         cursorY = 0.5f;
@@ -110,11 +101,11 @@ public final class RemoteScreenView extends View {
             return;
         }
         float vw = getWidth(), vh = getHeight();
-        float scale = fillMode
-                ? Math.max(vw / frame.getWidth(), vh / frame.getHeight())
-                : Math.min(vw / frame.getWidth(), vh / frame.getHeight());
+        float scale = Math.min(vw / frame.getWidth(), vh / frame.getHeight());
         float w = frame.getWidth() * scale, h = frame.getHeight() * scale;
         drawRect.set((vw - w) / 2f, (vh - h) / 2f, (vw + w) / 2f, (vh + h) / 2f);
+        // 1:1 显示时不启用双线性过滤：少一次采样，文字边缘也更锐利。
+        framePaint.setFilterBitmap(Math.abs(scale - 1f) > 0.001f);
     }
 
     @Override

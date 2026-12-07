@@ -162,46 +162,79 @@ public partial class App : Application
 
         if (dark)
         {
-            Add("AppBackground", "#0F1115");
-            Add("Surface", "#171A21");
-            Add("Surface2", "#1F232C");
-            Add("Ink", "#E8EAED");
-            Add("InkDim", "#8B909A");
-            Add("Line", "#2A2E38");
-            Add("Accent", "#F97316");
-            Add("AccentPress", "#EA6A0C");
-            Add("AccentSoft", "#3A2415");
-            Add("Danger", "#EF4444");
-            Add("DangerSoft", "#3A1D1D");
-            Add("Ok", "#22C55E");
-            Add("OkSoft", "#163522");
-            Add("ChipBg", "#1F232C");
-            Add("OnAccent", "#FFFFFF");
+            Add("AppBackground", "#12110E");
+            Add("Surface", "#1A1915");
+            Add("Surface2", "#24211A");
+            Add("Ink", "#F4F0E4");
+            Add("InkDim", "#A29C8C");
+            Add("Line", "#302D24");
+            Add("Accent", "#FFC400");
+            Add("Accent2", "#FFC400");
+            Add("AccentPress", "#EFB500");
+            Add("AccentSoft", "#3B320F");
+            Add("AccentInk", "#FFD54D");
+            Add("AccentLine", "#5A4A14");
+            Add("Danger", "#FF6B5E");
+            Add("DangerSoft", "#3A1D1B");
+            Add("Ok", "#57C777");
+            Add("OkSoft", "#16301F");
+            Add("ChipBg", "#24211A");
+            Add("OnAccent", "#1D1B13");
             Add("PlayerBar", "#E6192231");
         }
         else
         {
-            Add("AppBackground", "#F7F7F8");
+            Add("AppBackground", "#F6F6F4");
             Add("Surface", "#FFFFFF");
-            Add("Surface2", "#F0F0F2");
-            Add("Ink", "#1A1A1A");
-            Add("InkDim", "#6B7280");
-            Add("Line", "#E5E7EB");
-            Add("Accent", "#EA580C");
-            Add("AccentPress", "#C2410C");
-            Add("AccentSoft", "#FFF1E6");
-            Add("Danger", "#DC2626");
-            Add("DangerSoft", "#FEE2E2");
-            Add("Ok", "#16A34A");
-            Add("OkSoft", "#DCFCE7");
-            Add("ChipBg", "#F0F0F2");
-            Add("OnAccent", "#FFFFFF");
+            Add("Surface2", "#F1F1EE");
+            Add("Ink", "#1A1A18");
+            Add("InkDim", "#6F6F6C");
+            Add("Line", "#E7E7E3");
+            Add("Accent", "#FFC400");
+            Add("Accent2", "#FFC400");
+            Add("AccentPress", "#EFB500");
+            Add("AccentSoft", "#FFF3C4");
+            Add("AccentInk", "#7A5600");
+            Add("AccentLine", "#ECDA9B");
+            Add("Danger", "#C42B1C");
+            Add("DangerSoft", "#FDE7E5");
+            Add("Ok", "#2F7D32");
+            Add("OkSoft", "#E8F3E8");
+            Add("ChipBg", "#F1F1EE");
+            Add("OnAccent", "#1D1B13");
             Add("PlayerBar", "#E6192231");
+        }
+
+        // 主题色（琥珀黄 / 樱花粉）与深浅色独立组合。
+        if (string.Equals(Services?.Settings.AccentTheme, "pink", StringComparison.OrdinalIgnoreCase))
+        {
+            if (dark)
+            {
+                palette["Accent"] = "#FF6FA5";
+                palette["Accent2"] = "#FF6FA5";
+                palette["AccentPress"] = "#E85C91";
+                palette["AccentSoft"] = "#3A1F2A";
+                palette["AccentInk"] = "#FFA9C8";
+                palette["AccentLine"] = "#5A2C3E";
+                palette["OnAccent"] = "#2B0A17";
+            }
+            else
+            {
+                palette["Accent"] = "#FF6FA5";
+                palette["Accent2"] = "#FF6FA5";
+                palette["AccentPress"] = "#EB5C93";
+                palette["AccentSoft"] = "#FFE7F0";
+                palette["AccentInk"] = "#A81D53";
+                palette["AccentLine"] = "#F5C6D8";
+                palette["OnAccent"] = "#2B0A17";
+            }
         }
 
         // 只覆盖调色板键，保留 XAML 里定义的图标几何等静态资源。
         var res = Current!.Resources;
         foreach (var (key, hex) in palette) res[key] = B(hex);
+        // 品牌色保持纯黄平涂，不再使用蓝紫渐变。
+        res["AccentGradient"] = B((string)palette["Accent"]);
         Current.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
     }
 

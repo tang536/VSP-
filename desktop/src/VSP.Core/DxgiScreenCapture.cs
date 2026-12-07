@@ -270,10 +270,12 @@ internal sealed class DxgiScreenCapture : IDisposable
             _scaled?.Dispose();
             _scaled = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
             _scaledGraphics = Graphics.FromImage(_scaled);
-            // 远控画面在手机上观看，最近邻缩放比双线性快一倍，60fps 比轻微锯齿更重要。
-            _scaledGraphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-            _scaledGraphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+            // 远控画面文字很多，最近邻会把笔画切碎；双线性缩放多花 1~2ms，
+            // 但 1920 宽下能明显保住小字和细线，是清晰度提升的关键。
+            _scaledGraphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+            _scaledGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             _scaledGraphics.CompositingMode = CompositingMode.SourceCopy;
+            _scaledGraphics.CompositingQuality = CompositingQuality.HighSpeed;
         }
 
         _scaledGraphics!.DrawImage(full, new Rectangle(0, 0, outW, outH));

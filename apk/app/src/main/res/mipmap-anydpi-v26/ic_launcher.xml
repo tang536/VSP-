@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 与电脑端 app.png 同一套图标：橙色渐变底 + 居中白色 V，前景按 72dp 安全区缩放。
+<!-- 与电脑端 app.png 同一套图标：品牌黄底 + 居中深色 V，前景按 66dp 安全区缩放。
      不提供 monochrome 层，避免 Android 13+ 主题图标把它改成系统配色。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@drawable/ic_launcher_background" />
+    <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>

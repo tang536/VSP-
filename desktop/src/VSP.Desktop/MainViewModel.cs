@@ -26,6 +26,9 @@ public sealed class FormatItemViewModel : IDisposable
     public bool HasAudioCodec => !string.IsNullOrWhiteSpace(AudioCodec);
     public string Bitrate => Format.Bitrate > 0 ? $"{Format.Bitrate / 1000}k" : "";
     public bool HasBitrate => !string.IsNullOrWhiteSpace(Bitrate);
+    /// <summary>推荐卡片上的单行规格：容器 · 视频编码 · 音频编码。</summary>
+    public string Summary => string.Join(" · ", new[] { Container, VideoCodec, AudioCodec }
+        .Where(x => !string.IsNullOrWhiteSpace(x)));
     public string Size => string.IsNullOrWhiteSpace(Format.Size) || Format.Size == "-" ? "" : Format.Size;
     public bool HasSize => !string.IsNullOrWhiteSpace(Size);
     public string Detail => Format.Detail;
@@ -194,6 +197,8 @@ public sealed class MainViewModel : BindableBase
     private UpdateInfo? _update;
 
     public ObservableCollection<FormatItemViewModel> CurrentFormats { get; } = [];
+    /// <summary>当前分类里除推荐项之外的格式，只有展开时才显示。</summary>
+    public ObservableCollection<FormatItemViewModel> OtherFormats { get; } = [];
     public ObservableCollection<TaskItemViewModel> TaskItems { get; } = [];
     public ObservableCollection<LocalItemViewModel> LocalItems { get; } = [];
     public ObservableCollection<RecentItemViewModel> RecentItems { get; } = [];
@@ -261,6 +266,25 @@ public sealed class MainViewModel : BindableBase
     public string ImageTabLabel => $"图片 ({_result?.Images.Count ?? 0})";
     public string FormatCountText => $"共 {CurrentFormats.Count} 项";
 
+    private FormatItemViewModel? _recommendedFormat;
+    /// <summary>首条格式作为推荐项单独展示，其余收进「查看全部」。</summary>
+    public FormatItemViewModel? RecommendedFormat
+    {
+        get => _recommendedFormat;
+        private set { if (Set(ref _recommendedFormat, value)) Raise(nameof(HasRecommendedFormat)); }
+    }
+    public bool HasRecommendedFormat => _recommendedFormat is not null;
+    private bool _formatExpanded;
+    public bool IsFormatExpanded
+    {
+        get => _formatExpanded;
+        set { if (Set(ref _formatExpanded, value)) Raise(nameof(FormatMoreText)); }
+    }
+    public bool HasMoreFormats => CurrentFormats.Count > 1;
+    public string FormatMoreText => IsFormatExpanded
+        ? "收起格式列表"
+        : $"查看全部 {CurrentFormats.Count} 个格式";
+
     public string DownloadDir { get => _services.Settings.DownloadDir; set => _services.Settings.DownloadDir = value; }
 
     public int MaxConcurrentDownloads
@@ -308,6 +332,17 @@ public sealed class MainViewModel : BindableBase
         }
     }
     public string ThemeText => IsDarkTheme ? "深色" : "浅色";
+    public bool IsPinkAccent => _services.Settings.AccentTheme == "pink";
+    public bool IsAmberAccent => !IsPinkAccent;
+
+    private void SetAccentTheme(string accent)
+    {
+        if (_services.Settings.AccentTheme == accent) return;
+        _services.Settings.AccentTheme = accent;
+        App.ApplyTheme(_services.Settings.Theme);
+        Raise(nameof(IsPinkAccent));
+        Raise(nameof(IsAmberAccent));
+    }
     public Avalonia.Media.Geometry? ThemeIcon =>
         Application.Current?.FindResource(IsDarkTheme ? "IconMoon" : "IconSun") as Avalonia.Media.Geometry;
     public string AppVersion => $"v{UpdateService.Version}";
@@ -359,6 +394,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand ParseCommand { get; }
     public ICommand ClearCommand { get; }
     public ICommand SelectTabCommand { get; }
+    public ICommand ToggleFormatsCommand { get; }
     public ICommand OpenDownloadDirCommand { get; }
     public ICommand RefreshLocalCommand { get; }
     public ICommand ClearFinishedCommand { get; }
@@ -367,6 +403,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand PickFolderCommand { get; }
     public ICommand ApplyDownloadDirCommand { get; }
     public ICommand ToggleThemeCommand { get; }
+    public ICommand SetAmberAccentCommand { get; }
+    public ICommand SetPinkAccentCommand { get; }
     public ICommand ToggleClassifyCommand { get; }
     public ICommand ScanDuplicatesCommand { get; }
     public ICommand ShowRulesCommand { get; }
@@ -495,9 +533,10 @@ public sealed class MainViewModel : BindableBase
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
     /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
-    public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) Raise(nameof(LanFileTitle)); } }
+    public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) { Raise(nameof(LanFileTitle)); Raise(nameof(LanFilesToggleText)); } } }
     private bool _lanFilesVisible;
     public string LanFileTitle => LanFilesVisible ? "收到的文件" : LanBreadcrumb;
+    public string LanFilesToggleText => LanFilesVisible ? "收起文件" : "查看文件";
     /// <summary>收到文件时的通知，MainWindow 用它弹应用内通知（即使停在别的页面也能看到）。</summary>
     /// <summary>第二个参数是本地文件路径；非文件通知为 null，点击通知可直接预览。</summary>
     public Action<string, string?>? LanNotification;
@@ -544,6 +583,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanDisconnectCancelCommand { get; }
     public ICommand LanShowDevicesCommand { get; }
     public ICommand LanShowFilesCommand { get; }
+    public ICommand LanToggleFilesCommand { get; }
     public ICommand LanRefreshCommand { get; }
     public ICommand LanSettingsCommand { get; }
     private CancellationTokenSource? _lanConnectCts;
@@ -614,6 +654,7 @@ public sealed class MainViewModel : BindableBase
         ParseCommand = new RelayCommand(() => _ = ParseAsync());
         ClearCommand = new RelayCommand(Clear);
         SelectTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out var tab)) SelectedTab = tab; });
+        ToggleFormatsCommand = new RelayCommand(() => IsFormatExpanded = !IsFormatExpanded);
         OpenDownloadDirCommand = new RelayCommand(() => LocalLibrary.OpenFolder(DownloadDir));
         RefreshLocalCommand = new RelayCommand(RefreshLocal);
         ClearFinishedCommand = new RelayCommand(() => { _services.Downloads.ClearFinished(); RebuildTasks(); });
@@ -622,6 +663,8 @@ public sealed class MainViewModel : BindableBase
         PickFolderCommand = new RelayCommand(() => _ = PickFolderAsync());
         ApplyDownloadDirCommand = new RelayCommand(() => { Directory.CreateDirectory(DownloadDir); RefreshLocal(); Status = "下载目录已更新"; });
         ToggleThemeCommand = new RelayCommand(ToggleTheme);
+        SetAmberAccentCommand = new RelayCommand(() => SetAccentTheme("amber"));
+        SetPinkAccentCommand = new RelayCommand(() => SetAccentTheme("pink"));
         ToggleClassifyCommand = new RelayCommand(() => ClassifyAfterDownload = !ClassifyAfterDownload);
         ScanDuplicatesCommand = new RelayCommand(() => _ = ScanDuplicatesAsync());
         ShowRulesCommand = new RelayCommand(() => _ = ShowRulesAsync());
@@ -670,6 +713,14 @@ public sealed class MainViewModel : BindableBase
         LanDisconnectCancelCommand = new RelayCommand(() => LanDisconnectConfirmVisible = false);
         LanShowDevicesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice = null; LanFilesVisible = false; });
         LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LoadReceivedFiles(); LanFilesVisible = true; });
+        LanToggleFilesCommand = new RelayCommand(() =>
+        {
+            if (LanFilesVisible) { LanFilesVisible = false; return; }
+            StopLanControl();
+            SelectedLanDevice ??= _lan?.ConnectedPeer;
+            LoadReceivedFiles();
+            LanFilesVisible = true;
+        });
         LanRefreshCommand = new RelayCommand(() => RefreshLanDevices());
         LanSettingsCommand = new RelayCommand(() => RequestLanSettings?.Invoke());
         StartLan();
@@ -690,8 +741,13 @@ public sealed class MainViewModel : BindableBase
     private void Clear()
     {
         Url = ""; Status = ""; _result = null; CoverImage = null;
+        foreach (var old in CurrentFormats) old.Dispose();
         CurrentFormats.Clear();
+        OtherFormats.Clear();
+        RecommendedFormat = null;
+        _formatExpanded = false;
         Raise(nameof(HasResult)); RaiseTabs(); Raise(nameof(FormatCountText));
+        Raise(nameof(HasMoreFormats)); Raise(nameof(FormatMoreText)); Raise(nameof(IsFormatExpanded));
     }
 
     private void Go(int page)
@@ -781,6 +837,8 @@ public sealed class MainViewModel : BindableBase
     {
         foreach (var old in CurrentFormats) old.Dispose();
         CurrentFormats.Clear();
+        OtherFormats.Clear();
+        RecommendedFormat = null;
         var list = SelectedTab switch
         {
             0 => _result?.Videos,
@@ -789,7 +847,13 @@ public sealed class MainViewModel : BindableBase
         };
         if (list is not null)
             foreach (var format in list) CurrentFormats.Add(new FormatItemViewModel(this, format));
+        RecommendedFormat = CurrentFormats.FirstOrDefault();
+        foreach (var item in CurrentFormats.Skip(1)) OtherFormats.Add(item);
+        _formatExpanded = false;
         Raise(nameof(FormatCountText));
+        Raise(nameof(HasMoreFormats));
+        Raise(nameof(FormatMoreText));
+        Raise(nameof(IsFormatExpanded));
     }
 
     public void Download(MediaFormat format)
@@ -1381,15 +1445,30 @@ public sealed class MainViewModel : BindableBase
     {
         if (_lan is null) return;
         var list = _lan.Devices;
-        // 增量同步，避免重复添加
+        // 增量同步，避免重复添加；保留列表里的对象实例，选中项不会因替换而丢失。
         for (var i = LanDevices.Count - 1; i >= 0; i--)
         {
             var latest = list.FirstOrDefault(d => d.Id == LanDevices[i].Id);
             if (latest is null) LanDevices.RemoveAt(i);
-            else if (!ReferenceEquals(latest, LanDevices[i])) LanDevices[i] = latest;
+            else if (!ReferenceEquals(latest, LanDevices[i]))
+            {
+                LanDevices[i].Name = latest.Name;
+                LanDevices[i].Kind = latest.Kind;
+                LanDevices[i].Ip = latest.Ip;
+                LanDevices[i].Port = latest.Port;
+                LanDevices[i].LastSeen = latest.LastSeen;
+                LanDevices[i].IsConnected = latest.IsConnected;
+            }
         }
         foreach (var d in list)
             if (!LanDevices.Any(x => x.Id == d.Id)) LanDevices.Add(d);
+        // 设备对象可能在发现过程中被替换；按 Id 把选中项指回列表里的新实例，
+        // 避免 ListBox 因引用变化把详情页清空。
+        if (_selectedLan is not null && !LanDevices.Contains(_selectedLan))
+        {
+            var match = LanDevices.FirstOrDefault(d => d.Id == _selectedLan.Id);
+            if (match is not null) { _selectedLan = match; Raise(nameof(SelectedLanDevice)); }
+        }
         Raise(nameof(HasNoLanDevices));
 
         // 与手机端一致：新设备出现且用户打开提醒时弹通知；首次渲染只记录，不打扰。

@@ -4,10 +4,20 @@
         x:Class="VSP.Desktop.Views.LanSettingsWindow"
         x:DataType="vm:MainViewModel"
         Title="互传与远控设置"
-        Width="380" Height="220"
+        Width="400" Height="310"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}">
     <StackPanel Margin="24,20" Spacing="14">
+        <TextBlock Text="功能开关" Classes="h2" />
+        <CheckBox Content="互传文件" IsChecked="{Binding LanTransferEnabled}"
+                  Foreground="{DynamicResource Ink}" />
+        <CheckBox Content="远程控制" IsChecked="{Binding LanRemoteEnabled}"
+                  Foreground="{DynamicResource Ink}" />
+        <TextBlock Text="关闭后不会出现在附近设备列表，也不会接收文件或远控申请。"
+                   Classes="dim" TextWrapping="Wrap" />
+
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,2" />
+
         <CheckBox IsChecked="{Binding LanNotifyAvailable}"
                   Foreground="{DynamicResource Ink}">
             附近有设备可连接时提示我
@@ -18,7 +28,7 @@
             <TextBlock Text="{Binding LanLocalIp, StringFormat=本机 IP：{0}}"
                        Foreground="{DynamicResource InkDim}" FontSize="12"
                        VerticalAlignment="Center" />
-            <Button Classes="ghost small" Content="刷新" Height="28" Padding="10,2"
+            <Button Classes="ghost small" Content="刷新" Height="28"
                     Command="{Binding LanRefreshCommand}" />
         </StackPanel>
     </StackPanel>

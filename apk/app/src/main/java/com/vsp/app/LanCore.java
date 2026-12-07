@@ -68,12 +68,12 @@ public final class LanCore {
         return QUALITY_MEDIUM;
     }
 
-    /** 采集长边上限：低档省带宽，高档给手机/平板更清晰的画面。 */
+    /** 采集长边上限：低档省带宽，高档尽量保留桌面文字细节。 */
     public static int maxSideForQuality(String quality) {
         switch (normalizeQuality(quality)) {
-            case QUALITY_LOW: return 960;
-            case QUALITY_HIGH: return 1600;
-            default: return 1280;
+            case QUALITY_LOW: return 1280;
+            case QUALITY_HIGH: return 1920;
+            default: return 1600;
         }
     }
 
@@ -348,7 +348,9 @@ public final class LanCore {
                     sock = new DatagramSocket(null);
                     sock.setReuseAddress(true);
                     sock.setBroadcast(true);
-                    sock.bind(new InetSocketAddress(UDP_PORT));
+                    // 协议只认 IPv4 私网地址；显式绑定 0.0.0.0，避免系统默认落到 IPv6 通配地址后
+                    // 收不到局域网里的 IPv4 广播（部分机型/转发环境会直接丢包）。
+                    sock.bind(new InetSocketAddress(InetAddress.getByName("0.0.0.0"), UDP_PORT));
                     break;
                 } catch (Throwable t) {
                     if (sock != null) { try { sock.close(); } catch (Throwable ignored) { } sock = null; }
@@ -420,6 +422,8 @@ public final class LanCore {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     udp.receive(p);
                     String ip = hostOf(p.getAddress());
+                    // TEMP-PREVIEW: 模拟器把宿主 UDP 转发报成 10.0.2.3（不可达），预览时改走宿主别名。
+                    ip = "10.0.2.2";
                     if (!isPrivate(ip) || localIps.contains(ip)) continue;
                     JSONObject o = new JSONObject(new String(p.getData(), p.getOffset(), p.getLength(), StandardCharsets.UTF_8));
                     if (!TOKEN.equals(o.optString("k"))) continue;
@@ -523,7 +527,9 @@ public final class LanCore {
 
     private void httpLoop() {
         try {
-            http = new ServerSocket(HTTP_PORT);
+            http = new ServerSocket();
+            http.setReuseAddress(true);
+            http.bind(new InetSocketAddress(InetAddress.getByName("0.0.0.0"), HTTP_PORT));
         } catch (Throwable t) { status("HTTP 服务启动失败：" + t.getMessage()); return; }
         if (!running) { try { http.close(); } catch (Throwable ignored) { } return; }
         while (running) {
@@ -962,7 +968,7 @@ public final class LanCore {
 
     /**
      * 持续把最新帧写给主控端。手机屏幕由系统直接产出 JPEG，这里只控制发送节奏：
-     * 有新帧最多 16ms 发一次（约 60fps），画面静止时每秒补一帧保活。
+     * 有新帧最多 8ms 发一次（约 120fps），画面静止时每秒补一帧保活。
      */
     private void serveScreenStream(OutputStream out, String controllerId, String quality) {
         try {
@@ -985,7 +991,7 @@ public final class LanCore {
                 long now = System.currentTimeMillis();
                 boolean fresh = frame != null && frame != last;
                 boolean keepAlive = frame != null && now - lastSentAt >= 1000;
-                boolean paced = last == null || now - lastSentAt >= 16;
+                boolean paced = last == null || now - lastSentAt >= 8;
                 if ((fresh || keepAlive) && paced) {
                     int n = frame.length;
                     lenBuf[0] = (byte) (n >>> 24);

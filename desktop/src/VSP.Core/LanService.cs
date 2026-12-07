@@ -98,8 +98,9 @@ public sealed class LanService : IDisposable
 {
     public const int UdpPort = 45320;
     public const int HttpPort = 45321;
-    /// <summary>远控画面宽度：1024 在 60fps 与清晰度之间比较平衡。</summary>
-    private const int DesktopCaptureWidth = 1024;
+    /// <summary>屏幕采集的目标帧率：有主控端拉流时按 120fps 采集，只有旧版 /screen 轮询时降到 25fps。</summary>
+    private const int StreamCaptureFps = 120;
+    private const int PollCaptureFps = 25;
     public const string Token = "TBOX2026";
 
     private readonly string _deviceId = Guid.NewGuid().ToString("N")[..10];
@@ -879,20 +880,20 @@ public sealed class LanService : IDisposable
     }
 
     /// <summary>
-    /// 画质档位来自主控端的 q=low|medium|high。缺省 q 时保持旧版 1024/55，
-    /// 这样新主控端能提升画质，旧主控端也不会因为协议变化被降级。
+    /// 画质档位来自主控端的 q=low|medium|high。高档 1920/90 尽量保留桌面文字细节；
+    /// 缺省 q 时回到 1600/70 的旧版兼容规格，避免沿用上一台设备选的高画质。
     /// </summary>
     private static (int MaxWidth, long JpegQuality) ScreenProfile(string? quality) => quality switch
     {
-        "low" => (960, 48),
-        "medium" => (1280, 66),
-        "high" => (1600, 80),
-        _ => (DesktopCaptureWidth, 55),
+        "low" => (1280, 74),
+        "medium" => (1600, 85),
+        "high" => (1920, 92),
+        _ => (1600, 70),
     };
 
     private void ApplyScreenQuality(string? quality)
     {
-        // 缺省 q 视为旧版主控端：回到 1024/55 的原始规格，避免沿用上一台设备选的高画质。
+        // 缺省 q 视为旧版主控端：回到 1600/70 的兼容规格，避免沿用上一台设备选的高画质。
         string? normalized = string.IsNullOrEmpty(quality)
             ? null
             : quality is "low" or "medium" or "high" ? quality : "medium";
@@ -904,7 +905,7 @@ public sealed class LanService : IDisposable
     }
 
     /// <summary>
-    /// 被控端屏幕采集循环：优先用 DXGI 从 GPU 取帧，目标 60fps；DXGI 不可用时退回 GDI。
+    /// 被控端屏幕采集循环：优先用 DXGI 从 GPU 取帧，目标 120fps；DXGI 不可用时退回 GDI。
     /// 所有取帧请求共享最新一帧，避免每个 /screen 请求都重新截屏 + 编码。
     /// </summary>
     private void EnsureScreenCapture()
@@ -932,9 +933,8 @@ public sealed class LanService : IDisposable
                 var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
                 if (dxgi is not null && dxgi.IsAvailable)
                 {
-                    // 有主控端在拉流时按 90fps 采集（高刷屏实际约 60~80fps）；
-                    // 只有旧版 /screen 轮询时降到 25fps，避免白烧 CPU。
-                    var targetFps = Volatile.Read(ref _screenStreamClients) > 0 ? 90 : 25;
+                    // 有主控端在拉流时按 120fps 采集；只有旧版 /screen 轮询时降到 25fps，避免白烧 CPU。
+                    var targetFps = Volatile.Read(ref _screenStreamClients) > 0 ? StreamCaptureFps : PollCaptureFps;
                     frame = dxgi.TryCaptureJpeg(profile.MaxWidth, targetFps, profile.JpegQuality);
                     if (!dxgi.IsAvailable)
                     {
@@ -1013,7 +1013,8 @@ public sealed class LanService : IDisposable
                 using var scaled = new Bitmap(outW, outH);
                 using (var gs = Graphics.FromImage(scaled))
                 {
-                    gs.InterpolationMode = InterpolationMode.Bilinear;
+                    gs.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    gs.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     gs.DrawImage(full, new Rectangle(0, 0, outW, outH));
                 }
                 scaled.Save(ms, codec, ep);

@@ -6,18 +6,28 @@
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-        <Grid Margin="28,24">
+        <Grid Margin="28,22,28,24">
             <StackPanel Spacing="0">
-                <!-- 与 Web 首页一致的解析框：按钮固定在右侧，输入框自适应 -->
-                <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
-                        <Button Classes="primary" Height="42" Command="{Binding ParseCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <PathIcon Data="{StaticResource IconSearch}" VerticalAlignment="Center" />
-                                <TextBlock Text="解析" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
+                <!-- 页头：标题 + 解析历史（历史不再是顶栏文字按钮） -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="解析" Classes="h1" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="ghost small" Width="32" Height="30" Padding="0"
+                            Command="{Binding ShowHistoryCommand}" ToolTip.Tip="解析历史"
+                            AutomationProperties.Name="解析历史">
+                        <PathIcon Data="{StaticResource IconHistory}" Width="15" Height="15" />
+                    </Button>
+                </Grid>
+
+                <!-- 解析框：按钮固定在右侧，输入框自适应 -->
+                <DockPanel LastChildFill="True" Margin="0,16,0,0">
+                    <Button DockPanel.Dock="Right" Classes="primary" Height="40"
+                            Margin="8,0,0,0" Command="{Binding ParseCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <PathIcon Data="{StaticResource IconSearch}" Width="14" Height="14"
+                                      VerticalAlignment="Center" />
+                            <TextBlock Text="解析" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <TextBox x:Name="UrlBox" Classes="url" Text="{Binding Url}"
                              PlaceholderText="粘贴视频 / 图片 / 音频页面链接，回车解析"
                              VerticalContentAlignment="Center" KeyDown="UrlBox_KeyDown" />
@@ -25,49 +35,116 @@
 
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,10,0,0" IsVisible="{Binding IsBusy}">
                     <views:Spinner Width="16" Height="16" Brush="{DynamicResource Accent}" VerticalAlignment="Center" />
-                    <TextBlock Text="正在解析…" FontSize="13" Foreground="{DynamicResource Accent}"
+                    <TextBlock Text="正在解析…" FontSize="13" Foreground="{DynamicResource AccentInk}"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Text="{Binding Status}" Classes="sub" Margin="0,10,0,0"
+                <TextBlock Text="{Binding Status}" Classes="sub" Margin="2,10,0,0"
                            Foreground="{DynamicResource Danger}" IsVisible="{Binding IsErrorStatus}" />
-                <TextBlock Text="{Binding Status}" Classes="sub" Margin="0,10,0,0"
+                <TextBlock Text="{Binding Status}" Classes="sub" Margin="2,10,0,0"
                            IsVisible="{Binding IsInfoStatus}" />
 
-                <!-- 结果信息：封面 + 标题 + 上传者/时长 chip + 简介，对应 Web 的 .meta -->
-                <Border Classes="card" Padding="18" Margin="0,20,0,0" IsVisible="{Binding HasResult}">
-                    <Grid ColumnDefinitions="200,*" ColumnSpacing="20">
-                        <Border Grid.Column="0" Width="200" Height="112" Background="{DynamicResource Surface2}">
-                            <Image Source="{Binding CoverImage}" Stretch="UniformToFill" />
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding ResultTitle}" Classes="h1" TextWrapping="Wrap" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Border Classes="chip" IsVisible="{Binding HasUploader}">
-                                    <TextBlock Text="{Binding ResultUploader}" Classes="dim" />
-                                </Border>
-                                <Border Classes="chip" IsVisible="{Binding HasDuration}">
-                                    <TextBlock Text="{Binding ResultDurationText}" Classes="dim" />
-                                </Border>
-                            </StackPanel>
-                            <TextBlock Text="{Binding ResultDescription}" Classes="sub" MaxLines="2"
-                                       TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDescription}" />
+                <!-- 结果信息：封面 + 标题 + 上传者/时长 -->
+                <Grid ColumnDefinitions="156,*" ColumnSpacing="16" Margin="0,24,0,0"
+                      IsVisible="{Binding HasResult}">
+                    <Border Grid.Column="0" Width="156" Height="88" Background="{DynamicResource Surface2}"
+                            CornerRadius="8" ClipToBounds="True">
+                        <Image Source="{Binding CoverImage}" Stretch="UniformToFill" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="7" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ResultTitle}" FontSize="17" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Ink}" TextWrapping="NoWrap"
+                                   TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border Classes="chip" IsVisible="{Binding HasUploader}">
+                                <TextBlock Text="{Binding ResultUploader}" Classes="dim" />
+                            </Border>
+                            <Border Classes="chip" IsVisible="{Binding HasDuration}">
+                                <TextBlock Text="{Binding ResultDurationText}" Classes="dim" />
+                            </Border>
+                            <TextBlock Text="{Binding FormatCountText}" Classes="dim" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Grid>
+                        <TextBlock Text="{Binding ResultDescription}" Classes="sub" MaxLines="1"
+                                   TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDescription}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 分类 Tab：视频 / 音频 / 图片 -->
+                <Border Background="{DynamicResource Surface2}" CornerRadius="10" Padding="4"
+                        HorizontalAlignment="Left" Margin="0,20,0,0" IsVisible="{Binding HasResult}">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Classes="tab" Classes.active="{Binding IsVideoTab}" Content="{Binding VideoTabLabel}"
+                                Command="{Binding SelectTabCommand}" CommandParameter="0" />
+                        <Button Classes="tab" Classes.active="{Binding IsAudioTab}" Content="{Binding AudioTabLabel}"
+                                Command="{Binding SelectTabCommand}" CommandParameter="1" />
+                        <Button Classes="tab" Classes.active="{Binding IsImageTab}" Content="{Binding ImageTabLabel}"
+                                Command="{Binding SelectTabCommand}" CommandParameter="2" />
+                    </StackPanel>
                 </Border>
 
-                <!-- 分类 Tab：视频 (n) / 音频 (n) / 图片 (n) -->
-                <StackPanel Orientation="Horizontal" Margin="0,20,0,0" IsVisible="{Binding HasResult}">
-                    <Button Classes="tab" Classes.active="{Binding IsVideoTab}" Content="{Binding VideoTabLabel}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="0" />
-                    <Button Classes="tab" Classes.active="{Binding IsAudioTab}" Content="{Binding AudioTabLabel}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="1" />
-                    <Button Classes="tab" Classes.active="{Binding IsImageTab}" Content="{Binding ImageTabLabel}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="2" />
-                    <TextBlock Text="{Binding FormatCountText}" Classes="dim" VerticalAlignment="Center" Margin="12,0,0,0" />
-                </StackPanel>
+                <!-- 推荐下载：首条格式单独一张卡片，其余收进展开列表 -->
+                <TextBlock Text="推荐下载" Classes="dim" Margin="2,20,0,8"
+                           IsVisible="{Binding HasRecommendedFormat}" />
+                <Border Classes="card" Padding="14" IsVisible="{Binding HasRecommendedFormat}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding RecommendedFormat.Quality}" FontSize="15"
+                                           FontWeight="SemiBold" Foreground="{DynamicResource Ink}" />
+                                <TextBlock Text="{Binding RecommendedFormat.Resolution}" Classes="dim"
+                                           VerticalAlignment="Center"
+                                           IsVisible="{Binding RecommendedFormat.HasResolution}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding RecommendedFormat.Summary}" Classes="dim"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding RecommendedFormat.Size}" Classes="dim"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6"
+                                        HorizontalAlignment="Right">
+                                <Button Classes="ghost small" Width="30" Padding="0"
+                                        Command="{Binding RecommendedFormat.PreviewCommand}"
+                                        IsVisible="{Binding RecommendedFormat.CanPreviewAndDownload}"
+                                        ToolTip.Tip="预览">
+                                    <PathIcon Data="{StaticResource IconPlay}" Width="13" Height="13" />
+                                </Button>
+                                <Button Classes="primary small"
+                                        Command="{Binding RecommendedFormat.DownloadCommand}"
+                                        IsVisible="{Binding RecommendedFormat.CanPreviewAndDownload}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <PathIcon Data="{StaticResource IconDownload}" Width="13" Height="13" />
+                                        <TextBlock Text="下载" FontSize="12" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Classes="ghost small" Content="取消"
+                                        Command="{Binding RecommendedFormat.CancelRowCommand}"
+                                        IsVisible="{Binding RecommendedFormat.IsRowRunning}" />
+                                <Button Classes="ghost small" Content="删除"
+                                        Command="{Binding RecommendedFormat.DeleteRowCommand}"
+                                        IsVisible="{Binding RecommendedFormat.CanDeleteRow}" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Spacing="4" IsVisible="{Binding RecommendedFormat.HasRowTask}">
+                            <TextBlock Text="{Binding RecommendedFormat.RowStateText}" Classes="dim" />
+                            <ProgressBar Classes="bar" Height="3" Value="{Binding RecommendedFormat.RowProgress}"
+                                         Maximum="100" IsVisible="{Binding RecommendedFormat.IsRowRunning}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
 
-                <!-- 格式行：清晰度 / 编码信息 / 大小 / 预览下载；行内显示下载进度 -->
-                <ItemsControl ItemsSource="{Binding CurrentFormats}" Margin="0,8,0,0" IsVisible="{Binding HasResult}">
+                <Button Classes="ghost small" HorizontalAlignment="Left" Height="30" Padding="10,0"
+                        Margin="0,8,0,0" Command="{Binding ToggleFormatsCommand}"
+                        IsVisible="{Binding HasMoreFormats}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="{Binding FormatMoreText}" FontSize="12"
+                                   Foreground="{DynamicResource AccentInk}" VerticalAlignment="Center" />
+                        <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                  Foreground="{DynamicResource AccentInk}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <!-- 展开后的其余格式 -->
+                <ItemsControl ItemsSource="{Binding OtherFormats}" Margin="0,6,0,0"
+                              IsVisible="{Binding IsFormatExpanded}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:FormatItemViewModel">
                             <Border Padding="12,10" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">

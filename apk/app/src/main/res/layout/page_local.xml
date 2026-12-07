@@ -5,6 +5,46 @@
     android:orientation="vertical"
     android:tag="bg">
 
+    <!-- 子页面标题栏：返回「我的」+ 本机媒体 + 更多 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp">
+        <ImageButton
+            android:id="@+id/local_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_back"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="9dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="返回" />
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="本机媒体"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            android:layout_marginStart="4dp" />
+        <ImageButton
+            android:id="@+id/local_more"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多" />
+    </LinearLayout>
+
     <!-- 概览：有扫描结果时显示一行统计 -->
     <TextView
         android:id="@+id/local_summary"

@@ -8,11 +8,11 @@
         <Grid Margin="28,24">
             <StackPanel Spacing="0">
                 <!-- 本地用户，对应 App 端 me 页头像卡片 -->
-                <Border Classes="card" Padding="18">
+                <Border Classes="card" Padding="20">
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand"
                                 Command="{Binding ChangeAvatarCommand}">
-                            <Border Width="56" Height="56" Background="{DynamicResource Accent}" CornerRadius="2"
+                            <Border Width="60" Height="60" Background="{DynamicResource AccentGradient}" CornerRadius="16"
                                     ClipToBounds="True">
                                 <Panel>
                                     <TextBlock Text="V" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource OnAccent}"
@@ -33,25 +33,8 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 互传与远控：局域网设备直连，不耗流量 -->
-                <TextBlock Text="互联" Classes="h2" Margin="2,18,0,8" />
-                <Border Classes="card">
-                    <Button Classes="row" Command="{Binding ShowLanCommand}">
-                        <Grid ColumnDefinitions="Auto,*,Auto">
-                            <PathIcon Grid.Column="0" Data="{StaticResource IconFolder}"
-                                      Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="互传与远控" Classes="rowLabel" />
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding LanLocalIp}" Classes="rowValue" MaxWidth="240" />
-                                <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
-                                          Classes="rowArrow" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                </Border>
-
                 <!-- 下载：入口行，具体任务在新页面 -->
-                <TextBlock Text="下载" Classes="h2" Margin="2,24,0,8" />
+                <TextBlock Text="下载" Classes="h2" Margin="2,18,0,8" />
                 <Border Classes="card">
                     <Button Classes="row" Command="{Binding ShowQueueCommand}">
                         <Grid ColumnDefinitions="Auto,*,Auto">
@@ -91,7 +74,7 @@
                                 <PathIcon Grid.Column="0" Data="{Binding ThemeIcon}"
                                           Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Text="深色模式" Classes="rowLabel" />
-                                <!-- 自绘开关：Fluent 默认是蓝色，跟品牌橙不搭，这里直接用调色板 -->
+                                <!-- 自绘开关：Fluent 默认样式与品牌色不统一，这里直接用调色板 -->
                                 <Button Grid.Column="2" Command="{Binding ToggleThemeCommand}"
                                         Background="Transparent" BorderThickness="0" Padding="0"
                                         VerticalAlignment="Center" Cursor="Hand">
@@ -111,6 +94,24 @@
                                         </Border>
                                     </Panel>
                                 </Button>
+                            </Grid>
+                        </Border>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
+                        <Border Padding="16,0" MinHeight="50">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconTune}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="主题色" Classes="rowLabel" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button Content="琥珀" Classes="accentChoice"
+                                            Classes.active="{Binding IsAmberAccent}"
+                                            Command="{Binding SetAmberAccentCommand}" />
+                                    <Button Content="樱花" Classes="accentChoice"
+                                            Classes.active="{Binding IsPinkAccent}"
+                                            Command="{Binding SetPinkAccentCommand}" />
+                                </StackPanel>
                             </Grid>
                         </Border>
 

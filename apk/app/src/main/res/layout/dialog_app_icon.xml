@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标与名称：预置图标直接换桌面图标；自定义图标 / 名称用于生成桌面快捷方式 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp"
+    android:tag="card">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="应用图标与名称"
+        android:textColor="#1c1c1a"
+        android:tag="text"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="桌面图标"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="12sp"
+        android:layout_marginTop="14dp" />
+
+    <LinearLayout
+        android:id="@+id/icon_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="10dp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1px"
+        android:background="#e6e5e0"
+        android:tag="divider"
+        android:layout_marginTop="16dp" />
+
+    <LinearLayout
+        android:id="@+id/row_custom_icon"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:foreground="?android:attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/custom_icon_preview"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:src="@mipmap/ic_launcher"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:text="自定义图标"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/custom_icon_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="从相册选择 ›"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1px"
+        android:background="#e6e5e0"
+        android:tag="divider" />
+
+    <LinearLayout
+        android:id="@+id/row_app_name"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:foreground="?android:attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="应用名称"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/app_name_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="全能工具箱 ›"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="系统不允许直接改已安装应用的名称，自定义图标与名称会生成一个桌面快捷方式，点它进入的就是本应用。"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="11sp"
+        android:layout_marginTop="8dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="end"
+        android:layout_marginTop="14dp">
+
+        <TextView
+            android:id="@+id/btn_pin"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:background="#ffc400"
+            android:tag="accent_bg"
+            android:text="添加到桌面"
+            android:textColor="#1D1B13"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_close"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="关闭"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="14sp" />
+    </LinearLayout>
+</LinearLayout>

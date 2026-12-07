@@ -4,33 +4,36 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#0f1115"
+    android:background="#f7f7f8"
     android:tag="bg"
     android:fitsSystemWindows="true">
 
-    <!-- 全局标题栏：仅三个最高级页面（首页 / 本地 / 我的）显示；浏览器是独立子页面 -->
+    <!-- 全局标题栏：解析 / 我的 使用；互传页自带标题栏 -->
     <LinearLayout
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:background="#171a21"
-        android:tag="card"
+        android:layout_height="56dp"
+        android:background="#f7f7f8"
+        android:tag="topbar"
         android:gravity="center_vertical"
-        android:paddingStart="16dp"
-        android:paddingEnd="12dp"
+        android:paddingStart="18dp"
+        android:paddingEnd="10dp"
         android:orientation="horizontal">
         <View
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:id="@+id/top_logo"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
             android:background="@drawable/brand_mark" />
         <TextView
+            android:id="@+id/top_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="VSP 解析"
-            android:textColor="#e8eaed"
+            android:text="VSP解析"
+            android:textColor="#1c1c1a"
             android:tag="text"
-            android:textSize="16sp"
+            android:textSize="17sp"
             android:textStyle="bold"
+            android:letterSpacing="0.01"
             android:layout_marginStart="10dp" />
         <View
             android:layout_width="0dp"
@@ -54,12 +57,23 @@
             android:src="@drawable/ic_history"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="10dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="最近解析" />
+        <ImageButton
+            android:id="@+id/btn_settings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_settings"
+            android:tag="accent_icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            android:contentDescription="设置" />
     </LinearLayout>
 
-    <!-- 各页面共用容器：首页 / 我的 / 下载队列 / 本地 / 存储 / 浏览器等 -->
+    <!-- 各页面共用容器 -->
     <FrameLayout
         android:id="@+id/content"
         android:layout_width="match_parent"
@@ -92,7 +106,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="全选"
-            android:textColor="#f97316"
+            android:textColor="#7a5600"
             android:tag="accent"
             android:textSize="13sp"
             android:padding="8dp" />
@@ -116,13 +130,14 @@
             android:padding="8dp" />
     </LinearLayout>
 
-    <!-- 底部三个标签：仅最高级页面显示 -->
+    <!-- 底部三个标签：解析 / 互传 / 我的 -->
     <LinearLayout
         android:id="@+id/bottom_tab"
         android:layout_width="match_parent"
-        android:layout_height="54dp"
-        android:background="#171a21"
-        android:tag="card"
+        android:layout_height="62dp"
+        android:background="#ffffff"
+        android:tag="nav"
+        android:elevation="8dp"
         android:orientation="horizontal">
         <LinearLayout
             android:id="@+id/tab_home"
@@ -135,17 +150,18 @@
                 android:id="@+id/tab_home_icon"
                 android:layout_width="22dp"
                 android:layout_height="22dp"
-                android:src="@drawable/ic_home"
+                android:src="@drawable/ic_nav_parse"
                 android:tag="tab_home"
                 android:scaleType="fitCenter" />
             <TextView
                 android:id="@+id/tab_home_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="首页"
-                android:textColor="#f97316"
+                android:text="解析"
+                android:textColor="#1c1c1a"
                 android:tag="tab_home"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:layout_marginTop="3dp" />
         </LinearLayout>
         <LinearLayout
             android:id="@+id/tab_local"
@@ -158,17 +174,18 @@
                 android:id="@+id/tab_local_icon"
                 android:layout_width="22dp"
                 android:layout_height="22dp"
-                android:src="@drawable/ic_local"
+                android:src="@drawable/ic_nav_lan"
                 android:tag="tab_local"
                 android:scaleType="fitCenter" />
             <TextView
                 android:id="@+id/tab_local_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="本地"
-                android:textColor="#8b909a"
+                android:text="互传"
+                android:textColor="#75756f"
                 android:tag="tab_local"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:layout_marginTop="3dp" />
         </LinearLayout>
         <LinearLayout
             android:id="@+id/tab_me"
@@ -189,9 +206,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="我的"
-                android:textColor="#8b909a"
+                android:textColor="#75756f"
                 android:tag="tab_me"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:layout_marginTop="3dp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用内弹窗统一使用这套调色板：浅色 / 深色各一份，跟随 App 内的深色开关，
+     不跟随系统 Material You，因此不会出现蓝紫色按钮或刺眼的白色弹窗。 -->
+<resources>
+    <color name="vsp_dialog_accent">#FFC400</color>
+    <color name="vsp_dialog_surface_light">#FFFFFF</color>
+    <color name="vsp_dialog_surface_dark">#1C1C19</color>
+    <color name="vsp_dialog_ink_light">#1C1C1A</color>
+    <color name="vsp_dialog_ink_dark">#F3F1E8</color>
+    <color name="vsp_dialog_dim_light">#75756F</color>
+    <color name="vsp_dialog_dim_dark">#A09E94</color>
+    <color name="vsp_dialog_line_light">#E6E5E0</color>
+    <color name="vsp_dialog_line_dark">#2F2E29</color>
+
+    <style name="VspDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/vsp_dialog_bg_light</item>
+        <item name="android:colorBackgroundFloating">@color/vsp_dialog_surface_light</item>
+        <item name="android:colorAccent">@color/vsp_dialog_accent</item>
+        <item name="android:colorControlActivated">@color/vsp_dialog_accent</item>
+        <item name="android:colorControlHighlight">#33FFC400</item>
+        <item name="android:colorEdgeEffect">#33FFC400</item>
+        <item name="android:textColorPrimary">@color/vsp_dialog_ink_light</item>
+        <item name="android:textColorSecondary">@color/vsp_dialog_dim_light</item>
+        <item name="android:textColorTertiary">@color/vsp_dialog_dim_light</item>
+        <item name="android:textColorHint">@color/vsp_dialog_dim_light</item>
+    </style>
+
+    <style name="VspDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/vsp_dialog_bg_dark</item>
+        <item name="android:colorBackgroundFloating">@color/vsp_dialog_surface_dark</item>
+        <item name="android:colorAccent">@color/vsp_dialog_accent</item>
+        <item name="android:colorControlActivated">@color/vsp_dialog_accent</item>
+        <item name="android:colorControlHighlight">#33FFC400</item>
+        <item name="android:colorEdgeEffect">#33FFC400</item>
+        <item name="android:textColorPrimary">@color/vsp_dialog_ink_dark</item>
+        <item name="android:textColorSecondary">@color/vsp_dialog_dim_dark</item>
+        <item name="android:textColorTertiary">@color/vsp_dialog_dim_dark</item>
+        <item name="android:textColorHint">@color/vsp_dialog_dim_dark</item>
+    </style>
+</resources>

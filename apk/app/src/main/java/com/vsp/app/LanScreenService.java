@@ -72,10 +72,10 @@ public final class LanScreenService extends Service {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    /** 图像回调放在独立线程：60fps 的 JPEG 拷贝绝不能占用主线程，否则远控久了会 ANR/被系统杀。 */
+    /** 图像回调放在独立线程：120fps 的 JPEG 拷贝绝不能占用主线程，否则远控久了会 ANR/被系统杀。 */
     private HandlerThread captureThread;
     private Handler captureHandler;
-    /** 屏幕可能是 120Hz，限制到约 60fps，避免每帧都分配大 JPEG 数组拖垮 GC。 */
+    /** 屏幕可能是 120Hz，限制到约 120fps，避免每帧都分配大 JPEG 数组拖垮 GC。 */
     private volatile long lastFrameAt;
     /** 每次授权/释放递增；旧 MediaProjection 的 onStop 不能误停新会话。 */
     private volatile int sessionGen;
@@ -261,7 +261,7 @@ public final class LanScreenService extends Service {
             try (Image img = r.acquireLatestImage()) {
                 if (img == null) return;
                 long now = SystemClock.elapsedRealtime();
-                if (now - lastFrameAt < 16) return; // 仍在 try 内，Image 会被自动关闭
+                if (now - lastFrameAt < 8) return; // 约 120fps；仍在 try 内，Image 会被自动关闭
                 lastFrameAt = now;
                 ByteBuffer bb = img.getPlanes()[0].getBuffer();
                 byte[] jpeg = new byte[bb.remaining()];

@@ -112,11 +112,6 @@ public partial class LanView : UserControl
     {
         if (DataContext is not MainViewModel vm || !vm.IsRemoteControlling) return;
         _overlayTouchedAt = DateTime.UtcNow;
-
-        // ComboBox 首次加载时 SelectedIndex 可能被清成 -1，这里按模型值补一次。
-        var qualityIndex = vm.LanQualityIndex;
-        if (QualitySelector.SelectedIndex != qualityIndex) QualitySelector.SelectedIndex = qualityIndex;
-
         if (_overlayShown) return;
         _overlayShown = true;
         ControlOverlay.Opacity = 1;
@@ -134,14 +129,6 @@ public partial class LanView : UserControl
     private void UpdateOverlayVisibility()
     {
         if (DataContext is not MainViewModel { IsRemoteControlling: true } || !_overlayShown) return;
-
-        // 画质下拉展开时保持浮层可见，避免选择到一半被隐藏。
-        if (QualitySelector.IsDropDownOpen)
-        {
-            _overlayTouchedAt = DateTime.UtcNow;
-            return;
-        }
-
         if (DateTime.UtcNow - _overlayTouchedAt >= OverlayIdleTimeout) HideOverlay();
     }
 
@@ -193,6 +180,25 @@ public partial class LanView : UserControl
     }
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void ToggleOverlay_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_overlayShown) HideOverlay();
+        else ShowOverlay();
+    }
+
+    private void QualityLow_Click(object? sender, RoutedEventArgs e) => SetQuality("low");
+
+    private void QualityMedium_Click(object? sender, RoutedEventArgs e) => SetQuality("medium");
+
+    private void QualityHigh_Click(object? sender, RoutedEventArgs e) => SetQuality("high");
+
+    private void SetQuality(string quality)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        vm.LanQuality = quality;
+        ShowOverlay();
+    }
 
     private void StopControl_Click(object? sender, RoutedEventArgs e)
     {

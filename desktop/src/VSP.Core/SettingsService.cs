@@ -9,6 +9,7 @@ public sealed class SettingsService
     {
         public string DownloadDir { get; set; } = "";
         public string Theme { get; set; } = "Light";
+        public string AccentTheme { get; set; } = "amber";
         public List<string> Recent { get; set; } = [];
         public int MaxConcurrentDownloads { get; set; } = 2;
         public int SpeedLimitKbps { get; set; } = 0;
@@ -45,6 +46,12 @@ public sealed class SettingsService
     {
         get => _data.Theme;
         set { _data.Theme = value; Save(); }
+    }
+
+    public string AccentTheme
+    {
+        get => _data.AccentTheme is "pink" ? "pink" : "amber";
+        set { _data.AccentTheme = value is "pink" ? "pink" : "amber"; Save(); }
     }
 
     public int MaxConcurrentDownloads

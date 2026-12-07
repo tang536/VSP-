@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：品牌黄底上的深色 V，内容控制在 66dp 安全区内。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1D1B13"
+        android:pathData="M36,37.8h11.52l6.48,18.36l6.48,-18.36h11.52l-12.24,32.4h-11.52z" />
+</vector>
