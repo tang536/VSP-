@@ -61,6 +61,28 @@
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="最近解析" />
         <ImageButton
+            android:id="@+id/btn_lan_refresh"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_refresh"
+            android:tag="accent_icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            android:contentDescription="刷新设备" />
+        <ImageButton
+            android:id="@+id/btn_lan_settings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_settings"
+            android:tag="accent_icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            android:contentDescription="连接设置" />
+        <ImageButton
             android:id="@+id/btn_settings"
             android:layout_width="40dp"
             android:layout_height="40dp"

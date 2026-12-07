@@ -20,21 +20,38 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
-            <EditText
-                android:id="@+id/url_input"
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="50dp"
-                android:layout_weight="1"
-                android:hint="粘贴链接，解析视频 / 音频 / 图片"
+                android:layout_weight="1">
+            <EditText
+                android:id="@+id/url_input"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:hint="粘贴链接或抖音分享文案"
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
                 android:tag="input"
                 android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingEnd="42dp"
                 android:textSize="13sp"
                 android:singleLine="true"
                 android:inputType="textUri" />
+                <ImageButton
+                    android:id="@+id/btn_clear_input"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="6dp"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_close"
+                    android:tag="icon"
+                    android:scaleType="fitCenter"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="清空"
+                    android:visibility="gone" />
+            </FrameLayout>
 
             <FrameLayout
                 android:layout_width="74dp"

@@ -127,8 +127,17 @@ def build_wxs(files: list[Path]) -> None:
         "Id": "AppIcon", "SourceFile": str(HERE / "app.ico"),
     })
     ET.SubElement(package, q("Property"), {"Id": "ARPPRODUCTICON", "Value": "AppIcon"})
-    ET.SubElement(package, f"{{{UI_NS}}}WixUI", {
-        "Id": "WixUI_InstallDir", "InstallDirectory": "INSTALLFOLDER",
+    # 之前用 WixUI_InstallDir：欢迎页 / 目录选择 / 确认 / 进度四五个窗口层层弹，
+    # 在 125% 缩放的机器上窗口会跑到屏幕外，只剩任务栏能看到。
+    # 改成 Minimal：只有一个居中的精简向导窗口；许可页换成自己的短文本，
+    # 避免 WiX 自带的英文 Lorem ipsum 占位内容。
+    ET.SubElement(package, f"{{{UI_NS}}}WixUI", {"Id": "WixUI_Minimal"})
+    ET.SubElement(package, q("WixVariable"), {
+        "Id": "WixUILicenseRtf", "Value": str(HERE / "license.rtf"),
+    })
+    ET.SubElement(package, q("Property"), {
+        "Id": "WIXUI_EXITDIALOGOPTIONALTEXT",
+        "Value": "全能工具箱已安装完成，可从桌面或开始菜单启动。",
     })
 
     feature = ET.SubElement(package, q("Feature"), {
@@ -205,12 +214,16 @@ def sha256_of(path: Path) -> str:
 
 def write_latest_json(msi: Path) -> None:
     """让更新索引始终与本次打包的 MSI 一致，避免手改版本/哈希漏项。"""
+    # 版本说明跟着安装包一起发布，客户端「检查更新」弹窗直接读 notes 字段。
+    notes_file = HERE / "release_notes.txt"
+    notes = notes_file.read_text(encoding="utf-8").strip() if notes_file.exists() else ""
     data = {
         "platform": "desktop",
         "version": DESKTOP_VERSION,
         "msi": f"dist/{msi.name}",
         "size": msi.stat().st_size,
         "sha256": sha256_of(msi),
+        "notes": notes,
         "mirrors": [
             f"https://gitee.com/tang-rongqiang/VSP/releases/download/{DESKTOP_TAG}/{msi.name}",
             f"https://github.com/tang536/VSP-/releases/download/{DESKTOP_TAG}/{msi.name}",

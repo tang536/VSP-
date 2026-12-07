@@ -772,15 +772,34 @@ public sealed class MainViewModel : BindableBase
             ? _services.Downloads.Tasks.FirstOrDefault(t => t.TaskId == id)
             : null;
 
+    /// <summary>
+    /// 从粘贴内容里取出第一个链接。抖音 / 小红书分享出来的是「文案 + 短链 + 复制提示」，
+    /// 整段丢给引擎必然失败，这里先把链接挑出来。
+    /// </summary>
+    private static string ExtractUrl(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var text = raw.Trim();
+        var m = System.Text.RegularExpressions.Regex.Match(text,
+            @"https?://[^\s\u4e00-\u9fa5，。！？、；：""''（）【】]+",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (m.Success) return m.Value;
+        var m2 = System.Text.RegularExpressions.Regex.Match(text,
+            @"(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:/[^\s\u4e00-\u9fa5，。！？、；：]*)?");
+        if (m2.Success) return m2.Value;
+        return text.Split(' ', '\r', '\n')[0];
+    }
+
     private async Task ParseAsync()
     {
-        if (string.IsNullOrWhiteSpace(Url)) { Status = "失败：请先粘贴链接"; return; }
+        var target = ExtractUrl(Url);
+        if (string.IsNullOrWhiteSpace(target)) { Status = "失败：请先粘贴链接"; return; }
         if (IsBusy) return;
         IsBusy = true;
         Status = "正在解析…";
         try
         {
-            var json = await _services.Engine.ParseAsync(Url.Trim(), CancellationToken.None,
+            var json = await _services.Engine.ParseAsync(target.Trim(), CancellationToken.None,
                 _services.Settings.ParseTtlSeconds);
             var result = ParseResult.Parse(json);
             if (result.IsEmpty)
@@ -788,6 +807,7 @@ public sealed class MainViewModel : BindableBase
                 Status = "失败：" + (string.IsNullOrEmpty(result.Error) ? "没有找到可下载的音视频" : result.Error);
                 return;
             }
+            Url = target;
             ApplyResult(result);
         }
         catch (Exception ex)
@@ -1120,16 +1140,46 @@ public sealed class MainViewModel : BindableBase
     {
         Status = "正在读取站点规则…";
         var json = await _services.Engine.DescribeRulesAsync(DownloadDir);
+        string body;
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(json);
-            var names = doc.RootElement.EnumerateArray()
-                .Select(r => r.GetProperty("name").GetString())
-                .Where(n => !string.IsNullOrEmpty(n))
-                .ToArray();
-            Status = "站点规则：" + string.Join(" / ", names);
+            // vsp_cli 输出的是 {"status":"ok","rules":[...]}，每条规则的域名在 hosts 数组里
+            var root = doc.RootElement;
+            var list = root.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? root
+                : root.TryGetProperty("rules", out var arr) ? arr : default;
+            var lines = new List<string>();
+            if (list.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var rule in list.EnumerateArray())
+                {
+                    var name = rule.TryGetProperty("name", out var n) ? n.GetString() : null;
+                    var hosts = new List<string>();
+                    if (rule.TryGetProperty("hosts", out var hs) && hs.ValueKind == System.Text.Json.JsonValueKind.Array)
+                        hosts.AddRange(hs.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x))!);
+                    if (hosts.Count == 0)
+                    {
+                        if (rule.TryGetProperty("host", out var h) && h.GetString() is { Length: > 0 } single) hosts.Add(single);
+                        else if (rule.TryGetProperty("pattern", out var p) && p.GetString() is { Length: > 0 } pat) hosts.Add(pat);
+                    }
+                    var isBuiltin = rule.TryGetProperty("builtin", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.True;
+                    var tail = hosts.Count == 0 ? "" : "    " + string.Join(" / ", hosts);
+                    lines.Add($"· {name}{(isBuiltin ? "" : "（自定义）")}{tail}");
+                }
+            }
+            body = lines.Count == 0
+                ? "没有读到任何站点规则。\n\n可以放一份 vsp_rules.json 到下载目录，重启后生效。"
+                : $"共 {lines.Count} 条规则（内置规则 + 下载目录下的 vsp_rules.json 覆盖）：\n\n"
+                  + string.Join("\n", lines);
+            Status = $"站点规则：共 {lines.Count} 条";
         }
-        catch { Status = "站点规则读取失败"; }
+        catch
+        {
+            body = "站点规则读取失败，请检查下载目录里的 vsp_rules.json 是否为合法 JSON。";
+            Status = "站点规则读取失败";
+        }
+        OpenInfo("站点规则", body);
     }
 
     private async Task ScanDuplicatesAsync()
@@ -1137,9 +1187,52 @@ public sealed class MainViewModel : BindableBase
         Status = "正在扫描重复文件…";
         var groups = await _services.Metadata.ScanDuplicatesAsync(DownloadDir);
         var files = groups.Sum(g => g.Paths.Count);
+        string body;
+        if (groups.Count == 0)
+        {
+            body = $"在 {DownloadDir} 下没有发现重复文件。\n\n判定方式：先按文件大小预筛，再对同大小的文件做 SHA-256 全量比对。";
+        }
+        else
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"扫描目录：{DownloadDir}");
+            sb.AppendLine($"共 {groups.Count} 组、{files} 个文件，每组只保留一个即可省下 "
+                          + FormatSize(groups.Sum(g => g.Size * (g.Paths.Count - 1))) + "。");
+            sb.AppendLine();
+            var i = 1;
+            foreach (var g in groups.OrderByDescending(g => g.Size * (g.Paths.Count - 1)))
+            {
+                sb.AppendLine($"第 {i++} 组 · {FormatSize(g.Size)} · {g.Paths.Count} 份");
+                foreach (var p in g.Paths) sb.AppendLine("   " + p);
+                sb.AppendLine();
+            }
+            body = sb.ToString();
+        }
         Status = groups.Count == 0
             ? "未发现重复文件"
             : $"发现 {groups.Count} 组重复文件，共 {files} 个文件（每组保留一份即可）";
+        OpenInfo("查找重复文件", body);
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1L << 30) return (bytes / 1024d / 1024d / 1024d).ToString("0.##") + " GB";
+        if (bytes >= 1L << 20) return (bytes / 1024d / 1024d).ToString("0.#") + " MB";
+        if (bytes >= 1024) return (bytes / 1024d).ToString("0.#") + " KB";
+        return bytes + " B";
+    }
+
+    /// <summary>统一的信息弹窗入口；没有主窗口时退回状态栏，至少不静默失败。</summary>
+    private void OpenInfo(string title, string body, string? actionLabel = null, Action? action = null)
+    {
+        var owner = (Application.Current?.ApplicationLifetime
+                     as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+        if (owner is null) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            var window = new Views.InfoWindow(title, body, actionLabel, action);
+            window.ShowDialog(owner);
+        });
     }
 
     private async Task CheckUpdateAsync()
@@ -1149,12 +1242,27 @@ public sealed class MainViewModel : BindableBase
         {
             var (info, reached) = await _services.Updates.CheckAsync();
             _update = info;
+            var hasNew = info is not null && UpdateService.Compare(info.Version, UpdateService.Version) > 0;
             // 只显示桌面版本身的更新，App 的 APK 版本绝不参与比较。
             UpdateStatus = !reached
                 ? "检查更新失败：连不上更新服务器，请检查网络后重试"
                 : info is null
                     ? $"当前已是最新版本 {AppVersion}"
-                    : $"发现新版本 v{info.Version}：{info.Notes}";
+                    : hasNew
+                        ? $"发现新版本 v{info.Version}（{FormatSize(info.Size)}）"
+                        : $"当前已是最新版本 {AppVersion}";
+            // 更新说明单独弹窗展示：只塞进状态栏一行，用户根本看不到更新了什么
+            if (reached && info is not null)
+            {
+                var notes = string.IsNullOrWhiteSpace(info.Notes) ? "本次更新没有附带说明。" : info.Notes;
+                if (hasNew)
+                    OpenInfo($"发现新版本 v{info.Version}",
+                        $"当前版本 {AppVersion} → 最新版本 {info.Version}\n安装包大小 {FormatSize(info.Size)}\n\n" + notes,
+                        "下载并安装", () => _ = DownloadUpdateAsync());
+                else
+                    OpenInfo("检查更新",
+                        $"当前版本 {AppVersion}，已是最新版本。\n\n本次版本说明：\n" + notes);
+            }
         }
         catch (Exception ex) { UpdateStatus = "检查更新失败：" + ex.Message; }
         Raise(nameof(HasUpdate));

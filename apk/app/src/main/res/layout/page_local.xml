@@ -45,6 +45,116 @@
             android:contentDescription="更多" />
     </LinearLayout>
 
+    <!-- 搜索 + 类型筛选：几百个文件时靠它定位 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="10dp">
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1">
+            <EditText
+                android:id="@+id/local_search"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="搜索文件名"
+                android:textColorHint="#8b8b85"
+                android:textColor="#1c1c1a"
+                android:background="#f1f1ee"
+                android:tag="input"
+                android:paddingStart="38dp"
+                android:paddingEnd="38dp"
+                android:textSize="13sp"
+                android:singleLine="true"
+                android:inputType="text" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="start|center_vertical"
+                android:layout_marginStart="13dp"
+                android:src="@drawable/ic_search"
+                android:tag="dim"
+                android:scaleType="fitCenter"
+                android:contentDescription="搜索" />
+            <ImageButton
+                android:id="@+id/local_search_clear"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="5dp"
+                android:padding="7dp"
+                android:src="@drawable/ic_close"
+                android:tag="icon"
+                android:scaleType="fitCenter"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:visibility="gone"
+                android:contentDescription="清空搜索" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- 分类切换 -->
+    <LinearLayout
+        android:id="@+id/local_filters"
+        android:layout_width="wrap_content"
+        android:layout_height="32dp"
+        android:orientation="horizontal"
+        android:background="#f1f1ee"
+        android:tag="segmented"
+        android:padding="3dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginTop="10dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/local_tab_all"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:text="全部"
+            android:textColor="#75756f"
+            android:tag="local_tab"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+        <TextView
+            android:id="@+id/local_tab_video"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:text="视频"
+            android:textColor="#75756f"
+            android:tag="local_tab"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+        <TextView
+            android:id="@+id/local_tab_audio"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:text="音频"
+            android:textColor="#75756f"
+            android:tag="local_tab"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+        <TextView
+            android:id="@+id/local_tab_image"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:text="图片"
+            android:textColor="#75756f"
+            android:tag="local_tab"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+    </LinearLayout>
+
     <!-- 概览：有扫描结果时显示一行统计 -->
     <TextView
         android:id="@+id/local_summary"

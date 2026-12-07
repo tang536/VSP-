@@ -78,12 +78,14 @@ public sealed class UpdateService
                                 .ToList();
         var reached = results.Count(r => r.Ok);
 
-        var best = candidates.Where(c => Compare(c.Info.Version, Version) > 0 && IsMsi(c.Info.DownloadUrl))
+        var best = candidates.Where(c => IsMsi(c.Info.DownloadUrl))
                              .OrderByDescending(c => c.Info.Version, Comparer<string>.Create(Compare))
                              .ThenBy(c => c.Rank)
                              .Select(c => c.Info)
                              .FirstOrDefault();
 
+        // 不再过滤掉「不比我新」的版本：调用方要拿它显示更新说明，
+        // 否则检查更新只会留下状态栏一行字，用户看不到这次改了什么。
         // Reached=false 表示四个源全都连不上（离线 / 被墙），调用方要跟"已是最新"区分开。
         return (best, reached > 0);
     }

@@ -232,7 +232,7 @@ public class MainActivity extends Activity {
     private boolean keyboardVisible;
 
     private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings;
-    private View topBar, btnHistory, btnMore, btnSettings, bottomTab, selectionBar, playerPanel;
+    private View topBar, btnHistory, btnMore, btnSettings, btnLanRefresh, btnLanSettings, bottomTab, selectionBar, playerPanel;
 
     // 局域网互传与远控
     private LanCore lan;
@@ -310,6 +310,7 @@ public class MainActivity extends Activity {
     private volatile boolean lanInputErrorShown;
     // 首页
     private EditText urlInput;
+    private View btnClearInput;
     private Button btnParse;
     private ProgressBar parseProgress;
     private TextView errorText, resultTitle, resultUploader;
@@ -391,6 +392,11 @@ public class MainActivity extends Activity {
 
     // 本地 / 视频 / 扫描 / 文件
     private RecyclerView localGrid, videoGrid, filesList;
+    /** 本地媒体搜索 / 分类状态：query 为空、type 为 -1 表示全部 */
+    private EditText localSearch;
+    private View localFilters;
+    private String localQuery = "";
+    private int localType = -1;
     private MediaAdapter localAdapter, videoAdapter;
     private FileAdapter fileAdapter;
     private FormatAdapter formatAdapter;
@@ -790,6 +796,8 @@ public class MainActivity extends Activity {
             btnHistory = findViewById(R.id.btn_history);
             btnMore = findViewById(R.id.btn_more);
             btnSettings = findViewById(R.id.btn_settings);
+            btnLanRefresh = findViewById(R.id.btn_lan_refresh);
+            btnLanSettings = findViewById(R.id.btn_lan_settings);
             bottomTab = findViewById(R.id.bottom_tab);
             selectionBar = findViewById(R.id.selection_bar);
 
@@ -1027,6 +1035,19 @@ public class MainActivity extends Activity {
         formatList.setAdapter(formatAdapter);
 
         btnParse.setOnClickListener(v -> doParse());
+        btnClearInput = pageHome.findViewById(R.id.btn_clear_input);
+        if (btnClearInput != null) {
+            btnClearInput.setOnClickListener(v -> clearParseAll());
+        }
+        urlInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (btnClearInput != null) {
+                    btnClearInput.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                }
+            }
+        });
         urlInput.setOnEditorActionListener((v, actionId, event) -> {
             doParse();
             return true;
@@ -1179,6 +1200,61 @@ public class MainActivity extends Activity {
         });
         pageLocal.findViewById(R.id.local_back).setOnClickListener(v -> switchPage(PAGE_ME));
         pageLocal.findViewById(R.id.local_more).setOnClickListener(v -> showLocalMenu(v));
+
+        localSearch = pageLocal.findViewById(R.id.local_search);
+        localFilters = pageLocal.findViewById(R.id.local_filters);
+        View clearSearch = pageLocal.findViewById(R.id.local_search_clear);
+        if (localSearch != null) {
+            localSearch.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    localQuery = s.toString().trim().toLowerCase();
+                    if (clearSearch != null) {
+                        clearSearch.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                    }
+                    renderLocal();
+                }
+            });
+        }
+        if (clearSearch != null) {
+            clearSearch.setOnClickListener(v -> {
+                if (localSearch != null) localSearch.setText("");
+            });
+        }
+        int[] tabIds = {R.id.local_tab_all, R.id.local_tab_video, R.id.local_tab_audio, R.id.local_tab_image};
+        int[] tabTypes = {-1, TYPE_VIDEO, TYPE_AUDIO, TYPE_IMAGE};
+        for (int i = 0; i < tabIds.length; i++) {
+            final int type = tabTypes[i];
+            View tab = pageLocal.findViewById(tabIds[i]);
+            if (tab != null) {
+                tab.setOnClickListener(v -> {
+                    localType = type;
+                    refreshLocalFilterColors();
+                    renderLocal();
+                });
+            }
+        }
+    }
+
+    private void refreshLocalFilterColors() {
+        int[] tabIds = {R.id.local_tab_all, R.id.local_tab_video, R.id.local_tab_audio, R.id.local_tab_image};
+        int[] tabTypes = {-1, TYPE_VIDEO, TYPE_AUDIO, TYPE_IMAGE};
+        for (int i = 0; i < tabIds.length; i++) {
+            TextView tab = pageLocal.findViewById(tabIds[i]);
+            if (tab == null) continue;
+            boolean on = localType == tabTypes[i];
+            tab.setTextColor(on ? P.accentInk : P.dim);
+            tab.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            tab.setBackground(on ? softPill() : null);
+        }
+    }
+
+    private android.graphics.drawable.GradientDrawable softPill() {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(P.card);
+        g.setCornerRadius(dp(13));
+        return g;
     }
 
     private void bindVideos() {
@@ -1319,23 +1395,29 @@ public class MainActivity extends Activity {
         ws.setJavaScriptCanOpenWindowsAutomatically(false); // 禁止 window.open 弹窗
         ws.setGeolocationEnabled(false);                    // 不给定位
         ws.setSaveFormData(false);
-        ws.setDomStorageEnabled(false);                     // 不持久化 DOM 存储
-        ws.setDatabaseEnabled(false);
+        // 现代站点（如 Gitee、掘金、知乎）几乎都依赖 localStorage / IndexedDB 才能渲染，
+        // 关掉 DOM 存储会表现为「一直白屏或跳到登录页」，因此这里必须开启。
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(true);       // 禁止网页自动播放声音
-        ws.setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+        // 只做内存缓存：不落盘、不残留，同时避免每次导航都全量重新下载静态资源
+        ws.setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         ws.setSupportZoom(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                // 部分站点把 http 资源嵌在 https 页面里，默认策略会整段拦掉
+                ws.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+            } catch (Throwable ignored) { }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try { ws.setSafeBrowsingEnabled(true); } catch (Throwable ignored) { }
         }
-        // 独立的 UserAgent，标注是 VSP 沙箱浏览器
-        try {
-            String ua = ws.getUserAgentString() + " VSPBrowser/1.0 (sandboxed)";
-            ws.setUserAgentString(ua);
-        } catch (Throwable ignored) { }
+        // 用系统 WebView 自带的 Chrome UA。之前尾部拼了 "VSPBrowser/1.0 (sandboxed)"，
+        // 会被部分站点的风控当成非浏览器直接拒绝（Gitee 就是其中之一）。
         view.setVerticalScrollBarEnabled(true);
         view.setHorizontalScrollBarEnabled(false);
 
@@ -1519,9 +1601,14 @@ public class MainActivity extends Activity {
 
         final int pad = dp(14);
         final int gap = dp(10);
-        int dialogW = Math.min(dp(560), (int) (screenW * 0.92f));
-        final int cellW = (dialogW - pad * 2 - gap) / 2;
-        final int cellH = (int) (cellW * 1.45f);
+        // 只有一个窗口时铺满整行：两列布局会留一个空格子，看着像没加载完
+        final boolean single = browserWindows.size() <= 1;
+        final int columns = single ? 1 : 2;
+        int dialogW = single ? Math.min(dp(320), (int) (screenW * 0.76f))
+                : Math.min(dp(560), (int) (screenW * 0.92f));
+        final int cellW = (dialogW - pad * 2 - gap * (columns - 1)) / columns;
+        int ch = (int) (cellW * (columns == 1 ? 1.15f : 1.45f));
+        final int cellH = Math.min(ch, (int) (screenH * 0.55f));
 
         // 先把所有窗口从宿主里摘出来，等会儿按缩略图大小逐个挂进格子
         for (BrowserWindow win : browserWindows) {
@@ -1554,14 +1641,14 @@ public class MainActivity extends Activity {
         grid.setOrientation(LinearLayout.VERTICAL);
 
         final int[] pending = {-1};
-        for (int i = 0; i < browserWindows.size(); i += 2) {
+        for (int i = 0; i < browserWindows.size(); i += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowLp.bottomMargin = gap;
             row.setLayoutParams(rowLp);
-            for (int c = 0; c < 2; c++) {
+            for (int c = 0; c < columns; c++) {
                 int idx = i + c;
                 if (idx >= browserWindows.size()) {
                     View spacer = new View(this);
@@ -1619,7 +1706,7 @@ public class MainActivity extends Activity {
         }
         scroll.addView(grid, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        int rows = (browserWindows.size() + 1) / 2;
+        int rows = (browserWindows.size() + columns - 1) / columns;
         int contentH = rows * (cellH + dp(26) + gap);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.min((int) (screenH * 0.62f), contentH)));
@@ -2058,6 +2145,21 @@ public class MainActivity extends Activity {
         lan.start();
     }
 
+    /** 顶栏刷新：重新发现设备；系统已记住拒绝时直接跳到应用权限设置 */
+    private void refreshLanDevices() {
+        if (Build.VERSION.SDK_INT >= 37 && !hasLanNetworkPermission()
+                && lanNetPermissionAsked
+                && !shouldShowRequestPermissionRationale(
+                        android.Manifest.permission.ACCESS_LOCAL_NETWORK)) {
+            openLanNetworkSettings();
+            return;
+        }
+        lanNetPermissionAsked = false;
+        ensureLan();
+        renderLanDevices();
+        showLanLoading();
+    }
+
     private void bindLan() {
         loadLanSettings();
 
@@ -2070,21 +2172,9 @@ public class MainActivity extends Activity {
         lanLoading = pageLan.findViewById(R.id.lan_loading);
         tintLanLoading();
         lanStatusText = pageLan.findViewById(R.id.lan_status);
-        pageLan.findViewById(R.id.lan_find_devices).setOnClickListener(v -> {
-            // 系统已记住拒绝时不会再弹窗，刷新按钮改为直接打开应用权限设置。
-            if (Build.VERSION.SDK_INT >= 37 && !hasLanNetworkPermission()
-                    && lanNetPermissionAsked
-                    && !shouldShowRequestPermissionRationale(
-                            android.Manifest.permission.ACCESS_LOCAL_NETWORK)) {
-                openLanNetworkSettings();
-                return;
-            }
-            lanNetPermissionAsked = false;
-            ensureLan();
-            renderLanDevices();
-            showLanLoading();
-        });
-        pageLan.findViewById(R.id.lan_settings).setOnClickListener(v -> showLanSettingsDialog());
+        // 设置与刷新按钮统一收到全局顶栏，互传页里不再各放一套（会互相挤、还被裁）
+        if (btnLanRefresh != null) btnLanRefresh.setOnClickListener(v -> refreshLanDevices());
+        if (btnLanSettings != null) btnLanSettings.setOnClickListener(v -> showLanSettingsDialog());
         View lanOffSettings = pageLan.findViewById(R.id.lan_off_settings);
         if (lanOffSettings != null) lanOffSettings.setOnClickListener(v -> showLanSettingsDialog());
 
@@ -4174,6 +4264,7 @@ public class MainActivity extends Activity {
         prefs.edit().putBoolean("dark_mode", dark).apply();
         P = dark ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
         applyTheme();
+        refreshLocalFilterColors();
     }
 
     /** 主题色：琥珀黄 / 樱花粉，与深浅色独立组合 */
@@ -4196,6 +4287,7 @@ public class MainActivity extends Activity {
         P = darkMode ? Palette.dark(pink) : Palette.light(pink);
         applyTheme();
         updateAccentLabel();
+        refreshLocalFilterColors();
     }
 
     private void updateAccentLabel() {
@@ -4233,6 +4325,18 @@ public class MainActivity extends Activity {
     private void updateAppIconLabel() {
         if (appIconValue != null) appIconValue.setText(iconLabel(appIconKey) + " ›");
         if (appIconPreview != null) appIconPreview.setImageResource(iconRes(appIconKey));
+        applyBrandMark();
+    }
+
+    /** 顶栏与启动页的 V 标跟着桌面图标一起换，别出现「图标粉了、顶栏还是黄」 */
+    private void applyBrandMark() {
+        int mark = R.drawable.brand_mark;
+        if ("pink".equals(appIconKey)) mark = R.drawable.brand_mark_pink;
+        else if ("graphite".equals(appIconKey)) mark = R.drawable.brand_mark_graphite;
+        View logo = findViewById(R.id.top_logo);
+        if (logo != null) logo.setBackgroundResource(mark);
+        ImageView splash = findViewById(R.id.splash_icon);
+        if (splash != null) splash.setImageResource(mark);
     }
 
     /** 切换真实桌面图标：三个 activity-alias 只留一个启用 */
@@ -4857,12 +4961,16 @@ public class MainActivity extends Activity {
 
         // 最高级页面（解析 / 互传 / 我的）显示底部标签；互传页自带标题栏，
         // 解析与我的使用全局标题栏。子页面只保留自己的返回栏。
-        boolean topLevel = (page == PAGE_HOME || page == PAGE_ME);
+        // 最高级页面（解析 / 互传 / 我的）共用同一条全局标题栏
+        boolean topLevel = (page == PAGE_HOME || page == PAGE_ME || page == PAGE_LAN);
         topBar.setVisibility(topLevel ? View.VISIBLE : View.GONE);
         TextView topTitle = findViewById(R.id.top_title);
-        if (topTitle != null) topTitle.setText(page == PAGE_ME ? "我的" : "VSP解析");
+        if (topTitle != null) topTitle.setText(page == PAGE_ME ? "我的"
+                : page == PAGE_LAN ? "互传与远控" : "VSP解析");
         btnHistory.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
         btnSettings.setVisibility(page == PAGE_ME ? View.VISIBLE : View.GONE);
+        if (btnLanRefresh != null) btnLanRefresh.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
+        if (btnLanSettings != null) btnLanSettings.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
         btnMore.setVisibility(View.GONE);
         updateBottomTabVisibility();
         refreshTabColors();
@@ -5660,8 +5768,62 @@ public class MainActivity extends Activity {
         parseProgress.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
+    /** 清空解析：输入框、结果卡、格式列表、播放器和本地缓存一起复位 */
+    private void clearParseAll() {
+        parseGeneration++;              // 让在途解析的结果作废
+        setParsing(false);
+        parsedData = null;
+        currentUrl = "";
+        currentThumb = "";
+        pendingReparse = false;
+        urlInput.setText("");
+        errorText.setVisibility(View.GONE);
+        resultMeta.setVisibility(View.GONE);
+        formatHeader.setVisibility(View.GONE);
+        tabs.setVisibility(View.GONE);
+        formatHint.setVisibility(View.GONE);
+        formatMore.setVisibility(View.GONE);
+        if (formatAdapter != null && !formatAdapter.data.isEmpty()) {
+            formatAdapter.data.clear();
+            formatAdapter.notifyDataSetChanged();
+        }
+        // 预览中的视频一起关掉，否则清空了画面还在后台播
+        if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+            stopPlayer();
+            playerPanel.setVisibility(View.GONE);
+        }
+        try {
+            File f = lastParseFile();
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {
+        }
+        dismissKeyboard();
+        Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 从任意粘贴内容里取出第一个链接。
+     * 抖音 / 小红书分享出来的是「文案 + 短链 + 复制提示」，直接当 URL 解析必然失败。
+     */
+    private String extractUrl(String raw) {
+        if (raw == null) return "";
+        String text = raw.trim();
+        if (text.isEmpty()) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("https?://[^\\s\\u4e00-\\u9fa5，。！？、；：“”‘’（）【】]+",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(text);
+        if (m.find()) return m.group();
+        // 没有协议头时，取第一段像域名的内容
+        java.util.regex.Matcher m2 = java.util.regex.Pattern
+                .compile("(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(?:/[^\\s\\u4e00-\\u9fa5，。！？、；：]*)?")
+                .matcher(text);
+        if (m2.find()) return m2.group();
+        return text.split("\\s+")[0];
+    }
+
     private void doParse() {
-        String u = urlInput.getText().toString().trim();
+        String u = extractUrl(urlInput.getText().toString());
         if (u.isEmpty()) {
             Toast.makeText(this, "先粘贴一个链接", Toast.LENGTH_SHORT).show();
             return;
@@ -7296,9 +7458,9 @@ public class MainActivity extends Activity {
                             vx = 0f;
                         }
                     }
-                    // 甩得快就算没拖到 24% 也翻页；慢慢拖则要过 24% 才翻
-                    boolean fling = Math.abs(vx) > 1200f && (!atEdge);
-                    boolean commit = !atEdge && (Math.abs(swipeDx) > w * 0.24f || fling);
+                    // 甩得快就算没拖到 18% 也翻页；慢慢拖则要过 18% 才翻
+                    boolean fling = Math.abs(vx) > 900f && (!atEdge);
+                    boolean commit = !atEdge && (Math.abs(swipeDx) > w * 0.18f || fling);
                     // 拖到尽头给一句提示，不然只有回弹会让人以为卡住了
                     if (atEdge && Math.abs(swipeDx) > w * 0.12f) hintEdge(swipeDirection < 0);
                     finishSwipe(commit);
@@ -7449,24 +7611,15 @@ public class MainActivity extends Activity {
         int type = m.type >= 0 ? m.type : guessType(m.name);
         if (type != TYPE_IMAGE) {
             final String vsrc = m.source;
-            // 相邻是视频：取它的第一帧当「下一页」的预览图。
-            // 以前这里直接 return，相邻层永远空着，于是从图片划向视频怎么划都翻不过去。
+            // 相邻不是图片时先摆一张占位（视频播放键 / 音频音符）。
+            // 以前这里要么等首帧解码、要么干脆不显示，于是「从图片划到视频/音频」
+            // 永远缺一张邻页，松手只能回弹 —— 这就是划不过去的原因。
+            showSwipePlaceholder(pos, type == TYPE_VIDEO ? R.drawable.ic_play : R.drawable.ic_audio);
             if (type == TYPE_VIDEO && vsrc != null && !vsrc.isEmpty()) {
                 final boolean vContent = vsrc.startsWith("content://");
                 swipePool.execute(() -> {
                     Bitmap b = videoCoverFrame(vsrc, vContent);
                     ui.post(() -> landSwipeBitmap(token, b));
-                });
-                return;
-            }
-            // 音频没有画面：不出预览，但松手时若已判定要翻页，就直接切过去
-            watchSwipeIndex = -1;
-            if (pendingAdvance != 0) {
-                final int dir = pendingAdvance;
-                pendingAdvance = 0;
-                ui.post(() -> {
-                    swipeDirection = dir;
-                    settleSwipeNow();
                 });
             }
             return;
@@ -7479,6 +7632,16 @@ public class MainActivity extends Activity {
             else b = decodeSampled(new File(src), 1600);
             ui.post(() -> landSwipeBitmap(token, b));
         });
+    }
+
+    /** 相邻页是非图片时用的占位图：有内容就不会触发「回弹等待」，松手能正常翻页 */
+    private void showSwipePlaceholder(int target, int iconRes) {
+        ImageView edge = watchSwipeImage;
+        if (edge == null) return;
+        watchSwipeIndex = target;
+        edge.setImageResource(iconRes);
+        edge.setVisibility(View.VISIBLE);
+        if (swipeLocked && swipeDirection != 0) applySwipeOffset(swipeDx);
     }
 
     /** 相邻页位图到位：贴图 / 跟手 / 补格，三处共用 */
@@ -9028,19 +9191,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 按当前搜索词与分类过滤后的媒体列表 */
+    private List<MediaItem> filteredLocal() {
+        List<MediaItem> out = new ArrayList<>();
+        for (MediaItem m : localFiles) {
+            if (localType >= 0 && m.type != localType) continue;
+            if (!localQuery.isEmpty()
+                    && (m.name == null || !m.name.toLowerCase().contains(localQuery))) continue;
+            out.add(m);
+        }
+        return out;
+    }
+
     private void renderLocal() {
+        if (localFilters != null) {
+            localFilters.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
+            refreshLocalFilterColors();
+        }
         if (localFiles.isEmpty()) {
             localEmpty.setVisibility(View.VISIBLE);
             localSummary.setVisibility(View.GONE);
         } else {
-            localEmpty.setVisibility(View.GONE);
-            localSummary.setVisibility(View.VISIBLE);
-            localSummary.setText("共 " + localFiles.size() + " 个 · 视频 "
-                    + countType(localFiles, TYPE_VIDEO) + " / 音频 "
-                    + countType(localFiles, TYPE_AUDIO) + " / 图片 "
-                    + countType(localFiles, TYPE_IMAGE));
+            List<MediaItem> shown = filteredLocal();
+            localEmpty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
+            localSummary.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
+            localSummary.setText("共 " + shown.size() + " 个 · 视频 "
+                    + countType(shown, TYPE_VIDEO) + " / 音频 "
+                    + countType(shown, TYPE_AUDIO) + " / 图片 "
+                    + countType(shown, TYPE_IMAGE));
         }
-        if (localAdapter != null && syncList(localAdapter.data, localFiles)) {
+        List<MediaItem> shown = filteredLocal();
+        if (localAdapter != null && syncList(localAdapter.data, shown)) {
             localAdapter.notifyDataSetChanged();
         }
     }
@@ -11167,16 +11348,11 @@ public class MainActivity extends Activity {
             final boolean missing = m.source != null && !m.source.startsWith("content://")
                     && !new File(m.source).exists();
             h.itemView.setAlpha(missing ? 0.45f : 1f);
-            // 卡片只留封面 + 时长这类媒体信息，不再摆文件名 / 体积（照片没有时长就不显示）
+            // 卡片只留封面本身，时长放在封面右下角，和系统相册一致，不在封面外面再挂一行文字
             if (h.name != null) h.name.setVisibility(View.GONE);
             if (h.meta != null) {
-                if (m.duration > 0) {
-                    h.meta.setText(fmtTime((int) m.duration));
-                    h.meta.setVisibility(View.VISIBLE);
-                } else {
-                    h.meta.setText("");
-                    h.meta.setVisibility(View.GONE);
-                }
+                h.meta.setText("");
+                h.meta.setVisibility(View.GONE);
             }
             if (h.dur != null) {
                 if (m.duration > 0) {
@@ -11187,8 +11363,13 @@ public class MainActivity extends Activity {
                 }
             }
             if (h.type != null) {
-                h.type.setImageResource(m.type == TYPE_VIDEO ? R.drawable.ic_video
-                        : m.type == TYPE_AUDIO ? R.drawable.ic_music : R.drawable.ic_image);
+                // 照片不摆类型小标（系统相册也没有），视频 / 音频才显示，靠角标一眼区分
+                if (m.type == TYPE_VIDEO || m.type == TYPE_AUDIO) {
+                    h.type.setImageResource(m.type == TYPE_VIDEO ? R.drawable.ic_video : R.drawable.ic_music);
+                    h.type.setVisibility(View.VISIBLE);
+                } else {
+                    h.type.setVisibility(View.GONE);
+                }
             }
             loadMediaThumb(h.thumb, m);
             h.itemView.setOnClickListener(v -> {

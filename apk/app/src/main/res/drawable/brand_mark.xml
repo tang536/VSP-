@@ -7,7 +7,7 @@
     android:viewportHeight="40">
     <path
         android:fillColor="#FFC400"
-        android:pathData="M0,0h40v40h-40z" />
+        android:pathData="M9,0h22a9,9 0 0 1 9,9v22a9,9 0 0 1 -9,9h-22a9,9 0 0 1 -9,-9v-22a9,9 0 0 1 9,-9z" />
     <path
         android:fillColor="#1D1B13"
         android:pathData="M10,11h6.4l3.6,10.2l3.6,-10.2h6.4l-6.8,18h-6.4z" />
