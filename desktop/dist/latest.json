@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.3",
-  "msi": "dist/Toolbox-Setup-v1.5.3.msi",
-  "size": 88709621,
-  "sha256": "ac92b1474e4117e5aa8491fa5cc3b746e82ef722e02d1c6d7ca840499d41dfb5",
-  "notes": "· 支持一次粘贴多条链接批量解析，最多 12 条；视频 / 音频取第一条，图集保存全部图片\n· 下载队列写入本地，重启后仍保留完成任务，未完成任务可一键重试\n· 图集多张图片使用不冲突文件名保存，不再互相覆盖\n· 本地视频 / 音频记住播放进度，下次打开自动续播\n· 新增最近播放，可直接接着上次的位置看\n· 视频自动匹配同目录同名字幕，也可手动选择字幕或关闭字幕\n· 文件页支持按时间 / 名称 / 大小排序，可多选批量重命名、批量删除\n· 局域网互传新增文本 / 剪贴板发送，收到后自动写入系统剪贴板\n· 设置里可填写 HTTP 代理与 Cookie 文件，解析、下载、预览统一生效\n· 修复图集预览与下载、局域网设备发现等一批稳定性问题",
+  "version": "1.5.4",
+  "msi": "dist/Toolbox-Setup-v1.5.4.msi",
+  "size": 88717813,
+  "sha256": "192f8f1e7c9e690026186534f4713269ecb8547426b346eb490f285d60b824e3",
+  "notes": "· 修复 Windows 防火墙拦截入站 UDP 时看不到手机，新增局域网子网 TCP 探测\n· 多播放器网页按每段播放器配置解析，一页挂多段视频都能列出\n· 同一视频的 H.265 备用地址自动去重，播放与下载列表不再重复\n· 引擎任务 / 规则文件移出下载目录，旧版遗留文件自动迁移并清理",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.3/Toolbox-Setup-v1.5.3.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.3/Toolbox-Setup-v1.5.3.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.4/Toolbox-Setup-v1.5.4.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.4/Toolbox-Setup-v1.5.4.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.3"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.4"
 }

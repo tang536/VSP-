@@ -38,7 +38,7 @@ public final class SubtitleUtil {
     }
 
     private static final String[] SUBTITLE_EXTS = {".srt", ".vtt", ".ass", ".ssa", ".sub"};
-    private static final Pattern ASS_TAG = Pattern.compile("\\{[^}]*}");
+    private static final Pattern ASS_TAG = Pattern.compile("\\{[^}]*\\}");
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]+>");
 
     private SubtitleUtil() {

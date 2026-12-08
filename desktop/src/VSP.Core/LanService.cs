@@ -121,6 +121,14 @@ public sealed class LanService : IDisposable
     private readonly ConcurrentDictionary<string, string> _sessionKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _seenNonces = new(StringComparer.OrdinalIgnoreCase);
     private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(8) };
+    // 子网 TCP 探测要扫 254 个地址，必须用毫秒级超时，不能套普通请求的 8 秒。
+    // 局域网地址绝不能走系统代理，否则公司/校园网的代理会把探测全部吞掉。
+    private static readonly HttpClient ProbeClient = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        ConnectTimeout = TimeSpan.FromMilliseconds(700),
+    })
+    { Timeout = TimeSpan.FromMilliseconds(1200) };
     // 流式取帧要一直挂着连接，不能套用普通请求的 8 秒超时。
     private readonly HttpClient _streamClient = new(new SocketsHttpHandler
     {
@@ -146,6 +154,7 @@ public sealed class LanService : IDisposable
     private UdpClient? _udp;
     private TcpListener? _tcp;
     private CancellationTokenSource? _cts;
+    private int _probeBusy;
     private string DeviceId => _deviceId;
 
     private static string CanonicalQuery(IEnumerable<KeyValuePair<string, string>> qs) =>
@@ -289,6 +298,11 @@ public sealed class LanService : IDisposable
                     }
                     // 广播被路由器/防火墙丢弃时的兜底：没发现设备就每 12 秒对本机 /24 单播一轮。
                     if (++round % 6 == 0 && _devices.IsEmpty) await SweepSubnetAsync(helloBytes, ct);
+                    // Windows 防火墙常常只拦入站 UDP：电脑发得出 hello，却收不到手机的广播。
+                    // 手机永远发现电脑、电脑看不到手机就是这种单向。这里改为主动 TCP 探测：
+                    // 直接请求对方 HTTP 端口的 /hello，把手机「拉」进设备列表。
+                    if ((round == 1 || round % 6 == 0) && !_devices.Values.Any(d => d.IsAndroid))
+                        KickPhoneProbe(ct);
                     try { await Task.Delay(2000, ct); } catch { break; }
                 }
             }, ct);
@@ -425,6 +439,104 @@ public sealed class LanService : IDisposable
             try { await _udp!.SendAsync(hello, new IPEndPoint(target, UdpPort), ct); }
             catch { }
         }
+    }
+
+    /// <summary>
+    /// 后台跑一轮 TCP 探测，绝不阻塞 2 秒一次的 hello 广播；
+    /// 上一轮没结束时直接跳过，避免 12 秒一轮叠成多轮并发。
+    /// </summary>
+    private void KickPhoneProbe(CancellationToken ct)
+    {
+        if (Interlocked.CompareExchange(ref _probeBusy, 1, 0) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            try { await ProbePhonesHttpAsync(ct); }
+            catch { }
+            finally { Interlocked.Exchange(ref _probeBusy, 0); }
+        }, ct);
+    }
+
+    /// <summary>
+    /// 主动扫描本机所在的所有私网 /24，逐个请求 45321/hello?full=1。
+    /// 入站 UDP 被防火墙拦掉时，这条出站 TCP 仍然通，能拿到对方的设备 Id / 名称。
+    /// 只扫 LocalIp 不够：机器常同时挂着 VPN / 虚拟网卡，第一个地址未必是手机所在网段。
+    /// </summary>
+    private async Task ProbePhonesHttpAsync(CancellationToken ct)
+    {
+        var prefixes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var text in GetLocalPrivateIps())
+        {
+            if (!IPAddress.TryParse(text, out var addr) || !IsPrivate(addr)) continue;
+            var b = addr.GetAddressBytes();
+            prefixes.Add($"{b[0]}.{b[1]}.{b[2]}");
+        }
+        if (prefixes.Count == 0 && IPAddress.TryParse(LocalIp, out var only) && IsPrivate(only))
+        {
+            var b = only.GetAddressBytes();
+            prefixes.Add($"{b[0]}.{b[1]}.{b[2]}");
+        }
+
+        var targets = new List<string>();
+        foreach (var prefix in prefixes)
+        {
+            for (var i = 1; i < 255; i++)
+            {
+                var ip = $"{prefix}.{i}";
+                if (ip == LocalIp || _localIps.Contains(ip)) continue;
+                targets.Add(ip);
+            }
+        }
+        if (targets.Count == 0) return;
+
+        using var gate = new SemaphoreSlim(24);
+        var tasks = new List<Task>();
+        foreach (var ip in targets)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (_devices.Values.Any(d => d.IsAndroid)) break;
+            await gate.WaitAsync(ct);
+            var target = ip;
+            tasks.Add(Task.Run(async () =>
+            {
+                try { await ProbeOneAsync(target, ct); }
+                catch { }
+                finally { gate.Release(); }
+            }, ct));
+        }
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private async Task ProbeOneAsync(string ip, CancellationToken ct)
+    {
+        // 探测时还不知道对方 Id，签名只依赖静态令牌，因此用空 Id 也验证得过。
+        var stub = new LanDevice { Id = "", Ip = ip, Port = HttpPort };
+        var q = new Dictionary<string, string> { ["full"] = "1", ["probe"] = "1" };
+        var url = SignedUrl(stub, "/hello", q);
+        using var resp = await ProbeClient.GetAsync(url, ct);
+        if (!resp.IsSuccessStatusCode) return;
+        var text = (await resp.Content.ReadAsStringAsync(ct)).Trim();
+        if (!text.StartsWith('{')) return;
+        using var doc = JsonDocument.Parse(text);
+        var root = doc.RootElement;
+        var id = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(id) || id == _deviceId) return;
+        var name = root.TryGetProperty("n", out var nEl) ? nEl.GetString() ?? "手机" : "手机";
+        var kind = root.TryGetProperty("t", out var tEl) ? tEl.GetString() ?? "android" : "android";
+        var port = root.TryGetProperty("p", out var pEl) && pEl.TryGetInt32(out var pv) ? pv : HttpPort;
+        if (_devices.TryGetValue(id, out var existing))
+        {
+            existing.Name = name; existing.Kind = kind; existing.Ip = ip;
+            existing.Port = port; existing.LastSeen = DateTime.Now;
+        }
+        else
+        {
+            _devices[id] = new LanDevice
+            {
+                Id = id, Name = name, Kind = kind, Ip = ip, Port = port, LastSeen = DateTime.Now,
+            };
+        }
+        SyncDeviceFlags();
+        DevicesChanged?.Invoke();
     }
 
     // ---------------- HTTP 服务（被控 / 被传） ----------------

@@ -454,6 +454,12 @@ public final class LanCore {
                         d = new Device(id, o.optString("n", "设备"), o.optString("t", "pc"),
                                 ip, o.optInt("p", HTTP_PORT));
                         devices.put(id, d);
+                        // 收到陌生设备的 hello 立刻单播回一条：Windows 防火墙对 UDP 是状态化的，
+                        // 这笔「回包」会被认作刚才广播的应答而放行，电脑端才可能真正看到手机。
+                        try {
+                            byte[] reply = helloJson().getBytes(StandardCharsets.UTF_8);
+                            udp.send(new DatagramPacket(reply, reply.length, p.getAddress(), UDP_PORT));
+                        } catch (Throwable ignored) { }
                     } else {
                         d.name = o.optString("n", "设备");
                         d.kind = o.optString("t", "pc");
@@ -617,7 +623,22 @@ public final class LanCore {
 
             String path = uri.getPath();
             if ("/hello".equals(path)) {
-                respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
+                // full=1：返回结构化信息。电脑端 UDP 广播被防火墙拦掉时，
+                // 会主动 TCP 探测这个接口，只有纯文本 "名字|android" 拿不到设备 Id，配对就无从谈起。
+                if ("1".equals(uri.getQueryParameter("full"))) {
+                    org.json.JSONObject hello = new org.json.JSONObject();
+                    try {
+                        hello.put("id", deviceId);
+                        hello.put("n", deviceName);
+                        hello.put("t", "android");
+                        hello.put("p", HTTP_PORT);
+                        hello.put("c", connectedPeerId == null ? "" : connectedPeerId);
+                    } catch (Throwable ignored) { }
+                    respond(out, 200, "application/json; charset=utf-8",
+                            hello.toString().getBytes(StandardCharsets.UTF_8));
+                } else {
+                    respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
+                }
             } else if ("/files".equals(path)) {
                 String dir = decode(uri.getQueryParameter("dir"));
                 JSONArray files = listFiles(dir);

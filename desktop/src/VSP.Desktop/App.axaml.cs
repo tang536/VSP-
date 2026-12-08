@@ -37,10 +37,41 @@ public partial class App : Application
         try { _tray.Icon = icon; } catch { }
     }
 
+    /// <summary>
+    /// 旧版引擎在没有私有目录时把 vsp_tasks.json / vsp_control.json 写进了下载目录，
+    /// 用户会以为是自己下载的文件。任务快照搬到 APPDATA 继续用（保留未完成队列），
+    /// 控制文件是一次性的暂停标记，直接删掉。
+    /// </summary>
+    private static void CleanupLegacyEngineFiles(string? downloadDir)
+    {
+        if (string.IsNullOrWhiteSpace(downloadDir) || !Directory.Exists(downloadDir)) return;
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析");
+        try { Directory.CreateDirectory(dir); } catch { }
+        foreach (var name in new[] { "vsp_tasks.json", "vsp_rules.json" })
+        {
+            try
+            {
+                var path = Path.Combine(downloadDir, name);
+                if (!File.Exists(path)) continue;
+                var target = Path.Combine(dir, name);
+                if (!File.Exists(target)) File.Move(path, target);
+                else File.Delete(path);
+            }
+            catch { }
+        }
+        try
+        {
+            var control = Path.Combine(downloadDir, "vsp_control.json");
+            if (File.Exists(control)) File.Delete(control);
+        }
+        catch { }
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         Services = new AppServices();
         ApplyTheme(Services.Settings.Theme);
+        try { CleanupLegacyEngineFiles(Services.Settings.DownloadDir); } catch { }
         try
         {
             var vlcDir = Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64");

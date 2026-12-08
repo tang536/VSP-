@@ -244,7 +244,38 @@ def set_private_dir(path):
     global _private_dir, _cached_dir
     _private_dir = path
     _cached_dir = None
+    _migrate_legacy_state_files()
     return get_download_dir()
+
+
+_LEGACY_STATE_FILES = ("vsp_tasks.json", "vsp_rules.json", "vsp_control.json")
+
+
+def _migrate_legacy_state_files():
+    """老版本把 vsp_tasks.json 等写进了「下载」目录，启动时搬回私有目录并清掉残留。"""
+    target = _internal_dir()
+    candidates = [
+        "/sdcard/Download",
+        "/sdcard/Download/VSP解析",
+        os.path.join(os.path.expanduser("~"), "Downloads", "VSP解析"),
+    ]
+    for dl in candidates:
+        try:
+            if not dl or not os.path.isdir(dl):
+                continue
+            if os.path.abspath(dl) == os.path.abspath(target):
+                continue
+            for name in _LEGACY_STATE_FILES:
+                src = os.path.join(dl, name)
+                if not os.path.exists(src):
+                    continue
+                dst = os.path.join(target, name)
+                if not os.path.exists(dst):
+                    shutil.move(src, dst)
+                else:
+                    os.remove(src)
+        except Exception:
+            continue
 
 
 def get_download_dir():
@@ -407,6 +438,70 @@ def _direct_format(url, index):
     }
 
 
+def _html_unescape_attr(text):
+    return (text.replace('&quot;', '"').replace('&#39;', "'")
+                .replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&'))
+
+
+_AUTH_QUERY_KEYS = {
+    "auth_key", "authkey", "token", "sign", "signature", "sig", "expires", "expire",
+    "e", "n", "s", "ts", "timestamp", "nonce", "key", "k", "hdntl",
+    "start", "end", "range", "br", "quality",
+}
+
+
+def _url_key(url):
+    """同一段视频的多个签名地址只差鉴权参数，按 host+path+业务参数归一化去重。
+
+    不能直接把 query 全丢掉：有些站点用 ?id=1 / ?id=2 区分不同视频，
+    全丢会把两段不同的视频合成一段。
+    """
+    try:
+        p = urllib.parse.urlsplit(url)
+        keep = []
+        for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True):
+            if k.lower() in _AUTH_QUERY_KEYS:
+                continue
+            keep.append((k, v))
+        return (p.netloc.lower(), p.path, tuple(sorted(keep)))
+    except Exception:
+        return (url or "", "", ())
+
+
+def _player_config_urls(text, base_url=""):
+    """DPlayer 一类播放器把整段配置塞在 data-config 里。
+
+    一篇文章挂多个播放器时，每个 data-config 就是一段视频；同一段视频还会带
+    video / video_h265 两套编码地址。以前直接对整页正则扫 m3u8，会把同一视频的
+    两套地址当成两条结果，还会把“广告位”里的地址一起算进来——表现就是重复 + 少几段。
+    """
+    out = []
+    blocks = re.findall(r"data-config=(['\"])(.*?)\1", text, re.S)
+    for _, raw in blocks:
+        cfg_text = _html_unescape_attr(_unescape(raw))
+        try:
+            cfg = json.loads(cfg_text)
+        except Exception:
+            continue
+        picked = ""
+        for key in ("video", "video_h265"):
+            node = cfg.get(key)
+            if isinstance(node, dict):
+                u = node.get("url") or node.get("src") or ""
+                if isinstance(u, str) and u:
+                    picked = u
+                    break
+        if not picked:
+            continue
+        if picked.startswith("//"):
+            picked = "https:" + picked
+        elif picked.startswith("/") and base_url:
+            picked = urllib.parse.urljoin(base_url, picked)
+        if picked.startswith("http") and picked not in out:
+            out.append(picked)
+    return out
+
+
 def _generic_parse(url):
     """yt-dlp 不认的页面：直接从 HTML 里挖媒体直链。"""
     try:
@@ -430,44 +525,61 @@ def _generic_parse(url):
             thumb = _unescape(m.group(1)).strip()
             break
 
-    media = _scan_media(html, url)
-    for m in _JSONLD_RE.finditer(_unescape(html)):
-        u = m.group(1)
-        if u.startswith("http") and u not in media:
-            media.append(u)
-
-    # 播放器常被塞进 iframe：跟随一层，把里面的直链也捞出来
-    iframes = []
-    for m in _IFRAME_RE.finditer(html):
-        src = _unescape(m.group(1)).strip()
-        if src.startswith("//"):
-            src = "https:" + src
-        elif src.startswith("/"):
-            src = urllib.parse.urljoin(url, src)
-        if src.startswith("http") and src not in iframes:
-            iframes.append(src)
-    for frame in iframes[:2]:
-        try:
-            inner = _fetch(frame, referer=url)
-        except Exception:
-            continue
-        for u in _scan_media(inner, frame):
-            if u not in media:
+    # 优先按播放器配置逐段取，页面上有几个播放器就解析出几段。
+    media = _player_config_urls(html, url)
+    if media:
+        for m in _JSONLD_RE.finditer(_unescape(html)):
+            u = m.group(1)
+            if u.startswith("http") and u not in media:
                 media.append(u)
-        for u in _scan_media(inner, url):
-            if u not in media:
+    else:
+        media = _scan_media(html, url)
+        for m in _JSONLD_RE.finditer(_unescape(html)):
+            u = m.group(1)
+            if u.startswith("http") and u not in media:
                 media.append(u)
 
-    # 过滤掉明显不是视频的（统计图、1px 占位）
+        # 播放器常被塞进 iframe：跟随一层，把里面的直链也捞出来
+        iframes = []
+        for m in _IFRAME_RE.finditer(html):
+            src = _unescape(m.group(1)).strip()
+            if src.startswith("//"):
+                src = "https:" + src
+            elif src.startswith("/"):
+                src = urllib.parse.urljoin(url, src)
+            if src.startswith("http") and src not in iframes:
+                iframes.append(src)
+        for frame in iframes[:2]:
+            try:
+                inner = _fetch(frame, referer=url)
+            except Exception:
+                continue
+            for u in _scan_media(inner, frame):
+                if u not in media:
+                    media.append(u)
+            for u in _scan_media(inner, url):
+                if u not in media:
+                    media.append(u)
+
+    # 过滤掉明显不是视频的（统计图、1px 占位），并按 host+path 去重
     cleaned = []
+    seen_keys = set()
     for u in media:
         low = u.lower()
         if any(k in low for k in (".gif", "/1x1", "pixel.", "spacer.", "blank.")):
             continue
-        if u not in cleaned:
-            cleaned.append(u)
+        key = _url_key(u)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        cleaned.append(u)
 
-    videos = [_direct_format(u, i) for i, u in enumerate(cleaned[:8])]
+    # 以前写死 [:8]，页面挂 10 段视频永远只能出 8 段；这里只做安全上限。
+    videos = [_direct_format(u, i) for i, u in enumerate(cleaned[:60])]
+    # 同一页多段视频：标题补序号，下载列表里能区分开。
+    if len(videos) > 1:
+        for i, v in enumerate(videos):
+            v["quality"] = (v.get("quality") or "视频") + f" · 第{i + 1}段"
     host = urllib.parse.urlparse(url).hostname or ""
     return {
         "title": title or host,
@@ -802,12 +914,14 @@ def clear_parse_cache():
 
 
 def _rules_file():
-    base = _private_dir or get_download_dir()
-    return os.path.join(base, "vsp_rules.json") if base else None
+    try:
+        return os.path.join(_internal_dir(), "vsp_rules.json")
+    except Exception:
+        return None
 
 
 def _load_user_rules():
-    """用户规则：放在下载目录的 vsp_rules.json，可补充 host / Referer / 直链规则。"""
+    """用户规则：固定放在引擎私有目录，不写进下载目录。"""
     path = _rules_file()
     if not path or not os.path.exists(path):
         return []
@@ -1004,10 +1118,28 @@ def _set_task(tid, **fields):
         return True
 
 
-def _tasks_file():
-    base = _private_dir or get_download_dir()
+def _internal_dir():
+    """引擎自己的状态文件（任务快照 / 控制文件 / 规则）存放目录。
+
+    绝不能回落到下载目录：那会让用户在本机媒体、文件页甚至系统下载里
+    看到一个凭空出现的 vsp_tasks.json，还会被当成可删除的用户文件。
+    """
+    if _private_dir:
+        base = _private_dir
+    elif os.name == "nt":
+        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "VSP解析")
+    else:
+        base = os.path.join(tempfile.gettempdir(), "VSP解析")
     try:
-        return os.path.join(base, TASKS_FILE_NAME)
+        os.makedirs(base, exist_ok=True)
+    except Exception:
+        pass
+    return base
+
+
+def _tasks_file():
+    try:
+        return os.path.join(_internal_dir(), TASKS_FILE_NAME)
     except Exception:
         return None
 
@@ -1105,8 +1237,10 @@ def _wake(tid):
 
 
 def _control_file():
-    base = _private_dir or get_download_dir()
-    return os.path.join(base, "vsp_control.json") if base else None
+    try:
+        return os.path.join(_internal_dir(), "vsp_control.json")
+    except Exception:
+        return None
 
 
 def _apply_control_file(tid):

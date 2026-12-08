@@ -56,6 +56,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -406,7 +407,7 @@ public class MainActivity extends Activity {
     private FileAdapter fileAdapter;
     private FormatAdapter formatAdapter;
     private View localEmpty;
-    private TextView localSummary, videoEmpty, filesEmpty, filesTotal;
+    private TextView localSummary, localEmptyTitle, localEmptySub, videoEmpty, filesEmpty, filesTotal;
     private LinearLayout filesRecent;
     private View filesRecentWrap;
     private TextView filesRecentClear;
@@ -803,6 +804,12 @@ public class MainActivity extends Activity {
     @androidx.media3.common.util.UnstableApi
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Android 13+ 走 OnBackInvoked 通路；targetSdk 37 上 onBackPressed 已不再被调用，
+        // 不注册回调的话按返回键会由系统直接结束 Activity（观看层、文件页都退不回去）。
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBackPressed);
+        }
         pendingIntent = getIntent();
         try {
             prefs = getSharedPreferences(PREF, MODE_PRIVATE);
@@ -893,6 +900,9 @@ public class MainActivity extends Activity {
                     File privateDir = new File(base, "VSP解析");
                     privateDir.mkdirs();
                     py.getModule("vsp").callAttr("set_private_dir", privateDir.getAbsolutePath());
+                    // 老版本可能把任务表写进公共下载目录；Python 在分区存储下删不掉，
+                    // 这里用 MediaStore 再清一次（只删引擎自己的两个内部文件）。
+                    cleanupLegacyEngineFiles();
                     py.getModule("vsp").callAttr("set_parse_ttl", prefs.getInt("parse_ttl", 600));
                     py.getModule("vsp").callAttr("set_network_options", parseProxy, parseCookiePath);
                     downloadDir = py.getModule("vsp").callAttr("get_save_dir").toString();
@@ -1375,6 +1385,8 @@ public class MainActivity extends Activity {
         localGrid = pageLocal.findViewById(R.id.local_grid);
         localEmpty = pageLocal.findViewById(R.id.local_empty);
         localSummary = pageLocal.findViewById(R.id.local_summary);
+        localEmptyTitle = pageLocal.findViewById(R.id.local_empty_title);
+        localEmptySub = pageLocal.findViewById(R.id.local_empty_sub);
         localGrid.setLayoutManager(new GridLayoutManager(this, 3));
         localAdapter = new MediaAdapter(new ArrayList<>(), false);
         localGrid.setAdapter(localAdapter);
@@ -1549,6 +1561,12 @@ public class MainActivity extends Activity {
         });
         // 顶部返回栏已移除，返回浏览器页用系统返回键/手势（onBackPressed 里回「我的」）
 
+        // 地址栏左侧的返回：直接回全能工具箱，网页与窗口都留在后台不销毁
+        pageBrowser.findViewById(R.id.browser_exit).setOnClickListener(v -> {
+            saveBrowserState();
+            switchPage(PAGE_ME);
+        });
+
         // ---------- 资源浮窗 ----------
         browserResAdapter = new BrowserResAdapter();
         browserResList.setLayoutManager(new LinearLayoutManager(this));
@@ -1571,8 +1589,53 @@ public class MainActivity extends Activity {
         makeBrowserResDraggable(browserResHeader, browserResFloat);
         makeBrowserResDraggable(browserResFab, browserResFab);
 
-        // 默认开一个窗口打开导航起始页，避免空白
-        openBrowserWindow(BROWSER_HOME_URL);
+        // 上次退出时看到的页面：冷启动直接恢复，不留一个空白窗口
+        boolean restored = restoreBrowserState();
+        if (!restored) openBrowserWindow(BROWSER_HOME_URL);
+    }
+
+    /** 当前所有窗口的地址 + 正在看的窗口，退出浏览器或切后台时落盘 */
+    private void saveBrowserState() {
+        if (prefs == null || browserWindows.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (BrowserWindow win : browserWindows) {
+                String u = win.url;
+                if (u == null || u.isEmpty() || "about:blank".equals(u)) continue;
+                arr.put(u);
+            }
+            if (arr.length() == 0) return;
+            prefs.edit()
+                    .putString("browser_urls", arr.toString())
+                    .putInt("browser_active", Math.max(0, browserWindowIndex))
+                    .apply();
+        } catch (Throwable ignored) { }
+    }
+
+    /** 恢复上次的窗口列表；没有记录时返回 false，由调用方打开首页 */
+    private boolean restoreBrowserState() {
+        if (prefs == null) return false;
+        try {
+            String raw = prefs.getString("browser_urls", "");
+            if (raw == null || raw.isEmpty()) return false;
+            JSONArray arr = new JSONArray(raw);
+            java.util.List<String> urls = new java.util.ArrayList<>();
+            for (int i = 0; i < arr.length() && urls.size() < 4; i++) {
+                String u = arr.optString(i, "");
+                if (u.startsWith("http://") || u.startsWith("https://")) urls.add(u);
+            }
+            if (urls.isEmpty()) return false;
+            for (String u : urls) openBrowserWindow(u);
+            int active = prefs.getInt("browser_active", 0);
+            if (active > 0 && active < browserWindows.size()) {
+                // 不能先把 browserView 置空：attachBrowserWindow 靠它把上一个 WebView 从宿主里摘掉，
+                // 置空会让多个页面叠在同一个 FrameLayout 里。
+                attachBrowserWindow(active);
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 创建一个遵循沙箱规则的 WebView，每个窗口各持一个实例、各自独立历史 */
@@ -1647,6 +1710,7 @@ public class MainActivity extends Activity {
                     applyBrowserSilent(); // 静音模式下压住网页视频
                     refreshBrowserNav();
                 });
+                saveBrowserState(); // 自动记住当前访问的网页
                 scanPageHtml(v, url);
             }
             @Override
@@ -1764,6 +1828,7 @@ public class MainActivity extends Activity {
         } else if (index < browserWindowIndex) {
             browserWindowIndex--;
         }
+        saveBrowserState();
         refreshBrowserNav();
     }
 
@@ -5192,6 +5257,8 @@ public class MainActivity extends Activity {
     private void switchPage(int page) {
         if (selectionMode && page != selectionOwner) exitSelection();
         if (fullscreen && page != currentPage) exitWatch();
+        // 离开浏览器前记住正在看的网页，下次进来直接接着看
+        if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER) saveBrowserState();
         // 离开已连接设备页时停止远控，避免看不到画面却还在推流/注入输入。
         if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanControlling) {
             stopLanControl(true);
@@ -5259,6 +5326,11 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        handleBackPressed();
+    }
+
+    /** 返回键统一入口：旧系统走 onBackPressed，Android 13+ 走 OnBackInvokedCallback。 */
+    private void handleBackPressed() {
         if (lanFullscreen) {
             setLanFullscreen(false);
             return;
@@ -5306,7 +5378,7 @@ public class MainActivity extends Activity {
             switchPage(PAGE_ME);
             return;
         }
-        super.onBackPressed();
+        finish();
     }
 
     // ---------------- 头像 ----------------
@@ -10030,22 +10102,34 @@ public class MainActivity extends Activity {
             localFilters.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
             refreshLocalFilterColors();
         }
+        List<MediaItem> shown = filteredLocal();
+        boolean filtering = localType >= 0 || !localQuery.isEmpty();
         if (localFiles.isEmpty()) {
             localEmpty.setVisibility(View.VISIBLE);
             localSummary.setVisibility(View.GONE);
+            applyLocalEmptyState(false);
         } else {
-            List<MediaItem> shown = filteredLocal();
             localEmpty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
-            localSummary.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
-            localSummary.setText("共 " + shown.size() + " 个 · 视频 "
-                    + countType(shown, TYPE_VIDEO) + " / 音频 "
-                    + countType(shown, TYPE_AUDIO) + " / 图片 "
-                    + countType(shown, TYPE_IMAGE));
+            localSummary.setVisibility(View.VISIBLE);
+            applyLocalEmptyState(shown.isEmpty() && filtering);
+            // 概览永远统计全部扫描结果：切到「图片」时不能把视频/音频数抹成 0
+            localSummary.setText("共 " + localFiles.size() + " 个 · 视频 "
+                    + countType(localFiles, TYPE_VIDEO) + " / 音频 "
+                    + countType(localFiles, TYPE_AUDIO) + " / 图片 "
+                    + countType(localFiles, TYPE_IMAGE));
         }
-        List<MediaItem> shown = filteredLocal();
         if (localAdapter != null && syncList(localAdapter.data, shown)) {
             localAdapter.notifyDataSetChanged();
         }
+    }
+
+    /** 空列表分两种：还没扫过 → 引导扫描；筛选没命中 → 提示换条件 */
+    private void applyLocalEmptyState(boolean noMatch) {
+        if (localEmptyTitle == null || localEmptySub == null) return;
+        localEmptyTitle.setText(noMatch ? "没有符合条件的媒体" : "还没有本地媒体");
+        localEmptySub.setText(noMatch ? "换个分类或关键词试试" : "扫描手机里的视频、音频和图片");
+        View scan = pageLocal.findViewById(R.id.local_scan);
+        if (scan != null) scan.setVisibility(noMatch ? View.GONE : View.VISIBLE);
     }
 
     private void openVideosPage() {
@@ -10313,7 +10397,7 @@ public class MainActivity extends Activity {
         File[] fs = d.listFiles();
         if (fs == null) return out;
         for (File f : fs) {
-            if (f.isFile() && !f.getName().startsWith(".")) out.add(f);
+            if (f.isFile() && !f.getName().startsWith(".") && !isInternalDownloadFile(f)) out.add(f);
         }
         String sort = prefs == null ? "time" : prefs.getString("files_sort", "time");
         if ("name".equals(sort)) {
@@ -10324,6 +10408,49 @@ public class MainActivity extends Activity {
             out.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         }
         return out;
+    }
+
+    /**
+     * 清理旧版引擎在公共「下载」目录留下的内部状态文件。
+     * Android 11+ 分区存储下 Python 的 os.remove 会失败，MediaStore 对「本应用创建的文件」
+     * 仍然放行删除；不是本应用创建的会被系统拒绝，正好避免误删用户文件。
+     */
+    private void cleanupLegacyEngineFiles() {
+        String[] names = {"vsp_tasks.json", "vsp_control.json"};
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                java.util.List<String> paths = new java.util.ArrayList<>();
+                for (String name : names) {
+                    File rootFile = new File(dl, name);
+                    if (rootFile.exists()) paths.add(rootFile.getAbsolutePath());
+                    File subFile = new File(new File(dl, "VSP解析"), name);
+                    if (subFile.exists()) paths.add(subFile.getAbsolutePath());
+                }
+                if (paths.isEmpty()) return;
+                // 旧版 Python 直接写文件，不会通知 MediaStore，所以下载库里可能根本查不到；
+                // 先扫描入库，再按回调返回的 content Uri 删除，才能清掉这类"幽灵文件"。
+                android.media.MediaScannerConnection.scanFile(this, paths.toArray(new String[0]), null,
+                        (path, uri) -> {
+                            if (uri == null) return;
+                            try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored) { }
+                        });
+            } else {
+                File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                for (String name : names) {
+                    try { new File(dl, name).delete(); } catch (Throwable ignored) { }
+                    try { new File(new File(dl, "VSP解析"), name).delete(); } catch (Throwable ignored) { }
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** 下载目录同时存放引擎自己的队列 / 控制 / 规则文件，文件页不要把它们当用户文件展示或删除。 */
+    private static boolean isInternalDownloadFile(File f) {
+        String n = f == null ? "" : f.getName();
+        return "vsp_tasks.json".equals(n)
+                || "vsp_control.json".equals(n)
+                || "vsp_rules.json".equals(n);
     }
 
     /** 文件页「管理」：排序、批量重命名、批量删除、清空最近播放。 */
@@ -12633,6 +12760,8 @@ public class MainActivity extends Activity {
         try {
             if (pyReady && py != null) py.getModule("vsp").callAttr("flush_tasks");
         } catch (Throwable ignored) { }
+        // 浏览器里正在打开的网页也落一份：用户直接划掉后台进程也能恢复
+        try { saveBrowserState(); } catch (Throwable ignored) { }
     }
 
     @Override
