@@ -115,6 +115,27 @@ def _play_headers(url):
 # 下载限速（KB/s），0 表示不限。yt-dlp 与自实现 HTTP/HLS 下载都会用到。
 _speed_limit_kbps = [0]
 
+# 解析/下载网络选项：代理（http://host:port 或 socks5://host:port）和
+# Netscape 格式 cookies.txt。Android 用设置页写入，桌面用命令行参数写入。
+_net_proxy = [""]
+_net_cookie_file = [""]
+
+
+def set_network_options(proxy="", cookie_file=""):
+    """设置代理与 Cookie 文件。传空字符串表示关闭对应选项。"""
+    _net_proxy[0] = (proxy or "").strip()
+    _net_cookie_file[0] = (cookie_file or "").strip()
+    # 让自实现的 urllib 请求（短链解析、HTML 探测、直链下载）也走代理；
+    # yt-dlp 自己处理 proxy，不受影响。
+    try:
+        handlers = []
+        if _net_proxy[0]:
+            handlers.append(urllib.request.ProxyHandler({
+                "http": _net_proxy[0], "https": _net_proxy[0]}))
+        urllib.request.install_opener(urllib.request.build_opener(*handlers))
+    except Exception:
+        pass
+
 
 def set_speed_limit(kbps):
     try:
@@ -145,6 +166,10 @@ def _ydl_opts(url, **over):
     }
     if _speed_limit_kbps[0] > 0:
         opts['ratelimit'] = _speed_limit_kbps[0] * 1024
+    if _net_proxy[0]:
+        opts['proxy'] = _net_proxy[0]
+    if _net_cookie_file[0] and os.path.isfile(_net_cookie_file[0]):
+        opts['cookiefile'] = _net_cookie_file[0]
     opts.update(over)
     return opts
 
@@ -176,6 +201,30 @@ def _resolve_short(url):
 
 # 直链 formatId 前缀：Java 层只回传 format_id，用它把真实地址带过去，避免额外状态
 DIRECT_PREFIX = "url:"
+# 图片 formatId 前缀。图集里每张图都必须有独立的 formatId：
+# 以前统一叫 "thumb"，下载和预览只能拿到封面，点第几张都是第一张。
+IMG_PREFIX = "img:"
+
+
+def _image_format(url, quality="图片", index=0):
+    """统一的图片条目：formatId 携带真实地址，下载 / 预览都不再回查页面。"""
+    ext = os.path.splitext(urllib.parse.urlparse(url or "").path)[1].lower().lstrip(".")
+    if ext not in ("jpg", "jpeg", "png", "webp", "gif", "bmp"):
+        ext = "jpg"
+    return {
+        "formatId": IMG_PREFIX + (url or ""),
+        "ext": ext,
+        "container": ext,
+        "quality": quality,
+        "width": None,
+        "height": None,
+        "bitrate": 0,
+        "size": "-",
+        "url": url or "",
+        "vcodec": None,
+        "acodec": None,
+        "needsMerge": False,
+    }
 
 
 def _writable(path):
@@ -252,7 +301,8 @@ def _target_name(task, fpath):
         "title": task.get("title") or "",
         "id": task.get("id") or "",
         "uploader": task.get("uploader") or "",
-        "quality": task.get("formatId") or "",
+        # 直链 / 图片的 formatId 是一整条 URL，不能直接塞进文件名
+        "quality": task.get("quality") or task.get("formatId") or "",
         "source": task.get("source") or "",
         "date": time.strftime("%Y%m%d"),
         "ext": ext.lstrip("."),
@@ -429,10 +479,7 @@ def _generic_parse(url):
         "webpageUrl": url,
         "videos": videos,
         "audios": [],
-        "images": ([{"formatId": "thumb", "ext": "jpg", "container": "jpg",
-                     "quality": "封面", "width": None, "height": None, "bitrate": 0,
-                     "size": "-", "url": thumb, "vcodec": None, "acodec": None,
-                     "needsMerge": False}] if thumb else []),
+        "images": ([_image_format(thumb, "封面")] if thumb else []),
         "source": "generic",
     }
 
@@ -563,16 +610,10 @@ def _douyin_parse(url):
         f["quality"] = "原声"
         audios.append(f)
     imgs = []
-    for u in images[:12]:
-        imgs.append({"formatId": "thumb", "ext": "jpg", "container": "jpg",
-                     "quality": "图集", "width": None, "height": None, "bitrate": 0,
-                     "size": "-", "url": u, "vcodec": None, "acodec": None,
-                     "needsMerge": False})
+    for i, u in enumerate(images[:12]):
+        imgs.append(_image_format(u, "图集 %d" % (i + 1), i))
     if thumb:
-        imgs.insert(0, {"formatId": "thumb", "ext": "jpg", "container": "jpg",
-                        "quality": "封面", "width": None, "height": None, "bitrate": 0,
-                        "size": "-", "url": thumb, "vcodec": None, "acodec": None,
-                        "needsMerge": False})
+        imgs.insert(0, _image_format(thumb, "封面"))
     return {
         "title": desc, "id": item_id, "uploader": "抖音",
         "duration": duration, "thumbnail": thumb, "description": "",
@@ -723,10 +764,7 @@ def _bilibili_parse(url):
 
     images = []
     if pic:
-        images.append({"formatId": "thumb", "ext": "jpg", "container": "jpg",
-                       "quality": "封面", "width": None, "height": None, "bitrate": 0,
-                       "size": "-", "url": pic, "vcodec": None, "acodec": None,
-                       "needsMerge": False})
+        images.append(_image_format(pic, "封面"))
     return {
         "title": title, "id": bvid, "uploader": owner,
         "duration": duration, "thumbnail": pic, "description": vd.get("desc") or "",
@@ -893,10 +931,7 @@ def normalize(info):
         elif has_a:
             audios.append(item)
     if info.get("thumbnail"):
-        images.append({"formatId": "thumb", "ext": "jpg", "container": "jpg",
-                       "quality": "封面", "width": None, "height": None, "bitrate": 0,
-                       "size": "-", "url": info["thumbnail"], "vcodec": None, "acodec": None,
-                       "needsMerge": False})
+        images.append(_image_format(info["thumbnail"], "封面"))
     videos.sort(key=lambda x: x.get("height") or 0, reverse=True)
     audios.sort(key=lambda x: x.get("bitrate") or 0, reverse=True)
     return {
@@ -941,7 +976,7 @@ def _download_thumb(url, title, tmpdir):
 TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
-                 "id", "uploader", "source", "nameTemplate")
+                 "id", "uploader", "source", "nameTemplate", "quality")
 _last_save = [0.0]
 
 tasks = {}
@@ -1183,11 +1218,19 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
         task_counter[0] += 1
         tid = task_counter[0]
         worker_token = object()
+        if format_id.startswith(IMG_PREFIX):
+            quality = "图片"
+        elif format_id == "thumb":
+            quality = "封面"
+        elif format_id.startswith(DIRECT_PREFIX):
+            quality = "直链"
+        else:
+            quality = format_id
         tasks[tid] = {"taskId": str(tid), "title": title, "status": "running",
                       "progress": 0, "speed": "", "filename": "", "error": "",
                       "total": 0, "downloaded": 0, "thumb": thumb or "",
                       # 保存原始参数，失败后「重试」要按同样的清晰度重新拉取
-                      "url": url, "formatId": format_id,
+                      "url": url, "formatId": format_id, "quality": quality,
                       "id": media_id or "", "uploader": uploader or "",
                       "source": source or "", "nameTemplate": name_template or "",
                       "needsMerge": bool(needs_merge),
@@ -2151,7 +2194,18 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
     def do_download():
         tmpdir = tempfile.mkdtemp()
         try:
-            if format_id == "thumb":
+            if format_id.startswith(IMG_PREFIX):
+                # 图集的每一张都带着自己的地址，直接下这张，不再回查页面封面
+                img_url = format_id[len(IMG_PREFIX):].strip()
+                if not img_url.lower().startswith(("http://", "https://")):
+                    raise Exception("图片地址无效")
+                ext = os.path.splitext(urllib.parse.urlparse(img_url).path)[1].lower()
+                if ext not in IMAGE_EXTS:
+                    ext = ".jpg"
+                fpath = os.path.join(tmpdir, _safe_name(title, ext))
+                raw_download(img_url, fpath, 0, 92)
+                _set_task(tid, progress=92)
+            elif format_id == "thumb":
                 fpath = _download_thumb(url, title, tmpdir)
                 _set_task(tid, progress=90)
             elif direct:
@@ -2414,6 +2468,8 @@ def get_preview_url(url, format_id):
     """获取可直接播放/查看的预览 URL；通用兜底的直链直接返回。"""
     if format_id.startswith(DIRECT_PREFIX):
         return format_id[len(DIRECT_PREFIX):]
+    if format_id.startswith(IMG_PREFIX):
+        return format_id[len(IMG_PREFIX):]
     with yt_dlp.YoutubeDL(_ydl_opts(url)) as ydl:
         info = ydl.extract_info(url, download=False)
     if format_id == "thumb":
@@ -2524,6 +2580,9 @@ def get_preview_info(url, format_id, hint_url="", fallback=False):
         return _preview_payload(hint)
 
     try:
+        if format_id.startswith(IMG_PREFIX):
+            return _preview_payload(format_id[len(IMG_PREFIX):])
+
         if format_id == "thumb":
             with yt_dlp.YoutubeDL(_ydl_opts(page)) as ydl:
                 info = ydl.extract_info(page, download=False)

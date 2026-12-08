@@ -292,7 +292,8 @@
 
             <Button
                 android:id="@+id/lan_btn_upload"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="40dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
@@ -304,6 +305,25 @@
                 android:drawablePadding="7dp"
                 android:maxLines="1"
                 android:text="发送文件"
+                android:tag="soft_btn"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/lan_btn_text"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:gravity="center"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:drawableStart="@drawable/ic_copy"
+                android:drawableTint="#1c1c1a"
+                android:drawablePadding="7dp"
+                android:maxLines="1"
+                android:text="发送文本"
                 android:tag="soft_btn"
                 android:textSize="13sp" />
         </LinearLayout>

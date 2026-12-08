@@ -13,6 +13,7 @@ public sealed class AppServices : IDisposable
     public LocalLibrary Local { get; }
     public StorageService Storage { get; }
     public MetadataService Metadata { get; }
+    public PlaybackStore Playback { get; }
 
     public AppServices()
     {
@@ -25,6 +26,7 @@ public sealed class AppServices : IDisposable
         Updates = new UpdateService();
         Local = new LocalLibrary();
         Storage = new StorageService();
+        Playback = new PlaybackStore();
     }
 
     public void Dispose() => Preview.Dispose();

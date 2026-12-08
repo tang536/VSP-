@@ -183,24 +183,43 @@
                         </Border>
                     </Grid>
 
-                    <!-- 一行紧凑操作：发送文件 / 查看文件 / 更多（断开） -->
-                    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,10,0,0">
+                    <!-- 一行紧凑操作：发送文件 / 发送文本 / 查看文件 / 更多（断开） -->
+                    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,10,0,0">
                         <Button Grid.Column="0" Classes="ghost small" Command="{Binding LanUploadCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <PathIcon Data="{StaticResource IconUpload}" Width="13" Height="13" />
                                 <TextBlock Text="发送文件" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="1" Classes="ghost small" Margin="8,0,0,0"
+                        <Button Grid.Column="1" Classes="ghost small" Margin="8,0,0,0" Content="发送文本">
+                            <Button.Flyout>
+                                <Flyout Placement="Top">
+                                    <StackPanel Width="280" Spacing="8">
+                                        <TextBlock Text="发送到对方剪贴板" FontSize="12" Classes="dim" />
+                                        <TextBox Text="{Binding LanTextDraft}" Height="76"
+                                                 AcceptsReturn="True" TextWrapping="Wrap"
+                                                 PlaceholderText="输入文本或链接…" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8"
+                                                    HorizontalAlignment="Right">
+                                            <Button Classes="ghost small" Content="粘贴剪贴板"
+                                                    Command="{Binding LanPasteClipboardCommand}" />
+                                            <Button Classes="primary small" Content="发送"
+                                                    Command="{Binding LanSendTextCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Grid.Column="2" Classes="ghost small" Margin="8,0,0,0"
                                 Command="{Binding LanToggleFilesCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <PathIcon Data="{StaticResource IconFolder}" Width="13" Height="13" />
                                 <TextBlock Text="{Binding LanFilesToggleText}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <TextBlock Grid.Column="2" Text="{Binding LanStatus}" Classes="dim"
+                        <TextBlock Grid.Column="3" Text="{Binding LanStatus}" Classes="dim"
                                    VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0" />
-                        <Button Grid.Column="3" Classes="ghost small" Width="30" Padding="0"
+                        <Button Grid.Column="4" Classes="ghost small" Width="30" Padding="0"
                                 ToolTip.Tip="更多">
                             <PathIcon Data="{StaticResource IconMore}" Width="15" Height="15" />
                             <Button.Flyout>

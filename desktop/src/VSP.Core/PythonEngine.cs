@@ -88,13 +88,16 @@ public sealed class PythonEngine
         return psi;
     }
 
-    public async Task<string> ParseAsync(string url, CancellationToken ct, int ttlSeconds = 600)
+    public async Task<string> ParseAsync(string url, CancellationToken ct, int ttlSeconds = 600,
+                                         string proxy = "", string cookieFile = "")
     {
         var psi = CreatePsi();
         psi.ArgumentList.Add(ScriptPath);
         psi.ArgumentList.Add("parse");
         psi.ArgumentList.Add(url);
         psi.ArgumentList.Add(ttlSeconds.ToString());
+        psi.ArgumentList.Add(proxy);
+        psi.ArgumentList.Add(cookieFile);
 
         using var proc = new Process { StartInfo = psi };
         using var registration = ct.Register(() => Kill(proc));
@@ -126,7 +129,8 @@ public sealed class PythonEngine
     public async Task RunDownloadAsync(string pageUrl, string formatId, string title, string dir,
                                        Action<DownloadProgress> report, CancellationToken ct,
                                         int speedLimitKbps = 0, string nameTemplate = "",
-                                        string mediaId = "", string uploader = "", string source = "")
+                                        string mediaId = "", string uploader = "", string source = "",
+                                        string proxy = "", string cookieFile = "")
     {
         Directory.CreateDirectory(dir);
         var psi = CreatePsi();
@@ -141,6 +145,8 @@ public sealed class PythonEngine
         psi.ArgumentList.Add(mediaId);
         psi.ArgumentList.Add(uploader);
         psi.ArgumentList.Add(source);
+        psi.ArgumentList.Add(proxy);
+        psi.ArgumentList.Add(cookieFile);
 
         using var proc = new Process { StartInfo = psi };
         using var registration = ct.Register(() => Kill(proc));

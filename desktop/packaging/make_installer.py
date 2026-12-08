@@ -246,7 +246,7 @@ def main() -> None:
     print(f"[installer] {len(files)} files from {PUBLISH}")
     build_wxs(files)
     OUT.mkdir(parents=True, exist_ok=True)
-    msi = OUT / f"Toolbox-Setup-v{VERSION.rsplit('.', 1)[0]}.msi"
+    msi = OUT / f"Toolbox-Setup-v{DESKTOP_VERSION}.msi"
     cmd = [str(WIX), "build", str(WXS), "-arch", "x64",
            "-ext", "WixToolset.UI.wixext", "-o", str(msi)]
     print("[installer] " + " ".join(cmd))

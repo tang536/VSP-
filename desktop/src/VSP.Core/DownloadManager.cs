@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace VSP.Core;
 
@@ -22,7 +23,7 @@ public abstract class BindableBase : INotifyPropertyChanged
 
 public sealed class DownloadTaskInfo : BindableBase
 {
-    public string TaskId { get; } = Guid.NewGuid().ToString("N")[..12];
+    public string TaskId { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public string Url { get; init; } = "";
     public string FormatId { get; init; } = "";
     public string DirectUrl { get; init; } = "";
@@ -91,10 +92,18 @@ public sealed class DownloadManager
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _cancellations = new();
     private readonly HttpClient _client;
     private readonly object _slotLock = new();
+    private readonly object _queueLock = new();
+    private readonly System.Threading.Timer _saveTimer;
+    private int _savePending;
     private SemaphoreSlim _slots;
     private int _slotCapacity;
 
     public ObservableCollection<DownloadTaskInfo> Tasks { get; } = [];
+
+    /// <summary>下载队列落盘位置：与设置同一个 %APPDATA%\VSP解析 目录。</summary>
+    private static string QueueFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "VSP解析", "queue.json");
 
     public DownloadManager(PythonEngine engine, SettingsService settings,
                            Func<DownloadTaskInfo, Task>? postProcess = null)
@@ -106,6 +115,9 @@ public sealed class DownloadManager
         _slots = new SemaphoreSlim(_slotCapacity);
         var handler = new HttpClientHandler { AllowAutoRedirect = true, AutomaticDecompression = System.Net.DecompressionMethods.None };
         _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        _saveTimer = new System.Threading.Timer(_ => SaveQueueNow(), null,
+                                                Timeout.Infinite, Timeout.Infinite);
+        RestoreQueue();
     }
 
     private SemaphoreSlim Slots
@@ -137,9 +149,22 @@ public sealed class DownloadManager
             Title = request.Title, Kind = request.Kind, SaveDir = request.SaveDir,
             MediaId = request.MediaId, Uploader = request.Uploader, Source = request.Source,
         };
-        Tasks.Insert(0, task);
+        Track(task);
+        lock (_queueLock) Tasks.Insert(0, task);
+        ScheduleSave();
         Run(task, request);
         return task;
+    }
+
+    private void Track(DownloadTaskInfo task)
+    {
+        task.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(DownloadTaskInfo.Status)
+                or nameof(DownloadTaskInfo.Filename)
+                or nameof(DownloadTaskInfo.Error))
+                ScheduleSave();
+        };
     }
 
     private void Run(DownloadTaskInfo task, DownloadRequest request)
@@ -176,7 +201,8 @@ public sealed class DownloadManager
                             if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
                             if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
                         }, cts.Token, _settings.SpeedLimitKbps, _settings.NameTemplate,
-                           request.MediaId, request.Uploader, request.Source);
+                           request.MediaId, request.Uploader, request.Source,
+                           _settings.ProxyUrl, _settings.CookieFile);
                 if (task.Status == "running") { task.Status = "done"; task.Progress = 100; task.Speed = ""; }
                 if (task.Status == "done" && _postProcess is not null)
                 {
@@ -198,6 +224,7 @@ public sealed class DownloadManager
                 if (acquired) Slots.Release();
                 _cancellations.TryRemove(task.TaskId, out var old);
                 old?.Dispose();
+                ScheduleSave();
             }
         });
     }
@@ -215,6 +242,15 @@ public sealed class DownloadManager
         var name = MediaUtil.SafeFileName(task.Title) + ext;
         Directory.CreateDirectory(task.SaveDir);
         var path = Path.Combine(task.SaveDir, name);
+        // 图集里多张图共用标题时不能互相覆盖：第二张起自动加 (2)、(3)。
+        if (File.Exists(path))
+        {
+            var stem = Path.Combine(task.SaveDir, MediaUtil.SafeFileName(task.Title));
+            var index = 2;
+            while (File.Exists($"{stem} ({index}){ext}")) index++;
+            name = $"{Path.GetFileName(stem)} ({index}){ext}";
+            path = Path.Combine(task.SaveDir, name);
+        }
         await using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
         await using var source = await resp.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[81920];
@@ -229,6 +265,106 @@ public sealed class DownloadManager
             task.Speed = MediaUtil.FormatSize(downloaded) + " 已下载";
         }
         task.Filename = name;
+    }
+
+    private sealed class QueueEntry
+    {
+        public string TaskId { get; set; } = "";
+        public string Url { get; set; } = "";
+        public string FormatId { get; set; } = "";
+        public string DirectUrl { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string SaveDir { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string MediaId { get; set; } = "";
+        public string Uploader { get; set; } = "";
+        public string Source { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string Filename { get; set; } = "";
+        public string Error { get; set; } = "";
+        public double Progress { get; set; }
+        public double TotalBytes { get; set; }
+        public double DownloadedBytes { get; set; }
+    }
+
+    private void ScheduleSave()
+    {
+        if (Interlocked.Exchange(ref _savePending, 1) == 0)
+            _saveTimer.Change(800, Timeout.Infinite);
+    }
+
+    /// <summary>退出前调用，把最后一份队列状态立即写盘。</summary>
+    public void FlushQueue()
+    {
+        try { _saveTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+        SaveQueueNow();
+    }
+
+    private void SaveQueueNow()
+    {
+        Interlocked.Exchange(ref _savePending, 0);
+        List<QueueEntry> snapshot;
+        lock (_queueLock)
+        {
+            snapshot = Tasks.Select(t => new QueueEntry
+            {
+                TaskId = t.TaskId, Url = t.Url, FormatId = t.FormatId, DirectUrl = t.DirectUrl,
+                Kind = t.Kind, SaveDir = t.SaveDir, Title = t.Title, MediaId = t.MediaId,
+                Uploader = t.Uploader, Source = t.Source, Status = t.Status,
+                Filename = t.Filename, Error = t.Error, Progress = t.Progress,
+                TotalBytes = t.TotalBytes, DownloadedBytes = t.DownloadedBytes,
+            }).ToList();
+        }
+        try
+        {
+            var dir = Path.GetDirectoryName(QueueFile);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = QueueFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot,
+                new JsonSerializerOptions { WriteIndented = false }));
+            File.Move(tmp, QueueFile, true);
+        }
+        catch { }
+    }
+
+    /// <summary>启动时恢复上一次的队列。运行中/暂停的任务改成可重试的失败态。</summary>
+    private void RestoreQueue()
+    {
+        try
+        {
+            if (!File.Exists(QueueFile)) return;
+            var items = JsonSerializer.Deserialize<List<QueueEntry>>(File.ReadAllText(QueueFile));
+            if (items is null) return;
+            foreach (var item in items)
+            {
+                if (string.IsNullOrWhiteSpace(item.Url) || string.IsNullOrWhiteSpace(item.FormatId))
+                    continue;
+                var status = item.Status;
+                var error = item.Error;
+                if (status is "running" or "paused")
+                {
+                    status = "error";
+                    error = "应用已退出，下载未完成，请重试";
+                }
+                var task = new DownloadTaskInfo
+                {
+                    TaskId = string.IsNullOrWhiteSpace(item.TaskId)
+                        ? Guid.NewGuid().ToString("N")[..12] : item.TaskId,
+                    Url = item.Url, FormatId = item.FormatId, DirectUrl = item.DirectUrl,
+                    Kind = item.Kind, SaveDir = string.IsNullOrWhiteSpace(item.SaveDir)
+                        ? _settings.DownloadDir : item.SaveDir,
+                    Title = item.Title, MediaId = item.MediaId,
+                    Uploader = item.Uploader, Source = item.Source,
+                    Status = status, Filename = item.Filename, Error = error,
+                    Progress = item.Progress,
+                    TotalBytes = (long)item.TotalBytes,
+                    DownloadedBytes = (long)item.DownloadedBytes,
+                };
+                Track(task);
+                Tasks.Add(task);
+            }
+        }
+        catch { }
     }
 
     public void Pause(string taskId)
@@ -263,17 +399,24 @@ public sealed class DownloadManager
     {
         var task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
         if (task is null) return;
-        var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl, task.Title, task.Kind, task.SaveDir);
+        var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl, task.Title,
+                                          task.Kind, task.SaveDir, task.MediaId,
+                                          task.Uploader, task.Source);
         task.Status = "running"; task.Error = ""; task.Progress = 0; task.Speed = "";
         task.DownloadedBytes = 0; task.TotalBytes = 0; task.EngineTaskId = "";
         Run(task, request);
+        ScheduleSave();
     }
 
     public void Remove(string taskId)
     {
         Cancel(taskId);
-        var task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
-        if (task is not null) Tasks.Remove(task);
+        DownloadTaskInfo? task;
+        lock (_queueLock)
+        {
+            task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is not null) Tasks.Remove(task);
+        }
         if (!string.IsNullOrEmpty(task?.Filename))
         {
             try
@@ -283,10 +426,16 @@ public sealed class DownloadManager
             }
             catch { }
         }
+        ScheduleSave();
     }
 
     public void ClearFinished()
     {
-        foreach (var done in Tasks.Where(t => t.Status == "done" || t.Status == "error").ToList()) Tasks.Remove(done);
+        lock (_queueLock)
+        {
+            foreach (var done in Tasks.Where(t => t.Status == "done" || t.Status == "error").ToList())
+                Tasks.Remove(done);
+        }
+        ScheduleSave();
     }
 }

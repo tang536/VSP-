@@ -16,6 +16,9 @@ public sealed class SettingsService
         public string NameTemplate { get; set; } = "{title} [{quality}]";
         public bool ClassifyAfterDownload { get; set; } = true;
         public int ParseTtlSeconds { get; set; } = 600;
+        public string ProxyUrl { get; set; } = "";
+        public string CookieFile { get; set; } = "";
+        public int LocalSort { get; set; } = 0;
         public bool LanTransferEnabled { get; set; }
         public bool LanRemoteEnabled { get; set; }
         public bool LanNotifyAvailable { get; set; }
@@ -84,6 +87,27 @@ public sealed class SettingsService
     {
         get => Math.Max(0, _data.ParseTtlSeconds);
         set { _data.ParseTtlSeconds = Math.Max(0, value); Save(); }
+    }
+
+    /// <summary>解析/下载代理，例如 http://127.0.0.1:7890；空字符串表示直连。</summary>
+    public string ProxyUrl
+    {
+        get => _data.ProxyUrl ?? "";
+        set { _data.ProxyUrl = (value ?? "").Trim(); Save(); }
+    }
+
+    /// <summary>Netscape 格式 cookies.txt 路径；用于需要登录的站点。</summary>
+    public string CookieFile
+    {
+        get => _data.CookieFile ?? "";
+        set { _data.CookieFile = (value ?? "").Trim(); Save(); }
+    }
+
+    /// <summary>文件页排序：0 时间（新→旧）、1 名称、2 大小（大→小）。</summary>
+    public int LocalSort
+    {
+        get => Math.Clamp(_data.LocalSort, 0, 2);
+        set { _data.LocalSort = Math.Clamp(value, 0, 2); Save(); }
     }
 
     public bool LanTransferEnabled

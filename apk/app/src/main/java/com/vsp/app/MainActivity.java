@@ -160,6 +160,8 @@ public class MainActivity extends Activity {
     private static final int REQ_LAN_UPLOAD = 1006;
     private static final int REQ_LAN_NETWORK = 1007;
     private static final int REQ_PICK_ICON = 1008;
+    private static final int REQ_SUBTITLE = 1010;
+    private static final int REQ_COOKIE_FILE = 1009;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
@@ -218,6 +220,9 @@ public class MainActivity extends Activity {
     private ScheduledExecutorService taskPoller;
 
     private SharedPreferences prefs, recentPrefs;
+    private String parseProxy = "";
+    private String parseCookiePath = "";
+    private TextView networkValue;
     private boolean darkMode = true;
     private boolean pinkTheme = false;
     /** 桌面图标：amber / pink / graphite，对应 manifest 里三个 activity-alias。 */
@@ -313,10 +318,10 @@ public class MainActivity extends Activity {
     private View btnClearInput;
     private Button btnParse;
     private ProgressBar parseProgress;
-    private TextView errorText, resultTitle, resultUploader;
+    private TextView errorText, resultTitle, resultUploader, clipboardHint;
     private TextView tabVideos, tabAudios, tabImages;
     private View resultMeta, tabs, formatHeader;
-    private TextView formatHint, formatMore;
+    private TextView formatHint, formatMore, saveAllImages;
     private ImageView resultThumb;
     private RecyclerView formatList;
     private boolean formatExpanded;
@@ -402,6 +407,9 @@ public class MainActivity extends Activity {
     private FormatAdapter formatAdapter;
     private View localEmpty;
     private TextView localSummary, videoEmpty, filesEmpty, filesTotal;
+    private LinearLayout filesRecent;
+    private View filesRecentWrap;
+    private TextView filesRecentClear;
     private TextView scanStatus, scanCount, scanScope, btnScanStart;
     private ProgressBar scanProgress, scanBtnProgress;
     private volatile boolean scanning = false;
@@ -457,6 +465,19 @@ public class MainActivity extends Activity {
     private boolean watchingAvatar = false;
     private String watchSource = "", watchTitle = "";
     private boolean watchLocal = false;
+    /** 字幕时间轴：自己解析后叠加显示，本地 VideoView 和网络 ExoPlayer 通用 */
+    private List<SubtitleUtil.Cue> watchSubtitles = Collections.emptyList();
+    private String watchSubtitleName = "";
+    /** 同一路径字幕被用户手动关闭后，本次观看不再自动匹配 */
+    private String autoSubtitleOffFor = "";
+    private TextView playerSubtitleText;
+    private ImageView playerSubtitleBtn;
+    /** 记录播放进度：按视频源分别保存“上次看到哪”和最近播放列表 */
+    private SharedPreferences playbackPrefs;
+    private long lastPlaybackSave = 0;
+    /** ExoPlayer 本轮是否已经恢复过进度，避免 READY 回调重复 seek */
+    private String exoResumeAppliedFor = "";
+    private int pendingPlayerSeek = -1;
     private MediaPlayer audioPlayer, currentMp;
     private boolean audioPrepared = false, audioPlaying = false;
     private float playVolume = 1.0f;
@@ -596,6 +617,14 @@ public class MainActivity extends Activity {
                 }
             } catch (Throwable ignored) {
             }
+            updateSubtitleText(pos);
+            if (playerType != TYPE_IMAGE && watchSource != null && !watchSource.isEmpty()) {
+                long now = System.currentTimeMillis();
+                if (now - lastPlaybackSave >= 5000) {
+                    lastPlaybackSave = now;
+                    savePlaybackPosition(watchSource, pos, dur, watchTitle, playerType, watchLocal);
+                }
+            }
             ui.postDelayed(this, 500);
         }
     };
@@ -615,13 +644,38 @@ public class MainActivity extends Activity {
                 exoPrepared = true;
                 ui.removeCallbacks(exoLoadTimeout);
                 applyPlaybackSettings(null);
+                if (pendingPlayerSeek >= 0) {
+                    try {
+                        exoPlayer.seekTo(pendingPlayerSeek);
+                    } catch (Throwable ignored) {
+                    }
+                    pendingPlayerSeek = -1;
+                } else if (!exoSource.equals(exoResumeAppliedFor)) {
+                    exoResumeAppliedFor = exoSource;
+                    try {
+                        long d = exoPlayer.getDuration();
+                        long saved = loadPlaybackPosition(exoSource);
+                        if (saved > 5000 && d > 0 && saved < d - 5000) {
+                            exoPlayer.seekTo(saved);
+                            Toast.makeText(MainActivity.this,
+                                    "已从上次位置继续播放 · " + fmtTime((int) saved),
+                                    Toast.LENGTH_SHORT).show();
+                        } else if (saved > 0 && d > 0) {
+                            playbackPrefs.edit().remove("pos_" + hashKey(exoSource)).apply();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 playerAudioToggle.setImageResource(R.drawable.ic_pause);
                 updateVideoInlineMeta(null, exoSource, false);
+                updateSubtitleText(currentPlaybackPosition());
                 ui.removeCallbacks(progressTick);
                 ui.post(progressTick);
             } else if (state == Player.STATE_ENDED) {
                 playerAudioToggle.setImageResource(R.drawable.ic_resume);
                 ui.removeCallbacks(progressTick);
+                savePlaybackPosition(exoSource, 0, 0, watchTitle, playerType, watchLocal);
+                renderRecentPlayedRow();
             }
         }
 
@@ -753,12 +807,15 @@ public class MainActivity extends Activity {
         try {
             prefs = getSharedPreferences(PREF, MODE_PRIVATE);
             recentPrefs = getSharedPreferences(RECENT_KEY, MODE_PRIVATE);
+            playbackPrefs = getSharedPreferences("vsp_playback", MODE_PRIVATE);
             darkMode = prefs.getBoolean("dark_mode", false);
             pinkTheme = "pink".equals(prefs.getString("accent_theme", "amber"));
             appIconKey = prefs.getString("app_icon", "amber");
             customAppName = prefs.getString("custom_app_name", "");
             customIconBitmap = loadCustomIcon();
             silentMode = prefs.getBoolean("silent_mode", false);
+            parseProxy = prefs.getString("parse_proxy", "");
+            parseCookiePath = prefs.getString("parse_cookie", "");
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
             // 启动时清一次缩略图缓存：旧版本按 1000px 存过一批，堆到几十上百 MB
             new Thread(this::trimThumbDir, "vsp-trim-thumbs").start();
@@ -837,6 +894,7 @@ public class MainActivity extends Activity {
                     privateDir.mkdirs();
                     py.getModule("vsp").callAttr("set_private_dir", privateDir.getAbsolutePath());
                     py.getModule("vsp").callAttr("set_parse_ttl", prefs.getInt("parse_ttl", 600));
+                    py.getModule("vsp").callAttr("set_network_options", parseProxy, parseCookiePath);
                     downloadDir = py.getModule("vsp").callAttr("get_save_dir").toString();
                     pyReady = true;
                     // 恢复上次退出前的下载队列；浏览器内下载走的也是同一套任务表
@@ -1022,6 +1080,7 @@ public class MainActivity extends Activity {
         resultUploader = pageHome.findViewById(R.id.result_uploader);
         resultMeta = pageHome.findViewById(R.id.result_meta);
         resultThumb = pageHome.findViewById(R.id.result_thumb);
+        clipboardHint = pageHome.findViewById(R.id.clipboard_hint);
         tabVideos = pageHome.findViewById(R.id.tab_videos);
         tabAudios = pageHome.findViewById(R.id.tab_audios);
         tabImages = pageHome.findViewById(R.id.tab_images);
@@ -1029,6 +1088,8 @@ public class MainActivity extends Activity {
         formatHeader = pageHome.findViewById(R.id.format_header);
         formatHint = pageHome.findViewById(R.id.format_hint);
         formatMore = pageHome.findViewById(R.id.format_more);
+        saveAllImages = pageHome.findViewById(R.id.save_all_images);
+        saveAllImages.setOnClickListener(v -> downloadAllImages());
         formatList = pageHome.findViewById(R.id.format_list);
         formatList.setLayoutManager(new LinearLayoutManager(this));
         formatAdapter = new FormatAdapter(new ArrayList<>());
@@ -1128,6 +1189,9 @@ public class MainActivity extends Activity {
 
         // 命名模板与解析缓存有效期移到独立弹窗，主界面只保留入口（防止误触）
         pageSettings.findViewById(R.id.row_download_settings).setOnClickListener(v -> showDownloadSettingsDialog());
+        networkValue = pageSettings.findViewById(R.id.network_value);
+        refreshNetworkSettingText();
+        pageSettings.findViewById(R.id.row_network).setOnClickListener(v -> showNetworkSettingsDialog());
 
         pageSettings.findViewById(R.id.row_storage).setOnClickListener(v -> switchPage(PAGE_STORAGE));
         pageSettings.findViewById(R.id.row_update).setOnClickListener(v -> checkUpdate());
@@ -1168,6 +1232,127 @@ public class MainActivity extends Activity {
             try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
         }
         Toast.makeText(this, "已保存设置", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 设置页「解析网络」的副标题：让用户一眼看到当前是否走代理 / Cookie。 */
+    private void refreshNetworkSettingText() {
+        if (networkValue == null) return;
+        String proxy = parseProxy == null || parseProxy.isEmpty() ? "直连" : "已设代理";
+        String cookie = parseCookiePath == null || parseCookiePath.isEmpty() ? "无 Cookie" : "Cookie 已启用";
+        networkValue.setText(proxy + " · " + cookie);
+    }
+
+    /** 把代理 / Cookie 选项同步给 Python 引擎；未就绪时会在初始化线程里再调用一次。 */
+    private void applyParseNetworkOptions() {
+        refreshNetworkSettingText();
+        if (!pyReady || py == null) return;
+        try {
+            py.getModule("vsp").callAttr("set_network_options",
+                    parseProxy == null ? "" : parseProxy,
+                    parseCookiePath == null ? "" : parseCookiePath);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showNetworkSettingsDialog() {
+        View view = getLayoutInflater().inflate(R.layout.dialog_network_settings, null);
+        applyThemeToTree(view);
+        EditText proxyInput = view.findViewById(R.id.proxy_input);
+        proxyInput.setText(parseProxy == null ? "" : parseProxy);
+        TextView cookieValue = view.findViewById(R.id.cookie_value);
+        cookieValue.setText(parseCookiePath == null || parseCookiePath.isEmpty()
+                ? "未选择" : new File(parseCookiePath).getName());
+
+        AlertDialog dialog = dialogBuilder()
+                .setView(view)
+                .setPositiveButton("保存", (d, which) -> {
+                    parseProxy = proxyInput.getText().toString().trim();
+                    prefs.edit().putString("parse_proxy", parseProxy).apply();
+                    applyParseNetworkOptions();
+                    Toast.makeText(this, "解析网络设置已保存", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("关闭", null)
+                .setNegativeButton("重置", (d, which) -> {
+                    parseProxy = "";
+                    parseCookiePath = "";
+                    prefs.edit().remove("parse_proxy").remove("parse_cookie").apply();
+                    applyParseNetworkOptions();
+                    Toast.makeText(this, "已恢复直连、清除 Cookie", Toast.LENGTH_SHORT).show();
+                })
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            view.findViewById(R.id.pick_cookie).setOnClickListener(v -> {
+                // 先记住当前代理输入，选完 Cookie 回来重新打开弹窗时不会丢。
+                parseProxy = proxyInput.getText().toString().trim();
+                prefs.edit().putString("parse_proxy", parseProxy).apply();
+                dialog.dismiss();
+                pickCookieFile();
+            });
+            view.findViewById(R.id.clear_cookie).setOnClickListener(v -> {
+                parseCookiePath = "";
+                prefs.edit().remove("parse_cookie").apply();
+                applyParseNetworkOptions();
+                cookieValue.setText("未选择");
+            });
+        });
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
+    private void pickCookieFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_COOKIE_FILE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 把用户选择的 cookies.txt 复制到应用内部：内容 URI 重启后可能失效，路径才稳定。 */
+    private void importCookieFile(Uri uri) {
+        if (uri == null) return;
+        new Thread(() -> {
+            File dest = new File(getFilesDir(), "cookies.txt");
+            File tmp = new File(getFilesDir(), "cookies.txt.tmp");
+            boolean ok = false;
+            java.io.InputStream in = null;
+            java.io.FileOutputStream out = null;
+            try {
+                in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("无法读取文件");
+                out = new java.io.FileOutputStream(tmp);
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.flush();
+                out.close();
+                out = null;
+                if (dest.exists() && !dest.delete()) throw new Exception("无法覆盖旧 Cookie");
+                if (!tmp.renameTo(dest)) throw new Exception("无法保存 Cookie");
+                ok = true;
+            } catch (Throwable ignored) {
+            } finally {
+                try { if (in != null) in.close(); } catch (Throwable ignored) { }
+                try { if (out != null) out.close(); } catch (Throwable ignored) { }
+                try { if (tmp.exists() && !dest.exists()) tmp.delete(); } catch (Throwable ignored) { }
+            }
+            final boolean copied = ok;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (copied) {
+                    parseCookiePath = dest.getAbsolutePath();
+                    prefs.edit().putString("parse_cookie", parseCookiePath).apply();
+                    applyParseNetworkOptions();
+                    Toast.makeText(this, "Cookie 文件已导入", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "导入 Cookie 失败，请确认文件可读", Toast.LENGTH_LONG).show();
+                }
+                showNetworkSettingsDialog();
+            });
+        }, "cookie-import").start();
     }
 
     private void bindQueue() {
@@ -1284,10 +1469,16 @@ public class MainActivity extends Activity {
         filesList = pageFiles.findViewById(R.id.files_list);
         filesEmpty = pageFiles.findViewById(R.id.files_empty);
         filesTotal = pageFiles.findViewById(R.id.files_total);
+        filesRecent = pageFiles.findViewById(R.id.files_recent);
+        filesRecentWrap = pageFiles.findViewById(R.id.files_recent_wrap);
+        filesRecentClear = pageFiles.findViewById(R.id.files_recent_clear);
         filesList.setLayoutManager(new LinearLayoutManager(this));
         fileAdapter = new FileAdapter(new ArrayList<>());
         filesList.setAdapter(fileAdapter);
         pageFiles.findViewById(R.id.files_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        pageFiles.findViewById(R.id.files_manage).setOnClickListener(v -> showFileManageMenu());
+        filesRecentClear.setOnClickListener(v -> confirmClearRecentPlayed());
+        renderRecentPlayedRow();
     }
 
     private void bindStorage() {
@@ -2140,6 +2331,16 @@ public class MainActivity extends Activity {
                     refreshStorage();
                 });
             }
+            @Override public void onTextReceived(String text) {
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    String shown = text == null ? "" : text.trim();
+                    if (shown.length() > 40) shown = shown.substring(0, 40) + "…";
+                    setLanTransfer(false, 0, null);
+                    Toast.makeText(MainActivity.this,
+                            "收到文本，已复制到剪贴板：" + shown, Toast.LENGTH_LONG).show();
+                });
+            }
         });
         ensureNotificationPermission();
         lan.start();
@@ -2214,6 +2415,8 @@ public class MainActivity extends Activity {
             if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
         });
         pageLanDevice.findViewById(R.id.lan_btn_upload).setOnClickListener(v -> pickLanUpload());
+        View lanTextButton = pageLanDevice.findViewById(R.id.lan_btn_text);
+        if (lanTextButton != null) lanTextButton.setOnClickListener(v -> showLanSendTextDialog());
         lanControlButton.setOnClickListener(v -> {
             if (lanControlling) {
                 stopLanControlAndShowDevice();
@@ -2305,8 +2508,10 @@ public class MainActivity extends Activity {
         }
         if (pageLanDevice != null) {
             View upload = pageLanDevice.findViewById(R.id.lan_btn_upload);
+            View text = pageLanDevice.findViewById(R.id.lan_btn_text);
             View control = pageLanDevice.findViewById(R.id.lan_btn_control);
             if (upload != null) upload.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
+            if (text != null) text.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
             if (control != null)
                 control.setVisibility(lanRemoteEnabled && !lanControlling ? View.VISIBLE : View.GONE);
             if (lanDeviceActions != null)
@@ -3034,6 +3239,63 @@ public class MainActivity extends Activity {
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try { startActivityForResult(intent, REQ_LAN_UPLOAD); }
         catch (Throwable t) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** 发送文本 / 剪贴板：对方收到后会自动写入系统剪贴板。 */
+    private void showLanSendTextDialog() {
+        if (lan == null || lanSelected == null) {
+            Toast.makeText(this, "请先连接一台设备", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setTag("input");
+        input.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setHint("输入要发送的文本或链接，对方会直接收到");
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if (cs != null && cs.length() > 0 && cs.length() <= 20000)
+                    input.setText(cs.toString());
+            }
+        } catch (Throwable ignored) { }
+        applyThemeToTree(input);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("发送到 " + lanSelected.name)
+                .setView(input)
+                .setPositiveButton("发送", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String text = input.getText().toString();
+                    if (text.trim().isEmpty()) {
+                        Toast.makeText(this, "内容不能为空", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    dialog.dismiss();
+                    sendLanText(text);
+                }));
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
+    private void sendLanText(String text) {
+        final LanCore core = lan;
+        if (core == null) return;
+        Toast.makeText(this, "正在发送文本…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = core.sendText(text);
+            ui.post(() -> Toast.makeText(this, ok
+                    ? "已发送，对方已写入剪贴板"
+                    : "发送失败，请确认对方在线", Toast.LENGTH_SHORT).show());
+        }, "lan-text").start();
     }
 
     /** 先向对方申请远控，对方弹窗同意并完成系统授权后才开始拉画面。 */
@@ -4049,6 +4311,9 @@ public class MainActivity extends Activity {
         }
         // 图片模式：缩略图条 + 底部操作（对照系统相册的看图界面）
         playerSub = playerPanel.findViewById(R.id.player_sub);
+        playerSubtitleText = playerPanel.findViewById(R.id.player_subtitle_text);
+        playerSubtitleBtn = playerPanel.findViewById(R.id.player_subtitle);
+        playerSubtitleBtn.setOnClickListener(v -> showSubtitleDialog());
         playerImgBar = playerPanel.findViewById(R.id.player_img_bar);
         playerThumbs = playerPanel.findViewById(R.id.player_thumbs);
         playerThumbsScroll = playerPanel.findViewById(R.id.player_thumbs_scroll);
@@ -5148,6 +5413,23 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQ_COOKIE_FILE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                importCookieFile(data.getData());
+            } else {
+                showNetworkSettingsDialog();
+            }
+            return;
+        }
+        if (requestCode == REQ_SUBTITLE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                String name = lanFileName(uri);
+                List<SubtitleUtil.Cue> cues = SubtitleUtil.loadUri(this, uri, name);
+                applySubtitleCues(cues, name);
+            }
+            return;
+        }
         if (requestCode == REQ_LAN_PROJECTION) {
             String cid = lanPendingControlCid;
             lanPendingControlCid = null;
@@ -5553,6 +5835,12 @@ public class MainActivity extends Activity {
     /** 本地媒体缩略图：视频取首帧，图片取样解码，音频用音符图标 */
     private void loadMediaThumb(ImageView iv, MediaItem m) {
         if (iv == null) return;
+        // 网络图集的缩略图不能走本地文件解码，直接复用封面加载器。
+        if (m.type == TYPE_IMAGE && m.source != null
+                && (m.source.startsWith("http://") || m.source.startsWith("https://"))) {
+            loadThumb(iv, m.source, 1);
+            return;
+        }
         final String key = "media:" + m.source;
         // RecyclerView 会把同一个 ImageView 复用给别的条目。先记下这次要显示的
         // key，异步回来时对不上就直接丢弃，否则旧图的缩略图会贴到新条目上。
@@ -5823,6 +6111,11 @@ public class MainActivity extends Activity {
     }
 
     private void doParse() {
+        List<String> batch = collectHttpUrls(urlInput.getText().toString());
+        if (batch.size() > 1) {
+            confirmBatchParse(batch);
+            return;
+        }
         String u = extractUrl(urlInput.getText().toString());
         if (u.isEmpty()) {
             Toast.makeText(this, "先粘贴一个链接", Toast.LENGTH_SHORT).show();
@@ -5889,6 +6182,123 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    private List<String> collectHttpUrls(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("https?://[^\\s\\u4e00-\\u9fa5，。！？、；：“”‘’（）【】]+",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(raw);
+        while (m.find()) {
+            String u = m.group();
+            if (!out.contains(u)) out.add(u);
+        }
+        return out;
+    }
+
+    private void confirmBatchParse(final List<String> urls) {
+        final List<String> targets = urls.size() > 12
+                ? new ArrayList<>(urls.subList(0, 12)) : urls;
+        dialogBuilder()
+                .setTitle("批量解析")
+                .setMessage("检测到 " + urls.size() + " 条链接"
+                        + (targets.size() < urls.size() ? "，本次先处理前 " + targets.size() + " 条" : "")
+                        + "。\n\n将逐条解析并下载：视频/音频取最佳画质，图集保存全部图片。")
+                .setPositiveButton("开始", (d, w) -> runBatchParse(targets))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 一个链接可能产出多条任务：视频/音频取第一条，图集保存所有图片。 */
+    private List<JSONObject> batchFormats(JSONObject data) {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray videos = data.optJSONArray("videos");
+        JSONArray audios = data.optJSONArray("audios");
+        JSONArray images = data.optJSONArray("images");
+        if (videos != null && videos.length() > 0) {
+            JSONObject o = videos.optJSONObject(0);
+            if (o != null) out.add(o);
+            return out;
+        }
+        if (audios != null && audios.length() > 0) {
+            JSONObject o = audios.optJSONObject(0);
+            if (o != null) out.add(o);
+            return out;
+        }
+        if (images != null) {
+            List<JSONObject> covers = new ArrayList<>();
+            for (int i = 0; i < images.length(); i++) {
+                JSONObject o = images.optJSONObject(i);
+                if (o == null) continue;
+                String u = o.optString("url", "");
+                if (!u.startsWith("http")) continue;
+                if ("封面".equals(o.optString("quality", ""))) covers.add(o);
+                else out.add(o);
+            }
+            if (out.isEmpty()) out.addAll(covers);
+        }
+        return out;
+    }
+
+    private void runBatchParse(final List<String> targets) {
+        if (!pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        setParsing(true);
+        final int token = ++parseGeneration;
+        new Thread(() -> {
+            int ok = 0, failed = 0;
+            String firstError = "";
+            for (String target : targets) {
+                try {
+                    String json = py.getModule("vsp").callAttr("parse", target).toString();
+                    JSONObject data = new JSONObject(json);
+                    String title = data.optString("title", mediaNameFromUrl(target));
+                    String thumb = data.optString("thumbnail", "");
+                    String id = data.optString("id", "");
+                    String uploader = data.optString("uploader", "");
+                    String source = data.optString("source", "");
+                    List<JSONObject> formats = batchFormats(data);
+                    if (formats.isEmpty()) throw new Exception("没有可下载内容");
+                    for (JSONObject fmt : formats) {
+                        String fid = fmt.optString("formatId", "");
+                        if (fid.isEmpty()) continue;
+                        if (hasActiveDownload(target, fid)) continue;
+                        String t = title;
+                        if (fid.startsWith("img:")) {
+                            String q = fmt.optString("quality", "");
+                            if (!q.isEmpty() && !"封面".equals(q)) t = title + " " + q;
+                        }
+                        py.getModule("vsp").callAttr("start_download", target, fid, t, thumb,
+                                fmt.optBoolean("needsMerge", false), id, uploader, source,
+                                nameTemplate());
+                        ok++;
+                    }
+                } catch (Exception e) {
+                    failed++;
+                    if (firstError.isEmpty()) firstError = friendlyError(e);
+                }
+            }
+            final int done = ok, bad = failed;
+            final String why = firstError;
+            ui.post(() -> {
+                if (token != parseGeneration) return;
+                parseGeneration++;
+                setParsing(false);
+                lastTasksJson = "";
+                refreshTasks();
+                String msg = "批量完成：加入 " + done + " 个任务"
+                        + (bad > 0 ? "，" + bad + " 条失败" : "");
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                if (bad > 0) {
+                    errorText.setText("部分链接失败：" + why);
+                    errorText.setVisibility(View.VISIBLE);
+                }
+            });
+        }, "vsp-batch-parse").start();
     }
 
     /**
@@ -5977,7 +6387,53 @@ public class MainActivity extends Activity {
                         ? "收起格式列表" : "查看全部 " + items.size() + " 个格式 ›");
             }
         }
+        if (saveAllImages != null) {
+            boolean gallery = "images".equals(currentTab) && items.size() > 1;
+            saveAllImages.setVisibility(gallery ? View.VISIBLE : View.GONE);
+        }
         refreshFormatTabColors();
+    }
+
+    /** 图集一键保存：跳过与第一张重复的封面，只下真正的图集图片。 */
+    private void downloadAllImages() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        JSONArray arr = parsedData.optJSONArray("images");
+        if (arr == null) return;
+        List<JSONObject> picked = new ArrayList<>();
+        List<JSONObject> covers = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String u = o.optString("url", "");
+            if (!u.startsWith("http://") && !u.startsWith("https://")) continue;
+            if ("封面".equals(o.optString("quality", ""))) covers.add(o);
+            else picked.add(o);
+        }
+        if (picked.isEmpty()) picked = covers;   // 只有封面时，保存封面本身
+        if (picked.isEmpty()) {
+            Toast.makeText(this, "没有可保存的图片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<JSONObject> items = picked;
+        dialogBuilder()
+                .setTitle("保存全部图片")
+                .setMessage("将 " + items.size() + " 张图片加入下载队列，确定吗？")
+                .setPositiveButton("保存", (d, w) -> {
+                    int n = 0;
+                    for (JSONObject o : items) {
+                        if (!hasActiveDownload(o.optString("url", ""), o.optString("formatId", ""))) {
+                            startDownload(o, true);
+                            n++;
+                        }
+                    }
+                    Toast.makeText(this, n == 0 ? "这些图片已在下载队列中"
+                            : "已加入 " + n + " 张图片 · 我的 → 下载队列", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void startDownload(JSONObject fmt, boolean quiet) {
@@ -5990,7 +6446,14 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已有相同任务在下载", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String title = resultTitle.getText().toString();
+        String t = resultTitle.getText().toString();
+        // 图集所有图片共用一个标题；把「图集 N」带上，下载目录里才不会只剩
+        // 一串同名文件，用户也能看出顺序。
+        if ("images".equals(currentTab)) {
+            String q = fmt.optString("quality", "").trim();
+            if (!q.isEmpty() && !q.equals("封面")) t = t + " " + q;
+        }
+        final String title = t;
         final String url = currentUrl;
         final String thumb = currentThumb;
         final boolean needsMerge = fmt.optBoolean("needsMerge", false);
@@ -6021,12 +6484,34 @@ public class MainActivity extends Activity {
         previewFormatId = formatId;
 
         if (type == TYPE_IMAGE) {
-            String url = currentThumb.isEmpty() ? fmt.optString("url", "") : currentThumb;
+            // 图集的每一张都有自己的地址；以前一律拿 currentThumb，
+            // 点第 2、3 张仍然显示封面。优先用当前条目的 url。
+            String url = fmt.optString("url", "").trim();
+            if (url.isEmpty() && formatId.startsWith("img:")) url = formatId.substring(4).trim();
+            if (url.isEmpty() && "thumb".equals(formatId)) url = currentThumb;
             if (url.isEmpty()) {
                 Toast.makeText(this, "无法获取图片预览", Toast.LENGTH_SHORT).show();
                 return;
             }
-            openPlayer(url, TYPE_IMAGE, title, false);
+            // 图集支持左右滑动：把同一页的所有图片一起交给观看层。
+            List<MediaItem> siblings = null;
+            int index = -1;
+            JSONArray imgs = parsedData == null ? null : parsedData.optJSONArray("images");
+            if (imgs != null && imgs.length() > 1) {
+                List<MediaItem> list = new ArrayList<>();
+                for (int k = 0; k < imgs.length(); k++) {
+                    JSONObject o = imgs.optJSONObject(k);
+                    if (o == null) continue;
+                    String u = o.optString("url", "").trim();
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) continue;
+                    if (u.equals(url)) index = list.size();
+                    String name = o.optString("quality", "").trim();
+                    list.add(new MediaItem(u, name.isEmpty() ? "图片 " + (list.size() + 1) : name,
+                            0, 0, TYPE_IMAGE, -1, 0));
+                }
+                if (index >= 0 && list.size() > 1) siblings = list;
+            }
+            openPlayer(url, TYPE_IMAGE, title, false, siblings, index, fmt);
             return;
         }
 
@@ -6351,8 +6836,13 @@ public class MainActivity extends Activity {
         // 否则中间就是一块纯黑（用户看到的就是「划到图片时看不到图片」）。
         // 所以这里先暂停、把旧画面留着，等图片真的画出来再收。
         final boolean deferVideoStop = type == TYPE_IMAGE && prevType != TYPE_IMAGE;
-        if (deferVideoStop) pauseForImageTransition();
-        else stopPlayer();
+        if (deferVideoStop) {
+            pauseForImageTransition();
+            // 此时 playerType / watchSource 还指向上一段视频，先把进度落盘再切走
+            saveCurrentPlaybackNow();
+        } else {
+            stopPlayer();
+        }
         attachToWatchHost();
         playerPanel.setBackgroundColor(Color.BLACK);
         playerPanel.setVisibility(View.VISIBLE);
@@ -6367,9 +6857,43 @@ public class MainActivity extends Activity {
         watchLocal = local;
         watchSiblings = siblings;
         watchIndex = index;
-        // 从本地媒体列表进入：图片 / 视频 / 音频都保持同一套「相册式」底栏，
+        exoResumeAppliedFor = "";
+        pendingPlayerSeek = -1;
+        lastPlaybackSave = System.currentTimeMillis();
+        watchSubtitles = Collections.emptyList();
+        watchSubtitleName = "";
+        if (playerSubtitleText != null) {
+            playerSubtitleText.setText("");
+            playerSubtitleText.setVisibility(View.GONE);
+        }
+        if (playerSubtitleBtn != null) {
+            playerSubtitleBtn.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
+        }
+        // 本地视频自动找同名字幕；用户手动关过字幕的，本次不再自动加载。
+        if (type == TYPE_VIDEO && local && source != null
+                && !source.startsWith("content://") && !source.equals(autoSubtitleOffFor)) {
+            String sidecar = SubtitleUtil.findSidecar(source);
+            if (!sidecar.isEmpty()) {
+                List<SubtitleUtil.Cue> cues = SubtitleUtil.loadFile(sidecar);
+                if (!cues.isEmpty()) {
+                    watchSubtitles = cues;
+                    watchSubtitleName = new File(sidecar).getName();
+                }
+            }
+        }
+        if (type != TYPE_IMAGE) {
+            touchRecentPlayed(source, title, type, local,
+                    (int) loadPlaybackPosition(source), 0);
+        }
+        // 从本地媒体列表或图集进入：保持同一套「相册式」底栏，
         // 避免从图片划到视频时缩略图、信息、分享、删除突然消失。
-        final boolean gallery = !watchingAvatar && local && siblings != null && !siblings.isEmpty();
+        final boolean gallery = !watchingAvatar && siblings != null && !siblings.isEmpty()
+                && (local || type == TYPE_IMAGE);
+        // 图集里划到下一张后，下载按钮必须跟着当前这一张走，不能还下第一张。
+        if (type == TYPE_IMAGE && !local && source != null
+                && (source.startsWith("http://") || source.startsWith("https://"))) {
+            previewFormatId = "img:" + source;
+        }
         final boolean isContent = source != null && source.startsWith("content://");
         // 网络视频统一交给 ExoPlayer：HLS 相对分片、DASH、FLV / MKV、
         // 以及 yt-dlp 常见的「画面流 + 独立音轨」都能正确播。
@@ -6465,8 +6989,10 @@ public class MainActivity extends Activity {
                 playerVideo.setOnPreparedListener(mp -> {
                     currentMp = mp;
                     applyPlaybackSettings(mp);
+                    maybeResumePlayback(mp, source);
                     playerAudioToggle.setImageResource(R.drawable.ic_pause);
                     updateVideoInlineMeta(mp, source, local);
+                    updateSubtitleText(0);
                     // 第一帧已经就绪，撤掉图片留下的定格盖板
                     playerVideo.postDelayed(this::hideStageCover, 90);
                     ui.removeCallbacks(progressTick);
@@ -6484,6 +7010,8 @@ public class MainActivity extends Activity {
                 playerVideo.setOnCompletionListener(mp -> {
                     playerAudioToggle.setImageResource(R.drawable.ic_resume);
                     ui.removeCallbacks(progressTick);
+                    savePlaybackPosition(source, 0, 0, watchTitle, playerType, watchLocal);
+                    renderRecentPlayedRow();
                 });
                 playerVideo.start();
             }
@@ -8375,6 +8903,14 @@ public class MainActivity extends Activity {
             playerType = TYPE_IMAGE;
             watchingAvatar = false;
             watchSiblings = null;
+            watchSubtitles = Collections.emptyList();
+            watchSubtitleName = "";
+            autoSubtitleOffFor = "";
+            if (playerSubtitleText != null) {
+                playerSubtitleText.setText("");
+                playerSubtitleText.setVisibility(View.GONE);
+            }
+            if (playerSubtitleBtn != null) playerSubtitleBtn.setVisibility(View.GONE);
             // 同一批列表下次可能已经增删过文件，退出时让缩略图条下次重建
             watchThumbsFor = null;
             watchIndex = -1;
@@ -8453,6 +8989,7 @@ public class MainActivity extends Activity {
                 audioPlaying = true;
                 currentMp = m;
                 applyPlaybackSettings(m);
+                maybeResumePlayback(m, source);
                 m.start();
                 playerAudioToggle.setImageResource(R.drawable.ic_pause);
                 playerAudioSeek.setMax(m.getDuration());
@@ -8464,6 +9001,8 @@ public class MainActivity extends Activity {
                 audioPlaying = false;
                 playerAudioToggle.setImageResource(R.drawable.ic_resume);
                 ui.removeCallbacks(progressTick);
+                savePlaybackPosition(source, 0, 0, watchTitle, playerType, watchLocal);
+                renderRecentPlayedRow();
             });
             mp.setOnErrorListener((m, what, extra) -> {
                 if (local) {
@@ -8487,6 +9026,7 @@ public class MainActivity extends Activity {
                 if (exoPlayer.isPlaying()) {
                     exoPlayer.pause();
                     audioPlaying = false;
+                    saveCurrentPlaybackNow();
                     playerAudioToggle.setImageResource(R.drawable.ic_resume);
                     ui.removeCallbacks(progressTick);
                 } else {
@@ -8514,6 +9054,7 @@ public class MainActivity extends Activity {
             if (mp.isPlaying()) {
                 mp.pause();
                 audioPlaying = false;
+                saveCurrentPlaybackNow();
                 playerAudioToggle.setImageResource(R.drawable.ic_resume);
                 ui.removeCallbacks(progressTick);
             } else {
@@ -8789,6 +9330,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopPlayer() {
+        saveCurrentPlaybackNow();
         releaseExoPlayer();
         exoActive = false;
         exoSource = "";
@@ -8818,6 +9360,286 @@ public class MainActivity extends Activity {
         if (playerTime != null) playerTime.setText("00:00");
         if (playerDuration != null) playerDuration.setText("00:00");
         if (playerAudioSeek != null) playerAudioSeek.setProgress(0);
+    }
+
+    // ---------------- 播放进度 / 最近播放 / 字幕 ----------------
+
+    private long loadPlaybackPosition(String source) {
+        if (playbackPrefs == null || source == null || source.isEmpty()) return 0;
+        return playbackPrefs.getLong("pos_" + hashKey(source), 0);
+    }
+
+    /** 保存进度并同步最近播放的“看到哪”；临近结尾则清掉进度，下次从头开始。 */
+    private void savePlaybackPosition(String source, int pos, int dur, String title,
+                                      int type, boolean local) {
+        if (playbackPrefs == null || source == null || source.isEmpty()) return;
+        long usablePos = pos;
+        if (dur <= 0 || pos < 5000 || pos >= dur - 5000) {
+            usablePos = 0;
+            playbackPrefs.edit().remove("pos_" + hashKey(source)).apply();
+        } else {
+            playbackPrefs.edit().putLong("pos_" + hashKey(source), pos).apply();
+        }
+        if (type != TYPE_IMAGE) {
+            touchRecentPlayed(source, title, type, local, (int) usablePos, dur);
+        }
+    }
+
+    private void maybeResumePlayback(MediaPlayer mp, String source) {
+        if (mp == null || source == null || !source.equals(watchSource)) return;
+        try {
+            int dur = mp.getDuration();
+            int target = pendingPlayerSeek >= 0 ? pendingPlayerSeek : (int) loadPlaybackPosition(source);
+            pendingPlayerSeek = -1;
+            if (target > 5000 && dur > 0 && target < dur - 5000) {
+                mp.seekTo(target);
+                Toast.makeText(this, "已从上次位置继续播放 · " + fmtTime(target),
+                        Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private int currentPlaybackDuration() {
+        try {
+            if (playerType == TYPE_VIDEO && exoActive && exoPlayer != null) {
+                long d = exoPlayer.getDuration();
+                return d == C.TIME_UNSET || d < 0 ? 0 : (int) d;
+            }
+            if (currentMp != null) return currentMp.getDuration();
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private void saveCurrentPlaybackNow() {
+        if (watchSource == null || watchSource.isEmpty() || playerType == TYPE_IMAGE) return;
+        savePlaybackPosition(watchSource, currentPlaybackPosition(), currentPlaybackDuration(),
+                watchTitle, playerType, watchLocal);
+        renderRecentPlayedRow();
+    }
+
+    /** 最近播放放在 SharedPreferences 的 JSON 数组里，最多 10 条，最新在前。 */
+    private void touchRecentPlayed(String source, String title, int type, boolean local,
+                                   int pos, int dur) {
+        if (playbackPrefs == null || source == null || source.isEmpty()) return;
+        try {
+            JSONArray old = loadRecentPlayed();
+            JSONArray next = new JSONArray();
+            JSONObject item = new JSONObject();
+            item.put("key", source);
+            item.put("title", title == null || title.isEmpty() ? mediaNameFromUrl(source) : title);
+            item.put("type", type);
+            item.put("local", local);
+            item.put("pos", Math.max(0, pos));
+            item.put("dur", Math.max(0, dur));
+            item.put("time", System.currentTimeMillis());
+            next.put(item);
+            for (int i = 0; i < old.length() && next.length() < 10; i++) {
+                JSONObject o = old.optJSONObject(i);
+                if (o == null || source.equals(o.optString("key", ""))) continue;
+                next.put(o);
+            }
+            playbackPrefs.edit().putString("recent", next.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private JSONArray loadRecentPlayed() {
+        if (playbackPrefs == null) return new JSONArray();
+        try {
+            String raw = playbackPrefs.getString("recent", "");
+            if (raw == null || raw.isEmpty()) return new JSONArray();
+            return new JSONArray(raw);
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void renderRecentPlayedRow() {
+        if (filesRecent == null) return;
+        filesRecent.removeAllViews();
+        JSONArray recent = loadRecentPlayed();
+        int shown = 0;
+        for (int i = 0; i < recent.length(); i++) {
+            JSONObject o = recent.optJSONObject(i);
+            if (o == null) continue;
+            String key = o.optString("key", "");
+            boolean local = o.optBoolean("local", false);
+            if (key.isEmpty()) continue;
+            if (local && !key.startsWith("content://") && !new File(key).exists()) continue;
+
+            String title = o.optString("title", "");
+            if (title.isEmpty()) title = mediaNameFromUrl(key);
+            if (title.length() > 22) title = title.substring(0, 22) + "…";
+            int pos = o.optInt("pos", 0);
+            String sub = pos > 5000 ? "看到 " + fmtTime(pos) : "从头播放";
+            final JSONObject entry = o;
+
+            TextView pill = new TextView(this);
+            pill.setText(title + "\n" + sub);
+            pill.setTextSize(12);
+            pill.setTextColor(P.text);
+            pill.setTag("text");
+            pill.setBackground(softPill());
+            pill.setPadding(dp(12), dp(8), dp(12), dp(8));
+            pill.setMaxLines(2);
+            pill.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            pill.setOnClickListener(v -> openRecentPlayed(entry));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(dp(8));
+            filesRecent.addView(pill, lp);
+            shown++;
+            if (shown >= 8) break;
+        }
+        if (filesRecentWrap != null) {
+            filesRecentWrap.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void openRecentPlayed(JSONObject o) {
+        String key = o.optString("key", "");
+        if (key.isEmpty()) return;
+        int type = o.optInt("type", TYPE_VIDEO);
+        boolean local = o.optBoolean("local", false);
+        if (local && !key.startsWith("content://") && !new File(key).exists()) {
+            Toast.makeText(this, "文件已不存在，正在从最近播放移除", Toast.LENGTH_SHORT).show();
+            removeRecentPlayed(key);
+            return;
+        }
+        String title = o.optString("title", mediaNameFromUrl(key));
+        openPlayer(key, type, title, local);
+    }
+
+    private void removeRecentPlayed(String key) {
+        if (playbackPrefs == null) return;
+        try {
+            JSONArray old = loadRecentPlayed();
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.optJSONObject(i);
+                if (o == null || key.equals(o.optString("key", ""))) continue;
+                next.put(o);
+            }
+            playbackPrefs.edit().putString("recent", next.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+        renderRecentPlayedRow();
+    }
+
+    private void confirmClearRecentPlayed() {
+        dialogBuilder()
+                .setTitle("清空最近播放")
+                .setMessage("只会清除播放记录，不会删除任何文件。")
+                .setPositiveButton("清空", (d, w) -> {
+                    if (playbackPrefs != null) playbackPrefs.edit().remove("recent").apply();
+                    renderRecentPlayedRow();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void updateSubtitleText(int pos) {
+        if (playerSubtitleText == null) return;
+        if (playerType != TYPE_VIDEO || watchSubtitles.isEmpty()) {
+            playerSubtitleText.setVisibility(View.GONE);
+            return;
+        }
+        String text = SubtitleUtil.textAt(watchSubtitles, Math.max(0, pos));
+        if (text == null || text.isEmpty()) {
+            playerSubtitleText.setVisibility(View.GONE);
+        } else {
+            if (!text.contentEquals(playerSubtitleText.getText())) playerSubtitleText.setText(text);
+            playerSubtitleText.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void showSubtitleDialog() {
+        if (playerType != TYPE_VIDEO) {
+            Toast.makeText(this, "字幕只用于视频", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> labels = new ArrayList<>();
+        List<Integer> actions = new ArrayList<>();
+        String sidecar = "";
+        if (watchLocal && watchSource != null && !watchSource.startsWith("content://")) {
+            sidecar = SubtitleUtil.findSidecar(watchSource);
+        }
+        if (!watchSubtitles.isEmpty()) {
+            labels.add("关闭字幕");
+            actions.add(1);
+        }
+        if (!sidecar.isEmpty() && !new File(sidecar).getName().equals(watchSubtitleName)) {
+            labels.add("使用同目录字幕：" + new File(sidecar).getName());
+            actions.add(2);
+        }
+        labels.add("选择字幕文件…");
+        actions.add(3);
+
+        final String sidecarPath = sidecar;
+        dialogBuilder()
+                .setTitle("字幕")
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    int action = actions.get(which);
+                    if (action == 1) {
+                        clearSubtitle(true);
+                    } else if (action == 2) {
+                        applySubtitleFile(sidecarPath);
+                    } else if (action == 3) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        try {
+                            startActivityForResult(intent, REQ_SUBTITLE);
+                        } catch (Throwable t) {
+                            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applySubtitleFile(String path) {
+        if (path == null || path.isEmpty()) return;
+        List<SubtitleUtil.Cue> cues = SubtitleUtil.loadFile(path);
+        applySubtitleCues(cues, new File(path).getName());
+    }
+
+    private void applySubtitleCues(List<SubtitleUtil.Cue> cues, String name) {
+        if (cues == null || cues.isEmpty()) {
+            Toast.makeText(this, "没有解析到字幕内容", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        watchSubtitles = cues;
+        watchSubtitleName = name == null ? "" : name;
+        autoSubtitleOffFor = "";
+        Toast.makeText(this, "字幕已加载：" + watchSubtitleName + "（" + cues.size() + " 条）",
+                Toast.LENGTH_SHORT).show();
+        updateSubtitleText(currentPlaybackPosition());
+    }
+
+    private void clearSubtitle(boolean disableAuto) {
+        watchSubtitles = Collections.emptyList();
+        watchSubtitleName = "";
+        if (disableAuto) autoSubtitleOffFor = watchSource;
+        if (playerSubtitleText != null) {
+            playerSubtitleText.setText("");
+            playerSubtitleText.setVisibility(View.GONE);
+        }
+        Toast.makeText(this, "已关闭字幕", Toast.LENGTH_SHORT).show();
+    }
+
+    private int currentPlaybackPosition() {
+        try {
+            if (playerType == TYPE_VIDEO && exoActive && exoPlayer != null) {
+                return (int) Math.max(0, exoPlayer.getCurrentPosition());
+            }
+            if (currentMp != null) return Math.max(0, currentMp.getCurrentPosition());
+        } catch (Throwable ignored) {
+        }
+        return 0;
     }
 
     private String fmtTime(int ms) {
@@ -9493,8 +10315,254 @@ public class MainActivity extends Activity {
         for (File f : fs) {
             if (f.isFile() && !f.getName().startsWith(".")) out.add(f);
         }
-        out.sort((a, b) -> Long.compare(b.length(), a.length()));
+        String sort = prefs == null ? "time" : prefs.getString("files_sort", "time");
+        if ("name".equals(sort)) {
+            out.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        } else if ("size".equals(sort)) {
+            out.sort((a, b) -> Long.compare(b.length(), a.length()));
+        } else {
+            out.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        }
         return out;
+    }
+
+    /** 文件页「管理」：排序、批量重命名、批量删除、清空最近播放。 */
+    private void showFileManageMenu() {
+        String sort = prefs == null ? "time" : prefs.getString("files_sort", "time");
+        String sortLabel = "time".equals(sort) ? "按时间（新→旧）"
+                : "name".equals(sort) ? "按名称" : "按大小（大→小）";
+        CharSequence[] items = {
+                "排序：" + sortLabel,
+                "批量重命名…",
+                "批量删除…",
+                "清空最近播放",
+        };
+        dialogBuilder()
+                .setTitle("文件管理")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        showSortDialog();
+                    } else if (which == 1) {
+                        showBatchFilePicker(true);
+                    } else if (which == 2) {
+                        showBatchFilePicker(false);
+                    } else {
+                        confirmClearRecentPlayed();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showSortDialog() {
+        String current = prefs == null ? "time" : prefs.getString("files_sort", "time");
+        CharSequence[] items = {"按时间（新→旧）", "按名称", "按大小（大→小）"};
+        int checked = "name".equals(current) ? 1 : "size".equals(current) ? 2 : 0;
+        dialogBuilder()
+                .setTitle("文件排序")
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    String key = which == 1 ? "name" : which == 2 ? "size" : "time";
+                    prefs.edit().putString("files_sort", key).apply();
+                    d.dismiss();
+                    refreshFilesPage();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showBatchFilePicker(boolean rename) {
+        // 以当前列表里实际展示的文件为准，避免 storageFiles 尚未异步回填时为空。
+        final List<File> files = new ArrayList<>(
+                fileAdapter != null && !fileAdapter.data.isEmpty() ? fileAdapter.data : storageFiles);
+        if (files.isEmpty()) {
+            Toast.makeText(this, "下载目录里还没有文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] names = new CharSequence[files.size()];
+        for (int i = 0; i < files.size(); i++) names[i] = files.get(i).getName();
+        final boolean[] checked = new boolean[files.size()];
+        dialogBuilder()
+                .setTitle(rename ? "选择要重命名的文件" : "选择要删除的文件")
+                .setMultiChoiceItems(names, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(rename ? "下一步" : "删除", (d, which) -> {
+                    List<File> picked = new ArrayList<>();
+                    for (int i = 0; i < files.size(); i++) {
+                        if (checked[i]) picked.add(files.get(i));
+                    }
+                    if (picked.isEmpty()) {
+                        Toast.makeText(this, "没有选择文件", Toast.LENGTH_SHORT).show();
+                    } else if (rename) {
+                        showBatchRenamePrompt(picked);
+                    } else {
+                        confirmDeleteFiles(picked);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showBatchRenamePrompt(List<File> files) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("扩展名保持不变，按前缀 + 01、02… 重新编号。");
+        hint.setTextSize(12);
+        hint.setTextColor(P.dim);
+        hint.setTag("dim");
+        box.addView(hint);
+
+        final EditText input = new EditText(this);
+        input.setHint("新名称前缀，例如：旅行视频");
+        input.setSingleLine(true);
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        input.setTag("input");
+        input.setBackgroundColor(P.input);
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams inp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inp.topMargin = dp(12);
+        box.addView(input, inp);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("批量重命名")
+                .setView(box)
+                .setPositiveButton("重命名", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String prefix = input.getText().toString().trim();
+            if (prefix.isEmpty()) {
+                Toast.makeText(this, "请输入名称前缀", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            int renamed = renameDownloadFiles(files, prefix);
+            refreshStorage();
+            renderRecentPlayedRow();
+            Toast.makeText(this, "已重命名 " + renamed + " 个文件", Toast.LENGTH_SHORT).show();
+        }));
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
+    /** 两阶段改名：先全部改成临时名，避免目标名正好是另一选中文件。 */
+    private int renameDownloadFiles(List<File> files, String prefix) {
+        List<File> ordered = new ArrayList<>(files);
+        ordered.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        Set<String> selected = new HashSet<>();
+        for (File f : ordered) selected.add(f.getAbsolutePath());
+
+        List<File[]> plan = new ArrayList<>(); // old, temp, target
+        Set<String> used = new HashSet<>();
+        int index = 1;
+        for (File old : ordered) {
+            String name = old.getName();
+            int dot = name.lastIndexOf('.');
+            String ext = dot > 0 ? name.substring(dot) : "";
+            String base = prefix + " " + String.format(Locale.US, "%02d", index++);
+            File target = new File(old.getParentFile(), base + ext);
+            int n = 2;
+            while ((target.exists() && !selected.contains(target.getAbsolutePath()))
+                    || used.contains(target.getAbsolutePath())) {
+                target = new File(old.getParentFile(), base + " (" + n + ")" + ext);
+                n++;
+            }
+            used.add(target.getAbsolutePath());
+            File temp = new File(old.getParentFile(),
+                    old.getName() + ".vsp-tmp-" + System.currentTimeMillis());
+            plan.add(new File[]{old, temp, target});
+        }
+
+        int renamed = 0;
+        try {
+            for (File[] p : plan) {
+                if (!p[0].renameTo(p[1])) throw new Exception("无法重命名 " + p[0].getName());
+            }
+            for (File[] p : plan) {
+                if (!p[1].renameTo(p[2])) throw new Exception("无法保存 " + p[2].getName());
+                migratePlaybackKey(p[0].getAbsolutePath(), p[2].getAbsolutePath());
+                renamed++;
+            }
+        } catch (Throwable ignored) {
+            for (File[] p : plan) {
+                try {
+                    if (p[1].exists() && !p[0].exists()) p[1].renameTo(p[0]);
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+        return renamed;
+    }
+
+    private void confirmDeleteFiles(List<File> files) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < files.size() && i < 6; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append("· ").append(files.get(i).getName());
+        }
+        if (files.size() > 6) sb.append("\n… 以及另外 ").append(files.size() - 6).append(" 个文件");
+        dialogBuilder()
+                .setTitle("删除 " + files.size() + " 个文件")
+                .setMessage("删除后无法恢复，确定继续吗？\n\n" + sb)
+                .setPositiveButton("删除", (d, which) -> {
+                    int deleted = 0;
+                    for (File f : files) {
+                        try {
+                            if (f.delete()) {
+                                forgetPlaybackKey(f.getAbsolutePath());
+                                deleted++;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    refreshStorage();
+                    renderRecentPlayedRow();
+                    Toast.makeText(this, "已删除 " + deleted + " 个文件", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void migratePlaybackKey(String oldPath, String newPath) {
+        if (playbackPrefs == null) return;
+        try {
+            String oldKey = "pos_" + hashKey(oldPath);
+            long pos = playbackPrefs.getLong(oldKey, -1);
+            if (pos >= 0) {
+                playbackPrefs.edit().remove(oldKey)
+                        .putLong("pos_" + hashKey(newPath), pos).apply();
+            }
+            JSONArray recent = loadRecentPlayed();
+            boolean changed = false;
+            for (int i = 0; i < recent.length(); i++) {
+                JSONObject o = recent.optJSONObject(i);
+                if (o == null || !oldPath.equals(o.optString("key", ""))) continue;
+                o.put("key", newPath);
+                o.put("title", new File(newPath).getName());
+                changed = true;
+            }
+            if (changed) playbackPrefs.edit().putString("recent", recent.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void forgetPlaybackKey(String path) {
+        if (playbackPrefs == null || path == null) return;
+        playbackPrefs.edit().remove("pos_" + hashKey(path)).apply();
+        try {
+            JSONArray recent = loadRecentPlayed();
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < recent.length(); i++) {
+                JSONObject o = recent.optJSONObject(i);
+                if (o == null || path.equals(o.optString("key", ""))) continue;
+                next.put(o);
+            }
+            playbackPrefs.edit().putString("recent", next.toString()).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void refreshStorage() {
@@ -9521,6 +10589,7 @@ public class MainActivity extends Activity {
     private void refreshFilesPage() {
         refreshStorage();
         renderFilesPage(storageFiles);
+        renderRecentPlayedRow();
     }
 
     private void renderFilesPage(List<File> files) {
@@ -10859,6 +11928,12 @@ public class MainActivity extends Activity {
             }
             Collections.reverse(active);
             Collections.reverse(finished);
+            int runningCount = 0;
+            for (JSONObject o : active) {
+                String st = o.optString("status", "");
+                if ("running".equals(st) || "paused".equals(st)) runningCount++;
+            }
+            DownloadService.sync(getApplicationContext(), runningCount);
             ui.post(() -> renderTasks(active, finished));
         } catch (Exception ignored) {
         }
@@ -10910,11 +11985,13 @@ public class MainActivity extends Activity {
         dlCount.setText(empty ? "" : active.size() + " 下载中 · " + finished.size() + " 已完成");
         queueSummary.setText(empty ? "›" : active.size() + " 下载中 / " + finished.size() + " 已完成 ›");
 
-        Set<String> alive = new HashSet<>();
-        for (JSONObject o : active) alive.add(o.optString("taskId", ""));
-        for (JSONObject o : finished) alive.add(o.optString("taskId", ""));
-        selectedIds.retainAll(alive);
-        updateSelectionBar();
+        if (selectionOwner != PAGE_HOME) {
+            Set<String> alive = new HashSet<>();
+            for (JSONObject o : active) alive.add(o.optString("taskId", ""));
+            for (JSONObject o : finished) alive.add(o.optString("taskId", ""));
+            selectedIds.retainAll(alive);
+            updateSelectionBar();
+        }
     }
 
     private void togglePause(String tid, String status) {
@@ -10981,9 +12058,14 @@ public class MainActivity extends Activity {
         action.setTextColor(batchDownload ? P.accentInk : P.danger);
     }
 
+    /** 主页格式用「位置」当选择键：图集每张图的 formatId 以前都叫 thumb，按 id 去重会全选 / 只选一张。 */
+    private static String formatKey(int index) {
+        return "#" + index;
+    }
+
     private void selectAll() {
         if (selectionOwner == PAGE_HOME) {
-            for (JSONObject o : currentFormats) selectedIds.add(o.optString("formatId", ""));
+            for (int i = 0; i < currentFormats.size(); i++) selectedIds.add(formatKey(i));
         } else {
             List<JSONObject> list = selectionOwner == SEL_ACTIVE ? activeTasks : finishedTasks;
             for (JSONObject o : list) selectedIds.add(o.optString("taskId", ""));
@@ -11004,8 +12086,8 @@ public class MainActivity extends Activity {
         }
         final List<String> ids = new ArrayList<>(selectedIds);
         List<JSONObject> picked = new ArrayList<>();
-        for (JSONObject o : currentFormats) {
-            if (ids.contains(o.optString("formatId", ""))) picked.add(o);
+        for (int i = 0; i < currentFormats.size(); i++) {
+            if (ids.contains(formatKey(i))) picked.add(currentFormats.get(i));
         }
         exitSelection();
         for (JSONObject o : picked) startDownload(o, true);
@@ -11144,24 +12226,25 @@ public class MainActivity extends Activity {
 
             boolean choosing = selectionMode && selectionOwner == PAGE_HOME;
             h.check.setVisibility(choosing ? View.VISIBLE : View.GONE);
+            final String key = formatKey(i);
             h.check.setOnCheckedChangeListener(null);
-            h.check.setChecked(choosing && selectedIds.contains(fid));
+            h.check.setChecked(choosing && selectedIds.contains(key));
             h.check.setOnCheckedChangeListener((b, checked) -> {
-                if (checked) selectedIds.add(fid);
-                else selectedIds.remove(fid);
+                if (checked) selectedIds.add(key);
+                else selectedIds.remove(key);
                 updateSelectionBar();
             });
 
             h.btnDownload.setOnClickListener(v -> {
-                if (choosing) toggleSelect(fid);
+                if (choosing) toggleSelect(key);
                 else startDownload(f, false);
             });
             h.itemView.setOnClickListener(v -> {
-                if (choosing) toggleSelect(fid);
+                if (choosing) toggleSelect(key);
                 else doPreview(f);
             });
             h.itemView.setOnLongClickListener(v -> {
-                enterSelection(PAGE_HOME, fid);
+                enterSelection(PAGE_HOME, key);
                 return true;
             });
             applyThemeToTree(h.itemView);
@@ -11493,11 +12576,59 @@ public class MainActivity extends Activity {
                     ? "无障碍服务已开启，对方现在可以点击和滑动"
                     : "无障碍服务仍未开启，目前只能查看屏幕", Toast.LENGTH_LONG).show();
         }
+        checkClipboardLink();
+    }
+
+    private String lastClipboardUrl = "";
+
+    /** 回到前台时看一眼剪贴板：只提示，不自动解析，避免误读用户刚复制的隐私内容。 */
+    private void checkClipboardLink() {
+        if (clipboardHint == null || urlInput == null) return;
+        if (!urlInput.getText().toString().trim().isEmpty()) {
+            clipboardHint.setVisibility(View.GONE);
+            return;
+        }
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            android.content.ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cs = clip.getItemAt(0).coerceToText(this);
+            String text = cs == null ? "" : cs.toString();
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("https?://[^\\s\\u4e00-\\u9fa5，。！？、；：“”‘’（）【】]+",
+                            java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(text);
+            if (!m.find()) {
+                clipboardHint.setVisibility(View.GONE);
+                return;
+            }
+            final String url = m.group();
+            if (url.equals(lastClipboardUrl)) return;
+            lastClipboardUrl = url;
+            String shown = url.length() > 60 ? url.substring(0, 60) + "…" : url;
+            clipboardHint.setText("剪贴板发现链接：" + shown + " · 点击填入");
+            clipboardHint.setVisibility(View.VISIBLE);
+            clipboardHint.setOnClickListener(v -> {
+                urlInput.setText(url);
+                urlInput.setSelection(urlInput.length());
+                clipboardHint.setVisibility(View.GONE);
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        // 切后台也可能被直接回收：播放进度先落盘，回来还能接着看
+        try {
+            if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+                saveCurrentPlaybackNow();
+            }
+        } catch (Throwable ignored) {
+        }
         // 进程被系统回收时不一定走 onDestroy，切后台先落一份队列快照
         try {
             if (pyReady && py != null) py.getModule("vsp").callAttr("flush_tasks");

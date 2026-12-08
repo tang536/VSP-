@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="10dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="解析网络"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="代理地址"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="18dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="需要科学上网或局域网代理时填写，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。留空表示直连。"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:lineSpacingExtra="2dp"
+            android:layout_marginTop="4dp" />
+
+        <EditText
+            android:id="@+id/proxy_input"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="http://127.0.0.1:7890"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="8dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Cookie 文件"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="20dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="需要登录才能解析的站点，可选择浏览器导出的 Netscape 格式 cookies.txt。文件会复制到应用内部，卸载前一直有效。"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:lineSpacingExtra="2dp"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:id="@+id/cookie_value"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="未选择"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp">
+
+            <Button
+                android:id="@+id/pick_cookie"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:text="选择 cookies.txt"
+                android:tag="soft_btn"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/clear_cookie"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:text="清除 Cookie"
+                android:tag="soft_btn"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

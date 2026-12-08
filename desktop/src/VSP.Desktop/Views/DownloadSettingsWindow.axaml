@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSP.Desktop.Views.DownloadSettingsWindow"
         Title="下载与解析设置"
-        Width="520" Height="440"
-        MinWidth="420" MinHeight="380"
+        Width="520" Height="600"
+        MinWidth="420" MinHeight="520"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}">
     <Grid Margin="24,20" RowDefinitions="*,Auto">
@@ -21,6 +21,22 @@
                 <NumericUpDown x:Name="TtlBox" Classes="setting" Height="34" Width="180"
                                HorizontalAlignment="Left" Minimum="0" Maximum="864000"
                                Increment="60" />
+
+                <TextBlock Text="解析代理" Classes="h2" Margin="0,16,0,0" />
+                <TextBlock Classes="sub" TextWrapping="Wrap"
+                           Text="需要科学上网或局域网代理时填写，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。留空表示直连。" />
+                <TextBox x:Name="ProxyBox" Classes="setting" Height="34"
+                         PlaceholderText="http://127.0.0.1:7890（留空直连）" />
+
+                <TextBlock Text="Cookie 文件" Classes="h2" Margin="0,16,0,0" />
+                <TextBlock Classes="sub" TextWrapping="Wrap"
+                           Text="需要登录才能解析的站点，可选择浏览器导出的 Netscape 格式 cookies.txt。" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="CookieBox" Classes="setting" Height="34"
+                             PlaceholderText="选择 cookies.txt（可留空）" />
+                    <Button Grid.Column="1" Classes="ghost" Content="浏览…"
+                            Click="BrowseCookie_Click" />
+                </Grid>
 
                 <TextBlock Classes="dim" TextWrapping="Wrap" Margin="0,14,0,0"
                            Text="提示：修改只影响之后发起的下载和解析，不会重命名已经下载好的文件。" />

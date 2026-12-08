@@ -22,7 +22,8 @@ public sealed class MediaFormat
     public string AudioUrl { get; set; } = "";
 
     public bool IsImage => MediaUtil.IsImage(Url) ||
-                           FormatId.StartsWith("thumb", StringComparison.OrdinalIgnoreCase);
+                           FormatId.StartsWith("thumb", StringComparison.OrdinalIgnoreCase) ||
+                           FormatId.StartsWith("img:", StringComparison.OrdinalIgnoreCase);
     public bool IsHls => Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
     public string DisplayName => string.IsNullOrWhiteSpace(Quality) ? Ext.ToUpperInvariant() : Quality;
     public string Detail

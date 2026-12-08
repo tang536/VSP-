@@ -69,6 +69,7 @@ public partial class App : Application
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {
+                try { Services.Downloads.FlushQueue(); } catch { }
                 Services.Dispose();
                 IconTheme.SwapOnExit();
             };

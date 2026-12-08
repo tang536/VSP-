@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using LibVLCSharp.Avalonia;
 using LibVLCSharp.Shared;
@@ -173,12 +174,46 @@ public partial class PreviewView : UserControl
         if (DataContext is PreviewViewModel vm) vm.SetControlsPressed(false);
     }
 
+    private void OnSubtitleRequested()
+    {
+        if (DataContext is PreviewViewModel vm) _ = PickSubtitleAsync(vm);
+    }
+
+    private async Task PickSubtitleAsync(PreviewViewModel vm)
+    {
+        try
+        {
+            var top = TopLevel.GetTopLevel(this);
+            if (top?.StorageProvider is not { } storage) return;
+            var files = await storage.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+            {
+                Title = "选择字幕文件",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new Avalonia.Platform.Storage.FilePickerFileType("字幕文件")
+                    {
+                        Patterns = ["*.srt", "*.vtt", "*.ass", "*.ssa"],
+                    },
+                ],
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (string.IsNullOrEmpty(path)) return;
+            if (ReferenceEquals(DataContext, vm)) vm.SetSubtitle(path);
+        }
+        catch { }
+    }
+
     private void OnDataContextChanged()
     {
         var vm = DataContext as PreviewViewModel;
         if (ReferenceEquals(vm, _bound)) return;
 
-        if (_bound is not null) _bound.PropertyChanged -= OnVmPropertyChanged;
+        if (_bound is not null)
+        {
+            _bound.PropertyChanged -= OnVmPropertyChanged;
+            _bound.SubtitleRequested -= OnSubtitleRequested;
+        }
         _bound = vm;
         _generation++;
         DetachPlayer();
@@ -187,6 +222,7 @@ public partial class PreviewView : UserControl
 
         vm.SnapshotDirectory = SnapshotDir;
         vm.PropertyChanged += OnVmPropertyChanged;
+        vm.SubtitleRequested += OnSubtitleRequested;
         if (vm.IsImage)
         {
             _ = vm.LoadImageAsync();

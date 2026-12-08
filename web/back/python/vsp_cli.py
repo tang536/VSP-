@@ -68,9 +68,10 @@ def emit(obj):
     sys.stdout.flush()
 
 
-def cmd_parse(url, ttl=600):
+def cmd_parse(url, ttl=600, proxy="", cookie_file=""):
     try:
         vsp.set_parse_ttl(ttl)
+        vsp.set_network_options(proxy, cookie_file)
         data = vsp.parse(url)
     except Exception as e:
         sys.stderr.write(str(e) + "\n")
@@ -83,11 +84,13 @@ def cmd_parse(url, ttl=600):
 
 
 def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
-                 name_template="", media_id="", uploader="", source=""):
+                 name_template="", media_id="", uploader="", source="",
+                 proxy="", cookie_file=""):
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
     vsp.set_speed_limit(limit_kbps)
+    vsp.set_network_options(proxy, cookie_file)
     install_patient_watchdog()
     tid = vsp.start_download(page_url, format_id, title or "download",
                              media_id=media_id, uploader=uploader, source=source,
@@ -188,8 +191,9 @@ def cmd_rules(action, out_dir=None, value=None):
 
 def main(argv):
     if len(argv) < 2:
-        sys.stderr.write("usage: vsp_cli.py parse <url> | download <pageUrl> <formatId> <title> <outDir> "
-                         "[limitKBps] [nameTemplate] [id] [uploader] [source] | "
+        sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
+                         "download <pageUrl> <formatId> <title> <outDir> "
+                         "[limitKBps] [nameTemplate] [id] [uploader] [source] [proxy] [cookieFile] | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
@@ -198,13 +202,16 @@ def main(argv):
         if len(argv) < 3:
             return 64
         ttl = int(argv[3]) if len(argv) > 3 else 600
-        return cmd_parse(argv[2], ttl)
+        proxy = argv[4] if len(argv) > 4 else ""
+        cookie_file = argv[5] if len(argv) > 5 else ""
+        return cmd_parse(argv[2], ttl, proxy, cookie_file)
     if cmd == "download":
         if len(argv) < 6:
             return 64
-        extra = argv[6:] + [""] * (5 - min(5, len(argv[6:])))
+        extra = argv[6:] + [""] * (7 - min(7, len(argv[6:])))
         return cmd_download(argv[2], argv[3], argv[4], argv[5],
-                            extra[0], extra[1], extra[2], extra[3], extra[4])
+                            extra[0], extra[1], extra[2], extra[3], extra[4],
+                            extra[5], extra[6])
     if cmd in ("pause", "resume", "cancel"):
         if len(argv) < 5:
             return 64

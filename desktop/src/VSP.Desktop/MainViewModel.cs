@@ -4,6 +4,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Media.Imaging;
 using VSP.Core;
@@ -153,20 +154,52 @@ public sealed class TaskItemViewModel : IDisposable
     public void Dispose() => Task.PropertyChanged -= OnTaskChanged;
 }
 
-public sealed class LocalItemViewModel
+public sealed class LocalItemViewModel : BindableBase
 {
     private readonly MainViewModel _owner;
+    private bool _isSelected;
     public LocalMedia Media { get; }
     public string Name => Media.Name;
     public string SizeText => Media.SizeText;
     public string ModifiedText => Media.Modified.ToString("yyyy-MM-dd HH:mm");
+    public string TypeText => Media.IsImage ? "图片" : MediaUtil.IsAudio(Media.Path) ? "音频" : "视频";
     public ICommand PreviewCommand { get; }
+    public ICommand RevealCommand { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (Set(ref _isSelected, value)) _owner.NotifyLocalSelectionChanged();
+        }
+    }
 
     public LocalItemViewModel(MainViewModel owner, LocalMedia media)
     {
         _owner = owner;
         Media = media;
         PreviewCommand = new RelayCommand(() => _ = owner.PreviewLocalAsync(media));
+        RevealCommand = new RelayCommand(() => owner.RevealLocal(media));
+    }
+}
+
+public sealed class RecentPlayedItemViewModel
+{
+    private readonly MainViewModel _owner;
+    public PlaybackEntry Entry { get; }
+    public string Title => Entry.Title;
+    public bool IsAudio => Entry.IsAudio;
+    public string PositionText => Entry.PositionSeconds > 1
+        ? MediaUtil.FormatDuration(Entry.PositionSeconds) + " / " + MediaUtil.FormatDuration(Entry.DurationSeconds)
+        : Entry.LastPlayed.ToString("MM-dd HH:mm");
+    public ICommand PlayCommand { get; }
+
+    public RecentPlayedItemViewModel(MainViewModel owner, PlaybackEntry entry)
+    {
+        _owner = owner;
+        Entry = entry;
+        PlayCommand = new RelayCommand(() => _ = owner.PlayRecentAsync(entry));
     }
 }
 
@@ -201,6 +234,7 @@ public sealed class MainViewModel : BindableBase
     public ObservableCollection<FormatItemViewModel> OtherFormats { get; } = [];
     public ObservableCollection<TaskItemViewModel> TaskItems { get; } = [];
     public ObservableCollection<LocalItemViewModel> LocalItems { get; } = [];
+    public ObservableCollection<RecentPlayedItemViewModel> RecentPlayedItems { get; } = [];
     public ObservableCollection<RecentItemViewModel> RecentItems { get; } = [];
 
     public event Action? FormatTasksChanged;
@@ -264,6 +298,10 @@ public sealed class MainViewModel : BindableBase
     public string VideoTabLabel => $"视频 ({_result?.Videos.Count ?? 0})";
     public string AudioTabLabel => $"音频 ({_result?.Audios.Count ?? 0})";
     public string ImageTabLabel => $"图片 ({_result?.Images.Count ?? 0})";
+    /// <summary>图集有多张图时显示「保存全部图片」。</summary>
+    public bool CanSaveAllImages => IsImageTab && (_result?.Images.Count(i =>
+        i.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ?? 0) > 1;
+    public ICommand SaveAllImagesCommand { get; private set; } = null!;
     public string FormatCountText => $"共 {CurrentFormats.Count} 项";
 
     private FormatItemViewModel? _recommendedFormat;
@@ -387,8 +425,30 @@ public sealed class MainViewModel : BindableBase
     public bool HasNoTasks => TaskItems.Count == 0;
     public bool HasNoLocal => LocalItems.Count == 0;
     public bool HasRecent => RecentItems.Count > 0;
+    public bool HasRecentPlayed => RecentPlayedItems.Count > 0;
     public string RecentSummary => $"{RecentItems.Count} 条";
     public string LocalSummary => $"共 {LocalItems.Count} 个媒体文件";
+    public int LocalSortIndex
+    {
+        get => _services.Settings.LocalSort;
+        set
+        {
+            var v = Math.Clamp(value, 0, 2);
+            if (_services.Settings.LocalSort == v) return;
+            _services.Settings.LocalSort = v;
+            RefreshLocal();
+            Raise();
+            Raise(nameof(LocalSortText));
+        }
+    }
+    public string LocalSortText => LocalSortIndex switch
+    {
+        1 => "按名称",
+        2 => "按大小",
+        _ => "按时间",
+    };
+    public bool HasLocalSelection => LocalItems.Any(i => i.IsSelected);
+    public string LocalSelectionText => $"已选 {LocalItems.Count(i => i.IsSelected)} 项";
     public string TaskSummary => TaskItems.Count == 0 ? "暂无任务" : $"{TaskItems.Count} 个任务";
 
     // 存储管理（对应 App 端存储页）
@@ -422,6 +482,10 @@ public sealed class MainViewModel : BindableBase
     public ICommand ToggleFormatsCommand { get; }
     public ICommand OpenDownloadDirCommand { get; }
     public ICommand RefreshLocalCommand { get; }
+    public ICommand RenameSelectedLocalCommand { get; }
+    public ICommand DeleteSelectedLocalCommand { get; }
+    public ICommand ClearLocalSelectionCommand { get; }
+    public ICommand SelectAllLocalCommand { get; }
     public ICommand ClearFinishedCommand { get; }
     public ICommand RefreshStorageCommand { get; }
     public ICommand ClearCacheCommand { get; }
@@ -561,6 +625,9 @@ public sealed class MainViewModel : BindableBase
     }
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
+    /// <summary>发送文本弹层里的草稿。</summary>
+    public string LanTextDraft { get => _lanTextDraft; set => Set(ref _lanTextDraft, value ?? ""); }
+    private string _lanTextDraft = "";
     /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
     public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) { Raise(nameof(LanFileTitle)); Raise(nameof(LanFilesToggleText)); } } }
     private bool _lanFilesVisible;
@@ -594,6 +661,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanOpenFileCommand { get; }
     public ICommand LanRevealFileCommand { get; }
     public ICommand LanUploadCommand { get; }
+    public ICommand LanSendTextCommand { get; }
+    public ICommand LanPasteClipboardCommand { get; }
     public ICommand LanStartControlCommand { get; }
     public ICommand LanToggleControlCommand { get; }
     public ICommand LanStopControlCommand { get; }
@@ -684,8 +753,13 @@ public sealed class MainViewModel : BindableBase
         ClearCommand = new RelayCommand(Clear);
         SelectTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out var tab)) SelectedTab = tab; });
         ToggleFormatsCommand = new RelayCommand(() => IsFormatExpanded = !IsFormatExpanded);
+        SaveAllImagesCommand = new RelayCommand(DownloadAllImages);
         OpenDownloadDirCommand = new RelayCommand(() => LocalLibrary.OpenFolder(DownloadDir));
         RefreshLocalCommand = new RelayCommand(RefreshLocal);
+        RenameSelectedLocalCommand = new RelayCommand(() => _ = BatchRenameLocalAsync());
+        DeleteSelectedLocalCommand = new RelayCommand(() => _ = BatchDeleteLocalAsync());
+        ClearLocalSelectionCommand = new RelayCommand(ClearLocalSelection);
+        SelectAllLocalCommand = new RelayCommand(SelectAllLocal);
         ClearFinishedCommand = new RelayCommand(() => { _services.Downloads.ClearFinished(); RebuildTasks(); });
         RefreshStorageCommand = new RelayCommand(RefreshStorage);
         ClearCacheCommand = new RelayCommand(ClearCache);
@@ -720,6 +794,8 @@ public sealed class MainViewModel : BindableBase
         LanOpenFileCommand = new RelayCommand(p => OpenLanFile(p as LanFileEntry));
         LanRevealFileCommand = new RelayCommand(p => RevealLanFile(p as LanFileEntry));
         LanUploadCommand = new RelayCommand(() => _ = UploadLanAsync());
+        LanSendTextCommand = new RelayCommand(() => _ = SendLanTextAsync(LanTextDraft));
+        LanPasteClipboardCommand = new RelayCommand(() => _ = PasteClipboardToLanDraftAsync());
         LanStartControlCommand = new RelayCommand(() => _ = StartLanControlAsync());
         LanToggleControlCommand = new RelayCommand(() =>
         {
@@ -765,6 +841,7 @@ public sealed class MainViewModel : BindableBase
             Raise(nameof(HasNoTasks));
             Raise(nameof(TaskSummary));
         };
+        RebuildTasks();
         RebuildRecent();
         RefreshLocal();
         RefreshStorage();
@@ -798,6 +875,7 @@ public sealed class MainViewModel : BindableBase
     {
         Raise(nameof(IsVideoTab)); Raise(nameof(IsAudioTab)); Raise(nameof(IsImageTab));
         Raise(nameof(VideoTabLabel)); Raise(nameof(AudioTabLabel)); Raise(nameof(ImageTabLabel));
+        Raise(nameof(CanSaveAllImages));
     }
 
     public DownloadTaskInfo? TaskFor(MediaFormat format) =>
@@ -823,8 +901,29 @@ public sealed class MainViewModel : BindableBase
         return text.Split(' ', '\r', '\n')[0];
     }
 
+    /// <summary>提取输入框里的全部 http(s) 链接（去重、保序）。</summary>
+    private static List<string> ExtractUrls(string raw)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrWhiteSpace(raw)) return list;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+            raw, @"https?://[^\s\u4e00-\u9fa5，。！？、；：""''（）【】]+",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            var u = m.Value;
+            if (!list.Contains(u)) list.Add(u);
+        }
+        return list;
+    }
+
     private async Task ParseAsync()
     {
+        var urls = ExtractUrls(Url);
+        if (urls.Count > 1)
+        {
+            await BatchParseAsync(urls);
+            return;
+        }
         var target = ExtractUrl(Url);
         if (string.IsNullOrWhiteSpace(target)) { Status = "失败：请先粘贴链接"; return; }
         if (IsBusy) return;
@@ -833,7 +932,8 @@ public sealed class MainViewModel : BindableBase
         try
         {
             var json = await _services.Engine.ParseAsync(target.Trim(), CancellationToken.None,
-                _services.Settings.ParseTtlSeconds);
+                _services.Settings.ParseTtlSeconds,
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
             var result = ParseResult.Parse(json);
             if (result.IsEmpty)
             {
@@ -848,6 +948,75 @@ public sealed class MainViewModel : BindableBase
             Status = "失败：" + ex.Message;
         }
         finally { IsBusy = false; }
+    }
+
+    /// <summary>
+    /// 多链接批量解析：逐条解析后把最佳格式直接加入下载队列。
+    /// 图集链接会加入全部图片（跳过封面）；一次最多处理 12 条。
+    /// </summary>
+    private async Task BatchParseAsync(List<string> urls)
+    {
+        if (IsBusy) return;
+        var targets = urls.Take(12).ToList();
+        IsBusy = true;
+        int ok = 0, failed = 0;
+        string firstError = "";
+        try
+        {
+            for (int i = 0; i < targets.Count; i++)
+            {
+                Status = $"批量解析 {i + 1}/{targets.Count}…（已加入 {ok} 个任务）";
+                try
+                {
+                    var json = await _services.Engine.ParseAsync(targets[i], CancellationToken.None,
+                        _services.Settings.ParseTtlSeconds,
+                        _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+                    var result = ParseResult.Parse(json);
+                    if (result.IsEmpty)
+                        throw new Exception(string.IsNullOrEmpty(result.Error)
+                            ? "没有找到可下载内容" : result.Error);
+                    var formats = BatchFormats(result);
+                    if (formats.Count == 0) throw new Exception("没有可下载内容");
+                    foreach (var format in formats)
+                    {
+                        var title = string.IsNullOrWhiteSpace(result.Title) ? targets[i] : result.Title;
+                        if (format.IsImage && !string.IsNullOrWhiteSpace(format.Quality)
+                            && !string.Equals(format.Quality, "封面", StringComparison.Ordinal))
+                            title += " " + format.Quality;
+                        var req = new DownloadRequest(targets[i], format.FormatId, format.Url,
+                            MediaUtil.SafeFileName(title),
+                            format.IsImage ? "image" : "video", DownloadDir,
+                            result.Id, result.Uploader, result.Source);
+                        _services.Downloads.Start(req);
+                        ok++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    if (firstError.Length == 0) firstError = ex.Message;
+                }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            RebuildTasks();
+            FormatTasksChanged?.Invoke();
+            Status = $"批量完成：加入 {ok} 个任务" + (failed > 0 ? $"，{failed} 条失败" : "")
+                     + (failed > 0 ? $"（{firstError}）" : "");
+        }
+    }
+
+    private static List<MediaFormat> BatchFormats(ParseResult result)
+    {
+        if (result.Videos.Count > 0) return [result.Videos[0]];
+        if (result.Audios.Count > 0) return [result.Audios[0]];
+        var images = result.Images.Where(i =>
+            i.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)).ToList();
+        var gallery = images.Where(i => !string.Equals(i.Quality, "封面", StringComparison.Ordinal))
+                            .ToList();
+        return gallery.Count > 0 ? gallery : images;
     }
 
     internal void ApplyResult(ParseResult result)
@@ -911,7 +1080,11 @@ public sealed class MainViewModel : BindableBase
 
     public void Download(MediaFormat format)
     {
-        var title = MediaUtil.SafeFileName(string.IsNullOrWhiteSpace(_result?.Title) ? format.FormatId : _result.Title);
+        var baseTitle = string.IsNullOrWhiteSpace(_result?.Title) ? format.FormatId : _result.Title;
+        // 图集每张图共用标题，把「图集 N」带上，下载目录里才不会互相覆盖。
+        if (format.IsImage && !string.IsNullOrWhiteSpace(format.Quality))
+            baseTitle += " " + format.Quality;
+        var title = MediaUtil.SafeFileName(baseTitle);
         var req = new DownloadRequest(_result?.WebpageUrl ?? Url, format.FormatId, format.Url, title,
                                       format.IsImage ? "image" : "video", DownloadDir,
                                       _result?.Id ?? "", _result?.Uploader ?? "", _result?.Source ?? "");
@@ -925,6 +1098,22 @@ public sealed class MainViewModel : BindableBase
         Status = "已加入下载队列：" + title;
         RebuildTasks();
         FormatTasksChanged?.Invoke();    }
+
+    /// <summary>图集一键保存：跳过与封面重复的图，只下真正的图集图片。</summary>
+    public void DownloadAllImages()
+    {
+        if (_result is null) return;
+        var images = _result.Images
+            .Where(i => i.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var picked = images.Where(i => !string.Equals(i.Quality, "封面", StringComparison.Ordinal))
+                           .ToList();
+        if (picked.Count == 0) picked = images;
+        if (picked.Count == 0) { Status = "没有可保存的图片"; return; }
+        foreach (var format in picked) Download(format);
+        Status = $"已加入 {picked.Count} 张图片 · 可在下载队列查看";
+        Raise(nameof(CanSaveAllImages));
+    }
 
     public async Task PreviewAsync(MediaFormat format)
     {
@@ -955,8 +1144,9 @@ public sealed class MainViewModel : BindableBase
             var isAudio = !isImage && MediaUtil.IsAudio(media.Path);
             // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
             // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
-            var url = new Uri(Path.GetFullPath(media.Path)).AbsoluteUri;
-            ShowPreview(new PreviewRequest(media.Name, url, isImage, isAudio));
+            var fullPath = Path.GetFullPath(media.Path);
+            var url = new Uri(fullPath).AbsoluteUri;
+            ShowPreview(new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath));
         }
         catch (Exception ex)
         {
@@ -968,7 +1158,7 @@ public sealed class MainViewModel : BindableBase
     {
         DisposePreview();
         if (_page != 5) _returnPage = _page;
-        var vm = new PreviewViewModel(request);
+        var vm = new PreviewViewModel(request, _services.Playback);
         vm.CloseRequested += ClosePreview;
         vm.PropertyChanged += (_, e) =>
         {
@@ -983,6 +1173,7 @@ public sealed class MainViewModel : BindableBase
     private void ClosePreview()
     {
         DisposePreview();
+        RefreshRecentPlayed();
         Go(_returnPage);
     }
 
@@ -1120,10 +1311,209 @@ public sealed class MainViewModel : BindableBase
 
     private void RefreshLocal()
     {
+        var files = _services.Local.Scan(DownloadDir);
+        IEnumerable<LocalMedia> sorted = LocalSortIndex switch
+        {
+            1 => files.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase),
+            2 => files.OrderByDescending(m => m.Length),
+            _ => files.OrderByDescending(m => m.Modified),
+        };
+
         LocalItems.Clear();
-        foreach (var media in _services.Local.Scan(DownloadDir)) LocalItems.Add(new LocalItemViewModel(this, media));
+        foreach (var media in sorted) LocalItems.Add(new LocalItemViewModel(this, media));
+        RefreshRecentPlayed();
         Raise(nameof(HasNoLocal)); Raise(nameof(LocalSummary));
+        Raise(nameof(HasLocalSelection)); Raise(nameof(LocalSelectionText));
         RefreshStorage();
+    }
+
+    public void NotifyLocalSelectionChanged()
+    {
+        Raise(nameof(HasLocalSelection));
+        Raise(nameof(LocalSelectionText));
+    }
+
+    private void ClearLocalSelection()
+    {
+        foreach (var item in LocalItems) item.IsSelected = false;
+        NotifyLocalSelectionChanged();
+    }
+
+    private void SelectAllLocal()
+    {
+        foreach (var item in LocalItems) item.IsSelected = true;
+        NotifyLocalSelectionChanged();
+    }
+
+    private void RefreshRecentPlayed()
+    {
+        RecentPlayedItems.Clear();
+        foreach (var entry in _services.Playback.Recent)
+        {
+            if (!File.Exists(entry.Key)) continue;
+            RecentPlayedItems.Add(new RecentPlayedItemViewModel(this, entry));
+            if (RecentPlayedItems.Count >= 8) break;
+        }
+        Raise(nameof(HasRecentPlayed));
+    }
+
+    public async Task PlayRecentAsync(PlaybackEntry entry)
+    {
+        if (!File.Exists(entry.Key))
+        {
+            _services.Playback.RemoveKey(entry.Key);
+            RefreshRecentPlayed();
+            Status = "文件已不存在，已从最近播放移除";
+            return;
+        }
+        var info = new FileInfo(entry.Key);
+        await PreviewLocalAsync(new LocalMedia
+        {
+            Path = entry.Key,
+            Length = info.Length,
+            Modified = info.LastWriteTime,
+        });
+    }
+
+    public void RevealLocal(LocalMedia media)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{media.Path}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            Status = "无法打开所在位置：" + ex.Message;
+        }
+    }
+
+    private Window? MainWindowOrNull() =>
+        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+
+    private async Task BatchRenameLocalAsync()
+    {
+        var selected = LocalItems.Where(i => i.IsSelected).Select(i => i.Media.Path).ToList();
+        if (selected.Count == 0) { Status = "请先勾选要重命名的文件"; return; }
+        if (MainWindowOrNull() is not { } owner) return;
+
+        var prompt = new PromptWindow(
+            "批量重命名",
+            $"将 {selected.Count} 个文件按「前缀 + 序号」重命名，扩展名保持不变。",
+            "新名称前缀，例如：旅行视频",
+            "重命名");
+        var prefix = await prompt.ShowDialog<string?>(owner);
+        if (string.IsNullOrWhiteSpace(prefix)) return;
+        prefix = SanitizeFileName(prefix.Trim());
+        if (prefix.Length == 0) { Status = "前缀不能只包含非法字符"; return; }
+
+        var result = await Task.Run(() => RenameLocalFiles(selected, prefix));
+        foreach (var (oldPath, newPath) in result.Moved)
+            _services.Playback.RenameKey(oldPath, newPath);
+
+        ClearLocalSelection();
+        RefreshLocal();
+        Status = result.Error is null
+            ? $"已重命名 {result.Moved.Count} 个文件"
+            : $"已重命名 {result.Moved.Count} 个文件，其余失败：{result.Error}";
+    }
+
+    private static (List<(string Old, string New)> Moved, string? Error) RenameLocalFiles(
+        List<string> paths, string prefix)
+    {
+        var moved = new List<(string, string)>();
+        var allSelected = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+        var groups = paths.GroupBy(p => Path.GetDirectoryName(p) ?? "");
+        foreach (var group in groups)
+        {
+            var dir = group.Key;
+            if (string.IsNullOrEmpty(dir)) continue;
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var plan = new List<(string Old, string Temp, string Target)>();
+            var index = 1;
+            foreach (var oldPath in group.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var ext = Path.GetExtension(oldPath);
+                var baseName = $"{prefix} {index:00}";
+                var target = Path.Combine(dir, baseName + ext);
+                var n = 2;
+                while ((File.Exists(target) && !allSelected.Contains(target)) || used.Contains(target))
+                {
+                    target = Path.Combine(dir, $"{baseName} ({n}){ext}");
+                    n++;
+                }
+                used.Add(target);
+                plan.Add((oldPath, oldPath + ".vsp-tmp-" + Guid.NewGuid().ToString("N")[..6], target));
+                index++;
+            }
+
+            try
+            {
+                foreach (var item in plan) File.Move(item.Old, item.Temp);
+                foreach (var item in plan)
+                {
+                    File.Move(item.Temp, item.Target);
+                    moved.Add((item.Old, item.Target));
+                }
+            }
+            catch (Exception ex)
+            {
+                foreach (var item in plan)
+                {
+                    try
+                    {
+                        if (File.Exists(item.Temp) && !File.Exists(item.Old)) File.Move(item.Temp, item.Old);
+                    }
+                    catch { }
+                }
+                return (moved, ex.Message);
+            }
+        }
+        return (moved, null);
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        return new string(chars).Trim().TrimEnd('.');
+    }
+
+    private async Task BatchDeleteLocalAsync()
+    {
+        var selected = LocalItems.Where(i => i.IsSelected).ToList();
+        if (selected.Count == 0) { Status = "请先勾选要删除的文件"; return; }
+        if (MainWindowOrNull() is not { } owner) return;
+
+        var names = string.Join("\n", selected.Take(8).Select(i => "· " + i.Name));
+        if (selected.Count > 8) names += $"\n… 以及另外 {selected.Count - 8} 个文件";
+        var confirm = new ConfirmWindow(
+            "删除文件",
+            $"将永久删除以下 {selected.Count} 个文件，删除后无法恢复：\n\n{names}",
+            "删除",
+            danger: true);
+        if (await confirm.ShowDialog<bool>(owner) != true) return;
+
+        var deleted = 0;
+        foreach (var item in selected)
+        {
+            try
+            {
+                File.Delete(item.Media.Path);
+                _services.Playback.RemoveKey(item.Media.Path);
+                deleted++;
+            }
+            catch { }
+        }
+        ClearLocalSelection();
+        RefreshLocal();
+        Status = deleted == selected.Count
+            ? $"已删除 {deleted} 个文件"
+            : $"已删除 {deleted} 个文件，{selected.Count - deleted} 个被占用或不可删除";
     }
 
     private void RefreshStorage()
@@ -1407,11 +1797,14 @@ public sealed class MainViewModel : BindableBase
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         var owner = lifetime?.MainWindow;
         if (owner is null) return;
-        var dialog = new Views.DownloadSettingsWindow(NameTemplate, ParseTtlSeconds);
+        var dialog = new Views.DownloadSettingsWindow(NameTemplate, ParseTtlSeconds,
+            _services.Settings.ProxyUrl, _services.Settings.CookieFile);
         var saved = await dialog.ShowDialog<bool>(owner);
         if (!saved) return;
         NameTemplate = dialog.ResultTemplate;
         ParseTtlSeconds = dialog.ResultTtl;
+        _services.Settings.ProxyUrl = dialog.ResultProxy;
+        _services.Settings.CookieFile = dialog.ResultCookieFile;
         Status = "下载与解析设置已保存";
     }
 
@@ -1456,6 +1849,14 @@ public sealed class MainViewModel : BindableBase
                 LanNotification?.Invoke($"已接收：{name}", Path.Combine(_lan.ShareRoot, name));
                 if (LanFilesVisible) LoadReceivedFiles();
                 RefreshLocal();
+            });
+            _lan.TextReceived += text => Dispatch(() =>
+            {
+                _ = SetClipboardTextAsync(text);
+                var shown = (text ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
+                if (shown.Length > 40) shown = shown[..40] + "…";
+                LanStatus = $"收到文本，已复制到剪贴板：{shown}";
+                LanNotification?.Invoke($"收到文本：{shown}", null);
             });
             _lan.Start();
             Dispatch(() => { Raise(nameof(LanLocalIp)); LanStatus = "正在发现附近设备…"; });
@@ -1764,6 +2165,48 @@ public sealed class MainViewModel : BindableBase
             await RefreshLanFilesAsync();
         }
         finally { LanBusy = false; LanTransferring = false; }
+    }
+
+    private async Task SendLanTextAsync(string text)
+    {
+        if (_lan is null) return;
+        var dev = SelectedLanDevice ?? _lan.ConnectedPeer;
+        if (dev is null) { LanStatus = "请先连接一台设备"; return; }
+        if (string.IsNullOrWhiteSpace(text)) { LanStatus = "请先输入要发送的文本"; return; }
+        LanStatus = "正在发送文本…";
+        var ok = await _lan.SendTextAsync(dev, text);
+        LanStatus = ok ? "已发送，对方已写入剪贴板" : "发送失败，请确认对方在线";
+        if (ok) LanTextDraft = "";
+    }
+
+    private async Task PasteClipboardToLanDraftAsync()
+    {
+        var text = await ReadClipboardTextAsync();
+        if (string.IsNullOrEmpty(text)) { LanStatus = "剪贴板里没有文本"; return; }
+        LanTextDraft = text;
+    }
+
+    private static async Task<string> ReadClipboardTextAsync()
+    {
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+                { MainWindow: { Clipboard: { } clipboard } })
+                return await clipboard.TryGetTextAsync() ?? "";
+        }
+        catch { }
+        return "";
+    }
+
+    private static async Task SetClipboardTextAsync(string text)
+    {
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+                { MainWindow: { Clipboard: { } clipboard } })
+                await clipboard.SetTextAsync(text);
+        }
+        catch { }
     }
 
     private async Task StartLanControlAsync()

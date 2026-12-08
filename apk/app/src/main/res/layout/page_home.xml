@@ -78,6 +78,22 @@
             </FrameLayout>
         </LinearLayout>
 
+        <!-- 剪贴板里发现链接时提示，点一下填入输入框 -->
+        <TextView
+            android:id="@+id/clipboard_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#7a5600"
+            android:tag="soft_btn"
+            android:textSize="12sp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/error_text"
@@ -233,6 +249,20 @@
             android:nestedScrollingEnabled="false"
             android:layout_marginTop="8dp"
             android:scrollbars="none" />
+
+        <!-- 图集专用：一次保存所有图片，不用逐张点下载 -->
+        <TextView
+            android:id="@+id/save_all_images"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="10dp"
+            android:text="保存全部图片"
+            android:textColor="#1d1b13"
+            android:tag="accent_bg"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/format_more"

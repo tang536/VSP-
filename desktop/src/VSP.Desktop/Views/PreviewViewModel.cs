@@ -12,12 +12,18 @@ using VSP.Core;
 namespace VSP.Desktop.Views;
 
 public sealed record PreviewRequest(string Title, string Url, bool IsImage,
-    bool IsAudio = false, string CoverUrl = "");
+    bool IsAudio = false, string CoverUrl = "", string ResumeKey = "");
 
 public sealed class PreviewViewModel : INotifyPropertyChanged
 {
     private readonly PreviewRequest _request;
+    private readonly PlaybackStore? _store;
+    private readonly string _resumeKey;
     private readonly DispatcherTimer _timer;
+    private bool _resumeApplied;
+    private bool _autoSubtitleTried;
+    private DateTime _lastPositionSave = DateTime.MinValue;
+    private string _subtitlePath = "";
     private MediaPlayer? _player;
     private Media? _media;
     private LibVLC? _libvlc;
@@ -47,6 +53,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? CloseRequested;
+    public event Action? SubtitleRequested;
 
     public string Title => _request.Title;
     public string Url => _request.Url;
@@ -64,11 +71,16 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public ICommand CycleRateCommand { get; }
     public ICommand SnapshotCommand { get; }
     public ICommand ClipCommand { get; }
+    public ICommand ChooseSubtitleCommand { get; }
+    public ICommand DisableSubtitleCommand { get; }
 
     /// <summary>截图保存目录，由 View 在挂载时注入（LibVLC 的 --snapshot-path）。</summary>
     public string SnapshotDirectory { get; set; } = "";
     public string SnapshotMessage { get => _snapshotMessage; private set { if (Set(ref _snapshotMessage, value)) Raise(nameof(HasSnapshotMessage)); } }
     public bool HasSnapshotMessage => !string.IsNullOrEmpty(SnapshotMessage);
+
+    public bool HasSubtitle => !string.IsNullOrEmpty(_subtitlePath);
+    public string SubtitleText => HasSubtitle ? $"字幕：{Path.GetFileName(_subtitlePath)}" : "未加载字幕";
 
     public string Error { get => _error; private set { if (Set(ref _error, value)) { Raise(nameof(ShowMediaError)); Raise(nameof(ShowBarError)); } } }
     public bool HasError => !string.IsNullOrEmpty(Error);
@@ -229,9 +241,11 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public bool IsVolumePopupOpen { get => _volumePopupOpen; private set => Set(ref _volumePopupOpen, value); }
     public string VolumeText => $"{Math.Round(Volume)}%";
 
-    public PreviewViewModel(PreviewRequest request)
+    public PreviewViewModel(PreviewRequest request, PlaybackStore? store = null)
     {
         _request = request;
+        _store = store;
+        _resumeKey = request.ResumeKey ?? "";
         _isLoading = !request.IsImage;
         PlayPauseCommand = new RelayCommand(() =>
         {
@@ -260,6 +274,8 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         CycleRateCommand = new RelayCommand(CyclePlaybackRate);
         SnapshotCommand = new RelayCommand(TakeSnapshot);
         ClipCommand = new RelayCommand(() => _ = ExportClipAsync());
+        ChooseSubtitleCommand = new RelayCommand(() => SubtitleRequested?.Invoke());
+        DisableSubtitleCommand = new RelayCommand(DisableSubtitle);
 
         _snapshotMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         _snapshotMessageTimer.Tick += (_, _) => { _snapshotMessageTimer.Stop(); SnapshotMessage = ""; };
@@ -296,14 +312,131 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         {
             IsLoading = false;
             IsPlaying = true;
+            if (!_resumeApplied)
+            {
+                _resumeApplied = true;
+                ApplyResume();
+                TryAutoSubtitle();
+                if (!string.IsNullOrEmpty(_resumeKey))
+                    _store?.AddRecent(_resumeKey, Title, IsAudio);
+            }
         });
+        player.Paused += (_, _) => Dispatcher.UIThread.Post(() => { IsPlaying = false; SavePosition(true); });
         player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             IsLoading = false;
             Error = "播放失败。可尝试更新到最新版解析引擎，或下载后用本地播放器打开。";
         });
-        player.EndReached += (_, _) => Dispatcher.UIThread.Post(() => IsPlaying = false);
+        player.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            IsPlaying = false;
+            if (!string.IsNullOrEmpty(_resumeKey)) _store?.ClearPosition(_resumeKey);
+        });
         player.Stopped += (_, _) => Dispatcher.UIThread.Post(() => IsPlaying = false);
+    }
+
+    /// <summary>上次看到一半时自动续播；开头 5 秒和结尾 5 秒内不折腾。</summary>
+    private void ApplyResume()
+    {
+        if (_store is null || string.IsNullOrEmpty(_resumeKey) || _player is null) return;
+        try
+        {
+            var saved = _store.GetPosition(_resumeKey);
+            if (saved <= 5000) return;
+            var length = _player.Length;
+            if (length > 0 && saved >= length - 5000)
+            {
+                _store.ClearPosition(_resumeKey);
+                return;
+            }
+            _player.Time = saved;
+            SnapshotMessage = $"已从上次位置继续播放（{MediaUtil.FormatDuration(saved / 1000.0)}）";
+            _snapshotMessageTimer.Stop();
+            _snapshotMessageTimer.Start();
+        }
+        catch { }
+    }
+
+    private void SavePosition(bool force)
+    {
+        if (_store is null || string.IsNullOrEmpty(_resumeKey) || _player is null) return;
+        if (!force && DateTime.Now - _lastPositionSave < TimeSpan.FromSeconds(5)) return;
+        _lastPositionSave = DateTime.Now;
+        try
+        {
+            _store.SavePosition(_resumeKey, Math.Max(0, _player.Time), Math.Max(0, _player.Length));
+        }
+        catch { }
+    }
+
+    /// <summary>同名字幕自动加载：下载目录里常见 video.mp4 + video.srt 的组合。</summary>
+    private void TryAutoSubtitle()
+    {
+        if (_autoSubtitleTried || _player is null || IsImage) return;
+        _autoSubtitleTried = true;
+        var sidecar = FindSidecarSubtitle(_request.Url);
+        if (sidecar is not null) SetSubtitle(sidecar, auto: true);
+    }
+
+    private static string? FindSidecarSubtitle(string url)
+    {
+        try
+        {
+            string? path = null;
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile)
+                path = uri.LocalPath;
+            else if (File.Exists(url))
+                path = url;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+
+            var dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir)) return null;
+            var baseName = Path.GetFileNameWithoutExtension(path);
+            string[] exts = [".srt", ".vtt", ".ass", ".ssa"];
+            foreach (var ext in exts)
+            {
+                var candidate = Path.Combine(dir, baseName + ext);
+                if (File.Exists(candidate)) return candidate;
+            }
+            foreach (var file in Directory.EnumerateFiles(dir, baseName + ".*"))
+            {
+                if (exts.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)) return file;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public void SetSubtitle(string path, bool auto = false)
+    {
+        if (_player is null || IsImage || string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            _player.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(path)).AbsoluteUri, true);
+            _subtitlePath = path;
+            Raise(nameof(HasSubtitle));
+            Raise(nameof(SubtitleText));
+            SnapshotMessage = (auto ? "已自动加载字幕：" : "字幕已加载：") + Path.GetFileName(path);
+            _snapshotMessageTimer.Stop();
+            _snapshotMessageTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            SnapshotMessage = "字幕加载失败：" + ex.Message;
+            _snapshotMessageTimer.Stop();
+            _snapshotMessageTimer.Start();
+        }
+    }
+
+    private void DisableSubtitle()
+    {
+        try { _player?.SetSpu(-1); } catch { }
+        _subtitlePath = "";
+        Raise(nameof(HasSubtitle));
+        Raise(nameof(SubtitleText));
+        SnapshotMessage = "已关闭字幕";
+        _snapshotMessageTimer.Stop();
+        _snapshotMessageTimer.Start();
     }
 
     public async Task LoadImageAsync()
@@ -368,6 +501,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
             ElapsedText = timeText;
             DurationText = lengthText;
             IsPlaying = _player.IsPlaying;
+            SavePosition(false);
         }
         catch { }
     }
@@ -479,6 +613,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         _timer.Stop();
         _hideControlsTimer.Stop();
         _snapshotMessageTimer.Stop();
+        SavePosition(true);
         try { _player?.Stop(); } catch { }
         _media?.Dispose();
         _player?.Dispose();

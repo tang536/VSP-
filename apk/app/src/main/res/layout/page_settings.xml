@@ -322,6 +322,62 @@
                     android:tag="divider" />
 
                 <LinearLayout
+                    android:id="@+id/row_network"
+                    android:layout_width="match_parent"
+                    android:layout_height="58dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_signal_high"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:layout_marginStart="12dp">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="解析网络"
+                            android:textColor="#1c1c1a"
+                            android:tag="text"
+                            android:textSize="15sp" />
+                        <TextView
+                            android:id="@+id/network_value"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="代理 · Cookie"
+                            android:textColor="#8b8b85"
+                            android:tag="dim"
+                            android:textSize="11sp"
+                            android:layout_marginTop="2dp" />
+                    </LinearLayout>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="›"
+                        android:textColor="#8b8b85"
+                        android:tag="dim"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#e6e5e0"
+                    android:tag="divider" />
+
+                <LinearLayout
                     android:id="@+id/row_storage"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"

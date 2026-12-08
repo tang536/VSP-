@@ -85,6 +85,29 @@
             android:contentDescription="图片查看" />
     </FrameLayout>
 
+    <!-- 字幕层：自己解析时间轴后叠在画面上，本地 VideoView / 网络 ExoPlayer 通用 -->
+    <TextView
+        android:id="@+id/player_subtitle_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="28dp"
+        android:layout_marginEnd="28dp"
+        android:layout_marginBottom="118dp"
+        android:maxWidth="620dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:background="#A6000000"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:lineSpacingExtra="2dp"
+        android:gravity="center"
+        android:maxLines="4"
+        android:ellipsize="end"
+        android:visibility="gone" />
+
     <!-- 视频预览态：画面照常播放，下方给一行「时长 · 分辨率」和一个全屏播放按钮。
          全屏播放、或点画面唤出控制条时这一行自动让位。 -->
     <LinearLayout
@@ -269,6 +292,19 @@
                     android:layout_marginStart="6dp"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp" />
+
+                <!-- 字幕：自动匹配同目录字幕，也可以手动选文件 -->
+                <ImageView
+                    android:id="@+id/player_subtitle"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:src="@drawable/ic_subtitle"
+                    android:tag="overlay_icon"
+                    android:scaleType="fitCenter"
+                    android:padding="11dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="字幕"
+                    android:visibility="gone" />
 
                 <View
                     android:layout_width="0dp"

@@ -218,6 +218,8 @@ public sealed class LanService : IDisposable
     public event Action<string, long, long>? FileIncoming;
     /// <summary>整个文件接收完成：name, total。</summary>
     public event Action<string, long>? FileReceived;
+    /// <summary>收到对方发来的文本 / 剪贴板内容。</summary>
+    public event Action<string>? TextReceived;
     /// <summary>收到一台设备发起的连接申请，UI 应弹窗让用户选择同意/拒绝。</summary>
     public event Action<LanPairRequest>? PairRequested;
     /// <summary>收到远程控制申请，UI 必须弹窗让用户选择，不能默认允许。</summary>
@@ -556,6 +558,16 @@ public sealed class LanService : IDisposable
                     { Respond(stream, 403, "control not allowed"); break; }
                     Respond(stream, 200, IsTextInputFocused() ? "1" : "0");
                     break;
+                case "/clip":
+                    {
+                        // 文本 / 剪贴板互传：只接受已连接设备，最多 200 KB。
+                        if (!IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                        { Respond(stream, 403, "not connected"); break; }
+                        var text = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 200_000));
+                        try { TextReceived?.Invoke(text); } catch { }
+                        Respond(stream, 200, "ok");
+                        break;
+                    }
                 case "/pair":
                     {
                         // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
@@ -1407,6 +1419,23 @@ public sealed class LanService : IDisposable
             var url = SignedUrl(dev, "/input", method: "POST", body: body);
             using var content = new ByteArrayContent(body);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            var resp = await _client.PostAsync(url, content);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>把一段文本发给已连接设备，对方会直接写入系统剪贴板。</summary>
+    public async Task<bool> SendTextAsync(LanDevice dev, string text)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(text) || !IsConnectedTo(dev.Id)) return false;
+            var clipped = text.Length > 200_000 ? text[..200_000] : text;
+            var body = Encoding.UTF8.GetBytes(clipped);
+            var url = SignedUrl(dev, "/clip", method: "POST", body: body);
+            using var content = new ByteArrayContent(body);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
             var resp = await _client.PostAsync(url, content);
             return resp.IsSuccessStatusCode;
         }

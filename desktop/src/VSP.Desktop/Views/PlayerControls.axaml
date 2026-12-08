@@ -23,7 +23,7 @@
                        Foreground="#B3FFFFFF" TextAlignment="Right" VerticalAlignment="Center" />
         </Grid>
 
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Height="46" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Height="46" VerticalAlignment="Center">
             <Button Grid.Column="0" Classes="player" Width="44" Height="44"
                     Command="{Binding PlayPauseCommand}" ToolTip.Tip="播放 / 暂停">
                 <PathIcon Data="{Binding PlayPauseIcon}" Width="24" Height="24" Foreground="#FFFFFF" />
@@ -46,9 +46,15 @@
                     Command="{Binding SnapshotCommand}" ToolTip.Tip="保存当前画面 (S)">
                 <PathIcon Data="{StaticResource IconSnapshot}" Width="18" Height="18" Foreground="#FFFFFF" />
             </Button>
-            <Button Grid.Column="8" Classes="player" Height="34" Content="片段"
+            <Button Grid.Column="8" Classes="player" Height="34" Content="字幕"
+                    FontSize="11" Command="{Binding ChooseSubtitleCommand}"
+                    ToolTip.Tip="{Binding SubtitleText}" />
+            <Button Grid.Column="9" Classes="player" Height="34" Content="关字幕"
+                    FontSize="11" Command="{Binding DisableSubtitleCommand}"
+                    IsVisible="{Binding HasSubtitle}" ToolTip.Tip="关闭当前字幕" />
+            <Button Grid.Column="10" Classes="player" Height="34" Content="片段"
                     FontSize="11" Command="{Binding ClipCommand}" ToolTip.Tip="截取当前位置起 15 秒" />
-            <Button Grid.Column="9" Classes="player" Width="36" Height="36"
+            <Button Grid.Column="11" Classes="player" Width="36" Height="36"
                     Command="{Binding ToggleFullScreenCommand}" ToolTip.Tip="{Binding FullScreenText}">
                 <PathIcon Data="{StaticResource IconFullscreen}" Width="18" Height="18" Foreground="#FFFFFF" />
             </Button>

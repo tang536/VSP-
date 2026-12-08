@@ -141,6 +141,8 @@ public final class LanCore {
         default void onFileIncoming(String name, long received, long total) { }
         /** 对方发完整个文件，UI 应弹出通知，避免用户在别的页面错过 */
         default void onFileReceived(String name, long total) { }
+        /** 收到对方发来的文本 / 剪贴板内容（已写入本机剪贴板） */
+        default void onTextReceived(String text) { }
     }
 
     private final Context ctx;
@@ -284,6 +286,19 @@ public final class LanCore {
     public Device getConnectedDevice() { return connectedPeer; }
     public boolean isConnectedTo(String id) { return id != null && id.equals(connectedPeerId); }
 
+    /** 把一段文本（例如剪贴板里的链接）发给已连接设备；调用方应在后台线程执行。 */
+    public boolean sendText(String text) {
+        Device d = connectedPeer;
+        if (d == null || text == null || text.trim().isEmpty()) return false;
+        String bodyText = text.length() > 200000 ? text.substring(0, 200000) : text;
+        byte[] body = bodyText.getBytes(StandardCharsets.UTF_8);
+        try {
+            return httpPostUrl(signedUrl(d, "/clip", null, "POST", body), body);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public void start() {
         if (running) return;
         running = true;
@@ -422,8 +437,10 @@ public final class LanCore {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     udp.receive(p);
                     String ip = hostOf(p.getAddress());
-                    // TEMP-PREVIEW: 模拟器把宿主 UDP 转发报成 10.0.2.3（不可达），预览时改走宿主别名。
-                    ip = "10.0.2.2";
+                    // 模拟器的 NAT 会把宿主 UDP 包的来源报成 10.0.2.3（不可达），
+                    // 只有在这种环境才改走宿主别名 10.0.2.2。
+                    // 之前无条件覆盖，真机上所有附近设备都被连到 10.0.2.2，互传直接失效。
+                    if (isEmulator() && "10.0.2.3".equals(ip)) ip = "10.0.2.2";
                     if (!isPrivate(ip) || localIps.contains(ip)) continue;
                     JSONObject o = new JSONObject(new String(p.getData(), p.getOffset(), p.getLength(), StandardCharsets.UTF_8));
                     if (!TOKEN.equals(o.optString("k"))) continue;
@@ -774,6 +791,27 @@ public final class LanCore {
                 }
                 boolean ok = applyInput(body);
                 respond(out, ok ? 200 : 503, "text/plain", (ok ? "ok" : "no accessibility").getBytes());
+            } else if ("/clip".equals(path)) {
+                // 文本 / 剪贴板互传：只接受已配对设备，收到后直接写入系统剪贴板。
+                if (!isConnectedTo(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "not connected".getBytes());
+                } else {
+                    String text = new String(body, StandardCharsets.UTF_8);
+                    if (text.length() > 200000) text = text.substring(0, 200000);
+                    final String received = text;
+                    try {
+                        main.post(() -> {
+                            try {
+                                android.content.ClipboardManager cm =
+                                        (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (cm != null)
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("VSP", received));
+                            } catch (Throwable ignored) { }
+                            try { callback.onTextReceived(received); } catch (Throwable ignored) { }
+                        });
+                    } catch (Throwable ignored) { }
+                    respond(out, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+                }
             } else if ("/text-focus".equals(path)) {
                 // 主控端轮询：当前焦点是不是可编辑输入框，用来决定是否自动弹输入法。
                 if (!isControlActiveFor(uri.getQueryParameter("id"))) {
@@ -1494,6 +1532,15 @@ public final class LanCore {
                 + "\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.ISO_8859_1));
         out.write(body); out.flush();
+    }
+
+    private static boolean isEmulator() {
+        return Build.FINGERPRINT.startsWith("generic")
+                || Build.FINGERPRINT.contains("emulator")
+                || Build.MODEL.contains("Emulator")
+                || Build.MODEL.contains("sdk_gphone")
+                || Build.HARDWARE.contains("goldfish")
+                || Build.HARDWARE.contains("ranchu");
     }
 
     private static boolean isPrivate(String ip) {

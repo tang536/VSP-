@@ -139,6 +139,13 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 普通下载保活：有任务时挂前台通知，切后台不被系统很快冻结 -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- 局域网远控被控端：无障碍注入点击/滑动/系统按键 -->
         <service
             android:name=".LanAccessibilityService"
