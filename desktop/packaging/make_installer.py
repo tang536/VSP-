@@ -110,9 +110,9 @@ def add_tree(parent: ET.Element, files: list[Path]) -> list[str]:
 def build_wxs(files: list[Path]) -> None:
     wix = ET.Element(q("Wix"))
     package = ET.SubElement(wix, q("Package"), {
-        "Name": "全能工具箱 桌面端", "Language": "2052", "Codepage": "936",
+        "Name": "全能工具箱", "Language": "2052", "Codepage": "936",
         "Manufacturer": "全能工具箱", "Version": VERSION,
-        "UpgradeCode": UPGRADE_CODE, "ProductCode": "*", "Scope": "perUserOrMachine",
+        "UpgradeCode": UPGRADE_CODE, "ProductCode": "*", "Scope": "perMachine",
     })
     # 版本升级时自动卸载同 UpgradeCode 的旧版，避免 1.0.0 / 1.0.1 两个入口并存。
     # AllowSameVersionUpgrades：同版本号重新打包（版本号没来得及 +1）时也能覆盖安装，
@@ -147,9 +147,26 @@ def build_wxs(files: list[Path]) -> None:
 
     ET.SubElement(package, q("StandardDirectory"), {"Id": "DesktopFolder"})
     ET.SubElement(package, q("StandardDirectory"), {"Id": "ProgramMenuFolder"})
-    pf = ET.SubElement(package, q("StandardDirectory"), {"Id": "ProgramFiles6432Folder"})
-    install = ET.SubElement(pf, q("Directory"), {"Id": "INSTALLFOLDER", "Name": "VSP解析"})
+    pf = ET.SubElement(package, q("StandardDirectory"), {"Id": "LocalAppDataFolder"})
+    programs = ET.SubElement(pf, q("Directory"), {"Id": "LocalProgramsFolder", "Name": "Programs"})
+    install = ET.SubElement(programs, q("Directory"), {"Id": "INSTALLFOLDER", "Name": "VSP解析"})
     component_ids = add_tree(install, files)
+
+    # 安装目录里保留一份 app.ico，并把它写进卸载项的 DisplayIcon。
+    # 只设置 ARPPRODUCTICON 时，Windows 11 的“已安装的应用”可能仍显示默认图标；
+    # DisplayIcon 指向真实存在的 ico 文件，设置页和旧版控制面板都能取到。
+    icon_comp = ET.SubElement(install, q("Component"), {
+        "Id": "AppIconFile", "Guid": guid_for("app-icon-file"),
+    })
+    ET.SubElement(icon_comp, q("File"), {
+        "Id": "filAppIcon", "Source": str(HERE / "app.ico"), "KeyPath": "yes",
+    })
+    ET.SubElement(icon_comp, q("RegistryValue"), {
+        "Root": "HKLM",
+        "Key": r"Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]",
+        "Name": "DisplayIcon", "Type": "string",
+        "Value": "[INSTALLFOLDER]app.ico,0",
+    })
 
     # 右键菜单 / 文件关联：HKCU 不需要管理员权限，命令行转交由 Program.ConsumeHandoff 处理。
     assoc = ET.SubElement(install, q("Component"), {
@@ -198,6 +215,7 @@ def build_wxs(files: list[Path]) -> None:
         ET.SubElement(group, q("ComponentRef"), {"Id": cid})
     ET.SubElement(group, q("ComponentRef"), {"Id": "Shortcuts"})
     ET.SubElement(group, q("ComponentRef"), {"Id": "FileAssoc"})
+    ET.SubElement(group, q("ComponentRef"), {"Id": "AppIconFile"})
 
     ET.indent(wix, space="  ")
     WXS.write_text('<?xml version="1.0" encoding="utf-8"?>\n' +
