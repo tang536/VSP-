@@ -1,9 +1,9 @@
 {
-  "version": "1.6.5",
-  "versionCode": 11605,
-  "apk": "dist/VSP-Parse-v1.6.5.apk",
-  "size": 32149272,
-  "sha256": "427a9bf593da1dba00862b8120885b4e855be6ee73e1933e6831637f762d09cf",
-  "date": "2026-12-09",
-  "notes": "v1.6.5\n\n1) 修复抖音分享视频预览报 ExoPlayer 3002：签名直链的 query 里出现 hls / m3u8 字样时，不再把普通 MP4 误判成 HLS 清单。\n2) 普通 MP4 继续按 ProgressiveMediaSource 播放，预览不再卡在 Source error。"
+  "version": "1.6.6",
+  "versionCode": 11606,
+  "apk": "dist/VSP-Parse-v1.6.6.apk",
+  "size": 32149004,
+  "sha256": "a85fa12f23a0bc2b10fd2c6d34d2396e4ce8d2c823fe0332820216309ace96ac",
+  "date": "2026-12-10",
+  "notes": "v1.6.6\n\n1) 远控页：远程控制按钮移到设备示意图下方，发送文件/文本按钮缩小并贴底。\n2) 进入远控自动转横屏全屏，隐藏标题栏、文件区和发送按钮，消除竖屏上下大块留白。\n3) 远控画质档位降到 1600/1280/1024 宽，Android 解码改 RGB_565，桌面 GDI 截屏复用缓冲，降低单帧开销，改善远控帧率。"
 }

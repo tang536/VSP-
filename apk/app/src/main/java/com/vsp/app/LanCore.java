@@ -71,9 +71,9 @@ public final class LanCore {
     /** 采集长边上限：低档省带宽，高档尽量保留桌面文字细节。 */
     public static int maxSideForQuality(String quality) {
         switch (normalizeQuality(quality)) {
-            case QUALITY_LOW: return 1280;
-            case QUALITY_HIGH: return 1920;
-            default: return 1600;
+            case QUALITY_LOW: return 1024;
+            case QUALITY_HIGH: return 1600;
+            default: return 1280;
         }
     }
 

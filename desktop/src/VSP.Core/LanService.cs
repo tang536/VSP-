@@ -146,6 +146,21 @@ public sealed class LanService : IDisposable
     private readonly object _frameSignalLock = new();
     private TaskCompletionSource _frameSignal = CreateFrameSignal();
 
+    // GDI 兜底截屏的复用缓冲：每帧 new Bitmap + Graphics + JPEG 编码器会把
+    // 15fps 的机器再拖慢一截；固定屏幕尺寸下复用同一组对象。
+    private Bitmap? _gdiFull;
+    private Graphics? _gdiFullGraphics;
+    private Bitmap? _gdiScaled;
+    private Graphics? _gdiScaledGraphics;
+    private MemoryStream? _gdiJpegBuffer;
+    private ImageCodecInfo? _gdiJpegCodec;
+    private EncoderParameters? _gdiJpegParams;
+    private long _gdiJpegQuality = -1;
+    private int _gdiWidth;
+    private int _gdiHeight;
+    private int _gdiScaledWidth;
+    private int _gdiScaledHeight;
+
     private static TaskCompletionSource CreateFrameSignal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _connLock = new();
@@ -1004,15 +1019,17 @@ public sealed class LanService : IDisposable
     }
 
     /// <summary>
-    /// 画质档位来自主控端的 q=low|medium|high。高档 1920/90 尽量保留桌面文字细节；
-    /// 缺省 q 时回到 1600/70 的旧版兼容规格，避免沿用上一台设备选的高画质。
+    /// 画质档位来自主控端的 q=low|medium|high。手机远控的瓶颈主要是 JPEG 解码和传输，
+    /// 档位统一压到 1600 宽以内；缺省按 1280/78 的兼容档处理。
     /// </summary>
     private static (int MaxWidth, long JpegQuality) ScreenProfile(string? quality) => quality switch
     {
-        "low" => (1280, 74),
-        "medium" => (1600, 85),
-        "high" => (1920, 92),
-        _ => (1600, 70),
+        // 手机主控端解码 1080p JPEG 是瓶颈，高档也压到 1600 宽；保持文字可读，
+        // 同时把单帧从 8MB 降到约 5.8MB，帧率能从十几帧抬到二十多帧。
+        "low" => (1024, 70),
+        "medium" => (1280, 78),
+        "high" => (1600, 84),
+        _ => (1280, 78),
     };
 
     private void ApplyScreenQuality(string? quality)
@@ -1112,7 +1129,7 @@ public sealed class LanService : IDisposable
 
     /// <summary>GDI 兜底截屏：按主控端档位限制宽度与 JPEG 质量。</summary>
 #pragma warning disable CA1416 // 桌面端只发布 Windows x64，System.Drawing 的屏幕捕获在目标平台可用
-    private static byte[]? CaptureScreenJpeg(int maxWidth, long jpegQuality)
+    private byte[]? CaptureScreenJpeg(int maxWidth, long jpegQuality)
     {
         try
         {
@@ -1123,31 +1140,50 @@ public sealed class LanService : IDisposable
             var outW = Math.Max(2, (int)Math.Round(w * scale));
             var outH = Math.Max(2, (int)Math.Round(h * scale));
 
-            using var full = new Bitmap(w, h);
-            using (var g = Graphics.FromImage(full))
-                g.CopyFromScreen(0, 0, 0, 0, new Size(w, h));
+            if (_gdiFull is null || _gdiWidth != w || _gdiHeight != h)
+            {
+                _gdiFullGraphics?.Dispose();
+                _gdiFull?.Dispose();
+                _gdiFull = new Bitmap(w, h);
+                _gdiFullGraphics = Graphics.FromImage(_gdiFull);
+                _gdiFullGraphics.CompositingMode = CompositingMode.SourceCopy;
+                _gdiWidth = w;
+                _gdiHeight = h;
+            }
+            _gdiFullGraphics!.CopyFromScreen(0, 0, 0, 0, new Size(w, h));
 
-            using var ms = new MemoryStream(128 * 1024);
-            var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
-            using var ep = new EncoderParameters(1);
-            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,
-                Math.Clamp(jpegQuality, 30, 95));
-            if (scale < 0.999)
+            if (_gdiScaled is null || _gdiScaledWidth != outW || _gdiScaledHeight != outH)
             {
-                using var scaled = new Bitmap(outW, outH);
-                using (var gs = Graphics.FromImage(scaled))
-                {
-                    gs.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                    gs.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    gs.DrawImage(full, new Rectangle(0, 0, outW, outH));
-                }
-                scaled.Save(ms, codec, ep);
+                _gdiScaledGraphics?.Dispose();
+                _gdiScaled?.Dispose();
+                _gdiScaled = new Bitmap(outW, outH);
+                _gdiScaledGraphics = Graphics.FromImage(_gdiScaled);
+                // 远控看的是实时画面，不是截图存档：双线性足够，HighQualityBilinear
+                // 在每次缩小时都做高质量卷积，单帧要多花十几毫秒，帧率反而上不去。
+                _gdiScaledGraphics.InterpolationMode = InterpolationMode.Bilinear;
+                _gdiScaledGraphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+                _gdiScaledGraphics.CompositingMode = CompositingMode.SourceCopy;
+                _gdiScaledGraphics.CompositingQuality = CompositingQuality.HighSpeed;
+                _gdiScaledWidth = outW;
+                _gdiScaledHeight = outH;
             }
-            else
+            _gdiScaledGraphics!.DrawImage(_gdiFull, new Rectangle(0, 0, outW, outH));
+
+            _gdiJpegCodec ??= ImageCodecInfo.GetImageEncoders()
+                .First(c => c.MimeType == "image/jpeg");
+            var quality = Math.Clamp(jpegQuality, 30, 95);
+            if (_gdiJpegParams is null || _gdiJpegQuality != quality)
             {
-                full.Save(ms, codec, ep);
+                _gdiJpegParams?.Dispose();
+                _gdiJpegParams = new EncoderParameters(1);
+                _gdiJpegParams.Param[0] = new EncoderParameter(
+                    System.Drawing.Imaging.Encoder.Quality, quality);
+                _gdiJpegQuality = quality;
             }
-            return ms.ToArray();
+            _gdiJpegBuffer ??= new MemoryStream(128 * 1024);
+            _gdiJpegBuffer.SetLength(0);
+            _gdiScaled!.Save(_gdiJpegBuffer, _gdiJpegCodec, _gdiJpegParams);
+            return _gdiJpegBuffer.ToArray();
         }
         catch { return null; }
     }
@@ -1939,6 +1975,14 @@ public sealed class LanService : IDisposable
         try { _udp?.Close(); } catch { }
         try { _tcp?.Stop(); } catch { }
         try { _screenCaptureCts?.Cancel(); } catch { }
+#pragma warning disable CA1416 // GDI 缓冲只在 Windows 桌面端创建
+        _gdiFullGraphics?.Dispose();
+        _gdiFull?.Dispose();
+        _gdiScaledGraphics?.Dispose();
+        _gdiScaled?.Dispose();
+        _gdiJpegParams?.Dispose();
+        _gdiJpegBuffer?.Dispose();
+#pragma warning restore CA1416
         _client.Dispose();
         _streamClient.Dispose();
     }

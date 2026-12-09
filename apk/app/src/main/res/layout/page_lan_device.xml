@@ -101,26 +101,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <!-- 预览区中央的主操作：连接后一键开始远程控制 -->
-            <Button
-                android:id="@+id/lan_btn_control"
-                android:layout_width="wrap_content"
-                android:layout_height="46dp"
-                android:layout_gravity="center"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:gravity="center"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:drawableStart="@drawable/ic_nav_lan"
-                android:drawableTint="#1d1b13"
-                android:drawablePadding="7dp"
-                android:text="远程控制"
-                android:textColor="#1d1b13"
-                android:tag="accent_bg"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
             <!-- 远控面板：画面铺满，控件放在自动隐藏的浮层里 -->
             <FrameLayout
                 android:id="@+id/lan_control_panel"
@@ -230,6 +210,34 @@
             </FrameLayout>
         </FrameLayout>
 
+        <!-- 设备预览下方的主操作，不再压在显示器图标上 -->
+        <LinearLayout
+            android:id="@+id/lan_control_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:layout_marginTop="6dp">
+
+            <Button
+                android:id="@+id/lan_btn_control"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:drawableStart="@drawable/ic_nav_lan"
+                android:drawableTint="#1d1b13"
+                android:drawablePadding="6dp"
+                android:text="远程控制"
+                android:textColor="#1d1b13"
+                android:tag="accent_bg"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- 文件浏览：与预览区上下分栏，不再覆盖预览 -->
         <ScrollView
             android:id="@+id/lan_file_scroll"
@@ -288,13 +296,13 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="10dp">
+            android:layout_marginTop="8dp">
 
             <Button
                 android:id="@+id/lan_btn_upload"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:gravity="center"
@@ -302,17 +310,17 @@
                 android:paddingEnd="2dp"
                 android:drawableStart="@drawable/ic_share"
                 android:drawableTint="#1c1c1a"
-                android:drawablePadding="7dp"
+                android:drawablePadding="5dp"
                 android:maxLines="1"
                 android:text="发送文件"
                 android:tag="soft_btn"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <Button
                 android:id="@+id/lan_btn_text"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:layout_marginStart="8dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
@@ -321,11 +329,11 @@
                 android:paddingEnd="2dp"
                 android:drawableStart="@drawable/ic_copy"
                 android:drawableTint="#1c1c1a"
-                android:drawablePadding="7dp"
+                android:drawablePadding="5dp"
                 android:maxLines="1"
                 android:text="发送文本"
                 android:tag="soft_btn"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 

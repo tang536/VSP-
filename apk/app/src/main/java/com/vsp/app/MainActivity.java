@@ -272,6 +272,7 @@ public class MainActivity extends Activity {
     private TextView lanDeviceName;
     private android.widget.ScrollView lanFileScroll;
     private android.widget.Button lanControlButton;
+    private View lanControlRow;
     private float lanLegacyDownX, lanLegacyDownY;
     private boolean lanLegacyMoved;
     private boolean lanTransferEnabled, lanRemoteEnabled, lanNotifyAvailable;
@@ -289,7 +290,7 @@ public class MainActivity extends Activity {
     private int lanControlsHideToken;
     private volatile android.graphics.Bitmap lanScreenBitmap;
     private volatile android.graphics.Bitmap lanPreviousScreenBitmap;
-    // 1080p 每帧新分配 8MB 会触发高频 GC；4 张位图轮换：1 张显示、1 张刚换下、2 张并行解码。
+    // 1080p 每帧分配 8MB 会触发高频 GC；改用 RGB_565 后约 4MB，仍保留 4 张位图轮换。
     private final java.util.ArrayList<android.graphics.Bitmap> lanDecodePool = new java.util.ArrayList<>();
     private int lanDecodePoolIndex;
     private byte[] lanLastFrameBytes;
@@ -2479,6 +2480,7 @@ public class MainActivity extends Activity {
         lanControlsHandle = pageLanDevice.findViewById(R.id.lan_controls_handle);
         lanControlsHandleFull = pageLanDevice.findViewById(R.id.lan_controls_handle_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
+        lanControlRow = pageLanDevice.findViewById(R.id.lan_control_row);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
         pageLanDevice.findViewById(R.id.lan_device_more).setOnClickListener(this::showLanDeviceMenu);
@@ -2585,8 +2587,11 @@ public class MainActivity extends Activity {
             if (text != null) text.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
             if (control != null)
                 control.setVisibility(lanRemoteEnabled && !lanControlling ? View.VISIBLE : View.GONE);
+            if (lanControlRow != null)
+                lanControlRow.setVisibility(lanRemoteEnabled && !lanControlling ? View.VISIBLE : View.GONE);
             if (lanDeviceActions != null)
-                lanDeviceActions.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
+                lanDeviceActions.setVisibility(lanTransferEnabled && !lanControlling
+                        ? View.VISIBLE : View.GONE);
             if (lanFileScroll != null && !lanControlling)
                 lanFileScroll.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
         }
@@ -2879,15 +2884,23 @@ public class MainActivity extends Activity {
             }
             lanDeviceGlyph.setDevice(peer.isAndroid(), peer.name, peer.isAndroid() ? "手机" : "电脑");
             lanDeviceGlyph.setVisibility(View.VISIBLE);
-            lanControlPanel.setVisibility(View.GONE);
-            if (lanTransferEnabled) {
-                showLanFiles(true);
-                refreshLanFiles();
+            if (!lanControlling) {
+                lanControlPanel.setVisibility(View.GONE);
+                if (lanTransferEnabled) {
+                    showLanFiles(true);
+                    refreshLanFiles();
+                } else {
+                    showLanFiles(false);
+                }
+                if (lanStatusText != null) lanStatusText.setText("已连接 " + peer.name);
+                applyLanToggleUi();
             } else {
+                // 远控中的连接状态回调不能把文件区、发送按钮重新放出来，
+                // 也不能覆盖“远控中”的状态，否则画面会被挤出大量空白。
+                lanControlPanel.setVisibility(View.VISIBLE);
+                setLanPageImmersive(true);
                 showLanFiles(false);
             }
-            if (lanStatusText != null) lanStatusText.setText("已连接 " + peer.name);
-            applyLanToggleUi();
             switchPage(PAGE_LAN_DEVICE);
         } else {
             // 本机主动断开与对端断开要分开提示：后者必须让用户知道连接已经没了。
@@ -3426,6 +3439,8 @@ public class MainActivity extends Activity {
         lanControlPanel.setVisibility(View.VISIBLE);
         // 远控期间隐藏标题栏和底部操作区，让画面占满整页；控件放进会自动隐藏的浮层。
         setLanPageImmersive(true);
+        // 手机竖屏看 16:9 桌面会留下上下大块黑边，进入远控直接转横屏全屏。
+        setLanFullscreen(true);
         if (lanControlLoading != null) lanControlLoading.setVisibility(View.VISIBLE);
         showLanControls(false);
         refreshLanQualityUi();
@@ -3577,7 +3592,9 @@ public class MainActivity extends Activity {
     /**
      * 按原始分辨率解码，不再用 inSampleSize 抽点：抽点会把文字和细线直接抹掉，
      * 是之前画面发糊的主要原因。缩放交给 GPU 的双线性过滤，清晰度优先。
-     * 解码目标从 3 张位图里轮换，永远跳过当前正在显示的那张，避免 8MB/帧的分配和 GC。
+     * 用 RGB_565 而不是 ARGB_8888：远控 JPEG 没有透明通道，565 把每帧位图减半，
+     * 1080p 解码和上传到 GPU 的带宽都明显下降，帧率更低端机也能抬起来。
+     * 解码目标从 4 张位图里轮换，永远跳过当前正在显示的那张，避免每帧分配和 GC。
      */
     private android.graphics.Bitmap decodeLanFrame(byte[] shot) {
         try {
@@ -3585,7 +3602,7 @@ public class MainActivity extends Activity {
             opt.inSampleSize = 1;
             opt.inScaled = false;
             opt.inDither = false;
-            opt.inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888;
+            opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
             opt.inMutable = true;
             android.graphics.Bitmap reuse = null;
             synchronized (lanDecodePool) {
@@ -3809,6 +3826,8 @@ public class MainActivity extends Activity {
         if (lanControlButton != null)
             lanControlButton.setVisibility(on ? View.GONE
                     : (lanRemoteEnabled ? View.VISIBLE : View.GONE));
+        if (lanControlRow != null)
+            lanControlRow.setVisibility(!on && lanRemoteEnabled ? View.VISIBLE : View.GONE);
         View meta = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_device_meta);
         if (meta != null) meta.setVisibility(on ? View.GONE : View.VISIBLE);
         if (lanDeviceRoot != null) {
