@@ -95,6 +95,18 @@
             android:layout_marginTop="8dp"
             android:visibility="gone" />
 
+        <!-- 批量解析进度：解析按钮同时变成「取消」 -->
+        <TextView
+            android:id="@+id/parse_batch_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#75756f"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:paddingStart="4dp"
+            android:paddingTop="8dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/error_text"
             android:layout_width="match_parent"

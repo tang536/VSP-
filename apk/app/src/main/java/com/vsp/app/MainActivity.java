@@ -173,6 +173,9 @@ public class MainActivity extends Activity {
     private boolean pendingReparse;
     /** 解析超时保证：每次解析递增，超时/结束后旧线程的回调一律丢弃，转圈不会永远不消失 */
     private volatile int parseGeneration;
+    /** 批量解析状态：解析按钮在批量期间变成「取消」，只停止后续链接，不打断正在跑的那一条 */
+    private volatile boolean batchParsing;
+    private volatile boolean batchCancel;
     private static final long PARSE_TIMEOUT_MS = 90000L;
 
     /** 真·检查更新：GitHub + Gitee 双源，取版本更高的那个 */
@@ -319,7 +322,7 @@ public class MainActivity extends Activity {
     private View btnClearInput;
     private Button btnParse;
     private ProgressBar parseProgress;
-    private TextView errorText, resultTitle, resultUploader, clipboardHint;
+    private TextView errorText, resultTitle, resultUploader, clipboardHint, parseBatchStatus;
     private TextView tabVideos, tabAudios, tabImages;
     private View resultMeta, tabs, formatHeader;
     private TextView formatHint, formatMore, saveAllImages;
@@ -394,7 +397,7 @@ public class MainActivity extends Activity {
     // 丢掉全部 ViewHolder，缩略图先变占位图再异步回来，队列就会一直闪。
     private RecyclerView downloadingList, taskList;
     private TaskAdapter downloadingAdapter, finishedAdapter;
-    private TextView dlCount, queueEmpty, queueActiveTitle, queueDoneTitle;
+    private TextView dlCount, dlClear, queueEmpty, queueActiveTitle, queueDoneTitle;
 
     // 本地 / 视频 / 扫描 / 文件
     private RecyclerView localGrid, videoGrid, filesList;
@@ -1091,6 +1094,7 @@ public class MainActivity extends Activity {
         resultMeta = pageHome.findViewById(R.id.result_meta);
         resultThumb = pageHome.findViewById(R.id.result_thumb);
         clipboardHint = pageHome.findViewById(R.id.clipboard_hint);
+        parseBatchStatus = pageHome.findViewById(R.id.parse_batch_status);
         tabVideos = pageHome.findViewById(R.id.tab_videos);
         tabAudios = pageHome.findViewById(R.id.tab_audios);
         tabImages = pageHome.findViewById(R.id.tab_images);
@@ -1371,6 +1375,7 @@ public class MainActivity extends Activity {
         queueActiveTitle = pageQueue.findViewById(R.id.queue_active_title);
         queueDoneTitle = pageQueue.findViewById(R.id.queue_done_title);
         dlCount = pageQueue.findViewById(R.id.dl_count);
+        dlClear = pageQueue.findViewById(R.id.dl_clear);
         taskList = pageQueue.findViewById(R.id.task_list);
         downloadingList.setLayoutManager(new LinearLayoutManager(this));
         taskList.setLayoutManager(new LinearLayoutManager(this));
@@ -1379,6 +1384,7 @@ public class MainActivity extends Activity {
         downloadingList.setAdapter(downloadingAdapter);
         taskList.setAdapter(finishedAdapter);
         pageQueue.findViewById(R.id.dl_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        if (dlClear != null) dlClear.setOnClickListener(v -> confirmClearFinished());
     }
 
     private void bindLocal() {
@@ -4479,6 +4485,9 @@ public class MainActivity extends Activity {
         }
         final String title = watchTitle == null || watchTitle.isEmpty()
                 ? mediaNameFromUrl(source) : watchTitle;
+        final String pageUrl = previewPageUrl != null && previewPageUrl.startsWith("http")
+                ? previewPageUrl : source;
+        final String thumb = currentThumb == null ? "" : currentThumb;
         new Thread(() -> {
             try {
                 // 解析预览：formatId 复用原始清晰度；浏览器直链：url: 前缀走通用下载器
@@ -4488,9 +4497,12 @@ public class MainActivity extends Activity {
                     fmtId = fmt.optString("formatId");
                 }
                 boolean merge = fmt != null && fmt.optBoolean("needsMerge", false);
-                py.getModule("vsp").callAttr("start_download",
-                        previewPageUrl != null && previewPageUrl.startsWith("http") ? previewPageUrl : source,
-                        fmtId, title, currentThumb == null ? "" : currentThumb, merge,
+                if (hasActiveDownload(pageUrl, fmtId)) {
+                    ui.post(() -> Toast.makeText(this, "这个清晰度已经在下载队列中", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                py.getModule("vsp").callAttr("start_download", pageUrl,
+                        fmtId, title, thumb, merge,
                         "", "", "", nameTemplate());
                 lastTasksJson = "";
                 refreshTasks();
@@ -6131,7 +6143,10 @@ public class MainActivity extends Activity {
     /** 清空解析：输入框、结果卡、格式列表、播放器和本地缓存一起复位 */
     private void clearParseAll() {
         parseGeneration++;              // 让在途解析的结果作废
+        batchCancel = true;
+        batchParsing = false;
         setParsing(false);
+        if (parseBatchStatus != null) parseBatchStatus.setVisibility(View.GONE);
         parsedData = null;
         currentUrl = "";
         currentThumb = "";
@@ -6183,6 +6198,14 @@ public class MainActivity extends Activity {
     }
 
     private void doParse() {
+        // 批量解析期间同一个按钮被复用成「取消」：只停止后续链接，
+        // 正在执行的 Python 调用会自然结束，避免强行中断引擎留下半截状态。
+        if (batchParsing) {
+            batchCancel = true;
+            if (parseBatchStatus != null) parseBatchStatus.setText("正在取消，当前链接结束后停止…");
+            return;
+        }
+        if (parseBatchStatus != null) parseBatchStatus.setVisibility(View.GONE);
         List<String> batch = collectHttpUrls(urlInput.getText().toString());
         if (batch.size() > 1) {
             confirmBatchParse(batch);
@@ -6314,19 +6337,82 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** 批量解析期间用户取消：只用来跳出等待，不把当前链接算作失败。 */
+    private static final class BatchCanceledException extends Exception {
+        BatchCanceledException() { super("已取消"); }
+    }
+
+    /**
+     * 在线程里跑一条解析，并给批量模式加 90 秒上限。
+     * Python 调用本身无法中断，但批量线程可以先走开去响应「取消」，
+     * 卡住的解析线程最终会随 yt-dlp 自己的超时结束，结果直接丢弃。
+     */
+    private String parseBatchTarget(final String target) throws Exception {
+        final java.util.concurrent.atomic.AtomicReference<String> out =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> err =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                out.set(py.getModule("vsp").callAttr("parse", target).toString());
+            } catch (Throwable t) {
+                err.set(t);
+            }
+        }, "vsp-batch-item");
+        worker.setDaemon(true);
+        worker.start();
+        long deadline = System.currentTimeMillis() + PARSE_TIMEOUT_MS;
+        while (worker.isAlive()) {
+            worker.join(250);
+            if (batchCancel) throw new BatchCanceledException();
+            if (System.currentTimeMillis() > deadline) throw new Exception("解析超时");
+        }
+        Throwable t = err.get();
+        if (t != null) {
+            String msg = t.getMessage();
+            throw new Exception(msg == null || msg.isEmpty() ? t.toString() : msg, t);
+        }
+        String json = out.get();
+        if (json == null || json.isEmpty()) throw new Exception("解析没有返回结果");
+        return json;
+    }
+
     private void runBatchParse(final List<String> targets) {
         if (!pyReady) {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
+        batchParsing = true;
+        batchCancel = false;
         setParsing(true);
+        // 批量期间按钮复用为取消：不显示转圈（否则会压住「取消」两个字），
+        // 进度改由下方文字持续更新。
+        if (btnParse != null) {
+            btnParse.setEnabled(true);
+            btnParse.setText("取消");
+        }
+        if (parseProgress != null) parseProgress.setVisibility(View.GONE);
+        if (parseBatchStatus != null) {
+            parseBatchStatus.setText("批量解析 0/" + targets.size() + " · 准备中…");
+            parseBatchStatus.setVisibility(View.VISIBLE);
+        }
         final int token = ++parseGeneration;
         new Thread(() -> {
-            int ok = 0, failed = 0;
+            int ok = 0, failed = 0, skipped = 0;
             String firstError = "";
-            for (String target : targets) {
+            for (int i = 0; i < targets.size(); i++) {
+                if (batchCancel) break;
+                final int current = i + 1;
+                final int addedSoFar = ok;
+                ui.post(() -> {
+                    if (token == parseGeneration && parseBatchStatus != null) {
+                        parseBatchStatus.setText("批量解析 " + current + "/" + targets.size()
+                                + " · 已加入 " + addedSoFar + " 个任务");
+                    }
+                });
+                final String target = targets.get(i);
                 try {
-                    String json = py.getModule("vsp").callAttr("parse", target).toString();
+                    String json = parseBatchTarget(target);
                     JSONObject data = new JSONObject(json);
                     String title = data.optString("title", mediaNameFromUrl(target));
                     String thumb = data.optString("thumbnail", "");
@@ -6338,7 +6424,10 @@ public class MainActivity extends Activity {
                     for (JSONObject fmt : formats) {
                         String fid = fmt.optString("formatId", "");
                         if (fid.isEmpty()) continue;
-                        if (hasActiveDownload(target, fid)) continue;
+                        if (hasActiveDownload(target, fid)) {
+                            skipped++;
+                            continue;
+                        }
                         String t = title;
                         if (fid.startsWith("img:")) {
                             String q = fmt.optString("quality", "");
@@ -6349,23 +6438,32 @@ public class MainActivity extends Activity {
                                 nameTemplate());
                         ok++;
                     }
+                } catch (BatchCanceledException ce) {
+                    break;
                 } catch (Exception e) {
                     failed++;
                     if (firstError.isEmpty()) firstError = friendlyError(e);
                 }
             }
-            final int done = ok, bad = failed;
+            final int done = ok, bad = failed, dup = skipped;
+            final boolean canceled = batchCancel;
             final String why = firstError;
             ui.post(() -> {
+                // 不论 UI 是否已被清空，都要把批量状态复位，否则解析按钮会一直停在「取消」。
+                batchParsing = false;
+                batchCancel = false;
                 if (token != parseGeneration) return;
                 parseGeneration++;
                 setParsing(false);
+                if (parseBatchStatus != null) parseBatchStatus.setVisibility(View.GONE);
                 lastTasksJson = "";
                 refreshTasks();
-                String msg = "批量完成：加入 " + done + " 个任务"
+                String msg = (canceled ? "已取消批量解析" : "批量完成")
+                        + "：加入 " + done + " 个任务"
+                        + (dup > 0 ? "，" + dup + " 个已在队列" : "")
                         + (bad > 0 ? "，" + bad + " 条失败" : "");
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                if (bad > 0) {
+                if (bad > 0 && !canceled) {
                     errorText.setText("部分链接失败：" + why);
                     errorText.setVisibility(View.VISIBLE);
                 }
@@ -6411,19 +6509,14 @@ public class MainActivity extends Activity {
     private boolean hasActiveDownload(String url, String formatId) {
         if (url == null || url.isEmpty() || formatId == null || formatId.isEmpty()) return false;
         try {
-            String json = py.getModule("vsp").callAttr("get_tasks").toString();
-            JSONArray arr = new JSONArray(json);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                String st = o.optString("status", "");
-                if (!("running".equals(st) || "paused".equals(st))) continue;
-                if (url.equals(o.optString("url", ""))
-                        && formatId.equals(o.optString("formatId", ""))) return true;
-            }
+            // get_tasks 不返回 url/formatId，旧实现拿两个空字符串比对，
+            // 重复检测实际上从来没生效过；改由引擎在锁内直接判断。
+            String hit = py.getModule("vsp")
+                    .callAttr("has_active_download", url, formatId).toString();
+            return "1".equals(hit) || "true".equalsIgnoreCase(hit);
         } catch (Exception ignored) {
+            return false;
         }
-        return false;
     }
 
     private void showFormatsFromCache() {
@@ -6436,6 +6529,16 @@ public class MainActivity extends Activity {
             if (o != null) items.add(o);
         }
         currentFormats = items;
+        // 多播放器文章页返回的是「第 1 段…第 N 段」，它们是并列的视频而不是同一视频的清晰度。
+        // 这类结果必须全部展开，否则用户会以为只解析出了前几段。
+        boolean multiClip = false;
+        if ("videos".equals(currentTab)) {
+            for (JSONObject o : items) {
+                String q = o.optString("quality", "");
+                if (q.contains("第") && q.contains("段")) { multiClip = true; break; }
+            }
+        }
+        if (multiClip) formatExpanded = true;
         // 默认只展示第一条推荐格式，避免一屏堆满清晰度；点「查看全部」再展开。
         List<JSONObject> shown = items;
         if (!formatExpanded && items.size() > 1) {
@@ -6447,11 +6550,18 @@ public class MainActivity extends Activity {
             formatAdapter.notifyDataSetChanged();
         }
         if (formatHint != null) {
-            formatHint.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
-            if (items.isEmpty()) formatHint.setText("这个分类下暂无可用格式");
+            if (multiClip) {
+                // 明确告诉用户这是 N 段并列视频，而不是只解析出了列表里的前几条。
+                formatHint.setVisibility(View.VISIBLE);
+                formatHint.setText("共 " + items.size() + " 段视频，已全部列出");
+            } else {
+                formatHint.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+                if (items.isEmpty()) formatHint.setText("这个分类下暂无可用格式");
+            }
         }
         if (formatMore != null) {
-            if (items.size() <= 1) {
+            // 分段视频不提供「收起」：收起会把其余视频藏起来，正是之前的数量错觉来源。
+            if (items.size() <= 1 || multiClip) {
                 formatMore.setVisibility(View.GONE);
             } else {
                 formatMore.setVisibility(View.VISIBLE);
@@ -6459,11 +6569,47 @@ public class MainActivity extends Activity {
                         ? "收起格式列表" : "查看全部 " + items.size() + " 个格式 ›");
             }
         }
+        // RecyclerView 在 ScrollView 里测量高度时只会拿到剩余的可视高度，
+        // 展开后第 7 条以后的 item 会被裁掉。这里按完整内容高度重新量一次。
+        if (formatList != null) {
+            formatList.setNestedScrollingEnabled(false);
+            formatList.post(this::resizeFormatList);
+        }
         if (saveAllImages != null) {
             boolean gallery = "images".equals(currentTab) && items.size() > 1;
             saveAllImages.setVisibility(gallery ? View.VISIBLE : View.GONE);
         }
         refreshFormatTabColors();
+    }
+
+    /**
+     * ScrollView 给 RecyclerView 的可用高度只有当前屏幕剩余空间，
+     * 直接 wrap_content 会把展开后的第 7 条以后裁掉。按不受限高度量一次，
+     * 把完整高度写回 LayoutParams，让外层 ScrollView 负责滚动。
+     */
+    private void resizeFormatList() {
+        if (formatList == null || formatAdapter == null) return;
+        ViewGroup.LayoutParams lp = formatList.getLayoutParams();
+        if (lp == null) return;
+        if (!formatExpanded || formatAdapter.data.isEmpty()) {
+            if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                formatList.setLayoutParams(lp);
+            }
+            return;
+        }
+        int width = formatList.getWidth();
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels - dp(24);
+        }
+        int widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY);
+        int heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        formatList.measure(widthSpec, heightSpec);
+        int fullHeight = formatList.getMeasuredHeight();
+        if (fullHeight > 0 && lp.height != fullHeight) {
+            lp.height = fullHeight;
+            formatList.setLayoutParams(lp);
+        }
     }
 
     /** 图集一键保存：跳过与第一张重复的封面，只下真正的图集图片。 */
@@ -6494,18 +6640,68 @@ public class MainActivity extends Activity {
                 .setTitle("保存全部图片")
                 .setMessage("将 " + items.size() + " 张图片加入下载队列，确定吗？")
                 .setPositiveButton("保存", (d, w) -> {
-                    int n = 0;
-                    for (JSONObject o : items) {
-                        if (!hasActiveDownload(o.optString("url", ""), o.optString("formatId", ""))) {
-                            startDownload(o, true);
-                            n++;
+                    final String pageUrl = currentUrl;
+                    final String baseTitle = resultTitle.getText().toString();
+                    final String thumb = currentThumb;
+                    final JSONObject data = parsedData;
+                    // 逐张查询 Python 任务表很慢，几十张图放在主线程会明显卡顿；
+                    // 统一丢到后台线程入队，再一次性回到 UI 报结果。
+                    new Thread(() -> {
+                        int added = 0, dup = 0, failed = 0;
+                        String firstError = "";
+                        for (JSONObject o : items) {
+                            String q = o.optString("quality", "").trim();
+                            String title = baseTitle;
+                            if (!q.isEmpty() && !"封面".equals(q)) title = baseTitle + " " + q;
+                            try {
+                                if (enqueueDownload(pageUrl, title, thumb, o, data)) added++;
+                                else dup++;
+                            } catch (Exception e) {
+                                failed++;
+                                if (firstError.isEmpty()) firstError = friendlyError(e);
+                            }
                         }
-                    }
-                    Toast.makeText(this, n == 0 ? "这些图片已在下载队列中"
-                            : "已加入 " + n + " 张图片 · 我的 → 下载队列", Toast.LENGTH_SHORT).show();
+                        final int n = added, skipped = dup, bad = failed;
+                        final String why = firstError;
+                        ui.post(() -> {
+                            lastTasksJson = "";
+                            refreshTasks();
+                            if (n == 0 && skipped > 0 && bad == 0) {
+                                Toast.makeText(this, "这些图片已在下载队列中", Toast.LENGTH_SHORT).show();
+                            } else {
+                                Toast.makeText(this, "已加入 " + n + " 张图片"
+                                                + (skipped > 0 ? "，" + skipped + " 张已在队列" : "")
+                                                + (bad > 0 ? "，" + bad + " 张失败" : "")
+                                                + " · 我的 → 下载队列",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                            if (bad > 0) {
+                                errorText.setText("部分图片加入失败：" + why);
+                                errorText.setVisibility(View.VISIBLE);
+                            }
+                        });
+                    }, "vsp-gallery-dl").start();
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /** 真正入队的唯一入口：调用方必须在后台线程，返回 false 表示重复任务或无效格式。 */
+    private boolean enqueueDownload(String pageUrl, String title, String thumb,
+                                    JSONObject fmt, JSONObject data) {
+        String formatId = fmt.optString("formatId", "");
+        if (formatId.isEmpty()) return false;
+        // 任务的 url 存的是「页面地址」，不是媒体直链；以前拿 fmt.url 比对，
+        // 图集和视频永远匹配不上，重复点下载会反复入队。
+        if (hasActiveDownload(pageUrl, formatId)) return false;
+        py.getModule("vsp").callAttr("start_download", pageUrl, formatId, title,
+                thumb == null ? "" : thumb,
+                fmt.optBoolean("needsMerge", false),
+                data == null ? "" : data.optString("id", ""),
+                data == null ? "" : data.optString("uploader", ""),
+                data == null ? "" : data.optString("source", ""),
+                nameTemplate());
+        return true;
     }
 
     private void startDownload(JSONObject fmt, boolean quiet) {
@@ -6514,10 +6710,7 @@ public class MainActivity extends Activity {
             return;
         }
         final String formatId = fmt.optString("formatId", "");
-        if (hasActiveDownload(fmt.optString("url", ""), formatId)) {
-            Toast.makeText(this, "已有相同任务在下载", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (formatId.isEmpty()) return;
         String t = resultTitle.getText().toString();
         // 图集所有图片共用一个标题；把「图集 N」带上，下载目录里才不会只剩
         // 一串同名文件，用户也能看出顺序。
@@ -6526,16 +6719,17 @@ public class MainActivity extends Activity {
             if (!q.isEmpty() && !q.equals("封面")) t = t + " " + q;
         }
         final String title = t;
-        final String url = currentUrl;
+        final String pageUrl = currentUrl;
         final String thumb = currentThumb;
-        final boolean needsMerge = fmt.optBoolean("needsMerge", false);
+        final JSONObject data = parsedData;
         new Thread(() -> {
             try {
-                py.getModule("vsp").callAttr("start_download", url, formatId, title, thumb, needsMerge,
-                        parsedData == null ? "" : parsedData.optString("id", ""),
-                        parsedData == null ? "" : parsedData.optString("uploader", ""),
-                        parsedData == null ? "" : parsedData.optString("source", ""),
-                        nameTemplate());
+                if (!enqueueDownload(pageUrl, title, thumb, fmt, data)) {
+                    if (!quiet) {
+                        ui.post(() -> Toast.makeText(this, "已有相同任务在下载", Toast.LENGTH_SHORT).show());
+                    }
+                    return;
+                }
                 lastTasksJson = "";
                 refreshTasks();
                 if (!quiet) {
@@ -12110,6 +12304,7 @@ public class MainActivity extends Activity {
         queueDoneTitle.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
         taskList.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
         dlCount.setText(empty ? "" : active.size() + " 下载中 · " + finished.size() + " 已完成");
+        if (dlClear != null) dlClear.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
         queueSummary.setText(empty ? "›" : active.size() + " 下载中 / " + finished.size() + " 已完成 ›");
 
         if (selectionOwner != PAGE_HOME) {
@@ -12144,6 +12339,32 @@ public class MainActivity extends Activity {
                 ui.post(() -> Toast.makeText(this, "重试失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
+    }
+
+    /** 清空已完成/失败记录，只移除队列条目，下载目录里的文件保持不动。 */
+    private void confirmClearFinished() {
+        int count = finishedTasks.size();
+        if (count == 0) {
+            Toast.makeText(this, "没有可清空的记录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        dialogBuilder()
+                .setTitle("清空已完成记录")
+                .setMessage("将移除 " + count + " 条队列记录，已下载的文件会保留。")
+                .setPositiveButton("清空", (d, w) -> new Thread(() -> {
+                    try {
+                        py.getModule("vsp").callAttr("clear_finished");
+                        lastTasksJson = "";
+                        refreshTasks();
+                        ui.post(() -> Toast.makeText(this, "已清空 " + count + " 条记录",
+                                Toast.LENGTH_SHORT).show());
+                    } catch (Exception e) {
+                        ui.post(() -> Toast.makeText(this, "清空失败: " + friendlyError(e),
+                                Toast.LENGTH_SHORT).show());
+                    }
+                }, "vsp-clear-finished").start())
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     // ---------------- 多选 ----------------
@@ -12217,9 +12438,46 @@ public class MainActivity extends Activity {
             if (ids.contains(formatKey(i))) picked.add(currentFormats.get(i));
         }
         exitSelection();
-        for (JSONObject o : picked) startDownload(o, true);
-        Toast.makeText(this, "已加入 " + picked.size() + " 个任务 · 我的 → 下载队列",
-                Toast.LENGTH_SHORT).show();
+        if (picked.isEmpty()) return;
+        final List<JSONObject> items = picked;
+        final String pageUrl = currentUrl;
+        final String thumb = currentThumb;
+        final String baseTitle = resultTitle.getText().toString();
+        final boolean imagesTab = "images".equals(currentTab);
+        final JSONObject data = parsedData;
+        // 曾经每个条目各起一个线程，选几十张图会同时连源站、刷一串 Toast；
+        // 和「保存全部图片」一样统一丢到一个后台线程按顺序入队。
+        new Thread(() -> {
+            int added = 0, dup = 0, failed = 0;
+            String firstError = "";
+            for (JSONObject o : items) {
+                String q = o.optString("quality", "").trim();
+                String title = imagesTab && !q.isEmpty() && !"封面".equals(q)
+                        ? baseTitle + " " + q : baseTitle;
+                try {
+                    if (enqueueDownload(pageUrl, title, thumb, o, data)) added++;
+                    else dup++;
+                } catch (Exception e) {
+                    failed++;
+                    if (firstError.isEmpty()) firstError = friendlyError(e);
+                }
+            }
+            final int n = added, skipped = dup, bad = failed;
+            final String why = firstError;
+            ui.post(() -> {
+                lastTasksJson = "";
+                refreshTasks();
+                Toast.makeText(this, "已加入 " + n + " 个任务"
+                                + (skipped > 0 ? "，" + skipped + " 个已在队列" : "")
+                                + (bad > 0 ? "，" + bad + " 个失败" : "")
+                                + " · 我的 → 下载队列",
+                        Toast.LENGTH_SHORT).show();
+                if (bad > 0) {
+                    errorText.setText("部分条目加入失败：" + why);
+                    errorText.setVisibility(View.VISIBLE);
+                }
+            });
+        }, "vsp-selected-dl").start();
     }
 
     private void deleteSelected() {

@@ -30,6 +30,9 @@
   <ItemGroup>
     <!-- 与 Android / Web 端同源的解析引擎，随桌面端一起发布 -->
     <None Include="..\..\..\apk\app\src\main\python\vsp.py" Link="python\vsp.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\apk\app\src\main\python\abogus.py" Link="python\abogus.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\apk\app\src\main\python\sm3.py" Link="python\sm3.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\apk\app\src\main\python\websign.py" Link="python\websign.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\web\back\python\vsp_cli.py" Link="python\vsp_cli.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

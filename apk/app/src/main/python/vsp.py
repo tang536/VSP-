@@ -1,4 +1,4 @@
-import json, os, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib
+import json, os, random, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib
 import urllib.request, urllib.parse, urllib.error, http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -177,6 +177,21 @@ def _ydl_opts(url, **over):
 # 短链（b23.tv / v.douyin.com / v.kuaishou.com）要先跟随跳转拿到真实地址
 _SHORT_HOSTS = ("b23.tv", "v.douyin.com", "v.kuaishou.com", "xhslink.com", "t.cn")
 
+# 分享文案形如「3.35 复制打开抖音... https://v.douyin.com/xxx/ 复制此链接...」。
+# 直接把整段文案当 URL 会连主机名都认不出来，先取出第一个链接。
+_URL_IN_TEXT_RE = re.compile(r'https?://[^\s<>"\'\u4e00-\u9fff]+', re.I)
+
+
+def _first_url(text):
+    text = (text or "").strip()
+    if not text:
+        return ""
+    m = _URL_IN_TEXT_RE.search(text)
+    if not m:
+        return text
+    # 中文分享文案常在链接后紧跟逗号 / 句号 / 右括号，这些不属于 URL。
+    return m.group(0).replace("&amp;", "&").rstrip("，。！？、；：）》】”’.,;:!?)]}")
+
 
 def _resolve_short(url):
     host = ""
@@ -248,7 +263,7 @@ def set_private_dir(path):
     return get_download_dir()
 
 
-_LEGACY_STATE_FILES = ("vsp_tasks.json", "vsp_rules.json", "vsp_control.json")
+_LEGACY_STATE_FILES = ("vsp_tasks.json", "vsp_rules.json", "vsp_control.json", "vsp_douyin.json")
 
 
 def _migrate_legacy_state_files():
@@ -598,11 +613,372 @@ def _generic_parse(url):
 
 # ---------------------------------------------------------------- 抖音
 #
-# 抖音的 web 接口要 msToken/x-bogus 签名，yt-dlp 在无 cookie 的干净环境里
-# 基本拿不到 play_addr。分享页（iesdouyin /share/video/<id>/）仍然会把整条
-# 作品的 JSON 塞在 window._ROUTER_DATA 里，直接挖出来最稳。
-
+# 2026 年起分享页不再把 play_addr 塞进 window._ROUTER_DATA，页面上只剩作品 ID。
+# web 详情接口 /aweme/v1/web/aweme/detail/ 仍是完整数据源，但要同时带
+# a_bogus、x-secsdk-web-signature、uifid 和 ttwid。
+#
+# 这里不依赖浏览器：
+#   1. 用固定的一次性 __ac_nonce/__ac_signature 访问视频页，抖音会给游客下发
+#      UIFID_TEMP + ttwid（不是登录 Cookie）。
+#   2. 用纯 Python 的 a_bogus / SM3 / md5 签名请求详情接口，拿到 1080P 无水印地址。
+#   3. 身份缓存 2 小时；接口为空时自动重新领取一次，再失败才退回分享页解析。
+#
+# 签名算法来自 Apache-2.0 的 dtk 项目（abogus.py / sm3.py / websign.py）。
 _DY_ID_RE = re.compile(r'/(?:video|note|share/video|share/note)/(\d{15,25})')
+_DY_WEB_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+# 这组 AC 令牌只用于向 douyin.com 换一次游客 UIFID，不是账号登录凭证。
+_DY_AC_NONCE = "06b18e1da006fabe087e0"
+_DY_AC_SIGNATURE = "_02B4Z6wo00f01MQRZ2QAAIDASlwRUA3VZJzEMWPAAFoi13"
+_DY_STATE_NAME = "vsp_douyin.json"
+_DY_IDENTITY_TTL = 2 * 3600
+_DY_MS_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-"
+
+
+def _cookie_header(jar):
+    return "; ".join("%s=%s" % (k, v) for k, v in jar.items() if v)
+
+
+def _absorb_cookies(headers, jar):
+    for raw in headers.get_all("Set-Cookie") or []:
+        first = raw.split(";", 1)[0]
+        if "=" not in first:
+            continue
+        name, value = first.split("=", 1)
+        name, value = name.strip(), value.strip()
+        if name and value:
+            jar[name] = value
+
+
+def _douyin_http(url, jar=None, extra=None, read_limit=None):
+    headers = {
+        "User-Agent": _DY_WEB_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
+    if jar:
+        headers["Cookie"] = _cookie_header(jar)
+    if extra:
+        headers.update(extra)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=25) as r:
+        raw = r.read(read_limit) if read_limit else r.read()
+        return r.status, raw, r.headers
+
+
+def _douyin_state_file():
+    try:
+        return os.path.join(_internal_dir(), _DY_STATE_NAME)
+    except Exception:
+        return ""
+
+
+def _douyin_load_identity():
+    path = _douyin_state_file()
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or not data.get("uifid") or not data.get("ttwid"):
+            return None
+        data["at"] = float(data.get("at") or 0)
+        return data
+    except Exception:
+        return None
+
+
+def _douyin_save_identity(identity):
+    path = _douyin_state_file()
+    if not path:
+        return
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(identity, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _douyin_imported_cookies():
+    """读取设置页导入的 cookies.txt 里属于 douyin.com 的 Cookie。"""
+    path = _net_cookie_file[0]
+    if not path or not os.path.isfile(path):
+        return {}
+    jar = {}
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                elif not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) >= 7 and "douyin" in parts[0]:
+                    jar[parts[5]] = parts[6]
+    except Exception:
+        return {}
+    return jar
+
+
+def _douyin_mint_identity(item_id):
+    jar = {"__ac_nonce": _DY_AC_NONCE, "__ac_signature": _DY_AC_SIGNATURE}
+    last = ""
+    pages = (
+        "https://www.douyin.com/video/%s" % item_id,
+        "https://www.iesdouyin.com/share/video/%s/" % item_id,
+        "https://www.douyin.com/",
+    )
+    for page in pages:
+        try:
+            _st, _raw, headers = _douyin_http(
+                page, jar, extra={"Referer": "https://www.douyin.com/"},
+                read_limit=262144)
+        except Exception as e:
+            last = str(e)
+            continue
+        _absorb_cookies(headers, jar)
+        if jar.get("UIFID") or jar.get("UIFID_TEMP"):
+            break
+    full = jar.get("UIFID") or ""
+    temp = jar.get("UIFID_TEMP") or ""
+    uifid = full or temp
+    ttwid = jar.get("ttwid") or ""
+    if not uifid or not ttwid:
+        raise Exception("抖音游客身份获取失败" + ("：" + last if last else ""))
+    ident = {
+        "uifid": uifid,
+        "full": full,
+        "temp": temp,
+        "ttwid": ttwid,
+        "web_id": jar.get("s_v_web_id") or "",
+        "at": time.time(),
+    }
+    _douyin_save_identity(ident)
+    return ident
+
+
+def _douyin_identity(item_id, force=False):
+    if not force:
+        cached = _douyin_load_identity()
+        if cached and time.time() - cached["at"] < _DY_IDENTITY_TTL:
+            return cached
+        imported = _douyin_imported_cookies()
+        uifid = (imported.get("UIFID") or imported.get("UIFID_TEMP")
+                 or imported.get("uifid") or imported.get("uifid_temp") or "")
+        ttwid = imported.get("ttwid") or ""
+        if uifid and ttwid:
+            return {
+                "uifid": uifid,
+                "full": imported.get("UIFID") or "",
+                "temp": imported.get("UIFID_TEMP") or "",
+                "ttwid": ttwid,
+                "web_id": imported.get("s_v_web_id") or "",
+                "at": time.time(),
+                "imported": True,
+            }
+    return _douyin_mint_identity(item_id)
+
+
+def _douyin_api_params(item_id):
+    token = "".join(random.choice(_DY_MS_ALPHABET) for _ in range(126)) + "=="
+    return [
+        ("device_platform", "webapp"), ("aid", "6383"), ("channel", "channel_pc_web"),
+        ("aweme_id", item_id), ("request_source", "600"), ("origin_type", "video_page"),
+        ("update_version_code", "170400"), ("pc_client_type", "1"),
+        ("pc_libra_divert", "Windows"), ("support_h265", "1"), ("support_dash", "1"),
+        ("cpu_core_num", "8"), ("version_code", "190500"), ("version_name", "19.5.0"),
+        ("cookie_enabled", "true"), ("screen_width", "1920"), ("screen_height", "1080"),
+        ("browser_language", "zh-CN"), ("browser_platform", "Win32"),
+        ("browser_name", "Chrome"), ("browser_version", "120.0.0.0"),
+        ("browser_online", "true"), ("engine_name", "Blink"), ("engine_version", "120.0.0.0"),
+        ("os_name", "Windows"), ("os_version", "10"), ("device_memory", "8"),
+        ("platform", "PC"), ("msToken", token),
+    ]
+
+
+def _douyin_signed_detail(item_id, identity):
+    from abogus import ABogus, DEFAULT_BROWSER_INFO
+    from websign import encode_pairs, sign
+
+    params = _douyin_api_params(item_id)
+    query = encode_pairs(params)
+    bogus = ABogus(_DY_WEB_UA, browser_info=DEFAULT_BROWSER_INFO).get_value(query)
+    signed, _sig, _headers = sign(params + [("a_bogus", bogus)], identity["uifid"])
+
+    jar = {}
+    for name, value in (
+            ("ttwid", identity.get("ttwid") or ""),
+            ("UIFID", identity.get("full") or ""),
+            ("UIFID_TEMP", identity.get("temp") or ""),
+            ("s_v_web_id", identity.get("web_id") or "")):
+        if value:
+            jar[name] = value
+
+    url = "https://www.douyin.com/aweme/v1/web/aweme/detail/?" + signed
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.douyin.com/video/%s" % item_id,
+    }
+    try:
+        _st, raw, _h = _douyin_http(
+            url, jar, extra=headers, read_limit=6 * 1024 * 1024)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read().decode("utf-8", "replace")[:160]
+        except Exception:
+            detail = ""
+        raise Exception("抖音详情接口 HTTP %s%s" % (e.code, (" " + detail) if detail else ""))
+    if not raw:
+        raise Exception("抖音详情接口返回为空")
+    try:
+        obj = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        raise Exception("抖音详情接口返回的不是 JSON")
+    detail = obj.get("aweme_detail") if isinstance(obj, dict) else None
+    if isinstance(detail, dict) and detail:
+        return detail
+    msg = obj.get("status_msg") if isinstance(obj, dict) else ""
+    raise Exception("抖音详情接口没有返回作品信息" + ("：" + str(msg) if msg else ""))
+
+
+def _douyin_from_detail(detail, item_id, real):
+    video = detail.get("video") or {}
+    desc = (detail.get("desc") or detail.get("title") or "").strip()
+    author = ((detail.get("author") or {}).get("nickname") or "抖音").strip()
+    try:
+        duration = int(round(float(video.get("duration") or detail.get("duration") or 0) / 1000.0))
+    except Exception:
+        duration = 0
+
+    cover_node = video.get("cover") or video.get("origin_cover") or video.get("dynamic_cover") or {}
+    cover_urls = _url_list(cover_node)
+    cover = cover_urls[0] if cover_urls else ""
+
+    music = _url_list((detail.get("music") or {}).get("play_url"))
+
+    images_raw = detail.get("images") or []
+    if not images_raw:
+        image_post = detail.get("image_post_info") or {}
+        if isinstance(image_post, dict):
+            images_raw = image_post.get("images") or []
+
+    images = []
+    seen_images = set()
+
+    def add_image(url, label, width=0, height=0):
+        url = (url or "").strip()
+        if not url or url in seen_images:
+            return
+        seen_images.add(url)
+        item = _image_format(url, label, len(images))
+        if width:
+            item["width"] = int(width)
+        if height:
+            item["height"] = int(height)
+        images.append(item)
+
+    if cover:
+        add_image(cover, "封面", cover_node.get("width") or 0, cover_node.get("height") or 0)
+    for index, img in enumerate(images_raw):
+        if not isinstance(img, dict):
+            if isinstance(img, str):
+                add_image(img, "图集 %d" % (index + 1))
+            continue
+        urls = _url_list(img)
+        if not urls:
+            for key in ("display_image", "owner_watermark_image", "download_url_list"):
+                urls = _url_list(img.get(key))
+                if urls:
+                    break
+        if urls:
+            add_image(urls[0], "图集 %d" % (index + 1),
+                      img.get("width") or 0, img.get("height") or 0)
+        if len(images) >= 40:
+            break
+
+    main = video.get("play_addr") or video.get("playAddr") or {}
+    main_urls = _url_list(main)
+    main_height = int(main.get("height") or 0)
+    main_width = int(main.get("width") or 0)
+    main_rate = 0
+    for br in video.get("bit_rate") or []:
+        addr = br.get("play_addr") or {}
+        if main.get("url_key") and addr.get("url_key") == main.get("url_key"):
+            main_rate = int(br.get("bit_rate") or 0)
+            break
+
+    entries = []
+    seen_heights = set()
+
+    def add_video(url, quality, width=0, height=0, rate=0, size=0):
+        url = (url or "").strip().replace("/playwm/", "/play/")
+        if not url:
+            return
+        if height and height in seen_heights:
+            return
+        if height:
+            seen_heights.add(height)
+        entries.append({
+            "url": url, "quality": quality, "width": int(width or 0),
+            "height": int(height or 0), "rate": int(rate or 0), "size": int(size or 0),
+        })
+
+    if main_urls:
+        quality = ("%dP 原画" % main_height) if main_height else "抖音原画"
+        add_video(main_urls[0], quality, main_width, main_height,
+                  main_rate, main.get("data_size") or 0)
+
+    for br in video.get("bit_rate") or []:
+        # H.265 在部分安卓机型和桌面播放器上只有声音没有画面，优先给 H.264。
+        if int(br.get("is_h265") or 0) == 1:
+            continue
+        addr = br.get("play_addr") or {}
+        urls = _url_list(addr)
+        height = int(addr.get("height") or br.get("height") or 0)
+        if not urls or not height:
+            continue
+        if main_height and height >= main_height:
+            continue
+        add_video(urls[0], "%dP" % height,
+                  addr.get("width") or br.get("width") or 0, height,
+                  br.get("bit_rate") or 0, addr.get("data_size") or 0)
+        if len(entries) >= 6:
+            break
+
+    videos = []
+    for index, entry in enumerate(entries[:6]):
+        fmt = _direct_format(entry["url"], index)
+        fmt["quality"] = entry["quality"]
+        fmt["width"] = entry["width"] or None
+        fmt["height"] = entry["height"] or None
+        fmt["bitrate"] = int(entry["rate"] / 1000) if entry["rate"] else 0
+        fmt["size"] = human_size(entry["size"])
+        fmt["vcodec"] = "h264"
+        videos.append(fmt)
+
+    audios = []
+    if music:
+        fmt = _direct_format(music[0], 0)
+        if fmt["ext"] not in ("mp3", "m4a", "aac", "ogg", "wav", "flac"):
+            fmt["ext"] = "mp3"
+            fmt["container"] = "mp3"
+        fmt["quality"] = "原声"
+        fmt["vcodec"] = None
+        fmt["acodec"] = "mp3"
+        audios.append(fmt)
+
+    if not videos and not images:
+        raise Exception("抖音作品没有可下载的媒体")
+
+    return {
+        "title": desc or "抖音作品", "id": item_id, "uploader": author,
+        "duration": duration, "thumbnail": cover, "description": "",
+        "webpageUrl": real, "videos": videos, "audios": audios, "images": images,
+        "source": "douyin",
+    }
 
 
 def _js_json(html, var_name):
@@ -659,12 +1035,7 @@ def _url_list(node):
     return [u for u in lst if isinstance(u, str) and u.startswith("http")]
 
 
-def _douyin_parse(url):
-    real = _resolve_short(url)
-    m = _DY_ID_RE.search(real)
-    if not m:
-        raise Exception("无法从链接里识别抖音作品 ID，请用视频分享链接")
-    item_id = m.group(1)
+def _douyin_from_page(item_id, real):
     html = ""
     for page in ("https://www.iesdouyin.com/share/video/%s/" % item_id,
                  "https://www.douyin.com/video/%s" % item_id):
@@ -732,6 +1103,34 @@ def _douyin_parse(url):
         "webpageUrl": real, "videos": videos, "audios": audios, "images": imgs,
         "source": "douyin",
     }
+
+
+def _douyin_parse(url):
+    real = _resolve_short(url)
+    m = _DY_ID_RE.search(real)
+    if not m:
+        raise Exception("无法从链接里识别抖音作品 ID，请用视频分享链接")
+    item_id = m.group(1)
+
+    errors = []
+    for force in (False, True):
+        try:
+            identity = _douyin_identity(item_id, force=force)
+            detail = _douyin_signed_detail(item_id, identity)
+            return _douyin_from_detail(detail, item_id, real)
+        except Exception as e:
+            msg = str(e)
+            if msg and msg not in errors:
+                errors.append(msg)
+
+    # 接口签名偶发被风控时，再用分享页里的旧数据兜底。
+    try:
+        return _douyin_from_page(item_id, real)
+    except Exception as e:
+        msg = str(e)
+        if msg and msg not in errors:
+            errors.append(msg)
+    raise Exception("抖音解析失败：" + "；".join(errors[-2:]))
 
 
 def _host_is(url, *keys):
@@ -943,7 +1342,7 @@ def describe_rules():
 
 def parse(url):
     """解析入口：注册表顺序 -> yt-dlp -> HTML 通用兜底，并带 TTL 缓存。"""
-    url = (url or "").strip()
+    url = _first_url(url)
     if not url.lower().startswith(("http://", "https://")):
         raise Exception("请输入完整的 http(s) 链接")
 
@@ -1105,6 +1504,26 @@ ydl_instances = {}
 abort_flags = {}
 last_activity = {}
 _watchdog_started = [False]
+# 同时下载的任务数。图集一键保存会有几十张图片，如果全部一起连源站，
+# 既抢带宽又容易触发限流 / 封禁（桌面端默认也是 2 路）。
+# 多出来的任务在队列里显示「排队等待下载…」，取消 / 暂停照样有效。
+_DOWNLOAD_CONCURRENCY = 2
+_download_slots = threading.Semaphore(_DOWNLOAD_CONCURRENCY)
+
+
+def _take_download_slot(tid):
+    """等到下载空位再开始；等待期间刷新看门狗时间，避免被当成网络假死。"""
+    while True:
+        if cancel_flags.get(tid) or abort_flags.get(tid) or not _task_alive(tid):
+            return False
+        if pause_flags.get(tid):
+            time.sleep(0.5)
+            last_activity[tid] = time.time()
+            continue
+        if _download_slots.acquire(timeout=1.0):
+            return True
+        last_activity[tid] = time.time()
+        _set_task(tid, speed="排队等待下载…")
 
 
 def _set_task(tid, **fields):
@@ -1209,6 +1628,21 @@ def restore_tasks():
                            ("progress", "total", "downloaded") else "")
             t["taskId"] = tid_str
             t.pop("_worker", None)
+            # 旧版本把临时文件名写进队列，实际落盘名却套了命名模板；
+            # 启动时按同样的模板补一次，已下载记录不会全部显示「文件已移走」。
+            try:
+                old_name = t.get("filename") or ""
+                if t.get("status") == "done" and old_name:
+                    base_dir = get_download_dir()
+                    old_path = old_name if os.path.isabs(old_name) \
+                        else os.path.join(base_dir, old_name)
+                    if not os.path.exists(old_path):
+                        fixed = _target_name(t, os.path.basename(old_name))
+                        if fixed and fixed != os.path.basename(old_name) \
+                                and os.path.exists(os.path.join(base_dir, fixed)):
+                            t["filename"] = fixed
+            except Exception:
+                pass
             if t.get("status") in ("running", "paused"):
                 t["status"] = "error"
                 t["error"] = "应用已退出，下载未完成，请重试"
@@ -2326,6 +2760,19 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         return dest
 
     def do_download():
+        if not _take_download_slot(tid):
+            # 排队期间被取消 / 删除：不会有下载主体再去跑 finally，
+            # 状态容器必须在这里回收，否则取消标记会一直留在字典里。
+            with task_lock:
+                cur = tasks.get(tid)
+                if cur is None or cur.get("_worker") is worker_token:
+                    ydl_instances.pop(tid, None)
+                    pause_flags.pop(tid, None)
+                    pause_conds.pop(tid, None)
+                    cancel_flags.pop(tid, None)
+                    abort_flags.pop(tid, None)
+                    last_activity.pop(tid, None)
+            return
         tmpdir = tempfile.mkdtemp()
         try:
             if format_id.startswith(IMG_PREFIX):
@@ -2437,7 +2884,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 return
             _set_task(tid, status="done", progress=100,
                       total=os.path.getsize(fpath), downloaded=os.path.getsize(fpath),
-                      speed="", filename=os.path.basename(fpath))
+                      speed="", filename=os.path.basename(dest))
             _save_tasks(True)
         except Exception as e:
             # 看门狗已经写过更准确的「网络长时间无响应」时不要覆盖；
@@ -2453,6 +2900,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     t["speed"] = ""
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+            _download_slots.release()
             with task_lock:
                 t = tasks.get(tid)
                 # 当前这一轮仍是任务的主人，或任务已被删除：
@@ -2572,6 +3020,50 @@ def delete_task(task_id):
                     pass
         # 仍可能活跃任务的取消标记 / 暂停条件留给下载线程收尾时清理：
         # 这里提前 pop 会让正在下载的线程失去取消信号，继续白跑完整条链接。
+    except Exception:
+        pass
+    return "ok"
+
+
+def has_active_download(url, format_id):
+    """队列里是否已有相同的活跃任务；返回 "1"/"0"，避免每次轮询都带整份任务列表。"""
+    try:
+        with task_lock:
+            for t in tasks.values():
+                if t.get("status") not in ("running", "paused"):
+                    continue
+                if t.get("url") == url and t.get("formatId") == format_id:
+                    return "1"
+    except Exception:
+        pass
+    return "0"
+
+
+def clear_finished():
+    """清空已完成/已取消记录：只移除队列条目，下载目录里的文件保持不动。"""
+    try:
+        with task_lock:
+            keep = {}
+            for tid, t in tasks.items():
+                status = t.get("status", "")
+                canceled = status == "error" and t.get("error") == "已取消"
+                if status == "done":
+                    # 已完成的任务没有线程再用状态容器，可以直接回收。
+                    cancel_flags.pop(tid, None)
+                    pause_flags.pop(tid, None)
+                    pause_conds.pop(tid, None)
+                    abort_flags.pop(tid, None)
+                    last_activity.pop(tid, None)
+                    ydl_instances.pop(tid, None)
+                    continue
+                if canceled:
+                    # 取消是异步的，下载线程可能还在收尾；取消标记必须留给
+                    # 它自己的 finally 清理，否则线程会以为没被取消继续下载。
+                    continue
+                keep[tid] = t
+            tasks.clear()
+            tasks.update(keep)
+            _write_tasks(_task_snapshot_locked(), True)
     except Exception:
         pass
     return "ok"

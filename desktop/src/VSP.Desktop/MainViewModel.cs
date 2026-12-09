@@ -1078,7 +1078,7 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(IsFormatExpanded));
     }
 
-    public void Download(MediaFormat format)
+    public bool Download(MediaFormat format)
     {
         var baseTitle = string.IsNullOrWhiteSpace(_result?.Title) ? format.FormatId : _result.Title;
         // 图集每张图共用标题，把「图集 N」带上，下载目录里才不会互相覆盖。
@@ -1092,12 +1092,14 @@ public sealed class MainViewModel : BindableBase
                 (t.Status == "running" || t.Status == "paused")
                 && string.Equals(t.Url, req.Url, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(t.FormatId, req.FormatId, StringComparison.OrdinalIgnoreCase)))
-            return;
+            return false;
         var task = _services.Downloads.Start(req);
         _formatTasks[format] = task.TaskId;
         Status = "已加入下载队列：" + title;
         RebuildTasks();
-        FormatTasksChanged?.Invoke();    }
+        FormatTasksChanged?.Invoke();
+        return true;
+    }
 
     /// <summary>图集一键保存：跳过与封面重复的图，只下真正的图集图片。</summary>
     public void DownloadAllImages()
@@ -1110,8 +1112,15 @@ public sealed class MainViewModel : BindableBase
                            .ToList();
         if (picked.Count == 0) picked = images;
         if (picked.Count == 0) { Status = "没有可保存的图片"; return; }
-        foreach (var format in picked) Download(format);
-        Status = $"已加入 {picked.Count} 张图片 · 可在下载队列查看";
+        int added = 0, duplicate = 0;
+        foreach (var format in picked)
+        {
+            if (Download(format)) added++;
+            else duplicate++;
+        }
+        Status = duplicate == 0
+            ? $"已加入 {added} 张图片 · 可在下载队列查看"
+            : $"已加入 {added} 张图片" + (duplicate > 0 ? $"，{duplicate} 张已在队列" : "");
         Raise(nameof(CanSaveAllImages));
     }
 

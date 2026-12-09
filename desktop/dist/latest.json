@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.4",
-  "msi": "dist/Toolbox-Setup-v1.5.4.msi",
-  "size": 88717813,
-  "sha256": "192f8f1e7c9e690026186534f4713269ecb8547426b346eb490f285d60b824e3",
-  "notes": "· 修复 Windows 防火墙拦截入站 UDP 时看不到手机，新增局域网子网 TCP 探测\n· 多播放器网页按每段播放器配置解析，一页挂多段视频都能列出\n· 同一视频的 H.265 备用地址自动去重，播放与下载列表不再重复\n· 引擎任务 / 规则文件移出下载目录，旧版遗留文件自动迁移并清理",
+  "version": "1.5.5",
+  "msi": "dist/Toolbox-Setup-v1.5.5.msi",
+  "size": 88746805,
+  "sha256": "2d37c6eb78cc32701833800b8630690e41b95d5f78606e45d9c42fd521aa05ad",
+  "notes": "· 修复多播放器文章页只显示前 6 段：分段视频全部展开并显示总段数\n· 抖音分享链接 / 文案无水印解析：1080P 原画、720P、576P、原声、封面\n· 桌面端补齐抖音签名模块（abogus / sm3 / websign）\n· 修复 Windows 防火墙拦截入站 UDP 时看不到手机，新增局域网子网 TCP 探测\n· 多播放器网页按每段播放器配置解析，一页挂多段视频都能列出\n· 同一视频的 H.265 备用地址自动去重，播放与下载列表不再重复\n· 图集保存全部时正确统计已在队列的图片，不再虚报加入数量\n· 引擎任务 / 规则文件移出下载目录，旧版遗留文件自动迁移并清理",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.4/Toolbox-Setup-v1.5.4.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.4/Toolbox-Setup-v1.5.4.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.5/Toolbox-Setup-v1.5.5.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.5/Toolbox-Setup-v1.5.5.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.4"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.5"
 }
