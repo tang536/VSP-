@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.6.4**（versionCode 11604）｜桌面 **1.5.5**
+当前版本：Android **1.6.5**（versionCode 11605）｜桌面 **1.5.5**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -120,6 +120,7 @@ cd web/back  && dotnet run                     # 后端
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
 
+- 1.6.5（Android）：修复抖音分享视频预览报 ExoPlayer 3002 的问题——签名直链 query 里出现 hls / m3u8 字样时，不再把普通 MP4 误判成 HLS 清单，普通 MP4 继续按 ProgressiveMediaSource 播放
 - 1.6.4 / 1.5.5：修复多播放器文章页只显示前 6 段的问题（分段视频全部展开、按完整高度渲染并显示总段数）；抖音分享链接 / 文案无水印解析，支持 1080P 原画、720P、576P、原声与封面；桌面端补齐抖音签名模块
 - 1.6.3 / 1.5.4：Android 13+ 返回键逐级返回、浏览器会话恢复与退出入口、本机媒体概览与空态、引擎状态文件移出下载目录、多播放器页面逐段解析、Windows 防火墙下手机发现兜底、ASS 字幕标签清理；下载重复检测修复、同时下载限 2 路、Android 批量解析可取消并显示进度、下载队列可清空已完成记录、图集批量入队不再卡主线程
 - 1.6.2 / 1.5.3：批量链接解析、下载队列持久化与 Android 前台保活、图集多图并列保存、局域网文本 / 剪贴板互传、代理与 Cookie 设置、播放进度续播与字幕、最近播放、文件排序与批量重命名 / 删除、Android 剪贴板链接提示

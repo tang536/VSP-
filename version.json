@@ -3,12 +3,11 @@
     "version": "1.5.5"
   },
   "android": {
-    "version": "1.6.4",
-    "versionCode": 11604
+    "version": "1.6.5",
+    "versionCode": 11605
   },
   "tagPrefix": {
     "desktop": "desktop-v",
     "android": "v"
   }
 }
-

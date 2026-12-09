@@ -1,9 +1,9 @@
 {
-  "version": "1.6.4",
-  "versionCode": 11604,
-  "apk": "dist/VSP-Parse-v1.6.4.apk",
-  "size": 32148928,
-  "sha256": "97aac79a443e5ab738f8a9a6af7fbfd6505c45f8cb4c6bc3e8085c9362e93938",
+  "version": "1.6.5",
+  "versionCode": 11605,
+  "apk": "dist/VSP-Parse-v1.6.5.apk",
+  "size": 32149272,
+  "sha256": "427a9bf593da1dba00862b8120885b4e855be6ee73e1933e6831637f762d09cf",
   "date": "2026-12-09",
-  "notes": "v1.6.4\n\n1) 修复多播放器文章页只显示前 6 段：分段视频全部展开，按完整高度渲染，并显示总段数。\n2) 抖音分享链接 / 分享文案无水印解析：1080P 原画、720P、576P、原声、封面；纯 Python 签名，无需浏览器。\n3) 下载重复检测修复；同时下载限 2 路。\n4) 批量解析支持取消与进度显示；下载队列可清空已完成记录。\n5) 图集批量保存改为后台入队，不再卡主线程。"
+  "notes": "v1.6.5\n\n1) 修复抖音分享视频预览报 ExoPlayer 3002：签名直链的 query 里出现 hls / m3u8 字样时，不再把普通 MP4 误判成 HLS 清单。\n2) 普通 MP4 继续按 ProgressiveMediaSource 播放，预览不再卡在 Source error。"
 }

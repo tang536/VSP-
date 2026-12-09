@@ -7433,8 +7433,11 @@ public class MainActivity extends Activity {
         String proto = fmt == null ? "" : fmt.optString("protocol", "");
         String ext = fmt == null ? "" : fmt.optString("ext", "");
         String quality = fmt == null ? "" : fmt.optString("quality", "");
-        String low = (url == null ? "" : url) + " " + proto + " " + ext + " " + quality;
-        low = low.toLowerCase(Locale.ROOT);
+        // 只拿 path 判容器，绝不把整条 URL 拼进来做 contains：
+        // 抖音等 CDN 的签名 query 里会随机出现 hls / m3u8 字样（例如 hLS1k），
+        // 以前 low.contains("hls") 会把普通 MP4 误判成 HLS，
+        // ExoPlayer 用 HlsPlaylistParser 去读 MP4，直接报
+        // “Input does not start with the #EXTM3U header”，预览就是 3002。
         String path = "";
         try {
             path = Uri.parse(url == null ? "" : url).getPath();
@@ -7442,11 +7445,14 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         path = path.toLowerCase(Locale.ROOT);
-        if (path.endsWith(".m3u8") || low.contains(".m3u8") || low.contains("m3u8")
-                || low.contains("hls")) {
+        String extLower = ext.toLowerCase(Locale.ROOT);
+        String hint = (proto + " " + ext + " " + quality).toLowerCase(Locale.ROOT);
+        if (path.endsWith(".m3u8") || "m3u8".equals(extLower)
+                || hint.contains("m3u8") || hint.contains("hls")) {
             return KIND_HLS;
         }
-        if (path.endsWith(".mpd") || low.contains(".mpd") || proto.toLowerCase(Locale.ROOT).contains("dash")) {
+        if (path.endsWith(".mpd") || "mpd".equals(extLower)
+                || hint.contains(".mpd") || hint.contains("dash")) {
             return KIND_DASH;
         }
         return KIND_PROGRESSIVE;
