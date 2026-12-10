@@ -31,6 +31,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.media.MediaPlayer;
 import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
@@ -222,6 +223,7 @@ public class MainActivity extends Activity {
     private Python py;
     private volatile boolean pyReady = false;
     private volatile String lastTasksJson = "";
+    private String lastFormatTaskSig = "";
     private volatile String downloadDir = "";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ScheduledExecutorService taskPoller;
@@ -255,7 +257,7 @@ public class MainActivity extends Activity {
     private final Runnable hideLanLoading = () -> {
         if (lanLoading != null) lanLoading.setVisibility(View.GONE);
     };
-    private AlertDialog lanDevicesDialog;
+    private Dialog lanDevicesDialog;
     private LinearLayout lanDialogList;
     private LanCore.Device lanConnecting;
     private android.widget.ProgressBar lanPairingBar, lanTransferBar;
@@ -265,8 +267,8 @@ public class MainActivity extends Activity {
     private TextView lanFpsTrigger, lanFpsTriggerFull;
     private PopupWindow lanQualityPopup;
     private PopupWindow lanFpsPopup;
-    private ImageButton lanFullscreenButton, lanExitButton;
-    private ImageButton lanFullscreenExitButton, lanFullscreenExitControlButton;
+    private ImageButton lanFullscreenButton;
+    private ImageButton lanFullscreenExitButton;
     private ImageButton lanControlsHandle, lanControlsHandleFull;
     private int lanDefaultDisplayModeId = -1;
     private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
@@ -2493,9 +2495,7 @@ public class MainActivity extends Activity {
         lanFpsTrigger = pageLanDevice.findViewById(R.id.lan_fps_trigger);
         lanFpsTriggerFull = pageLanDevice.findViewById(R.id.lan_fps_trigger_full);
         lanFullscreenButton = pageLanDevice.findViewById(R.id.lan_fullscreen);
-        lanExitButton = pageLanDevice.findViewById(R.id.lan_exit);
         lanFullscreenExitButton = pageLanDevice.findViewById(R.id.lan_fullscreen_exit);
-        lanFullscreenExitControlButton = pageLanDevice.findViewById(R.id.lan_fullscreen_exit_control);
         lanControlsHandle = pageLanDevice.findViewById(R.id.lan_controls_handle);
         lanControlsHandleFull = pageLanDevice.findViewById(R.id.lan_controls_handle_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
@@ -2511,7 +2511,10 @@ public class MainActivity extends Activity {
         }
         if (lanControlButton != null) lanControlButton.post(this::positionLanControlButton);
 
-        pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
+        pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> {
+            if (lanControlling) stopLanControlAndShowDevice();
+            else switchPage(PAGE_LAN);
+        });
         pageLanDevice.findViewById(R.id.lan_device_more).setOnClickListener(this::showLanDeviceMenu);
         pageLanDevice.findViewById(R.id.lan_dir_up).setOnClickListener(v -> {
             if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
@@ -2528,8 +2531,7 @@ public class MainActivity extends Activity {
         });
         lanFullscreenButton.setOnClickListener(v -> setLanFullscreen(true));
         lanFullscreenExitButton.setOnClickListener(v -> setLanFullscreen(false));
-        lanExitButton.setOnClickListener(v -> stopLanControlAndShowDevice());
-        lanFullscreenExitControlButton.setOnClickListener(v -> stopLanControlAndShowDevice());
+        // 退出远控统一走系统返回键；控制画面不再放红色 X，避免压住画面。
         // 画面本身只负责远控输入；唤出/收起浮层统一走右侧常驻手柄。
         lanControlsHandle.setOnClickListener(v -> toggleLanControls());
         lanControlsHandleFull.setOnClickListener(v -> toggleLanControls());
@@ -2682,7 +2684,7 @@ public class MainActivity extends Activity {
         final String[] labels = {"480p", "720p", "1080p", "2K"};
 
         LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        box.setOrientation(LinearLayout.HORIZONTAL);
         int pad = dp(3);
         box.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
@@ -2695,43 +2697,27 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length; i++) {
             final int index = i;
             boolean active = values[i].equals(lanQuality);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), 0, dp(4), 0);
-            row.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
+            TextView item = new TextView(this);
+            item.setText(labels[i]);
+            item.setTextSize(11);
+            item.setGravity(Gravity.CENTER);
+            item.setTextColor(active ? P.accentInk : P.text);
+            item.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            item.setLayoutParams(new LinearLayout.LayoutParams(0, dp(26), 1f));
             GradientDrawable rowShape = new GradientDrawable();
             rowShape.setColor(active ? P.soft : Color.TRANSPARENT);
             rowShape.setCornerRadius(dp(7));
-            row.setBackground(new android.graphics.drawable.RippleDrawable(
+            item.setBackground(new android.graphics.drawable.RippleDrawable(
                     ColorStateList.valueOf(0x33FFC400), rowShape, null));
-
-            TextView title = new TextView(this);
-            title.setText(labels[i]);
-            title.setTextSize(12);
-            title.setTextColor(active ? P.accentInk : P.text);
-            title.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
-            row.addView(title, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView check = new TextView(this);
-            check.setText(active ? "✓" : "");
-            check.setTextSize(12);
-            check.setTextColor(P.accentInk);
-            check.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
-                    dp(16), ViewGroup.LayoutParams.MATCH_PARENT);
-            row.addView(check, checkLp);
-
-            row.setOnClickListener(v -> {
+            item.setOnClickListener(v -> {
                 setLanQuality(values[index]);
                 if (lanQualityPopup != null) lanQualityPopup.dismiss();
             });
-            box.addView(row);
+            box.addView(item);
         }
 
-        int width = dp(96);
+        // 横向一排胶囊，比竖排菜单矮一半，不再盖住半个远控画面。
+        int width = dp(196);
         final PopupWindow popup = new PopupWindow(box, width,
                 ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -2798,7 +2784,7 @@ public class MainActivity extends Activity {
         final String[] labels = {"30帧", "60帧", "90帧", "120帧"};
 
         LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        box.setOrientation(LinearLayout.HORIZONTAL);
         int pad = dp(3);
         box.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
@@ -2811,43 +2797,26 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length; i++) {
             final int value = values[i];
             boolean active = value == lanFps;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), 0, dp(4), 0);
-            row.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
+            TextView item = new TextView(this);
+            item.setText(labels[i]);
+            item.setTextSize(11);
+            item.setGravity(Gravity.CENTER);
+            item.setTextColor(active ? P.accentInk : P.text);
+            item.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            item.setLayoutParams(new LinearLayout.LayoutParams(0, dp(26), 1f));
             GradientDrawable rowShape = new GradientDrawable();
             rowShape.setColor(active ? P.soft : Color.TRANSPARENT);
             rowShape.setCornerRadius(dp(7));
-            row.setBackground(new android.graphics.drawable.RippleDrawable(
+            item.setBackground(new android.graphics.drawable.RippleDrawable(
                     ColorStateList.valueOf(0x33FFC400), rowShape, null));
-
-            TextView title = new TextView(this);
-            title.setText(labels[i]);
-            title.setTextSize(12);
-            title.setTextColor(active ? P.accentInk : P.text);
-            title.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
-            row.addView(title, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView check = new TextView(this);
-            check.setText(active ? "✓" : "");
-            check.setTextSize(12);
-            check.setTextColor(P.accentInk);
-            check.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
-                    dp(16), ViewGroup.LayoutParams.MATCH_PARENT);
-            row.addView(check, checkLp);
-
-            row.setOnClickListener(v -> {
+            item.setOnClickListener(v -> {
                 setLanFps(value);
                 if (lanFpsPopup != null) lanFpsPopup.dismiss();
             });
-            box.addView(row);
+            box.addView(item);
         }
 
-        int width = dp(96);
+        int width = dp(196);
         final PopupWindow popup = new PopupWindow(box, width,
                 ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -2875,12 +2844,9 @@ public class MainActivity extends Activity {
     private void refreshLanControlChrome() {
         if (P == null) return;
         int dark = 0x99000000;
-        int danger = 0xCCB3261E;
         int edge = 0x33FFFFFF;
         styleLanOrb(lanFullscreenButton, dark, edge, true);
-        styleLanOrb(lanExitButton, danger, edge, true);
         styleLanOrb(lanFullscreenExitButton, dark, edge, true);
-        styleLanOrb(lanFullscreenExitControlButton, danger, edge, true);
         styleLanOrb(lanControlsHandle, dark, edge, true);
         styleLanOrb(lanControlsHandleFull, dark, edge, true);
     }
@@ -3152,12 +3118,14 @@ public class MainActivity extends Activity {
         if (lan == null) return;
         if (lan.getConnectedDevice() == null && lanSelected == null) return;
         String name = lanSelected != null ? lanSelected.name : "当前设备";
-        dialogBuilder()
-                .setTitle("断开连接")
-                .setMessage("确定要断开与 " + name + " 的连接吗？断开后需要重新申请。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("断开", (dialog, which) -> disconnectLan())
-                .show();
+        Dialog dialog = createLanDialog(
+                "断开连接",
+                "确定要断开与 " + name + " 的连接吗？断开后需要重新申请。",
+                null,
+                "取消", null,
+                "断开", this::disconnectLan,
+                true);
+        dialog.show();
     }
 
     private void disconnectLan() {
@@ -3171,31 +3139,180 @@ public class MainActivity extends Activity {
 
     /** 设备页右上角：附近设备与断开连接收进菜单，底部不再占用一整行。 */
     private void showLanDeviceMenu(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "附近设备");
-        menu.getMenu().add(0, 2, 1, "断开连接");
-        menu.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 1) showLanDevicesDialog();
-            else confirmDisconnectLan();
-            return true;
+        if (anchor == null || P == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+
+        TextView nearby = lanternMenuRow("附近设备", P.text);
+        TextView disconnect = lanternMenuRow("断开连接", P.danger);
+
+        int width = dp(154);
+        PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+
+        nearby.setOnClickListener(v -> {
+            popup.dismiss();
+            showLanDevicesDialog();
         });
-        menu.show();
+        disconnect.setOnClickListener(v -> {
+            popup.dismiss();
+            confirmDisconnectLan();
+        });
+        box.addView(nearby, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(disconnect, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
+        int y = loc[1] + anchor.getHeight() + dp(4);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    /** 自定义菜单行，避免 PopupMenu 在部分 ROM 上回落到系统默认蓝紫弹窗。 */
+    private TextView lanternMenuRow(String text, int color) {
+        TextView row = new TextView(this);
+        row.setText(text);
+        row.setTextSize(13);
+        row.setTextColor(color);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), 0, dp(12), 0);
+        row.setClickable(true);
+        row.setFocusable(true);
+        RippleDrawable ripple = new RippleDrawable(
+                ColorStateList.valueOf(0x33FFC400),
+                new ColorDrawable(Color.TRANSPARENT), null);
+        row.setBackground(ripple);
+        return row;
     }
 
     /** 弹出「附近设备」对话框：只有自动发现的设备列表。 */
     private void showLanDevicesDialog() {
-        if (lan == null) return;
+        if (lan == null || P == null) return;
         View view = getLayoutInflater().inflate(R.layout.dialog_lan_devices, null);
         applyThemeToTree(view);
         lanDialogList = view.findViewById(R.id.ldd_list);
         fillLanDialogList();
-        lanDevicesDialog = dialogBuilder()
-                .setTitle("附近设备")
-                .setView(view)
-                .setNegativeButton("关闭", null)
-                .create();
-        lanDevicesDialog.show();
-        styleDialogPanel(lanDevicesDialog);
+        final Dialog dialog = createLanDialog(
+                "附近设备", null, view,
+                "关闭", null,
+                null, null,
+                false);
+        lanDevicesDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (lanDevicesDialog == dialog) lanDevicesDialog = null;
+        });
+        dialog.show();
+    }
+
+    /**
+     * 统一的自定义弹窗：标题、正文、内容和底部按钮都用 App 的色板，
+     * 不依赖 AlertDialog 在各家 ROM 上的默认样式。
+     */
+    private Dialog createLanDialog(String title, String message, View content,
+                                   String negativeText, Runnable negativeAction,
+                                   String positiveText, Runnable positiveAction,
+                                   boolean positiveDanger) {
+        Dialog dialog = new Dialog(dialogContext());
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(18), dp(18), dp(14));
+        card.setBackground(updateRoundRect(P.card, dp(18), 1, P.divider));
+        card.setElevation(dp(8));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextSize(17);
+        titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleView.setTextColor(P.text);
+        card.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (message != null && !message.isEmpty()) {
+            TextView messageView = new TextView(this);
+            messageView.setText(message);
+            messageView.setTextSize(13);
+            messageView.setTextColor(P.dim);
+            messageView.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8);
+            card.addView(messageView, lp);
+        }
+
+        if (content != null) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(12);
+            card.addView(content, lp);
+        }
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionsLp.topMargin = dp(16);
+        card.addView(actions, actionsLp);
+
+        if (negativeText != null) {
+            actions.addView(createLanDialogButton(dialog, negativeText, 0, negativeAction));
+        }
+        if (positiveText != null) {
+            actions.addView(createLanDialogButton(dialog, positiveText,
+                    positiveDanger ? 2 : 1, positiveAction));
+        }
+
+        dialog.setContentView(card, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.35f);
+        }
+        dialog.setOnShowListener(ignored -> {
+            Window w = dialog.getWindow();
+            if (w == null) return;
+            int maxWidth = getResources().getDisplayMetrics().widthPixels - dp(40);
+            w.setLayout(Math.min(dp(340), maxWidth), ViewGroup.LayoutParams.WRAP_CONTENT);
+        });
+        return dialog;
+    }
+
+    private TextView createLanDialogButton(Dialog dialog, String text, int style, Runnable action) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setTextSize(13);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.DEFAULT, style == 0 ? Typeface.NORMAL : Typeface.BOLD);
+        button.setPadding(dp(16), 0, dp(16), 0);
+
+        int fill = style == 1 ? P.accent : style == 2 ? P.errorBg : P.soft;
+        int ink = style == 1 ? P.onAccent : style == 2 ? P.danger : P.text;
+        button.setTextColor(ink);
+        GradientDrawable bg = updateRoundRect(fill, dp(12), 0, 0);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x33FFC400), bg, null));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        lp.leftMargin = dp(8);
+        button.setLayoutParams(lp);
+        button.setOnClickListener(v -> {
+            try { dialog.dismiss(); } catch (Throwable ignored) { }
+            if (action != null) action.run();
+        });
+        return button;
     }
 
     private void fillLanDialogList() {
@@ -3648,17 +3765,27 @@ public class MainActivity extends Activity {
         lanControlCid = cid;
         // 旧版被控端只认 tap/swipe；等 /screen-stream 握手成功后再切到 down/move/up。
         lanLegacyPeer = true;
+        // 先留在竖屏的取景框里，用户点右下角全屏再进横屏；
+        // 不再自动旋转，避免每次远控都把手机从手里“甩”成横屏。
         lanControlPanel.setVisibility(View.VISIBLE);
-        // 远控期间隐藏标题栏、发送入口和主按钮，让画面占满整页；控件放进会自动隐藏的浮层。
-        setLanPageImmersive(true);
-        // 手机竖屏看 16:9 桌面会留下上下大块黑边，进入远控直接转横屏全屏。
-        setLanFullscreen(true);
+        // 内嵌远控保持设备页的头和共享目录，只把摄像机区域换成实时画面；
+        // 不进沉浸模式，用户点右下角全屏再横屏铺满。
+        setLanPageImmersive(false);
+        if (lanControlButton != null) lanControlButton.setVisibility(View.GONE);
+        setLanFullscreen(false);
         if (lanControlLoading != null) lanControlLoading.setVisibility(View.VISIBLE);
         showLanControls(false);
         refreshLanQualityUi();
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.GONE);
-        showLanFiles(false);
+        if (lanTransferEnabled) {
+            showLanFiles(true);
+            refreshLanFiles();
+        } else {
+            showLanFiles(false);
+        }
         if (lanStatusText != null) lanStatusText.setText("正在加载 " + dev.name + " 的屏幕…");
+        // 没有红色 X 之后，必须让用户知道返回键就是退出远控。
+        Toast.makeText(this, "按返回键退出远程控制", Toast.LENGTH_SHORT).show();
         stopLanScreenStream();
         stopLanInputLoop();
         lanLastFrameBytes = null;
@@ -4009,6 +4136,9 @@ public class MainActivity extends Activity {
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
         hideLanControlsNow();
         setLanPageImmersive(false);
+        // 竖屏内嵌远控也会隐藏系统栏；退出时必须显式恢复，不能依赖 setLanFullscreen(false)
+        // 的 early-return（lanFullscreen 本来就是 false）。
+        applyImmersive(false);
         if (lanControlLoading != null) lanControlLoading.setVisibility(View.GONE);
         resetLanFps();
         releaseLanScreenBitmap();
@@ -4366,12 +4496,18 @@ public class MainActivity extends Activity {
         lanFullscreenHost.setVisibility(on ? View.VISIBLE : View.GONE);
         try {
             if (on) {
+                setLanPageImmersive(true);
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 applyImmersive(true);
             } else {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                // 退出全屏回到设备页内嵌布局：恢复页头/文件区，同时仍保持“控制中”状态。
+                setLanPageImmersive(false);
+                if (lanControlling && lanControlButton != null) {
+                    lanControlButton.setVisibility(View.GONE);
+                }
                 applyImmersive(false);
             }
         } catch (Throwable ignored) { }
@@ -5325,6 +5461,14 @@ public class MainActivity extends Activity {
                 Button b = dialog.getButton(which);
                 if (b != null) b.setTextColor(actionColor);
             }
+            // 标题和正文也显式上色，避免浅色/深色切换后仍沿用系统 Material 的默认墨色。
+            TextView title = window.findViewById(android.R.id.title);
+            if (title != null) {
+                title.setTextColor(P.text);
+                title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            }
+            TextView message = window.findViewById(android.R.id.message);
+            if (message != null) message.setTextColor(P.dim);
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         } catch (Throwable ignored) {
         }
@@ -5675,6 +5819,11 @@ public class MainActivity extends Activity {
             // 远控全屏下按返回直接结束远控，避免退回竖屏内嵌画面留下上下大黑边。
             if (lanControlling) stopLanControlAndShowDevice();
             else setLanFullscreen(false);
+            return;
+        }
+        if (lanControlling) {
+            // 竖屏内嵌远控没有红色 X，返回键负责退出，不能只切回列表页把拉流线程留在后台。
+            stopLanControlAndShowDevice();
             return;
         }
         if (fullscreen) {
@@ -12642,6 +12791,26 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    /** 解析页格式行的下载状态签名；任务状态一变就重绘按钮。 */
+    private String formatTaskSignature() {
+        StringBuilder sb = new StringBuilder();
+        for (JSONObject o : activeTasks) {
+            sb.append(o.optString("url", "")).append('|')
+                    .append(o.optString("formatId", "")).append('|')
+                    .append(o.optString("status", "")).append('|')
+                    .append(o.optInt("progress", 0)).append('|')
+                    .append(o.optString("taskId", "")).append(';');
+        }
+        for (JSONObject o : finishedTasks) {
+            sb.append(o.optString("url", "")).append('|')
+                    .append(o.optString("formatId", "")).append('|')
+                    .append(o.optString("status", "")).append('|')
+                    .append(downloadedFileMissing(o.optString("filename", "")) ? '0' : '1')
+                    .append(';');
+        }
+        return sb.toString();
+    }
+
     private void renderTasks(List<JSONObject> active, List<JSONObject> finished) {
         activeTasks = active;
         finishedTasks = finished;
@@ -12651,6 +12820,15 @@ public class MainActivity extends Activity {
         }
         if (finishedAdapter != null && syncList(finishedAdapter.data, finished)) {
             finishedAdapter.notifyDataSetChanged();
+        }
+        // 解析页的下载图标跟随任务状态（下载中 / 已完成）切换；
+        // 只有状态签名变化才重绘格式列表，避免每 2 秒轮询都把列表闪一下。
+        String formatSig = formatTaskSignature();
+        if (!formatSig.equals(lastFormatTaskSig)) {
+            lastFormatTaskSig = formatSig;
+            if (formatAdapter != null && !formatAdapter.data.isEmpty()) {
+                formatAdapter.notifyDataSetChanged();
+            }
         }
         boolean empty = active.isEmpty() && finished.isEmpty();
         boolean hasActive = !active.isEmpty();
@@ -13018,9 +13196,33 @@ public class MainActivity extends Activity {
                 updateSelectionBar();
             });
 
+            // 同一个 formatId 的下载任务：下载中显示进度环，完成后换成刷新图标。
+            JSONObject matchingTask = formatTask(f);
+            boolean downloading = isFormatDownloading(matchingTask);
+            boolean downloaded = isFormatDownloaded(matchingTask);
+            if (downloading) {
+                int pct = (int) Math.round(matchingTask.optDouble("progress", 0));
+                h.downloadProgress.setProgress(pct);
+            }
+            h.downloadProgress.setVisibility(downloading ? View.VISIBLE : View.GONE);
+            h.btnDownload.setEnabled(!downloading);
+            if (downloading) {
+                h.btnDownload.setImageDrawable(null);
+                h.btnDownload.setContentDescription("正在下载");
+            } else {
+                h.btnDownload.setImageResource(downloaded
+                        ? R.drawable.ic_refresh : R.drawable.ic_download);
+                h.btnDownload.setContentDescription(downloaded ? "重新下载" : "下载");
+            }
+
             h.btnDownload.setOnClickListener(v -> {
                 if (choosing) toggleSelect(key);
-                else startDownload(f, false);
+                else if (isFormatDownloading(formatTask(f))) {
+                    Toast.makeText(MainActivity.this, "正在下载，完成后可重新下载",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    startDownload(f, false);
+                }
             });
             h.itemView.setOnClickListener(v -> {
                 if (choosing) toggleSelect(key);
@@ -13038,9 +13240,63 @@ public class MainActivity extends Activity {
             return data.size();
         }
 
+        /** 当前格式对应的任务：优先下载中的任务，避免旧完成记录盖住新任务。 */
+        private JSONObject formatTask(JSONObject f) {
+            String formatId = f.optString("formatId", "");
+            if (formatId.isEmpty()) return null;
+            for (JSONObject t : activeTasks) {
+                if (sameFormatTask(t, formatId)) return t;
+            }
+            for (JSONObject t : finishedTasks) {
+                if (sameFormatTask(t, formatId)) return t;
+            }
+            return null;
+        }
+
+        private boolean sameFormatTask(JSONObject t, String formatId) {
+            if (currentUrl == null || !currentUrl.equals(t.optString("url", ""))) return false;
+            String taskFormat = t.optString("formatId", "");
+            if (formatId.equals(taskFormat)) return true;
+            // 下载重试会换 CDN 域名，formatId 的 host 会变但路径相同；按路径兜底，进度才接得上。
+            return sameFormatPath(formatId, taskFormat);
+        }
+
+        private boolean sameFormatPath(String a, String b) {
+            String pa = formatPathOf(a);
+            String pb = formatPathOf(b);
+            return !pa.isEmpty() && pa.equals(pb);
+        }
+
+        private String formatPathOf(String formatId) {
+            if (formatId == null) return "";
+            int colon = formatId.indexOf(':');
+            String raw = colon >= 0 ? formatId.substring(colon + 1) : formatId;
+            try {
+                String path = java.net.URI.create(raw).getPath();
+                return path == null ? "" : path;
+            } catch (Throwable ignored) {
+                int q = raw.indexOf('?');
+                return q >= 0 ? raw.substring(0, q) : raw;
+            }
+        }
+
+        private boolean isFormatDownloading(JSONObject t) {
+            if (t == null) return false;
+            String status = t.optString("status", "");
+            return "running".equals(status) || "paused".equals(status);
+        }
+
+        private boolean isFormatDownloaded(JSONObject t) {
+            if (t == null) return false;
+            // 只要这个格式曾经下载成功，按钮就显示“刷新/重新下载”。
+            // 文件被移动或删除时也保留刷新图标，用户可以直接再下一份。
+            return "done".equals(t.optString("status", ""));
+        }
+
         class VH extends RecyclerView.ViewHolder {
             TextView quality, meta, size, badge;
             ImageView icon, btnDownload;
+            DownloadProgressView downloadProgress;
             CheckBox check;
 
             VH(View v) {
@@ -13051,6 +13307,7 @@ public class MainActivity extends Activity {
                 badge = v.findViewById(R.id.f_badge);
                 icon = v.findViewById(R.id.f_icon);
                 btnDownload = v.findViewById(R.id.btn_download);
+                downloadProgress = v.findViewById(R.id.f_download_progress);
                 check = v.findViewById(R.id.f_check);
             }
         }

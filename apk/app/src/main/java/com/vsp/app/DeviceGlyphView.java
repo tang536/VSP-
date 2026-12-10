@@ -11,23 +11,22 @@ import android.view.View;
 import androidx.annotation.NonNull;
 
 /**
- * 已连接设备示意图：电脑画显示器，手机画手机。
- * 纯本地绘制，不依赖图片资源，深色/浅色主题都能跟随。
+ * 已连接设备页的“远程画面”取景框。
+ *
+ * <p>不再画显示器/手机插画：设备类型已经写在页头，插画只会把中间一大块黑色区域
+ * 填成“等待连接”的假设备。这里改成目标检测工作台摄像头区域那种取景框——
+ * 一块 16:9 的深色画布、细边框和四角对焦括号，远程控制按钮由 Activity
+ * 按 {@link #getScreenRect(RectF)} 精确放在框内。</p>
  */
 public final class DeviceGlyphView extends View {
 
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF body = new RectF();
-    private final RectF screen = new RectF();
+    private final RectF frame = new RectF();
 
     private boolean phone;
-    private String label = "";
-    private String sub = "";
-    private int accent = Color.parseColor("#f97316");
-    private int line = Color.parseColor("#8b909a");
-    private int titleColor = Color.parseColor("#e8eaed");
+    private int accent = Color.parseColor("#FFC400");
+    private int line = Color.parseColor("#9B9B93");
 
     public DeviceGlyphView(Context context) {
         this(context, null);
@@ -40,146 +39,99 @@ public final class DeviceGlyphView extends View {
     public DeviceGlyphView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(dp(2.2f));
         stroke.setStrokeCap(Paint.Cap.ROUND);
         fill.setStyle(Paint.Style.FILL);
-        text.setTextAlign(Paint.Align.CENTER);
     }
 
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
+    /** 保留接口：当前取景框对手机/电脑使用同一形状，类型文字在页头展示。 */
     public void setDevice(boolean isPhone, String name, String kindText) {
         phone = isPhone;
-        label = name == null ? "" : name;
-        sub = kindText == null ? "" : kindText;
         invalidate();
     }
 
     public void setColors(int accentColor, int lineColor, int titleTextColor) {
         accent = accentColor;
         line = lineColor;
-        titleColor = titleTextColor;
         invalidate();
     }
 
-    /**
-     * 当前设备示意图里“屏幕”的矩形（View 坐标）。
-     * 已连接页把远程控制按钮摆进这块区域，避免按钮压在显示器边框或设备名上。
-     */
-    public void getScreenRect(RectF out) {
-        if (out == null) return;
+    private void computeFrame() {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) {
+            frame.setEmpty();
+            return;
+        }
+        float pad = dp(18);
+        float maxW = Math.max(0, w - pad * 2f);
+        float maxH = Math.max(0, h - pad * 2f);
+        // 摄像头画面按 16:9 取景；竖屏页里上下留出的黑色是取景框外的留白，
+        // 不再塞一个显示器支架把空白填满。
+        float fw = maxW;
+        float fh = fw * 9f / 16f;
+        if (fh > maxH) {
+            fh = maxH;
+            fw = fh * 16f / 9f;
+        }
+        float cx = w / 2f, cy = h / 2f;
+        frame.set(cx - fw / 2f, cy - fh / 2f, cx + fw / 2f, cy + fh / 2f);
+    }
+
+    /** 当前取景框矩形（View 坐标）；远程控制按钮按它居中。 */
+    public void getScreenRect(RectF out) {
+        if (out == null) return;
+        computeFrame();
+        if (frame.isEmpty()) {
             out.setEmpty();
             return;
         }
-        float labelArea = dp(58);
-        float areaH = Math.max(dp(80), h - labelArea);
-        float cx = w / 2f;
-        float cy = areaH / 2f;
-        float unit = Math.min(w * 0.62f, areaH * 0.86f);
-        if (phone) {
-            float pw = unit * 0.44f;
-            float ph = unit * 0.86f;
-            float left = cx - pw / 2f;
-            float top = cy - ph / 2f;
-            out.set(left + dp(8), top + dp(12), left + pw - dp(8), top + ph - dp(12));
-        } else {
-            float sh = unit * 0.60f;
-            float left = cx - unit / 2f;
-            float top = cy - sh / 2f - unit * 0.06f;
-            out.set(left + dp(10), top + dp(10), left + unit - dp(10), top + sh - dp(10));
-        }
+        out.set(frame);
     }
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        computeFrame();
+        if (frame.isEmpty()) return;
 
-        // 示意图占上半部分，文字在下方
-        float labelArea = dp(58);
-        float areaH = Math.max(dp(80), h - labelArea);
-        float cx = w / 2f;
-        float cy = areaH / 2f;
-        float unit = Math.min(w * 0.62f, areaH * 0.86f);
-        if (phone) drawPhone(canvas, cx, cy, unit);
-        else drawMonitor(canvas, cx, cy, unit);
-
-        text.setColor(titleColor);
-        text.setTextSize(dp(15));
-        text.setFakeBoldText(true);
-        canvas.drawText(label, cx, areaH + dp(22), text);
-
-        text.setColor(line);
-        text.setTextSize(dp(11));
-        text.setFakeBoldText(false);
-        canvas.drawText(sub, cx, areaH + dp(40), text);
-    }
-
-    private void drawMonitor(Canvas canvas, float cx, float cy, float unit) {
-        float sh = unit * 0.60f;
-        float left = cx - unit / 2f;
-        float top = cy - sh / 2f - unit * 0.06f;
-        body.set(left, top, left + unit, top + sh);
-
-        fill.setColor(Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent)));
+        float radius = dp(14);
+        // 取景框内部保持纯黑，和周围留白融为一体，只靠边框和对焦角定义区域。
         fill.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(body, dp(10), dp(10), fill);
+        fill.setColor(Color.BLACK);
+        canvas.drawRoundRect(frame, radius, radius, fill);
 
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(dp(1.2f));
+        stroke.setColor(Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent)));
+        canvas.drawRoundRect(frame, radius, radius, stroke);
+
+        // 内侧细线，避免只有四角括号时中间显得太空。
+        RectF inner = new RectF(frame);
+        inner.inset(dp(8), dp(8));
+        stroke.setStrokeWidth(dp(0.8f));
+        stroke.setColor(Color.argb(30, Color.red(line), Color.green(line), Color.blue(line)));
+        canvas.drawRoundRect(inner, radius - dp(4), radius - dp(4), stroke);
+
+        // 四角对焦括号：目标检测摄像头区域的视觉锚点。
+        float len = Math.min(dp(26), Math.min(frame.width(), frame.height()) * 0.16f);
+        float inset = dp(2);
+        float left = frame.left + inset, top = frame.top + inset;
+        float right = frame.right - inset, bottom = frame.bottom - inset;
+        stroke.setStrokeWidth(dp(3));
         stroke.setColor(accent);
-        canvas.drawRoundRect(body, dp(10), dp(10), stroke);
 
-        // 屏幕内高光
-        screen.set(body.left + dp(10), body.top + dp(10), body.right - dp(10), body.bottom - dp(10));
-        stroke.setColor(Color.argb(90, Color.red(line), Color.green(line), Color.blue(line)));
-        stroke.setStrokeWidth(dp(1.4f));
-        canvas.drawRoundRect(screen, dp(4), dp(4), stroke);
-        stroke.setStrokeWidth(dp(2.2f));
-
-        // 支架与底座
-        float standTop = body.bottom;
-        float standBottom = body.bottom + unit * 0.10f;
-        stroke.setColor(line);
-        canvas.drawLine(cx, standTop, cx, standBottom, stroke);
-        float baseW = unit * 0.34f;
-        canvas.drawLine(cx - baseW / 2f, standBottom, cx + baseW / 2f, standBottom, stroke);
-    }
-
-    private void drawPhone(Canvas canvas, float cx, float cy, float unit) {
-        float pw = unit * 0.44f;
-        float ph = unit * 0.86f;
-        float left = cx - pw / 2f;
-        float top = cy - ph / 2f;
-        body.set(left, top, left + pw, top + ph);
-
-        fill.setColor(Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent)));
-        fill.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(body, dp(16), dp(16), fill);
-
-        stroke.setColor(accent);
-        canvas.drawRoundRect(body, dp(16), dp(16), stroke);
-
-        // 屏幕
-        screen.set(body.left + dp(8), body.top + dp(12), body.right - dp(8), body.bottom - dp(12));
-        stroke.setColor(Color.argb(90, Color.red(line), Color.green(line), Color.blue(line)));
-        stroke.setStrokeWidth(dp(1.4f));
-        canvas.drawRoundRect(screen, dp(10), dp(10), stroke);
-        stroke.setStrokeWidth(dp(2.2f));
-
-        // 刘海
-        float notchW = pw * 0.34f;
-        float notchH = dp(6);
-        RectF notch = new RectF(cx - notchW / 2f, body.top + dp(5), cx + notchW / 2f, body.top + dp(5) + notchH);
-        fill.setColor(line);
-        fill.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(notch, notchH / 2f, notchH / 2f, fill);
-
-        // 底部指示条
-        float barW = pw * 0.30f;
-        float barY = body.bottom - dp(6);
-        stroke.setColor(line);
-        canvas.drawLine(cx - barW / 2f, barY, cx + barW / 2f, barY, stroke);
+        // 左上
+        canvas.drawLine(left, top, left + len, top, stroke);
+        canvas.drawLine(left, top, left, top + len, stroke);
+        // 右上
+        canvas.drawLine(right - len, top, right, top, stroke);
+        canvas.drawLine(right, top, right, top + len, stroke);
+        // 左下
+        canvas.drawLine(left, bottom - len, left, bottom, stroke);
+        canvas.drawLine(left, bottom, left + len, bottom, stroke);
+        // 右下
+        canvas.drawLine(right, bottom - len, right, bottom, stroke);
+        canvas.drawLine(right - len, bottom, right, bottom, stroke);
     }
 }

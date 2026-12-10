@@ -101,16 +101,27 @@
             android:tag="dim"
             android:textSize="11sp"
             android:singleLine="true" />
-        <ImageButton
-            android:id="@+id/btn_download"
+        <FrameLayout
             android:layout_width="38dp"
             android:layout_height="38dp"
-            android:layout_marginTop="2dp"
-            android:src="@drawable/ic_download"
-            android:tag="download_btn"
-            android:scaleType="fitCenter"
-            android:padding="9dp"
-            android:background="#fff3c4"
-            android:contentDescription="下载" />
+            android:layout_marginTop="2dp">
+            <ImageButton
+                android:id="@+id/btn_download"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:src="@drawable/ic_download"
+                android:tag="download_btn"
+                android:scaleType="fitCenter"
+                android:padding="9dp"
+                android:background="#fff3c4"
+                android:contentDescription="下载" />
+            <com.vsp.app.DownloadProgressView
+                android:id="@+id/f_download_progress"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 </LinearLayout>

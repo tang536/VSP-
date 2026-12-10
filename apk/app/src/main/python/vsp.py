@@ -3078,6 +3078,9 @@ def get_tasks():
                 "status": t.get("status", "running"), "progress": t.get("progress", 0),
                 "speed": t.get("speed", ""), "filename": t.get("filename", ""),
                 "error": t.get("error", ""), "thumb": t.get("thumb", ""),
+                # 解析页的格式行要按「页面 URL + formatId」对应到具体下载任务，
+                # 才能把下载图标切成进度环 / 完成后的重新下载图标。
+                "url": t.get("url", ""), "formatId": t.get("formatId", ""),
                 # 列表要显示「已下载 / 总大小」，以前漏了这两个字段，
                 # 界面拿到的一直是 0，只能显示「连接中…」
                 "total": int(t.get("total") or 0),

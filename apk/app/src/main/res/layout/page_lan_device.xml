@@ -147,11 +147,15 @@
                 android:textStyle="bold" />
 
             <!-- 远控面板：画面铺满，控件放在自动隐藏的浮层里 -->
-            <FrameLayout
+            <com.vsp.app.SixteenNineFrameLayout
                 android:id="@+id/lan_control_panel"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="#000000"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_marginStart="18dp"
+                android:layout_marginEnd="18dp"
+                android:background="@drawable/lan_control_frame"
+                android:clipToOutline="true"
                 android:visibility="gone"
                 tools:visibility="visible">
 
@@ -184,12 +188,14 @@
                     android:clickable="false"
                     android:focusable="false">
 
+                    <!-- 帧率放到右上角；退出远控不再用红色 X，按返回键结束 -->
                     <TextView
                         android:id="@+id/lan_stream_fps"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="top|start"
-                        android:layout_margin="10dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginEnd="12dp"
                         android:paddingStart="8dp"
                         android:paddingEnd="8dp"
                         android:paddingTop="3dp"
@@ -199,20 +205,6 @@
                         android:textColor="#5ee7a8"
                         android:textSize="10sp"
                         android:textStyle="bold" />
-
-                    <!-- 右上角：退出远控（红色） -->
-                    <ImageButton
-                        android:id="@+id/lan_exit"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:layout_gravity="top|end"
-                        android:layout_marginTop="12dp"
-                        android:layout_marginEnd="12dp"
-                        android:background="@drawable/lan_orb"
-                        android:contentDescription="退出远控"
-                        android:padding="11dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_close" />
 
                     <!-- 左下角：画质 + 帧率两个胶囊，只写当前档位；右下角：全屏 -->
                     <LinearLayout
@@ -283,7 +275,7 @@
                     android:padding="9dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_tune" />
-            </FrameLayout>
+            </com.vsp.app.SixteenNineFrameLayout>
         </FrameLayout>
 
         <!-- 文件浏览：与预览区上下分栏，不再覆盖预览 -->
@@ -389,12 +381,14 @@
             android:clickable="false"
             android:focusable="false">
 
+            <!-- 帧率放到右上角；退出远控不再用红色 X，按返回键结束 -->
             <TextView
                 android:id="@+id/lan_stream_fps_full"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="top|start"
-                android:layout_margin="10dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="12dp"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp"
                 android:paddingTop="3dp"
@@ -404,20 +398,6 @@
                 android:textColor="#5ee7a8"
                 android:textSize="10sp"
                 android:textStyle="bold" />
-
-            <!-- 右上角：退出远控（红色） -->
-            <ImageButton
-                android:id="@+id/lan_fullscreen_exit_control"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_gravity="top|end"
-                android:layout_marginTop="12dp"
-                android:layout_marginEnd="12dp"
-                android:background="@drawable/lan_orb"
-                android:contentDescription="退出远控"
-                android:padding="11dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_close" />
 
             <!-- 左下角：画质 + 帧率；右下角退出全屏 -->
             <LinearLayout
