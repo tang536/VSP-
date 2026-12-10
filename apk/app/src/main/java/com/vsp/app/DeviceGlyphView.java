@@ -63,7 +63,7 @@ public final class DeviceGlyphView extends View {
             frame.setEmpty();
             return;
         }
-        float pad = dp(18);
+        float pad = dp(2);
         float maxW = Math.max(0, w - pad * 2f);
         float maxH = Math.max(0, h - pad * 2f);
         // 摄像头画面按 16:9 取景；竖屏页里上下留出的黑色是取景框外的留白，
@@ -96,9 +96,9 @@ public final class DeviceGlyphView extends View {
         if (frame.isEmpty()) return;
 
         float radius = dp(14);
-        // 取景框内部保持纯黑，和周围留白融为一体，只靠边框和对焦角定义区域。
+        // 取景框内部和页面深色底板用同一个 #141412，避免框里框外两种黑。
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(Color.BLACK);
+        fill.setColor(0xFF141412);
         canvas.drawRoundRect(frame, radius, radius, fill);
 
         stroke.setStyle(Paint.Style.STROKE);

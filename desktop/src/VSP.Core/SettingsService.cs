@@ -25,6 +25,7 @@ public sealed class SettingsService
         public string LanQuality { get; set; } = "medium";
         public string AppIconTheme { get; set; } = "amber";
         public string AppIconCustomPath { get; set; } = "";
+        public bool LaunchAtStartup { get; set; }
 
     }
 
@@ -144,6 +145,13 @@ public sealed class SettingsService
     {
         get => _data.AppIconCustomPath;
         set { _data.AppIconCustomPath = value; Save(); }
+    }
+
+    /// <summary>开机自启：写 HKCU Run；托盘菜单可直接切换。</summary>
+    public bool LaunchAtStartup
+    {
+        get => _data.LaunchAtStartup;
+        set { _data.LaunchAtStartup = value; Save(); }
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;

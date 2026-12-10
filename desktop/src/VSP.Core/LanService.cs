@@ -139,9 +139,13 @@ public sealed class LanService : IDisposable
     private CancellationTokenSource? _screenCaptureCts;
     private volatile byte[]? _screenFrame;
     private long _screenFrameStamp;
+    private long _screenFrameSeq;
+    private readonly object _screenPublishLock = new();
     private string? _screenQuality;
     private int _screenStreamClients;
-    private int _screenFps = 60;
+    private int _screenFps = 120;
+    private int _screenMonitorIndex;
+    private volatile bool _screenCaptureRestart;
     // 采集线程发布新帧时唤醒所有推流连接，替代 15ms 级别的轮询等待。
     private readonly object _frameSignalLock = new();
     private TaskCompletionSource _frameSignal = CreateFrameSignal();
@@ -584,6 +588,8 @@ public sealed class LanService : IDisposable
             client.SendTimeout = 20000;
             // 远控输入是大量小包，Nagle 算法会把几十毫秒的延迟叠成肉眼可见的迟滞。
             client.NoDelay = true;
+            // 1080p 流单帧可到 250KB，扩大发送缓冲，避免高帧率时被窗口卡顿。
+            try { client.SendBufferSize = 1024 * 1024; } catch { }
             var stream = client.GetStream();
 
             var requestLine = await ReadLineAsync(stream);
@@ -642,6 +648,10 @@ public sealed class LanService : IDisposable
             switch (path)
             {
                 case "/hello": Respond(stream, 200, $"{_deviceName}|pc"); break;
+                case "/screens":
+                    // 主控端用这个列表做多显示器切换；单屏时只返回一项。
+                    await RespondJsonAsync(stream, DxgiScreenCapture.EnumerateOutputs());
+                    break;
                 case "/files":
                     {
                         // 返回 null 表示目录读取失败；空列表只代表目录确实为空。
@@ -1042,8 +1052,12 @@ public sealed class LanService : IDisposable
         if (string.Equals(Volatile.Read(ref _screenQuality), normalized, StringComparison.Ordinal)) return;
         Volatile.Write(ref _screenQuality, normalized);
         // 丢掉旧档位编码的缓存帧，避免切换后还先闪一帧低画质。
-        _screenFrame = null;
-        Volatile.Write(ref _screenFrameStamp, 0);
+        lock (_screenPublishLock)
+        {
+            _screenFrame = null;
+            _screenFrameSeq = 0;
+            Volatile.Write(ref _screenFrameStamp, 0);
+        }
     }
 
     private void ApplyScreenFps(int? fps)
@@ -1056,6 +1070,19 @@ public sealed class LanService : IDisposable
             _ => 30,
         };
         Volatile.Write(ref _screenFps, normalized);
+    }
+
+    /// <summary>主控端切换显示器：重建 DXGI 采集器，保持远控会话不中断。</summary>
+    private void ApplyScreenMonitor(int index)
+    {
+        index = Math.Clamp(index, 0, 15);
+        if (Volatile.Read(ref _screenMonitorIndex) == index) return;
+        Volatile.Write(ref _screenMonitorIndex, index);
+        _screenCaptureRestart = true;
+        lock (_screenCaptureLock)
+        {
+            try { _screenCaptureCts?.Cancel(); } catch { }
+        }
     }
 
     /// <summary>
@@ -1083,56 +1110,49 @@ public sealed class LanService : IDisposable
         {
             while (!ct.IsCancellationRequested && _activeControlCid is not null)
             {
-                byte[]? frame = null;
                 var loopStarted = Stopwatch.GetTimestamp();
                 var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
                 // 有主控端在拉流时按主控端选的帧率采集；只有旧版 /screen 轮询时降到 25fps。
                 var targetFps = Volatile.Read(ref _screenStreamClients) > 0
                     ? Volatile.Read(ref _screenFps)
                     : PollCaptureFps;
+
+                // DXGI 初始化失败（老显卡/远程会话）时每 30 秒再试一次，期间用 GDI 兜底。
+                if (dxgi is null && Stopwatch.GetTimestamp() - lastDxgiAttempt > Stopwatch.Frequency * 30)
+                {
+                    lastDxgiAttempt = Stopwatch.GetTimestamp();
+                    dxgi = DxgiScreenCapture.TryCreate(Volatile.Read(ref _screenMonitorIndex));
+                }
+
                 if (dxgi is not null && dxgi.IsAvailable)
                 {
-                    frame = dxgi.TryCaptureJpeg(profile.MaxWidth, targetFps, profile.JpegQuality);
-                    if (!dxgi.IsAvailable)
+                    // 采集、缩放、JPEG 编码拆成流水线：3 个编码线程并行，
+                    // 1080p 单帧编码从 11ms 的串行瓶颈变成可跑满 120fps 的吞吐。
+                    ResetScreenFrameSequence();
+                    try
                     {
-                        dxgi.Dispose();
-                        dxgi = null;
-                        lastDxgiAttempt = Stopwatch.GetTimestamp();
+                        using var pipeline = new ScreenFramePipeline(
+                            dxgi, CurrentScreenStreamProfile, PublishScreenFrame);
+                        await pipeline.RunAsync(ct).ConfigureAwait(false);
                     }
-                }
-                else
-                {
-                    // DXGI 初始化失败（老显卡/远程会话）时每 30 秒再试一次，期间用 GDI 兜底。
-                    if (dxgi is null && Stopwatch.GetTimestamp() - lastDxgiAttempt > Stopwatch.Frequency * 30)
-                    {
-                        lastDxgiAttempt = Stopwatch.GetTimestamp();
-                        dxgi = DxgiScreenCapture.TryCreate();
-                    }
-                    if (dxgi is null || !dxgi.IsAvailable)
-                    {
-                        frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
-                        // GDI 单帧约 30~80ms，不加延迟也会自然限速。
-                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { }
+
+                    if (ct.IsCancellationRequested || _activeControlCid is null) break;
+                    // 分辨率变化或 DXGI 失效：销毁旧采集器，30 秒后再试，期间走 GDI。
+                    dxgi.Dispose();
+                    dxgi = null;
+                    lastDxgiAttempt = Stopwatch.GetTimestamp();
+                    continue;
                 }
 
-                if (frame is not null)
-                {
-                    PublishScreenFrame(frame);
-                }
-
-                // GDI 没有硬件等帧，按主控端帧率主动限速，避免 60fps 选择却把 CPU 跑满。
-                if (dxgi is null || !dxgi.IsAvailable)
-                {
-                    int intervalMs = Math.Max(1, 1000 / Math.Max(1, targetFps));
-                    int elapsedMs = (int)((Stopwatch.GetTimestamp() - loopStarted) * 1000 / Stopwatch.Frequency);
-                    try { await Task.Delay(Math.Max(1, intervalMs - elapsedMs), ct); }
-                    catch (OperationCanceledException) { break; }
-                }
-                else if (frame is null)
-                {
-                    try { await Task.Delay(4, ct); }
-                    catch (OperationCanceledException) { break; }
-                }
+                // GDI 兜底：单帧约 30~80ms，不加延迟也会自然限速。
+                var frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
+                if (frame is not null) PublishScreenFrame(frame);
+                int intervalMs = Math.Max(1, 1000 / Math.Max(1, targetFps));
+                int elapsedMs = (int)((Stopwatch.GetTimestamp() - loopStarted) * 1000 / Stopwatch.Frequency);
+                try { await Task.Delay(Math.Max(1, intervalMs - elapsedMs), ct); }
+                catch (OperationCanceledException) { break; }
             }
         }
         finally
@@ -1141,7 +1161,9 @@ public sealed class LanService : IDisposable
             bool restart;
             lock (_screenCaptureLock)
             {
-                restart = ReferenceEquals(_screenCaptureCts, cts) && _activeControlCid is not null;
+                restart = _activeControlCid is not null &&
+                          (ReferenceEquals(_screenCaptureCts, cts) || _screenCaptureRestart);
+                _screenCaptureRestart = false;
                 if (ReferenceEquals(_screenCaptureCts, cts)) _screenCaptureCts = null;
             }
             cts.Dispose();
@@ -1236,7 +1258,9 @@ public sealed class LanService : IDisposable
             await stream.WriteAsync(head.AsMemory());
             await stream.FlushAsync();
 
-            var lenBuf = new byte[4];
+            // 长度头和 JPEG 合并成一次写：两次 WriteAsync 会生成“小包 + 大包”，
+            // 在 Wi-Fi 上容易被 Nagle/延迟 ACK 拖出 20~40ms 的周期性停顿。
+            var packet = new byte[256 * 1024];
             long lastStamp = 0;
             var lastSendAt = 0L;
             while (IsControlActiveFor(controllerId))
@@ -1245,10 +1269,11 @@ public sealed class LanService : IDisposable
                 var now = Stopwatch.GetTimestamp();
                 if (frame is not null && (stamp != lastStamp || now - lastSendAt > Stopwatch.Frequency))
                 {
-                    BinaryPrimitives.WriteInt32BigEndian(lenBuf, frame.Length);
-                    await stream.WriteAsync(lenBuf.AsMemory());
-                    await stream.WriteAsync(frame.AsMemory());
-                    await stream.FlushAsync();
+                    var needed = 4 + frame.Length;
+                    if (packet.Length < needed) packet = new byte[needed + 64 * 1024];
+                    BinaryPrimitives.WriteInt32BigEndian(packet, frame.Length);
+                    Buffer.BlockCopy(frame, 0, packet, 4, frame.Length);
+                    await stream.WriteAsync(packet.AsMemory(0, needed));
                     lastStamp = stamp;
                     lastSendAt = now;
                 }
@@ -1288,11 +1313,64 @@ public sealed class LanService : IDisposable
         return frame is not null;
     }
 
-    /// <summary>采集线程发布新帧：写入帧和时间戳后唤醒所有正在等待的推流连接。</summary>
+    /// <summary>采集线程当前应该使用的画质/帧率；编码线程每帧读一次，切换档位即时生效。</summary>
+    private ScreenStreamProfile CurrentScreenStreamProfile()
+    {
+        var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
+        var targetFps = Volatile.Read(ref _screenStreamClients) > 0
+            ? Volatile.Read(ref _screenFps)
+            : PollCaptureFps;
+        // 分辨率不变，只在高帧率下适当降低 JPEG 量化：1080p120 的原始 MJPEG
+        // 约 28MB/s，Wi-Fi 5 很容易被带宽卡回 50fps；q72 通常能压到 15MB/s 左右，
+        // 画面细节仍在，帧率优先。60fps 及以下继续用原来的高质量档。
+        long quality = targetFps switch
+        {
+            >= 120 => Math.Min(profile.JpegQuality, 72),
+            >= 90 => Math.Min(profile.JpegQuality, 76),
+            _ => profile.JpegQuality,
+        };
+        return new ScreenStreamProfile(profile.MaxWidth, quality, targetFps);
+    }
+
+    /// <summary>新建流水线时序号从 1 开始；清掉旧序号，否则新帧会被当成过期帧丢掉。</summary>
+    private void ResetScreenFrameSequence()
+    {
+        lock (_screenPublishLock)
+        {
+            _screenFrameSeq = 0;
+            _screenFrame = null;
+            Volatile.Write(ref _screenFrameStamp, 0);
+        }
+    }
+
+    /// <summary>GDI 兜底路径：序号自增，和 DXGI 流水线共用同一套发布逻辑。</summary>
     private void PublishScreenFrame(byte[] frame)
     {
-        _screenFrame = frame;
-        Volatile.Write(ref _screenFrameStamp, Stopwatch.GetTimestamp());
+        long sequence;
+        lock (_screenPublishLock)
+        {
+            sequence = ++_screenFrameSeq;
+            _screenFrame = frame;
+            Volatile.Write(ref _screenFrameStamp, Stopwatch.GetTimestamp());
+        }
+        SignalScreenFrame();
+    }
+
+    /// <summary>采集线程发布新帧：只接受比已发布序号更新的帧，避免多编码线程乱序回退画面。</summary>
+    private void PublishScreenFrame(byte[] frame, long sequence)
+    {
+        lock (_screenPublishLock)
+        {
+            if (sequence <= _screenFrameSeq) return;
+            _screenFrameSeq = sequence;
+            _screenFrame = frame;
+            Volatile.Write(ref _screenFrameStamp, Stopwatch.GetTimestamp());
+        }
+        SignalScreenFrame();
+    }
+
+    private void SignalScreenFrame()
+    {
         TaskCompletionSource signal;
         lock (_frameSignalLock)
         {
@@ -1355,6 +1433,15 @@ public sealed class LanService : IDisposable
                     mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (uint)delta, UIntPtr.Zero);
                     break;
                 }
+                case "right":
+                {
+                    var x = (int)(root.GetProperty("x").GetDouble() * sw);
+                    var y = (int)(root.GetProperty("y").GetDouble() * sh);
+                    SetCursorPos(x, y);
+                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, UIntPtr.Zero);
+                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, UIntPtr.Zero);
+                    break;
+                }
                 case "tap":
                 {
                     var x = (int)(root.GetProperty("x").GetDouble() * sw);
@@ -1383,6 +1470,30 @@ public sealed class LanService : IDisposable
                 case "key":
                 {
                     var key = root.GetProperty("k").GetString() ?? "";
+                    var mods = new List<byte>();
+                    if (root.TryGetProperty("m", out var modsEl) && modsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var mod in modsEl.EnumerateArray())
+                        {
+                            switch ((mod.GetString() ?? "").ToLowerInvariant())
+                            {
+                                case "ctrl": case "control": mods.Add(VK_CONTROL); break;
+                                case "alt": mods.Add(VK_MENU); break;
+                                case "shift": mods.Add(VK_SHIFT); break;
+                                case "win": case "meta": mods.Add(VK_LWIN); break;
+                            }
+                        }
+                    }
+                    var comboVk = VirtualKeyFor(key);
+                    if (comboVk != 0)
+                    {
+                        // 组合键：依次按下修饰键 → 主键 → 反向释放，避免 Ctrl 卡在对方系统里。
+                        foreach (var mod in mods) keybd_event(mod, 0, 0, UIntPtr.Zero);
+                        keybd_event(comboVk, 0, 0, UIntPtr.Zero);
+                        keybd_event(comboVk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                        for (var i = mods.Count - 1; i >= 0; i--) keybd_event(mods[i], 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                        break;
+                    }
                     switch (key)
                     {
                         case "back": keybd_event(VK_ESCAPE, 0, 0, UIntPtr.Zero); keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); break;
@@ -1401,6 +1512,12 @@ public sealed class LanService : IDisposable
                 {
                     // 手机输入法把整段文字发过来，用 Unicode 注入，中文/emoji 都能落进当前焦点输入框。
                     SendUnicodeText(root.GetProperty("t").GetString() ?? "");
+                    break;
+                }
+                case "monitor":
+                {
+                    if (root.TryGetProperty("i", out var monitorEl) && monitorEl.TryGetInt32(out var monitorIndex))
+                        ApplyScreenMonitor(monitorIndex);
                     break;
                 }
             }
@@ -2001,14 +2118,51 @@ public sealed class LanService : IDisposable
 
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const byte VK_ESCAPE = 0x1B;
     private const byte VK_LWIN = 0x5B;
     private const byte VK_MENU = 0x12;
+    private const byte VK_CONTROL = 0x11;
+    private const byte VK_SHIFT = 0x10;
     private const byte VK_TAB = 0x09;
     private const byte VK_RETURN = 0x0D;
     private const byte VK_BACK = 0x08;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+
+    private static byte VirtualKeyFor(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return 0;
+        if (key.Length == 1)
+        {
+            var c = char.ToUpperInvariant(key[0]);
+            if (c >= 'A' && c <= 'Z') return (byte)c;
+            if (c >= '0' && c <= '9') return (byte)c;
+            if (c == ' ') return 0x20;
+        }
+        return key.ToLowerInvariant() switch
+        {
+            "tab" => 0x09,
+            "enter" or "return" => 0x0D,
+            "esc" or "escape" => 0x1B,
+            "backspace" => 0x08,
+            "space" => 0x20,
+            "left" => 0x25,
+            "up" => 0x26,
+            "right" => 0x27,
+            "down" => 0x28,
+            "delete" or "del" => 0x2E,
+            "home" => 0x24,
+            "end" => 0x23,
+            "pageup" => 0x21,
+            "pagedown" => 0x22,
+            "f1" => 0x70, "f2" => 0x71, "f3" => 0x72, "f4" => 0x73,
+            "f5" => 0x74, "f6" => 0x75, "f7" => 0x76, "f8" => 0x77,
+            "f9" => 0x78, "f10" => 0x79, "f11" => 0x7A, "f12" => 0x7B,
+            _ => 0
+        };
+    }
 
     public void Dispose()
     {

@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.8",
-  "msi": "dist/Toolbox-Setup-v1.5.8.msi",
-  "size": 88746968,
-  "sha256": "0e55c89b5165b94b45bb1a5972839d59841be3061f600befa3cf9e908bcf9bb6",
-  "notes": "· 远控支持手机端下发的目标帧率 30 / 60 / 90 / 120，采集循环按目标帧率限速\n· 远控分辨率档位改为 480p / 720p / 1080p / 2K，和手机端画质胶囊一一对应\n· GDI 兜底采集改为 StretchBlt 直接从屏幕 DC 缩放到目标尺寸，省掉整屏中间图\n· 配合手机端新的远控控件布局，退出远控和返回键行为更稳定\n· 修复远控长时间运行时采集线程的空转与重复分配",
+  "version": "1.5.9",
+  "msi": "dist/Toolbox-Setup-v1.5.9.msi",
+  "size": 88751064,
+  "sha256": "adfc7850d46b77f6f9bf7b7c3c58c2dc4e7698e77d6034f2bb3e9569f39a1560",
+  "notes": "· 远控新增多显示器枚举与切换，手机端可指定采集哪一块屏幕\n· DXGI 采集、缩放与 JPEG 编码拆成流水线，3 个编码线程并行，1080p 高帧率吞吐更高\n· 90 / 120 帧时自动降低 JPEG 量化（q76 / q72），优先保证帧率和 Wi-Fi 带宽\n· 屏幕帧长度头与 JPEG 合并为一次写出，减少小包和系统调用开销\n· 鼠标右键、滚轮和键盘输入处理补齐，远控操作更接近本机\n· 修复长时间远控时采集线程空转与重复分配",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.8/Toolbox-Setup-v1.5.8.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.8/Toolbox-Setup-v1.5.8.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.9/Toolbox-Setup-v1.5.9.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.9/Toolbox-Setup-v1.5.9.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.8"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.9"
 }

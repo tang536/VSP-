@@ -111,12 +111,11 @@
                 android:contentDescription="更多" />
         </LinearLayout>
 
-        <!-- 设备预览 / 远控画面 -->
-        <FrameLayout
+        <!-- 设备预览 / 远控画面：整块卡片本身就是 16:9，和画面框同尺寸 -->
+        <com.vsp.app.SixteenNineFrameLayout
             android:id="@+id/lan_device_stage"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:minHeight="200dp"
             android:tag="stage"
             android:layout_marginTop="8dp">
@@ -150,10 +149,8 @@
             <com.vsp.app.SixteenNineFrameLayout
                 android:id="@+id/lan_control_panel"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_gravity="center"
-                android:layout_marginStart="18dp"
-                android:layout_marginEnd="18dp"
                 android:background="@drawable/lan_control_frame"
                 android:clipToOutline="true"
                 android:visibility="gone"
@@ -163,7 +160,7 @@
                     android:id="@+id/lan_screen"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="#000000"
+                    android:background="#141412"
                     android:contentDescription="对方屏幕" />
 
                 <TextView
@@ -206,57 +203,88 @@
                         android:textSize="10sp"
                         android:textStyle="bold" />
 
-                    <!-- 左下角：画质 + 帧率两个胶囊，只写当前档位；右下角：全屏 -->
+                    <!-- 左下角只保留画质、帧率两个小胶囊 -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="bottom|start"
-                        android:layout_margin="10dp"
+                        android:layout_margin="8dp"
                         android:orientation="horizontal">
 
                         <TextView
                             android:id="@+id/lan_quality_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="26dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="画质：720p"
                             android:gravity="center"
                             android:includeFontPadding="false"
-                            android:minWidth="46dp"
-                            android:paddingStart="10dp"
-                            android:paddingEnd="10dp"
+                            android:minWidth="40dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
                             android:text="720p"
                             android:textColor="#FFFFFF"
-                            android:textSize="11sp"
+                            android:textSize="10sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/lan_fps_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
-                            android:layout_marginStart="6dp"
+                            android:layout_height="26dp"
+                            android:layout_marginStart="5dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="帧率：60帧"
                             android:gravity="center"
                             android:includeFontPadding="false"
-                            android:minWidth="46dp"
-                            android:paddingStart="10dp"
-                            android:paddingEnd="10dp"
+                            android:minWidth="40dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
                             android:text="60帧"
                             android:textColor="#FFFFFF"
-                            android:textSize="11sp"
+                            android:textSize="10sp"
                             android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 控制页内快捷按钮：切换显示屏、保存截图；单屏时截图自动补到第一个位置 -->
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <ImageButton
+                            android:id="@+id/lan_monitor_quick"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:background="@drawable/lan_orb"
+                            android:contentDescription="切换被控端显示器"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_monitor" />
+
+                        <ImageButton
+                            android:id="@+id/lan_screenshot_quick"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/lan_orb"
+                            android:contentDescription="保存远控截图"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_screenshot" />
                     </LinearLayout>
 
                     <ImageButton
                         android:id="@+id/lan_fullscreen"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
                         android:layout_gravity="bottom|end"
-                        android:layout_margin="10dp"
+                        android:layout_margin="9dp"
                         android:background="@drawable/lan_orb"
                         android:contentDescription="横屏全屏"
-                        android:padding="11dp"
+                        android:padding="10dp"
                         android:scaleType="centerInside"
                         android:src="@drawable/ic_fullscreen" />
 
@@ -276,7 +304,7 @@
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_tune" />
             </com.vsp.app.SixteenNineFrameLayout>
-        </FrameLayout>
+        </com.vsp.app.SixteenNineFrameLayout>
 
         <!-- 文件浏览：与预览区上下分栏，不再覆盖预览 -->
         <ScrollView
@@ -399,57 +427,88 @@
                 android:textSize="10sp"
                 android:textStyle="bold" />
 
-            <!-- 左下角：画质 + 帧率；右下角退出全屏 -->
+            <!-- 全屏也只要画质和帧率两个小胶囊，其余操作都在画面内 -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|start"
-                android:layout_margin="10dp"
+                android:layout_margin="8dp"
                 android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/lan_quality_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="26dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="画质：720p"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:minWidth="46dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
+                    android:minWidth="40dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
                     android:text="720p"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/lan_fps_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_height="26dp"
+                    android:layout_marginStart="5dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="帧率：60帧"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:minWidth="46dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
+                    android:minWidth="40dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
                     android:text="60帧"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 全屏也保留切换显示屏和截图；单屏时截图自动补到第一个位置 -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/lan_monitor_full"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:background="@drawable/lan_orb"
+                    android:contentDescription="切换被控端显示器"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_monitor" />
+
+                <ImageButton
+                    android:id="@+id/lan_screenshot_full"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/lan_orb"
+                    android:contentDescription="保存远控截图"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_screenshot" />
             </LinearLayout>
 
             <ImageButton
                 android:id="@+id/lan_fullscreen_exit"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_gravity="bottom|end"
-                android:layout_margin="10dp"
+                android:layout_margin="9dp"
                 android:background="@drawable/lan_orb"
                 android:contentDescription="退出全屏"
-                android:padding="11dp"
+                android:padding="10dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_fullscreen_exit" />
 

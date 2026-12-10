@@ -1386,6 +1386,13 @@ public final class LanCore {
         return screen(d, QUALITY_MEDIUM, FPS_60);
     }
 
+    /** 被控端显示器列表：索引、名称、宽高、是否主屏。 */
+    public String screens(Device d) {
+        try {
+            return nullToEmpty(httpGetRaw(signedUrl(d, "/screens", null, "GET", null)));
+        } catch (Throwable t) { return ""; }
+    }
+
     public byte[] screen(Device d, String quality) {
         return screen(d, quality, FPS_60);
     }
@@ -1447,6 +1454,8 @@ public final class LanCore {
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);
+            // 1080p 单帧 100~250KB，默认接收缓冲只有几十 KB，容易被 TCP 窗口卡住。
+            try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
             s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
             s.setSoTimeout(15000);
             String req = "GET " + u.getFile() + " HTTP/1.1\r\nHost: " + u.getHost()

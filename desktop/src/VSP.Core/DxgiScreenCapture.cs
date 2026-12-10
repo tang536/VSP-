@@ -10,6 +10,9 @@ using Vortice.DXGI;
 
 namespace VSP.Core;
 
+internal sealed record ScreenOutputInfo(
+    int Index, string Name, int Width, int Height, int Left, int Top, bool Primary);
+
 /// <summary>
 /// 基于 DXGI Desktop Duplication 的屏幕采集。
 ///
@@ -41,13 +44,21 @@ internal sealed class DxgiScreenCapture : IDisposable
 
     public bool IsAvailable => !_failed && _duplication is not null;
 
+    /// <summary>当前输出分辨率；分辨率变化时采集方法会刷新它并让上层重建缓冲。</summary>
+    public bool GetScreenSize(out int width, out int height)
+    {
+        width = _screenW;
+        height = _screenH;
+        return width > 0 && height > 0;
+    }
+
     /// <summary>创建失败（显卡/驱动不支持）时返回 null，调用方退回 GDI 截屏。</summary>
-    public static DxgiScreenCapture? TryCreate()
+    public static DxgiScreenCapture? TryCreate(int outputIndex = 0)
     {
         var capture = new DxgiScreenCapture();
         try
         {
-            capture.Initialize();
+            capture.Initialize(outputIndex);
             return capture.IsAvailable ? capture : null;
         }
         catch
@@ -57,14 +68,61 @@ internal sealed class DxgiScreenCapture : IDisposable
         }
     }
 
-    private void Initialize()
+    /// <summary>枚举所有可复制的显示器，供主控端切换。</summary>
+    public static IReadOnlyList<ScreenOutputInfo> EnumerateOutputs()
+    {
+        var list = new List<ScreenOutputInfo>();
+        using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        var index = 0;
+        for (uint a = 0; ; a++)
+        {
+            if (factory.EnumAdapters1(a, out var adapter).Failure) break;
+            for (uint o = 0; ; o++)
+            {
+                if (adapter.EnumOutputs(o, out var output).Failure) break;
+                try
+                {
+                    var desc = output.Description;
+                    var w = desc.DesktopCoordinates.Right - desc.DesktopCoordinates.Left;
+                    var h = desc.DesktopCoordinates.Bottom - desc.DesktopCoordinates.Top;
+                    if (w > 0 && h > 0)
+                    {
+                        list.Add(new ScreenOutputInfo(index, desc.DeviceName,
+                            w, h, desc.DesktopCoordinates.Left, desc.DesktopCoordinates.Top,
+                            desc.DesktopCoordinates.Left == 0 && desc.DesktopCoordinates.Top == 0));
+                    }
+                }
+                finally { output.Dispose(); }
+                index++;
+            }
+            adapter.Dispose();
+        }
+        return list;
+    }
+
+    private void Initialize(int outputIndex)
     {
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         IDXGIAdapter1? chosenAdapter = null;
         IDXGIOutput? chosenOutput = null;
 
-        // 选面积最大的输出（通常是主屏）；混合显卡笔记本上要选真正连着显示器的适配器。
-        long bestArea = 0;
+        // 先数一遍输出数量，再把请求的序号映射到“适配器 + 输出”上。
+        var total = 0;
+        for (uint a = 0; ; a++)
+        {
+            if (factory.EnumAdapters1(a, out var adapter).Failure) break;
+            for (uint o = 0; ; o++)
+            {
+                if (adapter.EnumOutputs(o, out var output).Failure) break;
+                output.Dispose();
+                total++;
+            }
+            adapter.Dispose();
+        }
+        if (total == 0) throw new InvalidOperationException("no DXGI output");
+        var target = Math.Clamp(outputIndex, 0, total - 1);
+
+        var index = 0;
         for (uint a = 0; ; a++)
         {
             if (factory.EnumAdapters1(a, out var adapter).Failure) break;
@@ -72,16 +130,8 @@ internal sealed class DxgiScreenCapture : IDisposable
             for (uint o = 0; ; o++)
             {
                 if (adapter.EnumOutputs(o, out var output).Failure) break;
-                var desc = output.Description;
-                var w = desc.DesktopCoordinates.Right - desc.DesktopCoordinates.Left;
-                var h = desc.DesktopCoordinates.Bottom - desc.DesktopCoordinates.Top;
-                var area = (long)w * h;
-                if (w > 0 && h > 0 && area > bestArea)
+                if (index == target && chosenOutput is null)
                 {
-                    // 同一块显卡的第二个输出比第一个大时，不能把正在用的适配器释放掉。
-                    if (!ReferenceEquals(chosenAdapter, adapter)) chosenAdapter?.Dispose();
-                    chosenOutput?.Dispose();
-                    bestArea = area;
                     chosenAdapter = adapter;
                     chosenOutput = output;
                     keepAdapter = true;
@@ -90,6 +140,7 @@ internal sealed class DxgiScreenCapture : IDisposable
                 {
                     output.Dispose();
                 }
+                index++;
             }
             if (!keepAdapter) adapter.Dispose();
         }
@@ -100,6 +151,8 @@ internal sealed class DxgiScreenCapture : IDisposable
         var desc2 = chosenOutput.Description;
         _outputLeft = desc2.DesktopCoordinates.Left;
         _outputTop = desc2.DesktopCoordinates.Top;
+        _screenW = desc2.DesktopCoordinates.Right - desc2.DesktopCoordinates.Left;
+        _screenH = desc2.DesktopCoordinates.Bottom - desc2.DesktopCoordinates.Top;
 
         var result = D3D11.D3D11CreateDevice(
             chosenAdapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
@@ -121,6 +174,102 @@ internal sealed class DxgiScreenCapture : IDisposable
         _jpegParams = new EncoderParameters(1);
         _jpegParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, _jpegQuality);
         _jpegBuffer = new MemoryStream(256 * 1024);
+    }
+
+    /// <summary>
+    /// 采集一帧到调用方提供的 Bitmap，不编码。供多线程 JPEG 流水线使用：
+    /// 采集线程只负责 DXGI 取帧和内存拷贝，编码在线程池里并行完成。
+    /// </summary>
+    public bool TryCaptureInto(Bitmap target, Graphics graphics, int maxFps)
+    {
+        lock (_gate)
+        {
+            if (_failed || _duplication is null || _context is null || _device is null) return false;
+
+            while (true)
+            {
+                IDXGIResource? resource = null;
+                var acquired = false;
+                try
+                {
+                    var result = _duplication.AcquireNextFrame(15, out _, out resource);
+                    if (result == Vortice.DXGI.ResultCode.WaitTimeout) return false;
+                    if (result.Failure)
+                    {
+                        _failed = true;
+                        return false;
+                    }
+                    acquired = true;
+
+                    var now = Stopwatch.GetTimestamp();
+                    var minInterval = Stopwatch.Frequency / Math.Max(1, maxFps);
+                    if (_lastFrameStamp != 0 && now - _lastFrameStamp < minInterval)
+                        continue;
+
+                    using var texture = resource.QueryInterface<ID3D11Texture2D>();
+                    var desc = texture.Description;
+                    var w = (int)desc.Width;
+                    var h = (int)desc.Height;
+                    if (w <= 0 || h <= 0) return false;
+                    if (w != target.Width || h != target.Height)
+                    {
+                        // 分辨率变了：先刷新尺寸，让上层重建 FrameBuffer 后再回来。
+                        _screenW = w;
+                        _screenH = h;
+                        _full?.Dispose();
+                        _full = null;
+                        _scaledGraphics?.Dispose();
+                        _scaledGraphics = null;
+                        _scaled?.Dispose();
+                        _scaled = null;
+                        return false;
+                    }
+
+                    if (_staging is null || _screenW != w || _screenH != h)
+                    {
+                        _staging?.Dispose();
+                        var stagingDesc = desc;
+                        stagingDesc.Usage = ResourceUsage.Staging;
+                        stagingDesc.BindFlags = BindFlags.None;
+                        stagingDesc.CPUAccessFlags = CpuAccessFlags.Read;
+                        stagingDesc.MiscFlags = ResourceOptionFlags.None;
+                        stagingDesc.ArraySize = 1;
+                        stagingDesc.MipLevels = 1;
+                        _staging = _device.CreateTexture2D(stagingDesc);
+                        _screenW = w;
+                        _screenH = h;
+                    }
+
+                    _context.CopyResource(_staging!, texture);
+                    var mapped = _context.Map(_staging!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                    try
+                    {
+                        CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, target);
+                        // 鼠标指针只画一次；缩放由编码线程按目标宽度处理。
+                        DrawCursor(graphics, 1.0);
+                        _lastFrameStamp = now;
+                        return true;
+                    }
+                    finally
+                    {
+                        _context.Unmap(_staging!, 0);
+                    }
+                }
+                catch
+                {
+                    _failed = true;
+                    return false;
+                }
+                finally
+                {
+                    resource?.Dispose();
+                    if (acquired)
+                    {
+                        try { _duplication.ReleaseFrame(); } catch { }
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>

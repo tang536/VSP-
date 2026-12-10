@@ -265,14 +265,22 @@ public class MainActivity extends Activity {
     private TextView lanStreamFpsText, lanStreamFpsFullText;
     private TextView lanQualityTrigger, lanQualityTriggerFull;
     private TextView lanFpsTrigger, lanFpsTriggerFull;
+    private TextView lanMonitorChip, lanMonitorChipFull;
+    private TextView lanZoomChip, lanZoomChipFull;
+    private float lanZoomLevel = 1f;
+    private int lanMonitorCount = 1;
+    private int lanMonitorIndex;
+    private java.util.List<String> lanMonitorNames = new java.util.ArrayList<>();
     private PopupWindow lanQualityPopup;
     private PopupWindow lanFpsPopup;
     private ImageButton lanFullscreenButton;
     private ImageButton lanFullscreenExitButton;
+    private ImageButton lanScreenshotButton, lanScreenshotButtonFull;
+    private ImageButton lanMonitorQuick, lanMonitorFull;
     private ImageButton lanControlsHandle, lanControlsHandleFull;
     private int lanDefaultDisplayModeId = -1;
-    private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
-    private volatile int lanFps = LanCore.FPS_60;
+    private volatile String lanQuality = LanCore.QUALITY_HIGH;
+    private volatile int lanFps = LanCore.FPS_120;
     private volatile int lanQualityGeneration;
     private boolean lanLocalDisconnect;
     private boolean lanFullscreenChanging;
@@ -289,6 +297,7 @@ public class MainActivity extends Activity {
     private final java.util.Set<String> lanKnownDeviceIds = new java.util.HashSet<>();
     private long lanFpsWindowStart;
     private int lanFpsFrames;
+    private long lanFpsBytes;
     private RemoteScreenView lanScreen;
     private RemoteScreenView lanScreenFull;
     private FrameLayout lanFullscreenHost;
@@ -308,6 +317,8 @@ public class MainActivity extends Activity {
     // 1080p 每帧分配 8MB 会触发高频 GC；改用 RGB_565 后约 4MB，仍保留 4 张位图轮换。
     private final java.util.ArrayList<android.graphics.Bitmap> lanDecodePool = new java.util.ArrayList<>();
     private int lanDecodePoolIndex;
+    // 非全屏时画面只有几百像素宽，按视图尺寸抽点解码；全屏再回到原始 1080p。
+    private int lanDecodeSample = 1;
     private byte[] lanLastFrameBytes;
     private boolean lanFullscreen = false;
     private volatile LanCore.Device lanSelected;
@@ -2317,8 +2328,8 @@ public class MainActivity extends Activity {
         lanTransferEnabled = sp.getBoolean(PREF_LAN_TRANSFER, false);
         lanRemoteEnabled = sp.getBoolean(PREF_LAN_CONTROL, false);
         lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
-        lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_MEDIUM));
-        lanFps = LanCore.normalizeFps(sp.getInt(PREF_LAN_FPS, LanCore.FPS_60));
+        lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_HIGH));
+        lanFps = LanCore.normalizeFps(sp.getInt(PREF_LAN_FPS, LanCore.FPS_120));
     }
 
     private void saveLanSettings() {
@@ -2482,6 +2493,8 @@ public class MainActivity extends Activity {
         lanScreen = pageLanDevice.findViewById(R.id.lan_screen);
         lanScreenFull = pageLanDevice.findViewById(R.id.lan_screen_full);
         lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
+        // 竖屏内嵌画面四周不要纯黑：跟设备页底板 #141412 同色，只留黄色描边分隔。
+        if (lanScreen != null) lanScreen.setSurfaceColor(0xFF141412);
         lanDeviceRoot = pageLanDevice.findViewById(R.id.lan_device_root);
         lanDeviceHeader = pageLanDevice.findViewById(R.id.lan_device_header);
         lanDeviceStage = pageLanDevice.findViewById(R.id.lan_device_stage);
@@ -2494,8 +2507,16 @@ public class MainActivity extends Activity {
         lanQualityTriggerFull = pageLanDevice.findViewById(R.id.lan_quality_trigger_full);
         lanFpsTrigger = pageLanDevice.findViewById(R.id.lan_fps_trigger);
         lanFpsTriggerFull = pageLanDevice.findViewById(R.id.lan_fps_trigger_full);
+        lanMonitorChip = null;
+        lanMonitorChipFull = null;
+        lanZoomChip = null;
+        lanZoomChipFull = null;
         lanFullscreenButton = pageLanDevice.findViewById(R.id.lan_fullscreen);
         lanFullscreenExitButton = pageLanDevice.findViewById(R.id.lan_fullscreen_exit);
+        lanScreenshotButton = pageLanDevice.findViewById(R.id.lan_screenshot_quick);
+        lanScreenshotButtonFull = pageLanDevice.findViewById(R.id.lan_screenshot_full);
+        lanMonitorQuick = pageLanDevice.findViewById(R.id.lan_monitor_quick);
+        lanMonitorFull = pageLanDevice.findViewById(R.id.lan_monitor_full);
         lanControlsHandle = pageLanDevice.findViewById(R.id.lan_controls_handle);
         lanControlsHandleFull = pageLanDevice.findViewById(R.id.lan_controls_handle_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
@@ -2531,6 +2552,10 @@ public class MainActivity extends Activity {
         });
         lanFullscreenButton.setOnClickListener(v -> setLanFullscreen(true));
         lanFullscreenExitButton.setOnClickListener(v -> setLanFullscreen(false));
+        if (lanScreenshotButton != null) lanScreenshotButton.setOnClickListener(v -> saveLanScreenshot());
+        if (lanScreenshotButtonFull != null) lanScreenshotButtonFull.setOnClickListener(v -> saveLanScreenshot());
+        if (lanMonitorQuick != null) lanMonitorQuick.setOnClickListener(v -> showLanMonitorPicker());
+        if (lanMonitorFull != null) lanMonitorFull.setOnClickListener(v -> showLanMonitorPicker());
         // 退出远控统一走系统返回键；控制画面不再放红色 X，避免压住画面。
         // 画面本身只负责远控输入；唤出/收起浮层统一走右侧常驻手柄。
         lanControlsHandle.setOnClickListener(v -> toggleLanControls());
@@ -2539,8 +2564,12 @@ public class MainActivity extends Activity {
         if (lanQualityTriggerFull != null) lanQualityTriggerFull.setOnClickListener(this::showLanQualityPicker);
         if (lanFpsTrigger != null) lanFpsTrigger.setOnClickListener(this::showLanFpsPicker);
         if (lanFpsTriggerFull != null) lanFpsTriggerFull.setOnClickListener(this::showLanFpsPicker);
+        if (lanMonitorChip != null) lanMonitorChip.setOnClickListener(v -> showLanMonitorPicker());
+        if (lanMonitorChipFull != null) lanMonitorChipFull.setOnClickListener(v -> showLanMonitorPicker());
         refreshLanQualityUi();
         refreshLanFpsUi();
+        refreshLanMonitorUi();
+        refreshLanZoomUi();
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
         // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
@@ -2576,6 +2605,27 @@ public class MainActivity extends Activity {
                 } else {
                     queueLanInput("up", x, y);
                 }
+            }
+            @Override public void onScroll(float dy) {
+                if (lanLegacyPeer) return;
+                pokeLanControlsIfVisible();
+                queueLanWheel(dy);
+            }
+            @Override public void onRightClick(float x, float y) {
+                if (lanLegacyPeer) return;
+                // 长按期间左键已经按下：先松开，再在当前位置点右键。
+                queueLanInput("up", x, y);
+                queueLanInput("right", x, y);
+            }
+            @Override public void onTap(float x, float y) {
+                if (lanLegacyPeer) {
+                    sendLanLegacyTap(x, y);
+                } else {
+                    queueLanInput("tap", x, y);
+                }
+            }
+            @Override public void onZoomToggleRequest() {
+                toggleLanQuickZoom();
             }
         };
         lanScreen.setListener(lanTouch);
@@ -2741,6 +2791,46 @@ public class MainActivity extends Activity {
         popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
     }
 
+    /**
+     * 告诉系统窗口目标帧率。很多 120Hz 手机默认把普通应用锁在 60Hz，
+     * 只把推流做到 120fps 也显示不出来；这里显式请求 120Hz 固定源。
+     */
+    private void applyLanWindowFrameRate(int fps) {
+        try {
+            float wanted = Math.max(30f, Math.min(120f, fps));
+            float chosen = wanted;
+            int bestId = 0;
+            // 先把目标帧率夹到屏幕真正支持的模式：60Hz 屏请求 120 只会被系统忽略，
+            // 还可能导致 SurfaceFlinger 反复做帧率覆盖；120Hz 屏则明确选到 120Hz 模式。
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.view.Display display = Build.VERSION.SDK_INT >= 30
+                        ? getDisplay() : getWindowManager().getDefaultDisplay();
+                float bestRate = 0f;
+                if (display != null) {
+                    for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                        float r = mode.getRefreshRate();
+                        if (r <= wanted + 0.5f && r >= 30f && r > bestRate) {
+                            bestRate = r;
+                            bestId = mode.getModeId();
+                        }
+                    }
+                }
+                if (bestRate > 0f) chosen = bestRate;
+            }
+            WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            boolean changed = false;
+            if (Math.abs(attrs.preferredRefreshRate - chosen) > 0.1f) {
+                attrs.preferredRefreshRate = chosen;
+                changed = true;
+            }
+            if (bestId != 0 && attrs.preferredDisplayModeId != bestId) {
+                attrs.preferredDisplayModeId = bestId;
+                changed = true;
+            }
+            if (changed) getWindow().setAttributes(attrs);
+        } catch (Throwable ignored) { }
+    }
+
     /** 帧率与画质一样：只改主控端请求参数，拉流线程自动重连。 */
     private void setLanFps(int fps) {
         if (isFinishing() || isDestroyed()) return;
@@ -2753,6 +2843,7 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS_LAN, MODE_PRIVATE).edit()
                 .putInt(PREF_LAN_FPS, lanFps).apply();
         refreshLanFpsUi();
+        applyLanWindowFrameRate(lanFps);
         LanCore.ScreenStream stream = lanScreenStream;
         if (stream != null) stream.close();
     }
@@ -2768,6 +2859,170 @@ public class MainActivity extends Activity {
             lanFpsTriggerFull.setText(label);
             lanFpsTriggerFull.setContentDescription("帧率：" + label);
         }
+    }
+
+    /** 拉取被控端显示器列表；单屏时不显示切换按钮。 */
+    private void loadLanMonitors(final LanCore.Device dev) {
+        final LanCore core = lan;
+        if (core == null || dev == null) return;
+        new Thread(() -> {
+            String raw = core.screens(dev);
+            final java.util.List<String> names = new java.util.ArrayList<>();
+            int primary = 0;
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String name = o.optString("Name", "显示器 " + (i + 1));
+                    int w = o.optInt("Width", 0);
+                    int h = o.optInt("Height", 0);
+                    names.add(name + (w > 0 && h > 0 ? " · " + w + "×" + h : ""));
+                    if (o.optBoolean("Primary", false)) primary = i;
+                }
+            } catch (Throwable ignored) { }
+            final int primaryIndex = primary;
+            ui.post(() -> {
+                if (lanSelected != dev) return;
+                lanMonitorNames = names;
+                lanMonitorCount = Math.max(1, names.size());
+                lanMonitorIndex = Math.min(primaryIndex, lanMonitorCount - 1);
+                refreshLanMonitorUi();
+                if (lanMonitorCount > 1) sendLanMonitor(lanMonitorIndex);
+            });
+        }, "lan-screens").start();
+    }
+
+    private void refreshLanMonitorUi() {
+        boolean show = lanMonitorCount > 1;
+        String label = "屏幕" + (lanMonitorIndex + 1);
+        if (lanMonitorChip != null) {
+            lanMonitorChip.setVisibility(show ? View.VISIBLE : View.GONE);
+            lanMonitorChip.setText(label);
+            lanMonitorChip.setContentDescription("切换被控端显示器，当前" + label);
+        }
+        if (lanMonitorChipFull != null) {
+            lanMonitorChipFull.setVisibility(show ? View.VISIBLE : View.GONE);
+            lanMonitorChipFull.setText(label);
+            lanMonitorChipFull.setContentDescription("切换被控端显示器，当前" + label);
+        }
+        if (lanMonitorQuick != null) {
+            lanMonitorQuick.setVisibility(show ? View.VISIBLE : View.GONE);
+            lanMonitorQuick.setContentDescription("切换被控端显示器，当前" + label);
+        }
+        if (lanMonitorFull != null) {
+            lanMonitorFull.setVisibility(show ? View.VISIBLE : View.GONE);
+            lanMonitorFull.setContentDescription("切换被控端显示器，当前" + label);
+        }
+    }
+
+    private void showLanMonitorPicker() {
+        if (lanMonitorCount <= 1) {
+            Toast.makeText(this, "对方只有一块屏幕", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(2), 0, dp(2));
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (int i = 0; i < lanMonitorCount; i++) {
+            String name = i < lanMonitorNames.size() ? lanMonitorNames.get(i) : ("显示器 " + (i + 1));
+            boolean selected = i == lanMonitorIndex;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(22), dp(11), dp(18), dp(11));
+            android.util.TypedValue ripple = new android.util.TypedValue();
+            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+                row.setBackgroundResource(ripple.resourceId);
+            }
+
+            LinearLayout textBox = new LinearLayout(this);
+            textBox.setOrientation(LinearLayout.VERTICAL);
+            textBox.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView title = new TextView(this);
+            title.setText("屏幕" + (i + 1));
+            title.setTextColor(P.text);
+            title.setTextSize(15);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            TextView subtitle = new TextView(this);
+            subtitle.setText(name);
+            subtitle.setTextColor(P.dim);
+            subtitle.setTextSize(11);
+            subtitle.setPadding(0, dp(3), 0, 0);
+            textBox.addView(title);
+            textBox.addView(subtitle);
+
+            ImageView check = new ImageView(this);
+            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(20), dp(20));
+            checkLp.setMarginStart(dp(12));
+            check.setLayoutParams(checkLp);
+            check.setImageResource(R.drawable.ic_check);
+            check.setColorFilter(P.accent);
+            check.setAlpha(selected ? 1f : 0f);
+
+            row.addView(textBox);
+            row.addView(check);
+            final int which = i;
+            row.setOnClickListener(v -> {
+                lanMonitorIndex = which;
+                refreshLanMonitorUi();
+                sendLanMonitor(which);
+                Toast.makeText(this, "已切换到屏幕" + (which + 1), Toast.LENGTH_SHORT).show();
+                if (holder[0] != null) holder[0].dismiss();
+            });
+            list.addView(row);
+        }
+        holder[0] = dialogBuilder()
+                .setTitle("切换显示器")
+                .setView(list)
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void sendLanMonitor(int index) {
+        final LanCore core = lan;
+        final LanCore.Device dev = lanSelected;
+        if (core == null || dev == null) return;
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("a", "monitor");
+                o.put("i", index);
+                core.input(dev, o);
+            } catch (Throwable ignored) { }
+        }, "lan-monitor").start();
+    }
+
+    /** 缩放胶囊：1x → 2x → 3x → 1x；双指捏合可无级放大到 4x。 */
+    private void cycleLanZoom() {
+        if (lanZoomLevel < 1.5f) lanZoomLevel = 2f;
+        else if (lanZoomLevel < 2.5f) lanZoomLevel = 3f;
+        else lanZoomLevel = 1f;
+        applyLanZoom();
+        Toast.makeText(this, lanZoomLevel <= 1f ? "画面已恢复原始大小"
+                : "画面放大 " + (int) lanZoomLevel + "x", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 双指双击：1x/2x 快速切换，不再占用工具菜单按钮。 */
+    private void toggleLanQuickZoom() {
+        lanZoomLevel = lanZoomLevel > 1.5f ? 1f : 2f;
+        applyLanZoom();
+        Toast.makeText(this, lanZoomLevel <= 1f ? "恢复原始大小" : "放大 2x",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyLanZoom() {
+        if (lanScreen != null) lanScreen.setZoomLevel(lanZoomLevel);
+        if (lanScreenFull != null) lanScreenFull.setZoomLevel(lanZoomLevel);
+        refreshLanZoomUi();
+    }
+
+    private void refreshLanZoomUi() {
+        String label = lanZoomLevel <= 1f ? "1x" : ((int) lanZoomLevel) + "x";
+        if (lanZoomChip != null) lanZoomChip.setText(label);
+        if (lanZoomChipFull != null) lanZoomChipFull.setText(label);
     }
 
     private void showLanFpsPicker(View anchor) {
@@ -2847,6 +3102,10 @@ public class MainActivity extends Activity {
         int edge = 0x33FFFFFF;
         styleLanOrb(lanFullscreenButton, dark, edge, true);
         styleLanOrb(lanFullscreenExitButton, dark, edge, true);
+        styleLanOrb(lanScreenshotButton, dark, edge, true);
+        styleLanOrb(lanScreenshotButtonFull, dark, edge, true);
+        styleLanOrb(lanMonitorQuick, dark, edge, true);
+        styleLanOrb(lanMonitorFull, dark, edge, true);
         styleLanOrb(lanControlsHandle, dark, edge, true);
         styleLanOrb(lanControlsHandleFull, dark, edge, true);
     }
@@ -3710,6 +3969,54 @@ public class MainActivity extends Activity {
         }, "lan-text").start();
     }
 
+    /** 把当前远控帧保存到系统相册，方便留证或分享。 */
+    private void saveLanScreenshot() {
+        android.graphics.Bitmap src = lanScreenBitmap;
+        if (src == null || src.isRecycled()) {
+            Toast.makeText(this, "还没有收到对方画面", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.graphics.Bitmap copy;
+        try {
+            copy = src.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+        } catch (Throwable t) {
+            Toast.makeText(this, "截图失败：画面正在刷新", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String name = "VSP_remote_" + new java.text.SimpleDateFormat(
+                    "yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".png";
+            boolean ok = false;
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+                    cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+                    cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                            android.os.Environment.DIRECTORY_PICTURES + "/VSP");
+                    android.net.Uri uri = getContentResolver().insert(
+                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                    if (uri != null) {
+                        java.io.OutputStream out = getContentResolver().openOutputStream(uri);
+                        if (out != null) {
+                            ok = copy.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                            out.close();
+                        }
+                    }
+                } else {
+                    String saved = android.provider.MediaStore.Images.Media.insertImage(
+                            getContentResolver(), copy, name, "VSP 远控截图");
+                    ok = saved != null;
+                }
+            } catch (Throwable ignored) { }
+            copy.recycle();
+            final boolean saved = ok;
+            ui.post(() -> Toast.makeText(this,
+                    saved ? "已保存到相册 Pictures/VSP" : "截图保存失败",
+                    Toast.LENGTH_SHORT).show());
+        }, "lan-screenshot").start();
+    }
+
     /** 先向对方申请远控，对方弹窗同意并完成系统授权后才开始拉画面。 */
     private void startLanControl() {
         final LanCore core = lan;
@@ -3737,6 +4044,11 @@ public class MainActivity extends Activity {
                     return;
                 }
                 lanControlCid = session.cid();
+                // 对方已经处于授权状态时会直接回 ok，不必再空轮询一秒。
+                if ("ok".equals(session.result())) {
+                    ui.post(() -> beginLanControl(dev, session.cid(), token));
+                    return;
+                }
                 long deadline = System.currentTimeMillis() + 60000;
                 while (token == lanControlToken && lanControlRequesting && System.currentTimeMillis() < deadline) {
                     String r = core.pollControl(dev, session.cid());
@@ -3776,6 +4088,7 @@ public class MainActivity extends Activity {
         if (lanControlLoading != null) lanControlLoading.setVisibility(View.VISIBLE);
         showLanControls(false);
         refreshLanQualityUi();
+        applyLanWindowFrameRate(lanFps);
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.GONE);
         if (lanTransferEnabled) {
             showLanFiles(true);
@@ -3794,8 +4107,11 @@ public class MainActivity extends Activity {
         resetLanFps();
         if (lanScreen != null) { lanScreen.setCursorVisible(true); lanScreen.resetCursor(); }
         if (lanScreenFull != null) { lanScreenFull.setCursorVisible(true); lanScreenFull.resetCursor(); }
+        lanZoomLevel = 1f;
+        applyLanZoom();
         startLanInputLoop();
         startLanScreenStream(dev, token);
+        loadLanMonitors(dev);
     }
 
     /**
@@ -3928,24 +4244,58 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 当前可见远控画面需要多宽：非全屏按内嵌卡宽度，全屏按全屏层宽度。 */
+    private int lanDecodeTargetWidth() {
+        RemoteScreenView view = lanFullscreen ? lanScreenFull : lanScreen;
+        int width = view == null ? 0 : view.getWidth();
+        if (width <= 0) {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            width = lanFullscreen ? Math.max(dm.widthPixels, dm.heightPixels) : dm.widthPixels;
+        }
+        return Math.max(1, width);
+    }
+
+    /** 只读取 JPEG 头算抽点倍数，避免为了 770px 宽的预览解码整张 1080p。 */
+    private int lanSampleForFrame(byte[] shot) {
+        try {
+            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(shot, 0, shot.length, bounds);
+            int sourceWidth = bounds.outWidth;
+            int targetWidth = lanDecodeTargetWidth();
+            int sample = 1;
+            while (sourceWidth > 0 && sourceWidth / (sample * 2) >= targetWidth) {
+                sample *= 2;
+            }
+            return sample;
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
     /**
-     * 按原始分辨率解码，不再用 inSampleSize 抽点：抽点会把文字和细线直接抹掉，
-     * 是之前画面发糊的主要原因。缩放交给 GPU 的双线性过滤，清晰度优先。
-     * 用 RGB_565 而不是 ARGB_8888：远控 JPEG 没有透明通道，565 把每帧位图减半，
-     * 1080p 解码和上传到 GPU 的带宽都明显下降，帧率更低端机也能抬起来。
-     * 解码目标从 4 张位图里轮换，永远跳过当前正在显示的那张，避免每帧分配和 GC。
+     * 按当前视图需要的尺寸解码：预览卡只有 770px 左右宽，抽点后解码像素降到 1/4，
+     * 帧率能明显抬起来；进入全屏后自动回到 1920x1080 原始分辨率，清晰度不降。
+     * 抽点是 2 的幂，BitmapFactory 直接跳过整块 DCT，不是先解大图再缩放。
      */
     private android.graphics.Bitmap decodeLanFrame(byte[] shot) {
         try {
+            int sample = lanSampleForFrame(shot);
             android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
-            opt.inSampleSize = 1;
+            opt.inSampleSize = sample;
             opt.inScaled = false;
             opt.inDither = false;
             opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
             opt.inMutable = true;
             android.graphics.Bitmap reuse = null;
             synchronized (lanDecodePool) {
-                if (lanDecodePool.size() >= 4) {
+                if (sample != lanDecodeSample) {
+                    // 预览/全屏切换后位图尺寸变了，旧池子不能当 inBitmap 复用。
+                    lanDecodePool.clear();
+                    lanDecodePoolIndex = 0;
+                    lanDecodeSample = sample;
+                }
+                if (lanDecodePool.size() >= 6) {
                     for (int i = 0; i < lanDecodePool.size(); i++) {
                         int idx = (lanDecodePoolIndex + i) % lanDecodePool.size();
                         android.graphics.Bitmap b = lanDecodePool.get(idx);
@@ -3961,9 +4311,9 @@ public class MainActivity extends Activity {
             android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(shot, 0, shot.length, opt);
             if (bmp == null) return null;
             if (bmp != reuse) {
-                // 首帧/画质切换后尺寸变了：新位图放进池子，攒满 4 张再开始复用。
                 synchronized (lanDecodePool) {
-                    if (lanDecodePool.size() < 4) lanDecodePool.add(bmp);
+                    // 解码期间画质/全屏可能已经切档，旧尺寸的位图不要再塞回池子。
+                    if (sample == lanDecodeSample && lanDecodePool.size() < 6) lanDecodePool.add(bmp);
                 }
             }
             return bmp;
@@ -3977,25 +4327,26 @@ public class MainActivity extends Activity {
         synchronized (lanDecodePool) {
             lanDecodePool.clear();
             lanDecodePoolIndex = 0;
+            lanDecodeSample = 1;
         }
     }
 
     /**
-     * 两路并行 JPEG 解码。读流线程只把最新一帧放进单槽队列，解码完成后回主线程显示；
-     * 1080p 单帧解码约 30ms，串行会被卡在 33fps，双路并行能明显抬高吞吐。
+     * 三路并行 JPEG 解码。读流线程只把最新一帧放进单槽队列，解码完成后回主线程显示；
+     * 1080p 120fps 下单路解码约 8~12ms，三路并行才能跟上 120fps 的到达速度。
      * UI 还在画上一帧时直接丢新帧，位图留在池里复用，不排队、不堆积。
      */
     private final class LanFrameDecoder {
         private final LanCore.Device dev;
         private final int token;
         private final java.util.concurrent.ExecutorService pool =
-                java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
                     Thread t = new Thread(r, "lan-frame-decode");
                     t.setDaemon(true);
                     return t;
                 });
-        private final java.util.concurrent.atomic.AtomicReference<PendingFrame> pending =
-                new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.ConcurrentLinkedQueue<PendingFrame> pending =
+                new java.util.concurrent.ConcurrentLinkedQueue<>();
         private final java.util.concurrent.atomic.AtomicInteger active =
                 new java.util.concurrent.atomic.AtomicInteger();
         private final java.util.concurrent.atomic.AtomicLong nextSeq =
@@ -4012,14 +4363,16 @@ public class MainActivity extends Activity {
 
         void submit(byte[] shot) {
             if (closed || shot == null) return;
-            pending.set(new PendingFrame(nextSeq.incrementAndGet(), shot));
+            pending.add(new PendingFrame(nextSeq.incrementAndGet(), shot));
+            // 只保留最新 3 帧给 3 个解码线程；再旧的帧即使解出来也会被 deliveredSeq 丢掉。
+            while (pending.size() > 3) pending.poll();
             pump();
         }
 
         private void pump() {
-            while (!closed && active.get() < 2) {
-                if (pending.get() == null) return;
-                if (active.incrementAndGet() > 2) {
+            while (!closed && active.get() < 3) {
+                if (pending.isEmpty()) return;
+                if (active.incrementAndGet() > 3) {
                     active.decrementAndGet();
                     return;
                 }
@@ -4034,7 +4387,7 @@ public class MainActivity extends Activity {
 
         private void work() {
             try {
-                PendingFrame p = pending.getAndSet(null);
+                PendingFrame p = pending.poll();
                 if (p == null || closed) return;
                 Bitmap bmp = decodeLanFrame(p.data);
                 if (bmp == null) return;
@@ -4065,7 +4418,7 @@ public class MainActivity extends Activity {
 
         void close() {
             closed = true;
-            pending.set(null);
+            pending.clear();
             pool.shutdownNow();
         }
     }
@@ -4091,7 +4444,7 @@ public class MainActivity extends Activity {
             if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
             if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
             setLanPageImmersive(false);
-            showLanFiles(false);
+            showLanFiles(lanTransferEnabled);
             positionLanControlButton();
             if (lanStatusText != null) lanStatusText.setText(message);
         });
@@ -4127,6 +4480,7 @@ public class MainActivity extends Activity {
 
     private void stopLanControlLoop() {
         lanControlling = false;
+        applyLanWindowFrameRate(60);
         stopLanScreenStream();
         stopLanInputLoop();
         setLanFullscreen(false);
@@ -4431,12 +4785,15 @@ public class MainActivity extends Activity {
         long now = android.os.SystemClock.elapsedRealtime();
         if (lanFpsWindowStart == 0) lanFpsWindowStart = now;
         lanFpsFrames++;
+        if (lanLastFrameBytes != null) lanFpsBytes += lanLastFrameBytes.length;
         long elapsed = now - lanFpsWindowStart;
         if (elapsed < 1000) return;
         int fps = (int) Math.round(lanFpsFrames * 1000.0 / elapsed);
+        double mbps = lanFpsBytes * 8.0 / elapsed / 1000.0;
         lanFpsWindowStart = now;
         lanFpsFrames = 0;
-        String text = fps + " FPS";
+        lanFpsBytes = 0;
+        String text = fps + " FPS · " + String.format(java.util.Locale.US, "%.1f", mbps) + "Mbps";
         if (lanStreamFpsText != null) lanStreamFpsText.setText(text);
         if (lanStreamFpsFullText != null) lanStreamFpsFullText.setText(text);
     }
@@ -4444,6 +4801,7 @@ public class MainActivity extends Activity {
     private void resetLanFps() {
         lanFpsWindowStart = 0;
         lanFpsFrames = 0;
+        lanFpsBytes = 0;
         if (lanStreamFpsText != null) lanStreamFpsText.setText("0 FPS");
         if (lanStreamFpsFullText != null) lanStreamFpsFullText.setText("0 FPS");
     }
@@ -4469,8 +4827,12 @@ public class MainActivity extends Activity {
         lanScreenBitmap = bmp;
         if (lanControlLoading != null && lanControlLoading.getVisibility() == View.VISIBLE)
             lanControlLoading.setVisibility(View.GONE);
-        if (lanScreen != null) lanScreen.setFrame(bmp);
-        if (lanScreenFull != null) lanScreenFull.setFrame(bmp);
+        // 120fps 时不要同时刷新预览和全屏两层：隐藏层的 invalidate 也会占用 UI 线程。
+        if (lanFullscreen) {
+            if (lanScreenFull != null) lanScreenFull.setFrame(bmp);
+        } else {
+            if (lanScreen != null) lanScreen.setFrame(bmp);
+        }
     }
 
     /**
@@ -4500,6 +4862,7 @@ public class MainActivity extends Activity {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 applyImmersive(true);
+                applyLanWindowFrameRate(lanFps);
             } else {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -4509,6 +4872,11 @@ public class MainActivity extends Activity {
                     lanControlButton.setVisibility(View.GONE);
                 }
                 applyImmersive(false);
+                applyLanWindowFrameRate(lanControlling ? lanFps : 60);
+                // 全屏期间只刷新全屏层；退出时把最新帧补回预览层，避免看到进全屏前的旧画面。
+                if (lanScreen != null && lanScreenBitmap != null && !lanScreenBitmap.isRecycled()) {
+                    lanScreen.setFrame(lanScreenBitmap);
+                }
             }
         } catch (Throwable ignored) { }
         if (on) {
@@ -4635,6 +5003,21 @@ public class MainActivity extends Activity {
             lanPendingMoveY = y;
             lanPendingMove = true;
         }
+    }
+
+    /** 双指上下滑动转成 Windows 滚轮事件；dy 为归一化屏幕高度。 */
+    private void queueLanWheel(float dy) {
+        try {
+            int delta = Math.round(-dy * 2400f);
+            if (delta == 0) return;
+            delta = Math.max(-360, Math.min(360, delta));
+            JSONObject o = new JSONObject();
+            o.put("a", "wheel");
+            o.put("d", delta);
+            synchronized (lanInputLock) {
+                lanInputQueue.add(o);
+            }
+        } catch (Throwable ignored) { }
     }
 
     /** 旧版被控端只认 tap/swipe：抬手时合成点击，拖动时合成滑动。 */
