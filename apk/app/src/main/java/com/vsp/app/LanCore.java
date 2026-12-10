@@ -57,22 +57,38 @@ public final class LanCore {
     public static final String TOKEN = "TBOX2026";
     private static final String TAG = "LanCore";
 
-    /** 远控画质档位：流畅 / 均衡 / 高清。旧版不带 q 参数时保持原有采集规格。 */
-    public static final String QUALITY_LOW = "low";
-    public static final String QUALITY_MEDIUM = "medium";
-    public static final String QUALITY_HIGH = "high";
+    /** 远控画质档位：按实际分辨率选择，旧版的 low/medium/high 仍兼容。 */
+    public static final String QUALITY_LOW = "480p";
+    public static final String QUALITY_MEDIUM = "720p";
+    public static final String QUALITY_HIGH = "1080p";
+    public static final String QUALITY_2K = "2k";
+
+    public static final int FPS_30 = 30;
+    public static final int FPS_60 = 60;
+    public static final int FPS_90 = 90;
+    public static final int FPS_120 = 120;
 
     public static String normalizeQuality(String quality) {
-        if (QUALITY_LOW.equals(quality)) return QUALITY_LOW;
-        if (QUALITY_HIGH.equals(quality)) return QUALITY_HIGH;
+        if (QUALITY_LOW.equals(quality) || "low".equals(quality)) return QUALITY_LOW;
+        if (QUALITY_HIGH.equals(quality) || "high".equals(quality)) return QUALITY_HIGH;
+        if (QUALITY_2K.equals(quality) || "2k".equalsIgnoreCase(quality)) return QUALITY_2K;
+        if (QUALITY_MEDIUM.equals(quality) || "medium".equals(quality)) return QUALITY_MEDIUM;
         return QUALITY_MEDIUM;
     }
 
-    /** 采集长边上限：低档省带宽，高档尽量保留桌面文字细节。 */
+    public static int normalizeFps(int fps) {
+        if (fps >= FPS_120) return FPS_120;
+        if (fps >= FPS_90) return FPS_90;
+        if (fps >= FPS_60) return FPS_60;
+        return FPS_30;
+    }
+
+    /** 采集长边上限：480p/720p/1080p/2K 对应实际画面规格。 */
     public static int maxSideForQuality(String quality) {
         switch (normalizeQuality(quality)) {
-            case QUALITY_LOW: return 1024;
-            case QUALITY_HIGH: return 1600;
+            case QUALITY_LOW: return 854;
+            case QUALITY_HIGH: return 1920;
+            case QUALITY_2K: return 2560;
             default: return 1280;
         }
     }
@@ -664,6 +680,7 @@ public final class LanCore {
                 }
                 String quality = uri.getQueryParameter("q");
                 LanScreenService.setQuality(quality);
+                LanScreenService.setFps(parseInt(uri.getQueryParameter("fps"), LanCore.FPS_60));
                 byte[] shot = captureScreen();
                 if (shot == null) respond(out, 503, "text/plain", "no projection".getBytes());
                 else respond(out, 200, "image/jpeg", shot);
@@ -673,7 +690,8 @@ public final class LanCore {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
-                serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"));
+                serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
+                        uri.getQueryParameter("fps"));
             } else if ("/pair".equals(path)) {
                 // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
                 // 对方自报 0.0.0.0 / VPN 地址时仍要从 socket 拿到可达地址。
@@ -1029,10 +1047,12 @@ public final class LanCore {
      * 持续把最新帧写给主控端。手机屏幕由系统直接产出 JPEG，这里只控制发送节奏：
      * 有新帧最多 8ms 发一次（约 120fps），画面静止时每秒补一帧保活。
      */
-    private void serveScreenStream(OutputStream out, String controllerId, String quality) {
+    private void serveScreenStream(OutputStream out, String controllerId, String quality, String fpsParam) {
         try {
-            // 主控端带画质档位时在推流开始时切换采集规格；旧版不带 q 则回到默认档位。
+            // 主控端带画质/帧率时在推流开始时切换采集规格；旧版不带参数则回到默认档位。
             LanScreenService.setQuality(quality);
+            int fps = LanCore.normalizeFps(parseInt(fpsParam, LanCore.FPS_60));
+            LanScreenService.setFps(fps);
             String head = """
                     HTTP/1.1 200 OK\r
                     Content-Type: application/octet-stream\r
@@ -1050,7 +1070,7 @@ public final class LanCore {
                 long now = System.currentTimeMillis();
                 boolean fresh = frame != null && frame != last;
                 boolean keepAlive = frame != null && now - lastSentAt >= 1000;
-                boolean paced = last == null || now - lastSentAt >= 8;
+                boolean paced = last == null || now - lastSentAt >= Math.max(4, 1000 / fps);
                 if ((fresh || keepAlive) && paced) {
                     int n = frame.length;
                     lenBuf[0] = (byte) (n >>> 24);
@@ -1363,13 +1383,18 @@ public final class LanCore {
     }
 
     public byte[] screen(Device d) {
-        return screen(d, QUALITY_MEDIUM);
+        return screen(d, QUALITY_MEDIUM, FPS_60);
     }
 
     public byte[] screen(Device d, String quality) {
+        return screen(d, quality, FPS_60);
+    }
+
+    public byte[] screen(Device d, String quality, int fps) {
         try {
             Map<String, String> p = new HashMap<>();
             p.put("q", normalizeQuality(quality));
+            p.put("fps", String.valueOf(normalizeFps(fps)));
             return httpGetBytes(signedUrl(d, "/screen", p, "GET", null));
         } catch (Throwable t) { return null; }
     }
@@ -1405,14 +1430,19 @@ public final class LanCore {
     }
 
     public ScreenStream openScreenStream(Device d) {
-        return openScreenStream(d, QUALITY_MEDIUM);
+        return openScreenStream(d, QUALITY_MEDIUM, FPS_60);
     }
 
     public ScreenStream openScreenStream(Device d, String quality) {
+        return openScreenStream(d, quality, FPS_60);
+    }
+
+    public ScreenStream openScreenStream(Device d, String quality, int fps) {
         Socket s = null;
         try {
             Map<String, String> p = new HashMap<>();
             p.put("q", normalizeQuality(quality));
+            p.put("fps", String.valueOf(normalizeFps(fps)));
             java.net.URL u = new java.net.URL(signedUrl(d, "/screen-stream", p, "GET", null));
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();

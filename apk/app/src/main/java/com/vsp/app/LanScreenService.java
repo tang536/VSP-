@@ -50,6 +50,8 @@ public final class LanScreenService extends Service {
     private static volatile byte[] latestFrame;
     /** 当前远控画质档位，由 /screen-stream、/screen 的 q 参数切换。 */
     private static volatile String quality = LanCore.QUALITY_MEDIUM;
+    /** 当前远控帧率上限，由主控端 fps 参数切换。 */
+    private static volatile int targetFps = LanCore.FPS_60;
     /** 系统/用户在通知栏停止共享时通知 LanCore 清理远控会话。 */
     public static volatile Runnable onStopped;
     /** 系统授权/前台服务失败时把原因回传给 LanCore，避免静默停掉后 UI 一直等。 */
@@ -69,6 +71,11 @@ public final class LanScreenService extends Service {
         quality = normalized;
         LanScreenService s = instance;
         if (s != null) s.main.post(s::applyQuality);
+    }
+
+    /** 主控端切换帧率时只改节流阈值，不需要重建虚拟屏。 */
+    public static void setFps(int fps) {
+        targetFps = LanCore.normalizeFps(fps);
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -261,7 +268,8 @@ public final class LanScreenService extends Service {
             try (Image img = r.acquireLatestImage()) {
                 if (img == null) return;
                 long now = SystemClock.elapsedRealtime();
-                if (now - lastFrameAt < 8) return; // 约 120fps；仍在 try 内，Image 会被自动关闭
+                int minInterval = Math.max(4, 1000 / Math.max(1, targetFps));
+                if (now - lastFrameAt < minInterval) return; // 按主控端帧率节流；仍在 try 内，Image 会被自动关闭
                 lastFrameAt = now;
                 ByteBuffer bb = img.getPlanes()[0].getBuffer();
                 byte[] jpeg = new byte[bb.remaining()];

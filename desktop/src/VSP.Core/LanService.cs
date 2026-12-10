@@ -99,7 +99,6 @@ public sealed class LanService : IDisposable
     public const int UdpPort = 45320;
     public const int HttpPort = 45321;
     /// <summary>屏幕采集的目标帧率：有主控端拉流时按 120fps 采集，只有旧版 /screen 轮询时降到 25fps。</summary>
-    private const int StreamCaptureFps = 120;
     private const int PollCaptureFps = 25;
     public const string Token = "TBOX2026";
 
@@ -142,22 +141,19 @@ public sealed class LanService : IDisposable
     private long _screenFrameStamp;
     private string? _screenQuality;
     private int _screenStreamClients;
+    private int _screenFps = 60;
     // 采集线程发布新帧时唤醒所有推流连接，替代 15ms 级别的轮询等待。
     private readonly object _frameSignalLock = new();
     private TaskCompletionSource _frameSignal = CreateFrameSignal();
 
     // GDI 兜底截屏的复用缓冲：每帧 new Bitmap + Graphics + JPEG 编码器会把
     // 15fps 的机器再拖慢一截；固定屏幕尺寸下复用同一组对象。
-    private Bitmap? _gdiFull;
-    private Graphics? _gdiFullGraphics;
     private Bitmap? _gdiScaled;
     private Graphics? _gdiScaledGraphics;
     private MemoryStream? _gdiJpegBuffer;
     private ImageCodecInfo? _gdiJpegCodec;
     private EncoderParameters? _gdiJpegParams;
     private long _gdiJpegQuality = -1;
-    private int _gdiWidth;
-    private int _gdiHeight;
     private int _gdiScaledWidth;
     private int _gdiScaledHeight;
 
@@ -672,7 +668,7 @@ public sealed class LanService : IDisposable
                     if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "",
-                        qs.GetValueOrDefault("q"));
+                        qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
                     break;
                 case "/input":
                     if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
@@ -1019,25 +1015,30 @@ public sealed class LanService : IDisposable
     }
 
     /// <summary>
-    /// 画质档位来自主控端的 q=low|medium|high。手机远控的瓶颈主要是 JPEG 解码和传输，
-    /// 档位统一压到 1600 宽以内；缺省按 1280/78 的兼容档处理。
+    /// 画质按实际分辨率档位：480p / 720p / 1080p / 2K；旧客户端的 low/medium/high 继续兼容。
     /// </summary>
     private static (int MaxWidth, long JpegQuality) ScreenProfile(string? quality) => quality switch
     {
-        // 手机主控端解码 1080p JPEG 是瓶颈，高档也压到 1600 宽；保持文字可读，
-        // 同时把单帧从 8MB 降到约 5.8MB，帧率能从十几帧抬到二十多帧。
-        "low" => (1024, 70),
-        "medium" => (1280, 78),
-        "high" => (1600, 84),
+        "480p" or "low" => (854, 72),
+        "720p" or "medium" => (1280, 78),
+        "1080p" or "high" => (1920, 82),
+        "2k" => (2560, 85),
         _ => (1280, 78),
+    };
+
+    private static string NormalizeQuality(string? quality) => quality switch
+    {
+        "480p" or "low" => "480p",
+        "720p" or "medium" => "720p",
+        "1080p" or "high" => "1080p",
+        "2k" => "2k",
+        _ => "720p",
     };
 
     private void ApplyScreenQuality(string? quality)
     {
-        // 缺省 q 视为旧版主控端：回到 1600/70 的兼容规格，避免沿用上一台设备选的高画质。
-        string? normalized = string.IsNullOrEmpty(quality)
-            ? null
-            : quality is "low" or "medium" or "high" ? quality : "medium";
+        // 缺省 q 视为旧版主控端：回到 720p 的兼容规格。
+        string normalized = NormalizeQuality(quality);
         if (string.Equals(Volatile.Read(ref _screenQuality), normalized, StringComparison.Ordinal)) return;
         Volatile.Write(ref _screenQuality, normalized);
         // 丢掉旧档位编码的缓存帧，避免切换后还先闪一帧低画质。
@@ -1045,8 +1046,20 @@ public sealed class LanService : IDisposable
         Volatile.Write(ref _screenFrameStamp, 0);
     }
 
+    private void ApplyScreenFps(int? fps)
+    {
+        int normalized = fps switch
+        {
+            >= 120 => 120,
+            >= 90 => 90,
+            >= 60 => 60,
+            _ => 30,
+        };
+        Volatile.Write(ref _screenFps, normalized);
+    }
+
     /// <summary>
-    /// 被控端屏幕采集循环：优先用 DXGI 从 GPU 取帧，目标 120fps；DXGI 不可用时退回 GDI。
+    /// 被控端屏幕采集循环：优先用 DXGI 从 GPU 取帧，按主控端选择的帧率采集；DXGI 不可用时退回 GDI。
     /// 所有取帧请求共享最新一帧，避免每个 /screen 请求都重新截屏 + 编码。
     /// </summary>
     private void EnsureScreenCapture()
@@ -1071,11 +1084,14 @@ public sealed class LanService : IDisposable
             while (!ct.IsCancellationRequested && _activeControlCid is not null)
             {
                 byte[]? frame = null;
+                var loopStarted = Stopwatch.GetTimestamp();
                 var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
+                // 有主控端在拉流时按主控端选的帧率采集；只有旧版 /screen 轮询时降到 25fps。
+                var targetFps = Volatile.Read(ref _screenStreamClients) > 0
+                    ? Volatile.Read(ref _screenFps)
+                    : PollCaptureFps;
                 if (dxgi is not null && dxgi.IsAvailable)
                 {
-                    // 有主控端在拉流时按 120fps 采集；只有旧版 /screen 轮询时降到 25fps，避免白烧 CPU。
-                    var targetFps = Volatile.Read(ref _screenStreamClients) > 0 ? StreamCaptureFps : PollCaptureFps;
                     frame = dxgi.TryCaptureJpeg(profile.MaxWidth, targetFps, profile.JpegQuality);
                     if (!dxgi.IsAvailable)
                     {
@@ -1103,9 +1119,18 @@ public sealed class LanService : IDisposable
                 {
                     PublishScreenFrame(frame);
                 }
-                else if (dxgi is null || !dxgi.IsAvailable)
+
+                // GDI 没有硬件等帧，按主控端帧率主动限速，避免 60fps 选择却把 CPU 跑满。
+                if (dxgi is null || !dxgi.IsAvailable)
                 {
-                    try { await Task.Delay(15, ct); }
+                    int intervalMs = Math.Max(1, 1000 / Math.Max(1, targetFps));
+                    int elapsedMs = (int)((Stopwatch.GetTimestamp() - loopStarted) * 1000 / Stopwatch.Frequency);
+                    try { await Task.Delay(Math.Max(1, intervalMs - elapsedMs), ct); }
+                    catch (OperationCanceledException) { break; }
+                }
+                else if (frame is null)
+                {
+                    try { await Task.Delay(4, ct); }
                     catch (OperationCanceledException) { break; }
                 }
             }
@@ -1140,34 +1165,40 @@ public sealed class LanService : IDisposable
             var outW = Math.Max(2, (int)Math.Round(w * scale));
             var outH = Math.Max(2, (int)Math.Round(h * scale));
 
-            if (_gdiFull is null || _gdiWidth != w || _gdiHeight != h)
-            {
-                _gdiFullGraphics?.Dispose();
-                _gdiFull?.Dispose();
-                _gdiFull = new Bitmap(w, h);
-                _gdiFullGraphics = Graphics.FromImage(_gdiFull);
-                _gdiFullGraphics.CompositingMode = CompositingMode.SourceCopy;
-                _gdiWidth = w;
-                _gdiHeight = h;
-            }
-            _gdiFullGraphics!.CopyFromScreen(0, 0, 0, 0, new Size(w, h));
-
             if (_gdiScaled is null || _gdiScaledWidth != outW || _gdiScaledHeight != outH)
             {
                 _gdiScaledGraphics?.Dispose();
                 _gdiScaled?.Dispose();
                 _gdiScaled = new Bitmap(outW, outH);
                 _gdiScaledGraphics = Graphics.FromImage(_gdiScaled);
-                // 远控看的是实时画面，不是截图存档：双线性足够，HighQualityBilinear
-                // 在每次缩小时都做高质量卷积，单帧要多花十几毫秒，帧率反而上不去。
-                _gdiScaledGraphics.InterpolationMode = InterpolationMode.Bilinear;
-                _gdiScaledGraphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-                _gdiScaledGraphics.CompositingMode = CompositingMode.SourceCopy;
-                _gdiScaledGraphics.CompositingQuality = CompositingQuality.HighSpeed;
                 _gdiScaledWidth = outW;
                 _gdiScaledHeight = outH;
             }
-            _gdiScaledGraphics!.DrawImage(_gdiFull, new Rectangle(0, 0, outW, outH));
+
+            // GDI+ 的 CopyFromScreen 会先把整屏 1920x1080 拷进一张全尺寸 Bitmap，再缩小；
+            // 在只有 GDI 兜底的老显卡/远程桌面上这一来一回就要 30~50ms，正好把帧率锁在 15fps。
+            // 这里直接用 StretchBlt 从屏幕 DC 缩放到目标 Bitmap，一步完成，省掉全尺寸中间图。
+            var srcDc = GetDC(IntPtr.Zero);
+            if (srcDc == IntPtr.Zero) return null;
+            try
+            {
+                var destDc = _gdiScaledGraphics!.GetHdc();
+                try
+                {
+                    SetStretchBltMode(destDc, HALFTONE);
+                    SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
+                    if (!StretchBlt(destDc, 0, 0, outW, outH, srcDc, 0, 0, w, h, SRCCOPY))
+                        return null;
+                }
+                finally
+                {
+                    _gdiScaledGraphics.ReleaseHdc(destDc);
+                }
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, srcDc);
+            }
 
             _gdiJpegCodec ??= ImageCodecInfo.GetImageEncoders()
                 .First(c => c.MimeType == "image/jpeg");
@@ -1190,12 +1221,14 @@ public sealed class LanService : IDisposable
 #pragma warning restore CA1416
 
     /// <summary>持续推送最新帧；画面没变化时每秒重发一次，客户端可据此判断连接仍然有效。</summary>
-    private async Task ServeScreenStreamAsync(NetworkStream stream, string controllerId, string? quality)
+    private async Task ServeScreenStreamAsync(NetworkStream stream, string controllerId,
+        string? quality, string? fps)
     {
         Interlocked.Increment(ref _screenStreamClients);
         try
         {
             ApplyScreenQuality(quality);
+            ApplyScreenFps(int.TryParse(fps, out var requestedFps) ? requestedFps : null);
             EnsureScreenCapture();
             var head = Encoding.ASCII.GetBytes(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
@@ -1871,6 +1904,14 @@ public sealed class LanService : IDisposable
     }
 
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+    [DllImport("gdi32.dll")] private static extern bool StretchBlt(IntPtr hDest, int xDest, int yDest,
+        int wDest, int htDest, IntPtr hSrc, int xSrc, int ySrc, int wSrc, int htSrc, uint rop);
+    [DllImport("gdi32.dll")] private static extern int SetStretchBltMode(IntPtr hDc, int mode);
+    [DllImport("gdi32.dll")] private static extern bool SetBrushOrgEx(IntPtr hDc, int x, int y, IntPtr prior);
+    private const int HALFTONE = 4;
+    private const uint SRCCOPY = 0x00CC0020;
     [DllImport("user32.dll")] private static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int n);
@@ -1976,8 +2017,6 @@ public sealed class LanService : IDisposable
         try { _tcp?.Stop(); } catch { }
         try { _screenCaptureCts?.Cancel(); } catch { }
 #pragma warning disable CA1416 // GDI 缓冲只在 Windows 桌面端创建
-        _gdiFullGraphics?.Dispose();
-        _gdiFull?.Dispose();
         _gdiScaledGraphics?.Dispose();
         _gdiScaled?.Dispose();
         _gdiJpegParams?.Dispose();

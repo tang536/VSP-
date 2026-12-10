@@ -62,6 +62,36 @@ public final class DeviceGlyphView extends View {
         invalidate();
     }
 
+    /**
+     * 当前设备示意图里“屏幕”的矩形（View 坐标）。
+     * 已连接页把远程控制按钮摆进这块区域，避免按钮压在显示器边框或设备名上。
+     */
+    public void getScreenRect(RectF out) {
+        if (out == null) return;
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) {
+            out.setEmpty();
+            return;
+        }
+        float labelArea = dp(58);
+        float areaH = Math.max(dp(80), h - labelArea);
+        float cx = w / 2f;
+        float cy = areaH / 2f;
+        float unit = Math.min(w * 0.62f, areaH * 0.86f);
+        if (phone) {
+            float pw = unit * 0.44f;
+            float ph = unit * 0.86f;
+            float left = cx - pw / 2f;
+            float top = cy - ph / 2f;
+            out.set(left + dp(8), top + dp(12), left + pw - dp(8), top + ph - dp(12));
+        } else {
+            float sh = unit * 0.60f;
+            float left = cx - unit / 2f;
+            float top = cy - sh / 2f - unit * 0.06f;
+            out.set(left + dp(10), top + dp(10), left + unit - dp(10), top + sh - dp(10));
+        }
+    }
+
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);

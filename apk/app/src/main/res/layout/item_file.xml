@@ -50,25 +50,12 @@
             android:layout_marginTop="3dp" />
     </LinearLayout>
 
-    <ImageButton
-        android:id="@+id/fm_open"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:src="@drawable/ic_resume"
-        android:tag="accent_icon"
-        android:scaleType="fitCenter"
-        android:padding="8dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="播放" />
-
-    <ImageButton
-        android:id="@+id/fm_delete"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:src="@drawable/ic_delete"
-        android:tag="danger_icon"
-        android:scaleType="fitCenter"
-        android:padding="8dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="删除" />
+    <CheckBox
+        android:id="@+id/fm_check"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:buttonTint="#d9a300"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
 </LinearLayout>

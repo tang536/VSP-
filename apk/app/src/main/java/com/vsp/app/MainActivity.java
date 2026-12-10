@@ -25,6 +25,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -47,6 +48,7 @@ import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.Size;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -66,6 +68,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -246,7 +249,7 @@ public class MainActivity extends Activity {
     // 局域网互传与远控
     private LanCore lan;
     private LinearLayout lanFileList;
-    private View lanFileBar, lanControlPanel, lanDiscovery, lanFooter;
+    private View lanFileBar, lanFileEmpty, lanControlPanel, lanDiscovery, lanFooter;
     private LinearLayout lanDeviceList;
     private ProgressBar lanLoading;
     private final Runnable hideLanLoading = () -> {
@@ -258,12 +261,16 @@ public class MainActivity extends Activity {
     private android.widget.ProgressBar lanPairingBar, lanTransferBar;
     private TextView lanStatusText, lanBreadcrumbText;
     private TextView lanStreamFpsText, lanStreamFpsFullText;
-    private ImageButton lanQualityTrigger, lanQualityTriggerFull;
+    private TextView lanQualityTrigger, lanQualityTriggerFull;
+    private TextView lanFpsTrigger, lanFpsTriggerFull;
+    private PopupWindow lanQualityPopup;
+    private PopupWindow lanFpsPopup;
     private ImageButton lanFullscreenButton, lanExitButton;
     private ImageButton lanFullscreenExitButton, lanFullscreenExitControlButton;
     private ImageButton lanControlsHandle, lanControlsHandleFull;
     private int lanDefaultDisplayModeId = -1;
-    private volatile String lanQuality = LanCore.QUALITY_HIGH;
+    private volatile String lanQuality = LanCore.QUALITY_MEDIUM;
+    private volatile int lanFps = LanCore.FPS_60;
     private volatile int lanQualityGeneration;
     private boolean lanLocalDisconnect;
     private boolean lanFullscreenChanging;
@@ -272,7 +279,7 @@ public class MainActivity extends Activity {
     private TextView lanDeviceName;
     private android.widget.ScrollView lanFileScroll;
     private android.widget.Button lanControlButton;
-    private View lanControlRow;
+    private FrameLayout lanDeviceStage;
     private float lanLegacyDownX, lanLegacyDownY;
     private boolean lanLegacyMoved;
     private boolean lanTransferEnabled, lanRemoteEnabled, lanNotifyAvailable;
@@ -283,10 +290,16 @@ public class MainActivity extends Activity {
     private RemoteScreenView lanScreen;
     private RemoteScreenView lanScreenFull;
     private FrameLayout lanFullscreenHost;
-    private View lanDeviceRoot, lanDeviceHeader, lanDeviceActions, lanControlOverlay, lanFullscreenOverlay;
+    private View lanDeviceRoot, lanDeviceHeader, lanControlOverlay, lanFullscreenOverlay;
     private TextView lanControlLoading;
     private int lanRootPadL, lanRootPadT, lanRootPadR, lanRootPadB;
     private boolean lanRootPaddingSaved;
+    private boolean lanRootFitsSaved;
+    private boolean lanRootFits;
+    private boolean lanWindowPadSaved;
+    private int lanWindowPadL, lanWindowPadT, lanWindowPadR, lanWindowPadB;
+    private boolean lanTopBarSaved;
+    private int lanTopBarVisibility;
     private int lanControlsHideToken;
     private volatile android.graphics.Bitmap lanScreenBitmap;
     private volatile android.graphics.Bitmap lanPreviousScreenBitmap;
@@ -411,7 +424,7 @@ public class MainActivity extends Activity {
     private FileAdapter fileAdapter;
     private FormatAdapter formatAdapter;
     private View localEmpty;
-    private TextView localSummary, localEmptyTitle, localEmptySub, videoEmpty, filesEmpty, filesTotal;
+    private TextView localSummary, localEmptyTitle, localEmptySub, videoEmpty, filesEmpty, filesTotal, filesManage;
     private LinearLayout filesRecent;
     private View filesRecentWrap;
     private TextView filesRecentClear;
@@ -1488,16 +1501,16 @@ public class MainActivity extends Activity {
         filesList = pageFiles.findViewById(R.id.files_list);
         filesEmpty = pageFiles.findViewById(R.id.files_empty);
         filesTotal = pageFiles.findViewById(R.id.files_total);
-        filesRecent = pageFiles.findViewById(R.id.files_recent);
-        filesRecentWrap = pageFiles.findViewById(R.id.files_recent_wrap);
-        filesRecentClear = pageFiles.findViewById(R.id.files_recent_clear);
+        filesManage = pageFiles.findViewById(R.id.files_manage);
         filesList.setLayoutManager(new LinearLayoutManager(this));
         fileAdapter = new FileAdapter(new ArrayList<>());
         filesList.setAdapter(fileAdapter);
         pageFiles.findViewById(R.id.files_back).setOnClickListener(v -> switchPage(PAGE_ME));
-        pageFiles.findViewById(R.id.files_manage).setOnClickListener(v -> showFileManageMenu());
-        filesRecentClear.setOnClickListener(v -> confirmClearRecentPlayed());
-        renderRecentPlayedRow();
+        filesManage.setOnClickListener(v -> {
+            // 长按多选时右上角从「管理」切成「全选」，底部只保留删除/取消。
+            if (selectionMode && selectionOwner == PAGE_FILES) selectAll();
+            else showFileManageMenu();
+        });
     }
 
     private void bindStorage() {
@@ -2295,13 +2308,15 @@ public class MainActivity extends Activity {
     private static final String PREF_LAN_CONTROL = "control_enabled";
     private static final String PREF_LAN_NOTIFY = "notify_available";
     private static final String PREF_LAN_QUALITY = "stream_quality";
+    private static final String PREF_LAN_FPS = "stream_fps";
 
     private void loadLanSettings() {
         android.content.SharedPreferences sp = getSharedPreferences(PREFS_LAN, MODE_PRIVATE);
         lanTransferEnabled = sp.getBoolean(PREF_LAN_TRANSFER, false);
         lanRemoteEnabled = sp.getBoolean(PREF_LAN_CONTROL, false);
         lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
-        lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_HIGH));
+        lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_MEDIUM));
+        lanFps = LanCore.normalizeFps(sp.getInt(PREF_LAN_FPS, LanCore.FPS_60));
     }
 
     private void saveLanSettings() {
@@ -2310,6 +2325,7 @@ public class MainActivity extends Activity {
                 .putBoolean(PREF_LAN_CONTROL, lanRemoteEnabled)
                 .putBoolean(PREF_LAN_NOTIFY, lanNotifyAvailable)
                 .putString(PREF_LAN_QUALITY, lanQuality)
+                .putInt(PREF_LAN_FPS, lanFps)
                 .apply();
     }
 
@@ -2454,10 +2470,11 @@ public class MainActivity extends Activity {
         // ---------- 已连接设备页 ----------
         lanDeviceName = pageLanDevice.findViewById(R.id.lan_device_name);
         lanDeviceGlyph = pageLanDevice.findViewById(R.id.lan_device_glyph);
-        lanDeviceGlyph.setColors(P.accent, P.dim, P.text);
+        lanDeviceGlyph.setColors(P.accent, Color.parseColor("#9B9B93"), Color.parseColor("#F2F2ED"));
         lanFileScroll = pageLanDevice.findViewById(R.id.lan_file_scroll);
         lanFileBar = pageLanDevice.findViewById(R.id.lan_file_bar);
         lanFileList = (LinearLayout) pageLanDevice.findViewById(R.id.lan_file_list);
+        lanFileEmpty = pageLanDevice.findViewById(R.id.lan_file_empty);
         lanControlPanel = pageLanDevice.findViewById(R.id.lan_control_panel);
         lanBreadcrumbText = pageLanDevice.findViewById(R.id.lan_breadcrumb);
         lanScreen = pageLanDevice.findViewById(R.id.lan_screen);
@@ -2465,7 +2482,7 @@ public class MainActivity extends Activity {
         lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
         lanDeviceRoot = pageLanDevice.findViewById(R.id.lan_device_root);
         lanDeviceHeader = pageLanDevice.findViewById(R.id.lan_device_header);
-        lanDeviceActions = pageLanDevice.findViewById(R.id.lan_device_actions);
+        lanDeviceStage = pageLanDevice.findViewById(R.id.lan_device_stage);
         lanControlOverlay = pageLanDevice.findViewById(R.id.lan_control_overlay);
         lanFullscreenOverlay = pageLanDevice.findViewById(R.id.lan_fullscreen_overlay);
         lanControlLoading = pageLanDevice.findViewById(R.id.lan_control_loading);
@@ -2473,6 +2490,8 @@ public class MainActivity extends Activity {
         lanStreamFpsFullText = pageLanDevice.findViewById(R.id.lan_stream_fps_full);
         lanQualityTrigger = pageLanDevice.findViewById(R.id.lan_quality_trigger);
         lanQualityTriggerFull = pageLanDevice.findViewById(R.id.lan_quality_trigger_full);
+        lanFpsTrigger = pageLanDevice.findViewById(R.id.lan_fps_trigger);
+        lanFpsTriggerFull = pageLanDevice.findViewById(R.id.lan_fps_trigger_full);
         lanFullscreenButton = pageLanDevice.findViewById(R.id.lan_fullscreen);
         lanExitButton = pageLanDevice.findViewById(R.id.lan_exit);
         lanFullscreenExitButton = pageLanDevice.findViewById(R.id.lan_fullscreen_exit);
@@ -2480,7 +2499,17 @@ public class MainActivity extends Activity {
         lanControlsHandle = pageLanDevice.findViewById(R.id.lan_controls_handle);
         lanControlsHandleFull = pageLanDevice.findViewById(R.id.lan_controls_handle_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
-        lanControlRow = pageLanDevice.findViewById(R.id.lan_control_row);
+
+        // 远程控制按钮跟着设备示意图里的屏幕矩形走，而不是浮在整个预览区中间。
+        if (lanDeviceStage != null) {
+            lanDeviceStage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                    positionLanControlButton());
+        }
+        if (lanDeviceGlyph != null) {
+            lanDeviceGlyph.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                    positionLanControlButton());
+        }
+        if (lanControlButton != null) lanControlButton.post(this::positionLanControlButton);
 
         pageLanDevice.findViewById(R.id.lan_device_back).setOnClickListener(v -> switchPage(PAGE_LAN));
         pageLanDevice.findViewById(R.id.lan_device_more).setOnClickListener(this::showLanDeviceMenu);
@@ -2504,9 +2533,12 @@ public class MainActivity extends Activity {
         // 画面本身只负责远控输入；唤出/收起浮层统一走右侧常驻手柄。
         lanControlsHandle.setOnClickListener(v -> toggleLanControls());
         lanControlsHandleFull.setOnClickListener(v -> toggleLanControls());
-        if (lanQualityTrigger != null) lanQualityTrigger.setOnClickListener(v -> showLanQualityPicker());
-        if (lanQualityTriggerFull != null) lanQualityTriggerFull.setOnClickListener(v -> showLanQualityPicker());
+        if (lanQualityTrigger != null) lanQualityTrigger.setOnClickListener(this::showLanQualityPicker);
+        if (lanQualityTriggerFull != null) lanQualityTriggerFull.setOnClickListener(this::showLanQualityPicker);
+        if (lanFpsTrigger != null) lanFpsTrigger.setOnClickListener(this::showLanFpsPicker);
+        if (lanFpsTriggerFull != null) lanFpsTriggerFull.setOnClickListener(this::showLanFpsPicker);
         refreshLanQualityUi();
+        refreshLanFpsUi();
 
         // 触摸手势由 RemoteScreenView 统一处理：本机立即绘制鼠标指针，
         // 新被控端用 down/move/up 实时移动鼠标；旧被控端只认 tap/swipe，抬手时合成。
@@ -2582,16 +2614,14 @@ public class MainActivity extends Activity {
         if (pageLanDevice != null) {
             View upload = pageLanDevice.findViewById(R.id.lan_btn_upload);
             View text = pageLanDevice.findViewById(R.id.lan_btn_text);
-            View control = pageLanDevice.findViewById(R.id.lan_btn_control);
-            if (upload != null) upload.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
-            if (text != null) text.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
-            if (control != null)
-                control.setVisibility(lanRemoteEnabled && !lanControlling ? View.VISIBLE : View.GONE);
-            if (lanControlRow != null)
-                lanControlRow.setVisibility(lanRemoteEnabled && !lanControlling ? View.VISIBLE : View.GONE);
-            if (lanDeviceActions != null)
-                lanDeviceActions.setVisibility(lanTransferEnabled && !lanControlling
-                        ? View.VISIBLE : View.GONE);
+            boolean showTransfer = lanTransferEnabled && !lanControlling;
+            if (upload != null) upload.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
+            if (text != null) text.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
+            boolean showControl = lanRemoteEnabled && !lanControlling;
+            if (lanControlButton != null) {
+                lanControlButton.setVisibility(showControl ? View.VISIBLE : View.GONE);
+                if (showControl) lanControlButton.post(this::positionLanControlButton);
+            }
             if (lanFileScroll != null && !lanControlling)
                 lanFileScroll.setVisibility(lanTransferEnabled ? View.VISIBLE : View.GONE);
         }
@@ -2616,44 +2646,229 @@ public class MainActivity extends Activity {
 
     private void refreshLanQualityUi() {
         if (P == null) return;
-        int icon = LanCore.QUALITY_LOW.equals(lanQuality) ? R.drawable.ic_signal_low
-                : LanCore.QUALITY_MEDIUM.equals(lanQuality) ? R.drawable.ic_signal_medium
-                : R.drawable.ic_signal_high;
-        String label = "画质：" + lanQualityLabel();
+        String label = lanQualityLabel();
         if (lanQualityTrigger != null) {
-            lanQualityTrigger.setImageResource(icon);
-            lanQualityTrigger.setContentDescription(label);
+            lanQualityTrigger.setText(label);
+            lanQualityTrigger.setContentDescription("画质：" + label);
         }
         if (lanQualityTriggerFull != null) {
-            lanQualityTriggerFull.setImageResource(icon);
-            lanQualityTriggerFull.setContentDescription(label);
+            lanQualityTriggerFull.setText(label);
+            lanQualityTriggerFull.setContentDescription("画质：" + label);
         }
         refreshLanControlChrome();
     }
 
     private String lanQualityLabel() {
-        if (LanCore.QUALITY_LOW.equals(lanQuality)) return "流畅";
-        if (LanCore.QUALITY_MEDIUM.equals(lanQuality)) return "均衡";
-        return "高清";
+        if (LanCore.QUALITY_LOW.equals(lanQuality)) return "480p";
+        if (LanCore.QUALITY_MEDIUM.equals(lanQuality)) return "720p";
+        if (LanCore.QUALITY_2K.equals(lanQuality)) return "2K";
+        return "1080p";
     }
 
-    /** 画质只保留一个入口：点开后用三档单选，不再在画面上排三个按钮。 */
-    private void showLanQualityPicker() {
+    /** 画质按实际分辨率选择：480p / 720p / 1080p / 2K。 */
+    private void showLanQualityPicker(View anchor) {
+        if (anchor == null || P == null) return;
         pokeLanControls();
-        final String[] values = {LanCore.QUALITY_LOW, LanCore.QUALITY_MEDIUM, LanCore.QUALITY_HIGH};
-        String[] labels = {"流畅 · 低带宽", "均衡 · 推荐", "高清 · 更清晰"};
-        int checked = 2;
-        for (int i = 0; i < values.length; i++) {
-            if (values[i].equals(lanQuality)) checked = i;
+        if (lanQualityPopup != null) {
+            lanQualityPopup.dismiss();
+            return;
         }
-        dialogBuilder()
-                .setTitle("远程画质")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    if (which >= 0 && which < values.length) setLanQuality(values[which]);
-                    dialog.dismiss();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        if (lanFpsPopup != null) lanFpsPopup.dismiss();
+        // 选择期间先停掉浮层自动隐藏，避免按钮消失后菜单悬在半空。
+        lanControlsHideToken++;
+
+        final String[] values = {LanCore.QUALITY_LOW, LanCore.QUALITY_MEDIUM,
+                LanCore.QUALITY_HIGH, LanCore.QUALITY_2K};
+        final String[] labels = {"480p", "720p", "1080p", "2K"};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(3);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(P.card);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), P.divider);
+        box.setBackground(bg);
+        box.setElevation(dp(8));
+
+        for (int i = 0; i < values.length; i++) {
+            final int index = i;
+            boolean active = values[i].equals(lanQuality);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), 0, dp(4), 0);
+            row.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
+            GradientDrawable rowShape = new GradientDrawable();
+            rowShape.setColor(active ? P.soft : Color.TRANSPARENT);
+            rowShape.setCornerRadius(dp(7));
+            row.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x33FFC400), rowShape, null));
+
+            TextView title = new TextView(this);
+            title.setText(labels[i]);
+            title.setTextSize(12);
+            title.setTextColor(active ? P.accentInk : P.text);
+            title.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            row.addView(title, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView check = new TextView(this);
+            check.setText(active ? "✓" : "");
+            check.setTextSize(12);
+            check.setTextColor(P.accentInk);
+            check.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                    dp(16), ViewGroup.LayoutParams.MATCH_PARENT);
+            row.addView(check, checkLp);
+
+            row.setOnClickListener(v -> {
+                setLanQuality(values[index]);
+                if (lanQualityPopup != null) lanQualityPopup.dismiss();
+            });
+            box.addView(row);
+        }
+
+        int width = dp(96);
+        final PopupWindow popup = new PopupWindow(box, width,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        popup.setOnDismissListener(() -> {
+            if (lanQualityPopup == popup) lanQualityPopup = null;
+            if (lanControlling) scheduleLanControlsHide(lanFullscreen);
+        });
+
+        box.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.UNSPECIFIED);
+        int height = box.getMeasuredHeight();
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int x = Math.max(dp(8), Math.min(loc[0], dm.widthPixels - width - dp(8)));
+        int y = loc[1] - height - dp(8);
+        if (y < dp(8)) y = loc[1] + anchor.getHeight() + dp(8);
+        lanQualityPopup = popup;
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    /** 帧率与画质一样：只改主控端请求参数，拉流线程自动重连。 */
+    private void setLanFps(int fps) {
+        if (isFinishing() || isDestroyed()) return;
+        pokeLanControls();
+        int normalized = LanCore.normalizeFps(fps);
+        if (normalized == lanFps) return;
+        lanFps = normalized;
+        lanQualityGeneration++;
+        resetLanDecodePool();
+        getSharedPreferences(PREFS_LAN, MODE_PRIVATE).edit()
+                .putInt(PREF_LAN_FPS, lanFps).apply();
+        refreshLanFpsUi();
+        LanCore.ScreenStream stream = lanScreenStream;
+        if (stream != null) stream.close();
+    }
+
+    private void refreshLanFpsUi() {
+        if (P == null) return;
+        String label = lanFps + "帧";
+        if (lanFpsTrigger != null) {
+            lanFpsTrigger.setText(label);
+            lanFpsTrigger.setContentDescription("帧率：" + label);
+        }
+        if (lanFpsTriggerFull != null) {
+            lanFpsTriggerFull.setText(label);
+            lanFpsTriggerFull.setContentDescription("帧率：" + label);
+        }
+    }
+
+    private void showLanFpsPicker(View anchor) {
+        if (anchor == null || P == null) return;
+        pokeLanControls();
+        if (lanFpsPopup != null) {
+            lanFpsPopup.dismiss();
+            return;
+        }
+        if (lanQualityPopup != null) lanQualityPopup.dismiss();
+        lanControlsHideToken++;
+
+        final int[] values = {LanCore.FPS_30, LanCore.FPS_60, LanCore.FPS_90, LanCore.FPS_120};
+        final String[] labels = {"30帧", "60帧", "90帧", "120帧"};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(3);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(P.card);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), P.divider);
+        box.setBackground(bg);
+        box.setElevation(dp(8));
+
+        for (int i = 0; i < values.length; i++) {
+            final int value = values[i];
+            boolean active = value == lanFps;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), 0, dp(4), 0);
+            row.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
+            GradientDrawable rowShape = new GradientDrawable();
+            rowShape.setColor(active ? P.soft : Color.TRANSPARENT);
+            rowShape.setCornerRadius(dp(7));
+            row.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x33FFC400), rowShape, null));
+
+            TextView title = new TextView(this);
+            title.setText(labels[i]);
+            title.setTextSize(12);
+            title.setTextColor(active ? P.accentInk : P.text);
+            title.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            row.addView(title, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView check = new TextView(this);
+            check.setText(active ? "✓" : "");
+            check.setTextSize(12);
+            check.setTextColor(P.accentInk);
+            check.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                    dp(16), ViewGroup.LayoutParams.MATCH_PARENT);
+            row.addView(check, checkLp);
+
+            row.setOnClickListener(v -> {
+                setLanFps(value);
+                if (lanFpsPopup != null) lanFpsPopup.dismiss();
+            });
+            box.addView(row);
+        }
+
+        int width = dp(96);
+        final PopupWindow popup = new PopupWindow(box, width,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(8));
+        popup.setOnDismissListener(() -> {
+            if (lanFpsPopup == popup) lanFpsPopup = null;
+            if (lanControlling) scheduleLanControlsHide(lanFullscreen);
+        });
+
+        box.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.UNSPECIFIED);
+        int height = box.getMeasuredHeight();
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int x = Math.max(dp(8), Math.min(loc[0], dm.widthPixels - width - dp(8)));
+        int y = loc[1] - height - dp(8);
+        if (y < dp(8)) y = loc[1] + anchor.getHeight() + dp(8);
+        lanFpsPopup = popup;
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
     }
 
     /** 顶部/侧边按钮与手柄统一使用圆形半透明底，激活档位用主题色。 */
@@ -2668,8 +2883,6 @@ public class MainActivity extends Activity {
         styleLanOrb(lanFullscreenExitControlButton, danger, edge, true);
         styleLanOrb(lanControlsHandle, dark, edge, true);
         styleLanOrb(lanControlsHandleFull, dark, edge, true);
-        styleLanOrb(lanQualityTrigger, dark, edge, true);
-        styleLanOrb(lanQualityTriggerFull, dark, edge, true);
     }
 
     private void styleLanQualityTab(ImageButton tab, boolean active) {
@@ -2902,6 +3115,7 @@ public class MainActivity extends Activity {
                 showLanFiles(false);
             }
             switchPage(PAGE_LAN_DEVICE);
+            if (lanControlButton != null) lanControlButton.post(this::positionLanControlButton);
         } else {
             // 本机主动断开与对端断开要分开提示：后者必须让用户知道连接已经没了。
             String droppedName = lanSelected != null ? lanSelected.name
@@ -3167,6 +3381,7 @@ public class MainActivity extends Activity {
         final String crumb = lanDirStack.isEmpty() ? "共享目录" : "共享目录 / " + joinLanDir();
         lanBreadcrumbText.setText(crumb);
         lanFileList.removeAllViews();
+        if (lanFileEmpty != null) lanFileEmpty.setVisibility(View.GONE);
         // 网络请求放到后台线程：主线程同步 HTTP 会抛 NetworkOnMainThreadException 并卡死界面。
         swipePool.execute(() -> {
             final java.util.List<LanCore.FileEntry> files = lan.listRemote(dev, dir);
@@ -3183,6 +3398,7 @@ public class MainActivity extends Activity {
                     error.setTextSize(12);
                     error.setPadding(0, 12, 0, 12);
                     lanFileList.addView(error);
+                    if (lanFileEmpty != null) lanFileEmpty.setVisibility(View.GONE);
                     applyThemeToTree(lanFileList);
                     return;
                 }
@@ -3197,15 +3413,10 @@ public class MainActivity extends Activity {
                     });
                     lanFileList.addView(row);
                 }
-                if (files.isEmpty()) {
-                    TextView empty = new TextView(this);
-                    empty.setText("（空目录）");
-                    empty.setTextColor(P.dim);
-                    empty.setTextSize(12);
-                    empty.setPadding(0, 12, 0, 12);
-                    lanFileList.addView(empty);
-                }
+                if (lanFileEmpty != null)
+                    lanFileEmpty.setVisibility(files.isEmpty() ? View.VISIBLE : View.GONE);
                 applyThemeToTree(lanFileList);
+                if (lanFileEmpty != null) applyThemeToTree(lanFileEmpty);
             });
         });
     }
@@ -3391,6 +3602,8 @@ public class MainActivity extends Activity {
         final int token = ++lanControlToken;
         lanControlRequesting = true;
         lanControlPanel.setVisibility(View.VISIBLE);
+        // 一旦开始请求就收起标题栏、发送入口和主按钮，避免远控画面上还压着旧操作。
+        setLanPageImmersive(true);
         showLanFiles(false);
         if (lanStatusText != null) lanStatusText.setText("正在请求 " + dev.name + " 授权远程控制…");
         new Thread(() -> {
@@ -3435,9 +3648,8 @@ public class MainActivity extends Activity {
         lanControlCid = cid;
         // 旧版被控端只认 tap/swipe；等 /screen-stream 握手成功后再切到 down/move/up。
         lanLegacyPeer = true;
-        if (lanControlButton != null) lanControlButton.setText("退出远控");
         lanControlPanel.setVisibility(View.VISIBLE);
-        // 远控期间隐藏标题栏和底部操作区，让画面占满整页；控件放进会自动隐藏的浮层。
+        // 远控期间隐藏标题栏、发送入口和主按钮，让画面占满整页；控件放进会自动隐藏的浮层。
         setLanPageImmersive(true);
         // 手机竖屏看 16:9 桌面会留下上下大块黑边，进入远控直接转横屏全屏。
         setLanFullscreen(true);
@@ -3474,7 +3686,7 @@ public class MainActivity extends Activity {
                 int failures = 0;
                 while (lanControlling && token == lanControlToken && lanSelected == dev) {
                     final int qGen = lanQualityGeneration;
-                    LanCore.ScreenStream stream = core.openScreenStream(dev, lanQuality);
+                    LanCore.ScreenStream stream = core.openScreenStream(dev, lanQuality, lanFps);
                     if (stream == null) {
                         if (qGen != lanQualityGeneration) continue;
                         if (!usedStream) {
@@ -3568,7 +3780,7 @@ public class MainActivity extends Activity {
     /** 兼容旧版被控端：没有流式接口时仍能看画面。 */
     private void lanScreenPollFallback(final LanCore.Device dev, final int token, final LanCore core) {
         while (lanControlling && token == lanControlToken && lanSelected == dev) {
-            final byte[] shot = core.screen(dev, lanQuality);
+            final byte[] shot = core.screen(dev, lanQuality, lanFps);
             if (shot != null && !lanFramePostPending) {
                 final android.graphics.Bitmap bmp = decodeLanFrame(shot);
                 if (bmp != null) {
@@ -3748,10 +3960,12 @@ public class MainActivity extends Activity {
             lanControlRequesting = false;
             lanControlling = false;
             lanControlCid = null;
+            dismissLanQualityPopup();
             if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
             if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
-            if (lanControlButton != null) lanControlButton.setText("远程控制");
+            setLanPageImmersive(false);
             showLanFiles(false);
+            positionLanControlButton();
             if (lanStatusText != null) lanStatusText.setText(message);
         });
     }
@@ -3760,6 +3974,7 @@ public class MainActivity extends Activity {
     private void stopLanControl(boolean notifyPeer) {
         lanControlToken++;
         lanControlRequesting = false;
+        dismissLanQualityPopup();
         String cid = lanControlCid;
         LanCore.Device dev = lanSelected;
         lanControlCid = null;
@@ -3797,7 +4012,7 @@ public class MainActivity extends Activity {
         if (lanControlLoading != null) lanControlLoading.setVisibility(View.GONE);
         resetLanFps();
         releaseLanScreenBitmap();
-        if (lanControlButton != null) lanControlButton.setText("远程控制");
+        positionLanControlButton();
     }
 
     /** 退出远控并回到设备页，恢复标题、文件区和设备示意图。 */
@@ -3811,23 +4026,73 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 远控时隐藏标题、文件区和底部操作区，并把页面内边距收掉，让画面铺满。 */
+    /** 远控时隐藏标题、文件区和主操作，并把页面内边距收掉，让画面铺满。 */
     private void setLanPageImmersive(boolean on) {
+        // 根布局默认 fitsSystemWindows，横屏沉浸时会把状态栏/挖孔 inset 留成白边；
+        // 远控期间临时让内容真正铺到屏幕四角，退出再恢复。
+        if (root != null) {
+            if (on) {
+                if (!lanRootFitsSaved) {
+                    lanRootFits = root.getFitsSystemWindows();
+                    lanRootFitsSaved = true;
+                }
+                // fitsSystemWindows 已经把状态栏高度写进 root 的 padding，只改 flag 不会把旧 padding 收回，
+                // 横屏后就会在画面上方留下一条白边；远控时连 padding 一起清零并记住原值。
+                if (!lanWindowPadSaved) {
+                    lanWindowPadL = root.getPaddingLeft();
+                    lanWindowPadT = root.getPaddingTop();
+                    lanWindowPadR = root.getPaddingRight();
+                    lanWindowPadB = root.getPaddingBottom();
+                    lanWindowPadSaved = true;
+                }
+                root.setFitsSystemWindows(false);
+                root.setPadding(0, 0, 0, 0);
+                root.requestApplyInsets();
+            } else {
+                root.setFitsSystemWindows(lanRootFitsSaved ? lanRootFits : true);
+                if (lanWindowPadSaved) {
+                    root.setPadding(lanWindowPadL, lanWindowPadT, lanWindowPadR, lanWindowPadB);
+                    lanWindowPadSaved = false;
+                }
+                root.requestApplyInsets();
+            }
+        }
+        View topBar = findViewById(R.id.top_bar);
+        if (topBar != null) {
+            if (on) {
+                if (!lanTopBarSaved) {
+                    lanTopBarVisibility = topBar.getVisibility();
+                    lanTopBarSaved = true;
+                }
+                topBar.setVisibility(View.GONE);
+            } else if (lanTopBarSaved) {
+                topBar.setVisibility(lanTopBarVisibility);
+                lanTopBarSaved = false;
+            }
+        }
+        // 系统栏/挖孔区域露出的底色也要跟远控画面一致，避免横屏后四周出现白边。
+        if (pageLanDevice != null) {
+            pageLanDevice.setBackgroundColor(on
+                    ? Color.BLACK
+                    : (P != null ? P.bg : Color.WHITE));
+        }
         if (lanDeviceHeader != null)
             lanDeviceHeader.setVisibility(on ? View.GONE : View.VISIBLE);
-        if (lanDeviceActions != null) {
-            boolean actions = !on && lanTransferEnabled;
-            lanDeviceActions.setVisibility(actions ? View.VISIBLE : View.GONE);
-        }
         if (lanFileScroll != null) {
             boolean files = !on && lanTransferEnabled;
             lanFileScroll.setVisibility(files ? View.VISIBLE : View.GONE);
         }
-        if (lanControlButton != null)
-            lanControlButton.setVisibility(on ? View.GONE
-                    : (lanRemoteEnabled ? View.VISIBLE : View.GONE));
-        if (lanControlRow != null)
-            lanControlRow.setVisibility(!on && lanRemoteEnabled ? View.VISIBLE : View.GONE);
+        if (lanControlButton != null) {
+            boolean show = !on && lanRemoteEnabled;
+            lanControlButton.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) lanControlButton.post(this::positionLanControlButton);
+        }
+        View upload = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_btn_upload);
+        if (upload != null)
+            upload.setVisibility(!on && lanTransferEnabled ? View.VISIBLE : View.GONE);
+        View text = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_btn_text);
+        if (text != null)
+            text.setVisibility(!on && lanTransferEnabled ? View.VISIBLE : View.GONE);
         View meta = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_device_meta);
         if (meta != null) meta.setVisibility(on ? View.GONE : View.VISIBLE);
         if (lanDeviceRoot != null) {
@@ -3845,7 +4110,45 @@ public class MainActivity extends Activity {
                 lanRootPaddingSaved = false;
             }
         }
+        // 系统栏即使隐藏也会保留底色；远控用黑色，退出后跟随主题。
+        if (on) {
+            getWindow().setStatusBarColor(Color.BLACK);
+            getWindow().setNavigationBarColor(Color.BLACK);
+        } else if (P != null) {
+            getWindow().setStatusBarColor(P.bg);
+            getWindow().setNavigationBarColor(P.bg);
+        }
         applyLanHighRefresh(on);
+    }
+
+    /** 主按钮贴着设备示意图里的屏幕矩形居中，不再悬在预览区正中间。 */
+    private void positionLanControlButton() {
+        if (lanControlButton == null || lanDeviceGlyph == null || lanDeviceStage == null) return;
+        if (lanControlling || lanControlButton.getVisibility() != View.VISIBLE) return;
+        if (lanDeviceGlyph.getWidth() <= 0 || lanDeviceGlyph.getHeight() <= 0) return;
+        RectF screen = new RectF();
+        lanDeviceGlyph.getScreenRect(screen);
+        if (screen.isEmpty()) return;
+        int w = lanControlButton.getWidth();
+        int h = lanControlButton.getHeight();
+        if (w <= 0 || h <= 0) {
+            lanControlButton.post(this::positionLanControlButton);
+            return;
+        }
+        float margin = dp(4);
+        float x = screen.centerX() - w / 2f;
+        float y = screen.centerY() - h / 2f;
+        x = Math.max(screen.left + margin, Math.min(x, screen.right - w - margin));
+        y = Math.max(screen.top + margin, Math.min(y, screen.bottom - h - margin));
+        lanControlButton.setX(x);
+        lanControlButton.setY(y);
+    }
+
+    private void dismissLanQualityPopup() {
+        PopupWindow popup = lanQualityPopup;
+        lanQualityPopup = null;
+        if (popup == null) return;
+        try { popup.dismiss(); } catch (Throwable ignored) { }
     }
 
     /**
@@ -3907,20 +4210,22 @@ public class MainActivity extends Activity {
         scheduleLanControlsHide(fullscreen);
     }
 
-    /** 手柄图标跟着浮层状态变：浮层展开时显示关闭，收起时显示滑杆。 */
+    /** 控件浮层展开时收起右侧手柄，避免画面右边一直挂着一个 X；浮层隐藏后再露出滑杆。 */
     private void updateLanHandleIcons() {
         boolean visible = lanFullscreen
                 ? lanFullscreenOverlay != null && lanFullscreenOverlay.getVisibility() == View.VISIBLE
                 : lanControlOverlay != null && lanControlOverlay.getVisibility() == View.VISIBLE;
-        int icon = visible ? R.drawable.ic_close : R.drawable.ic_tune;
-        String desc = visible ? "隐藏远控控件" : "显示远控控件";
+        int visibility = visible ? View.GONE : View.VISIBLE;
+        String desc = "显示远控控件";
         if (lanControlsHandle != null) {
-            lanControlsHandle.setImageResource(icon);
+            lanControlsHandle.setImageResource(R.drawable.ic_tune);
             lanControlsHandle.setContentDescription(desc);
+            lanControlsHandle.setVisibility(visibility);
         }
         if (lanControlsHandleFull != null) {
-            lanControlsHandleFull.setImageResource(icon);
+            lanControlsHandleFull.setImageResource(R.drawable.ic_tune);
             lanControlsHandleFull.setContentDescription(desc);
+            lanControlsHandleFull.setVisibility(visibility);
         }
     }
 
@@ -4073,6 +4378,11 @@ public class MainActivity extends Activity {
         if (on) {
             showLanControls(true);
             redecodeLanFullFrame();
+            // 横屏旋转完成后系统会把状态栏/任务栏重新挂出来一次，再收一遍，
+            // 否则画面上方会留下一条 74px 的白条。
+            ui.postDelayed(() -> {
+                if (lanFullscreen && lanControlling) applyImmersive(true);
+            }, 600);
         } else if (lanControlling) {
             showLanControls(false);
         }
@@ -4555,21 +4865,16 @@ public class MainActivity extends Activity {
 
     /** 本地页右上角两个点：提取视频配乐 / 扫描 */
     private void showLocalMenu(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "提取视频配乐");
-        menu.getMenu().add(0, 2, 1, "扫描本地媒体");
-        menu.getMenu().add(0, 3, 2, "查找重复文件");
-        menu.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 1) {
-                openVideosPage();
-            } else if (item.getItemId() == 3) {
-                scanDuplicates();
-            } else {
-                switchPage(PAGE_SCAN);
-            }
-            return true;
-        });
-        menu.show();
+        CharSequence[] items = {"提取视频配乐", "扫描本地媒体", "查找重复文件"};
+        dialogBuilder()
+                .setTitle("本机媒体")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) openVideosPage();
+                    else if (which == 2) scanDuplicates();
+                    else switchPage(PAGE_SCAN);
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 按大小预筛 + SHA-256 精确比对下载目录里的重复文件。 */
@@ -5031,7 +5336,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(P.bg);
         applyStatusBarIcons();
         applyThemeToTree(root);
-        if (lanDeviceGlyph != null) lanDeviceGlyph.setColors(P.accent, P.dim, P.text);
+        if (lanDeviceGlyph != null) lanDeviceGlyph.setColors(P.accent, Color.parseColor("#9B9B93"), Color.parseColor("#F2F2ED"));
         tintLanLoading();
         refreshLanQualityUi();
         if (playerPanel != null) applyThemeToTree(playerPanel);
@@ -5290,9 +5595,10 @@ public class MainActivity extends Activity {
         if (fullscreen && page != currentPage) exitWatch();
         // 离开浏览器前记住正在看的网页，下次进来直接接着看
         if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER) saveBrowserState();
-        // 离开已连接设备页时停止远控，避免看不到画面却还在推流/注入输入。
-        if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanControlling) {
-            stopLanControl(true);
+        // 离开已连接设备页时停止远控（含仍在等待授权），避免看不到画面却还在推流/注入输入。
+        if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE) {
+            dismissLanQualityPopup();
+            if (lanControlling || lanControlRequesting) stopLanControl(true);
         }
         if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE && lanFullscreen) {
             setLanFullscreen(false);
@@ -5346,6 +5652,9 @@ public class MainActivity extends Activity {
             scanCount.setText("点下方「开始扫描」扫描手机里的视频、音频和图片");
         }
         if (page == PAGE_BROWSER) applyBrowserSilent();
+        if (page == PAGE_LAN_DEVICE && lanControlButton != null) {
+            lanControlButton.post(this::positionLanControlButton);
+        }
     }
 
     private void switchTab(String tab) {
@@ -5363,7 +5672,9 @@ public class MainActivity extends Activity {
     /** 返回键统一入口：旧系统走 onBackPressed，Android 13+ 走 OnBackInvokedCallback。 */
     private void handleBackPressed() {
         if (lanFullscreen) {
-            setLanFullscreen(false);
+            // 远控全屏下按返回直接结束远控，避免退回竖屏内嵌画面留下上下大黑边。
+            if (lanControlling) stopLanControlAndShowDevice();
+            else setLanFullscreen(false);
             return;
         }
         if (fullscreen) {
@@ -6048,6 +6359,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 弹窗标题栏图标按钮：与页面顶栏一致的触控区和无边框水波纹。 */
+    private ImageButton historyIconButton(int icon, int tint, String desc) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(icon);
+        b.setColorFilter(tint);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setContentDescription(desc);
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
+            b.setBackgroundResource(tv.resourceId);
+        }
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(dp(38), dp(38));
+        lp.setMarginStart(dp(4));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
     private void showHistory() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -6064,17 +6395,9 @@ public class MainActivity extends Activity {
         title.setTypeface(null, Typeface.BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView clear = new TextView(this);
-        clear.setText("清空");
-        clear.setTextColor(P.dim);
-        clear.setTextSize(12);
-        clear.setPadding(dp(12), dp(8), dp(8), dp(8));
+        ImageButton clear = historyIconButton(R.drawable.ic_delete, P.danger, "清空最近解析");
         head.addView(clear);
-        TextView close = new TextView(this);
-        close.setText("关闭");
-        close.setTextColor(P.accentInk);
-        close.setTextSize(12);
-        close.setPadding(dp(10), dp(8), dp(4), dp(8));
+        ImageButton close = historyIconButton(R.drawable.ic_close, P.dim, "关闭");
         head.addView(close);
         box.addView(head);
 
@@ -9222,6 +9545,8 @@ public class MainActivity extends Activity {
 
     private void applyImmersive(boolean on) {
         View decor = getWindow().getDecorView();
+        // 沉浸层背后的 decor 也要跟着变黑，否则挖孔/系统栏收起的瞬间会露出白底。
+        decor.setBackgroundColor(on ? Color.BLACK : (P != null ? P.bg : Color.WHITE));
         // targetSdk 36 上 setSystemUiVisibility 已失效，必须走 WindowInsetsController，
         // 否则状态栏不会隐藏，顶部返回键会压在时间上
         try {
@@ -10944,6 +11269,13 @@ public class MainActivity extends Activity {
         if (fileAdapter != null && syncList(fileAdapter.data, files)) {
             fileAdapter.notifyDataSetChanged();
         }
+        if (selectionMode && selectionOwner == PAGE_FILES) {
+            Set<String> alive = new HashSet<>();
+            for (File f : files) alive.add(f.getAbsolutePath());
+            selectedIds.retainAll(alive);
+            if (selectedIds.isEmpty()) exitSelection();
+            else updateSelectionBar();
+        }
     }
 
     private long dirSize(File dir) {
@@ -12408,6 +12740,7 @@ public class MainActivity extends Activity {
         selectionOwner = -1;
         selectedIds.clear();
         selectionBar.setVisibility(View.GONE);
+        refreshFilesHeader();
         notifyAdapters();
     }
 
@@ -12421,6 +12754,7 @@ public class MainActivity extends Activity {
     private void updateSelectionBar() {
         if (!selectionMode) {
             selectionBar.setVisibility(View.GONE);
+            refreshFilesHeader();
             return;
         }
         selectionBar.setVisibility(View.VISIBLE);
@@ -12429,6 +12763,21 @@ public class MainActivity extends Activity {
         boolean batchDownload = selectionOwner == PAGE_HOME;
         action.setText(batchDownload ? "下载" : "删除");
         action.setTextColor(batchDownload ? P.accentInk : P.danger);
+        // 文件页的「全选」挪到右上角替换「管理」，底部只留删除/取消。
+        View selectAllButton = findViewById(R.id.sel_all);
+        if (selectAllButton != null)
+            selectAllButton.setVisibility(selectionOwner == PAGE_FILES ? View.GONE : View.VISIBLE);
+        refreshFilesHeader();
+    }
+
+    /** 文件页右上角在「管理 / 全选」之间切换；多选时不再显示文件总数。 */
+    private void refreshFilesHeader() {
+        if (filesManage == null) return;
+        boolean selecting = selectionMode && selectionOwner == PAGE_FILES;
+        filesManage.setText(selecting ? "全选" : "管理");
+        filesManage.setContentDescription(selecting ? "全选文件" : "管理下载文件");
+        if (filesTotal != null)
+            filesTotal.setVisibility(selecting ? View.GONE : View.VISIBLE);
     }
 
     /** 主页格式用「位置」当选择键：图集每张图的 formatId 以前都叫 thumb，按 id 去重会全选 / 只选一张。 */
@@ -12439,6 +12788,10 @@ public class MainActivity extends Activity {
     private void selectAll() {
         if (selectionOwner == PAGE_HOME) {
             for (int i = 0; i < currentFormats.size(); i++) selectedIds.add(formatKey(i));
+        } else if (selectionOwner == PAGE_FILES) {
+            if (fileAdapter != null) {
+                for (File f : fileAdapter.data) selectedIds.add(f.getAbsolutePath());
+            }
         } else {
             List<JSONObject> list = selectionOwner == SEL_ACTIVE ? activeTasks : finishedTasks;
             for (JSONObject o : list) selectedIds.add(o.optString("taskId", ""));
@@ -12448,8 +12801,26 @@ public class MainActivity extends Activity {
     }
 
     private void confirmSelected() {
-        if (selectionOwner == PAGE_HOME) downloadSelected();
+        if (selectionOwner == PAGE_FILES) deleteSelectedFiles();
+        else if (selectionOwner == PAGE_HOME) downloadSelected();
         else deleteSelected();
+    }
+
+    /** 下载文件页的多选删除：路径即选择键，与 FileAdapter 展示顺序无关。 */
+    private void deleteSelectedFiles() {
+        if (selectedIds.isEmpty()) {
+            Toast.makeText(this, "请先选择文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Set<String> ids = new HashSet<>(selectedIds);
+        List<File> picked = new ArrayList<>();
+        if (fileAdapter != null) {
+            for (File f : new ArrayList<>(fileAdapter.data)) {
+                if (ids.contains(f.getAbsolutePath())) picked.add(f);
+            }
+        }
+        exitSelection();
+        if (!picked.isEmpty()) confirmDeleteFiles(picked);
     }
 
     private void downloadSelected() {
@@ -12545,9 +12916,11 @@ public class MainActivity extends Activity {
         safeNotify(formatList);
         safeNotify(taskList);
         safeNotify(downloadingList);
+        safeNotify(filesList);
     }
 
     private void safeNotify(RecyclerView rv) {
+        if (rv == null) return;
         RecyclerView.Adapter a = rv.getAdapter();
         if (a != null) a.notifyDataSetChanged();
     }
@@ -12936,6 +13309,7 @@ public class MainActivity extends Activity {
         @Override
         public void onBindViewHolder(VH h, int i) {
             final File f = data.get(i);
+            final String path = f.getAbsolutePath();
             final String n = f.getName();
             h.name.setText(n);
             String time = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
@@ -12943,11 +13317,27 @@ public class MainActivity extends Activity {
             h.meta.setText(humanSize(f.length()) + " · " + time);
             h.icon.setImageResource(isImageFile(n) ? R.drawable.ic_image
                     : isAudioFile(n) ? R.drawable.ic_music : R.drawable.ic_video);
-            h.open.setOnClickListener(v -> playLocal(
-                    new MediaItem(f.getAbsolutePath(), n, f.length(), f.lastModified())));
-            h.itemView.setOnClickListener(v -> playLocal(
-                    new MediaItem(f.getAbsolutePath(), n, f.length(), f.lastModified())));
-            h.delete.setOnClickListener(v -> deleteStorageFile(f));
+
+            final boolean choosing = selectionMode && selectionOwner == PAGE_FILES;
+            h.check.setVisibility(choosing ? View.VISIBLE : View.GONE);
+            h.check.setButtonTintList(android.content.res.ColorStateList.valueOf(P.accent));
+            h.check.setOnCheckedChangeListener(null);
+            h.check.setChecked(choosing && selectedIds.contains(path));
+            h.check.setOnCheckedChangeListener((b, checked) -> {
+                if (checked) selectedIds.add(path);
+                else selectedIds.remove(path);
+                updateSelectionBar();
+            });
+            // 单击直接播放；长按进入多选，之后单击勾选，底部操作条统一删除。
+            h.itemView.setOnClickListener(v -> {
+                if (selectionMode && selectionOwner == PAGE_FILES) toggleSelect(path);
+                else playLocal(new MediaItem(path, n, f.length(), f.lastModified()));
+            });
+            h.itemView.setOnLongClickListener(v -> {
+                if (selectionMode && selectionOwner == PAGE_FILES) toggleSelect(path);
+                else enterSelection(PAGE_FILES, path);
+                return true;
+            });
             applyThemeToTree(h.itemView);
         }
 
@@ -12959,15 +13349,14 @@ public class MainActivity extends Activity {
         class VH extends RecyclerView.ViewHolder {
             TextView name, meta;
             ImageView icon;
-            ImageButton open, delete;
+            CheckBox check;
 
             VH(View v) {
                 super(v);
                 name = v.findViewById(R.id.fm_name);
                 meta = v.findViewById(R.id.fm_meta);
                 icon = v.findViewById(R.id.fm_icon);
-                open = v.findViewById(R.id.fm_open);
-                delete = v.findViewById(R.id.fm_delete);
+                check = v.findViewById(R.id.fm_check);
             }
         }
     }

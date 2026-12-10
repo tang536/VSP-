@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.6.6**（versionCode 11606）｜桌面 **1.5.7**
+当前版本：Android **1.6.7**（versionCode 11607）｜桌面 **1.5.8**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -120,6 +120,7 @@ cd web/back  && dotnet run                     # 后端
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
 
+- 1.6.7 / 1.5.8：远控画质改为 480p / 720p / 1080p / 2K 实时分辨率，新增 30 / 60 / 90 / 120 帧帧率调节；画质弹层缩到 96dp，退出远控 X 回到顶部右侧，返回键直接结束远控；下载文件多选改为右上角「全选」，共享目录空态居中，未开启互传时按钮居中；桌面端按目标帧率采集，GDI 兜底改用 StretchBlt 直接缩放
 - 1.6.6 / 1.5.7：远控页远程控制按钮移到设备示意图下方，发送文件/文本按钮缩小；进入远控自动横屏全屏，隐藏标题栏、文件区和发送按钮，消除竖屏大块留白；远控画质调整为 1600/1280/1024 宽，Android 解码改 RGB_565，桌面 GDI 截屏复用缓冲，降低单帧开销、改善远控帧率
 - 1.6.5（Android）：修复抖音分享视频预览报 ExoPlayer 3002 的问题——签名直链 query 里出现 hls / m3u8 字样时，不再把普通 MP4 误判成 HLS 清单，普通 MP4 继续按 ProgressiveMediaSource 播放
 - 1.5.6（桌面）：安装后的应用名称统一为「全能工具箱」，与手机端一致；安装包把 `app.ico` 安装到程序目录并写入卸载项的 `DisplayIcon`，Windows 设置 / 控制面板不再显示默认图标
