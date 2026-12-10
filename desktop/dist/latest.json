@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.9",
-  "msi": "dist/Toolbox-Setup-v1.5.9.msi",
-  "size": 88751064,
-  "sha256": "adfc7850d46b77f6f9bf7b7c3c58c2dc4e7698e77d6034f2bb3e9569f39a1560",
-  "notes": "· 远控新增多显示器枚举与切换，手机端可指定采集哪一块屏幕\n· DXGI 采集、缩放与 JPEG 编码拆成流水线，3 个编码线程并行，1080p 高帧率吞吐更高\n· 90 / 120 帧时自动降低 JPEG 量化（q76 / q72），优先保证帧率和 Wi-Fi 带宽\n· 屏幕帧长度头与 JPEG 合并为一次写出，减少小包和系统调用开销\n· 鼠标右键、滚轮和键盘输入处理补齐，远控操作更接近本机\n· 修复长时间远控时采集线程空转与重复分配",
+  "version": "1.5.10",
+  "msi": "dist/Toolbox-Setup-v1.5.10.msi",
+  "size": 88755161,
+  "sha256": "016131cfe7c6d42e31422912c328f7ae9f6ee3a3e3c78a23c8dcb8f924133a87",
+  "notes": "· 修复远控请求未等被控端确认就返回成功的问题：桌面端现在等待手机端允许并完成录屏授权后才建立连接\n· 远控被拒绝或超时后会正确提示失败，不再假连接",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.9/Toolbox-Setup-v1.5.9.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.9/Toolbox-Setup-v1.5.9.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.10/Toolbox-Setup-v1.5.10.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.10/Toolbox-Setup-v1.5.10.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.9"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.10"
 }

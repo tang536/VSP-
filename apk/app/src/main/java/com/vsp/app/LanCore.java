@@ -776,7 +776,9 @@ public final class LanCore {
                         controlRequests.put(cid, req);
                         controlAnswers.remove(cid);
                         try { callback.onControlRequest(req); } catch (Throwable ignored) { }
-                        respond(out, 200, "text/plain", "ok".getBytes());
+                        // 先回 wait：必须等用户在手机上点“允许”并完成系统屏幕共享授权，
+                        // 主控端轮询 /control-result 看到 ok 后才能开始拉流。
+                        respond(out, 200, "text/plain", "wait".getBytes(StandardCharsets.UTF_8));
                     }
                 }
             } else if ("/control-result".equals(path)) {
@@ -1044,7 +1046,7 @@ public final class LanCore {
     }
 
     /**
-     * 持续把最新帧写给主控端。手机屏幕由系统直接产出 JPEG，这里只控制发送节奏：
+     * 持续把最新帧写给主控端。手机端把虚拟屏 RGBA 帧压成 JPEG，这里只控制发送节奏：
      * 有新帧最多 8ms 发一次（约 120fps），画面静止时每秒补一帧保活。
      */
     private void serveScreenStream(OutputStream out, String controllerId, String quality, String fpsParam) {

@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.6.8**（versionCode 11608）｜桌面 **1.5.9**
+当前版本：Android **1.6.9**（versionCode 11609）｜桌面 **1.5.10**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么

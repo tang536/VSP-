@@ -826,7 +826,8 @@ public sealed class LanService : IDisposable
                             _controlRequests[cid] = req;
                             _controlAnswers.TryRemove(cid, out _);
                             try { ControlRequested?.Invoke(req); } catch { }
-                            Respond(stream, 200, "ok");
+                            // 先回 wait：用户同意前不能给主控端发 ok，否则对方会误以为已经授权。
+                            Respond(stream, 200, "wait");
                         }
                         break;
                     }

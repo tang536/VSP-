@@ -8,7 +8,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.graphics.ImageFormat;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -26,6 +27,7 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 
 /**
@@ -34,7 +36,7 @@ import java.nio.ByteBuffer;
  * foregroundServiceType="mediaProjection" 的前台服务中调用，否则直接抛
  * SecurityException: MediaProjection requires a foreground service of type mediaProjection。
  * 因此把投影捕获整体放进本服务：先 startForeground，再 getMediaProjection + 建虚拟屏。
- * 捕获到的 JPEG 帧写入静态 latestFrame，LanCore 的 /screen 接口从这里取。
+ * 捕获到的 RGBA 帧在本地压成 JPEG 后写入静态 latestFrame，LanCore 的 /screen 接口从这里取。
  */
 @android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanScreenService extends Service {
@@ -78,12 +80,25 @@ public final class LanScreenService extends Service {
         targetFps = LanCore.normalizeFps(fps);
     }
 
+    /** RGBA 转 JPEG 的量化档：分辨率越高越降一点，优先保证推流帧率。 */
+    private static int jpegQuality() {
+        String q = quality;
+        if (LanCore.QUALITY_LOW.equals(q)) return 62;
+        if (LanCore.QUALITY_2K.equals(q)) return 66;
+        if (LanCore.QUALITY_HIGH.equals(q)) return 70;
+        return 74;
+    }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     /** 图像回调放在独立线程：120fps 的 JPEG 拷贝绝不能占用主线程，否则远控久了会 ANR/被系统杀。 */
     private HandlerThread captureThread;
     private Handler captureHandler;
     /** 屏幕可能是 120Hz，限制到约 120fps，避免每帧都分配大 JPEG 数组拖垮 GC。 */
     private volatile long lastFrameAt;
+    /** RGBA 采集复用对象，只在 captureHandler 线程读写，避免每帧分配 Bitmap/大数组。 */
+    private Bitmap captureBitmap;
+    private ByteArrayOutputStream jpegBuffer;
+    private byte[] compactRgba;
     /** 每次授权/释放递增；旧 MediaProjection 的 onStop 不能误停新会话。 */
     private volatile int sessionGen;
     private volatile MediaProjection projection;
@@ -261,7 +276,11 @@ public final class LanScreenService extends Service {
         int h = Math.max(2, Math.round(realH * scale));
         dpi = Math.max(120, Math.round(dpi * scale));
 
-        final ImageReader reader = ImageReader.newInstance(w, h, ImageFormat.JPEG, 2);
+        final int frameW = w;
+        final int frameH = h;
+        // 不能用 ImageFormat.JPEG 采集：MediaProjection 的虚拟屏以 RGBA 输出，
+        // JPEG 路径会被系统按“静态拍照”处理，实测只有 3fps 左右。
+        final ImageReader reader = ImageReader.newInstance(frameW, frameH, PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(r -> {
             // 切换画质期间旧 reader 可能还会回调一次，只接收当前 reader 的帧。
             if (r != imageReader) return;
@@ -270,11 +289,45 @@ public final class LanScreenService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 int minInterval = Math.max(4, 1000 / Math.max(1, targetFps));
                 if (now - lastFrameAt < minInterval) return; // 按主控端帧率节流；仍在 try 内，Image 会被自动关闭
+
+                Image.Plane plane = img.getPlanes()[0];
+                ByteBuffer src = plane.getBuffer();
+                int pixelStride = plane.getPixelStride();
+                int rowStride = plane.getRowStride();
+                if (pixelStride != 4) return;
+
+                Bitmap bmp = captureBitmap;
+                if (bmp == null || bmp.getWidth() != frameW || bmp.getHeight() != frameH) {
+                    captureBitmap = bmp = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888);
+                    jpegBuffer = null;
+                    compactRgba = null;
+                }
+
+                int rowBytes = frameW * 4;
+                src.rewind();
+                if (rowStride == rowBytes) {
+                    bmp.copyPixelsFromBuffer(src);
+                } else {
+                    byte[] compact = compactRgba;
+                    if (compact == null || compact.length != rowBytes * frameH)
+                        compactRgba = compact = new byte[rowBytes * frameH];
+                    for (int y = 0; y < frameH; y++) {
+                        src.position(y * rowStride);
+                        src.get(compact, y * rowBytes, rowBytes);
+                    }
+                    bmp.copyPixelsFromBuffer(ByteBuffer.wrap(compact));
+                }
+
+                ByteArrayOutputStream jpeg = jpegBuffer;
+                if (jpeg == null) {
+                    jpeg = new ByteArrayOutputStream(256 * 1024);
+                    jpegBuffer = jpeg;
+                } else {
+                    jpeg.reset();
+                }
+                if (!bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality(), jpeg)) return;
+                latestFrame = jpeg.toByteArray();
                 lastFrameAt = now;
-                ByteBuffer bb = img.getPlanes()[0].getBuffer();
-                byte[] jpeg = new byte[bb.remaining()];
-                bb.get(jpeg);
-                latestFrame = jpeg;
             } catch (Throwable ignored) { }
         }, captureHandler());
 
@@ -319,6 +372,10 @@ public final class LanScreenService extends Service {
         imageReader = null;
         latestFrame = null;
         lastFrameAt = 0;
+        // 不在主线程 recycle：旧 captureHandler 可能还在压缩上一帧，交给 GC 回收更安全。
+        captureBitmap = null;
+        jpegBuffer = null;
+        compactRgba = null;
         // 先摘掉监听再 close，避免采集线程在 close 之后继续收到原生回调。
         try { if (reader != null) reader.setOnImageAvailableListener(null, null); } catch (Throwable ignored) { }
         try { if (display != null) display.release(); } catch (Throwable ignored) { }

@@ -424,7 +424,7 @@ public class MainActivity extends Activity {
     // 丢掉全部 ViewHolder，缩略图先变占位图再异步回来，队列就会一直闪。
     private RecyclerView downloadingList, taskList;
     private TaskAdapter downloadingAdapter, finishedAdapter;
-    private TextView dlCount, dlClear, queueEmpty, queueActiveTitle, queueDoneTitle;
+    private TextView dlCount, dlClear, dlSelectAll, queueEmpty, queueActiveTitle, queueDoneTitle;
 
     // 本地 / 视频 / 扫描 / 文件
     private RecyclerView localGrid, videoGrid, filesList;
@@ -480,6 +480,8 @@ public class MainActivity extends Activity {
     private TextView playerInlineMeta, playerFullBtn;
     /** 视频是否已进入「全屏播放」。false = 竖屏预览态（画面照常播，底部给全屏按钮） */
     private boolean playerFull = false;
+    /** 下一次 openPlayer 来自解析页预览：强制回到「竖屏预览态」，不要把上次的全屏状态带进来 */
+    private boolean pendingPreviewOpen = false;
     private LinearLayout playerThumbs;
     /** 缩略图条当前对应的媒体列表：同一批图片/视频来回切换时直接复用，避免重建几十个 View */
     private List<MediaItem> watchThumbsFor;
@@ -1403,6 +1405,8 @@ public class MainActivity extends Activity {
         queueDoneTitle = pageQueue.findViewById(R.id.queue_done_title);
         dlCount = pageQueue.findViewById(R.id.dl_count);
         dlClear = pageQueue.findViewById(R.id.dl_clear);
+        dlSelectAll = pageQueue.findViewById(R.id.dl_select_all);
+        if (dlSelectAll != null) dlSelectAll.setOnClickListener(v -> selectAll());
         taskList = pageQueue.findViewById(R.id.task_list);
         downloadingList.setLayoutManager(new LinearLayoutManager(this));
         taskList.setLayoutManager(new LinearLayoutManager(this));
@@ -7615,6 +7619,13 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 解析页预览：仍打开观看页，但强制从「竖屏预览态」开始，显示全屏播放按钮。 */
+    private void openPreviewPlayer(String source, int type, String title,
+                                   List<MediaItem> siblings, int index, JSONObject fmt) {
+        pendingPreviewOpen = true;
+        openPlayer(source, type, title, false, siblings, index, fmt);
+    }
+
     private void doPreview(JSONObject fmt) {
         final String formatId = fmt.optString("formatId", "");
         final boolean image = "thumb".equals(formatId) || "images".equals(currentTab);
@@ -7651,7 +7662,7 @@ public class MainActivity extends Activity {
                 }
                 if (index >= 0 && list.size() > 1) siblings = list;
             }
-            openPlayer(url, TYPE_IMAGE, title, false, siblings, index, fmt);
+            openPreviewPlayer(url, TYPE_IMAGE, title, siblings, index, fmt);
             return;
         }
 
@@ -7660,7 +7671,7 @@ public class MainActivity extends Activity {
         // 并不稳定，链接也会在这期间过期，表现就是「同一个视频有时能预览、有时不能」。
         String direct = fmt.optString("url", "").trim();
         if (direct.startsWith("http://") || direct.startsWith("https://")) {
-            openPlayer(direct, type, title, false, null, -1, fmt);
+            openPreviewPlayer(direct, type, title, null, -1, fmt);
             return;
         }
 
@@ -7709,7 +7720,7 @@ public class MainActivity extends Activity {
                         built.put("ext", info.optString("ext", ""));
                     } catch (Throwable ignored) {
                     }
-                    openPlayer(previewUrl, type, title, false, null, -1, built);
+                    openPreviewPlayer(previewUrl, type, title, null, -1, built);
                 }
             });
         }).start();
@@ -7968,6 +7979,9 @@ public class MainActivity extends Activity {
 
     private void openPlayer(String source, int type, String title, boolean local,
                             List<MediaItem> siblings, int index, JSONObject fmt) {
+        // 解析页预览：无论上一次是不是全屏，都从竖屏预览态开始。
+        final boolean fromPreview = pendingPreviewOpen;
+        pendingPreviewOpen = false;
         // 解析输入框还带着焦点时直接进观看层，软键盘会把窗口顶起来：
         // 观看层被压扁、底部进度条跑到屏幕外，只能退出 app 重进才恢复。先进来先收键盘。
         dismissKeyboard();
@@ -8051,8 +8065,9 @@ public class MainActivity extends Activity {
         if (fmt != null) {
             previewFormatId = fmt.optString("formatId", previewFormatId);
         }
-        // 视频沿用上一次是否全屏；图片 / 音频不进全屏播放态
-        playerFull = keepFull && type == TYPE_VIDEO;
+        // 视频沿用上一次是否全屏；图片 / 音频不进全屏播放态。
+        // 解析页预览例外：强制预览态，显示「全屏播放」按钮而不是进度条。
+        playerFull = !fromPreview && keepFull && type == TYPE_VIDEO;
         // 切换文件时不触发顶部标题的淡出动画，末尾统一按类型亮一次
         ui.removeCallbacks(hideOverlay);
         ui.removeCallbacks(hideImageChrome);
@@ -9926,7 +9941,9 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(hideImageChrome);
         // 图片照旧 3.5 秒后收起；本地相册里的视频把底栏当默认态常驻，
         // 点画面切到视频控制条，控制条自动收起后再回到这排缩略图/操作。
-        if (playerType == TYPE_IMAGE) {
+        // 本机媒体的缩略图条不自动收：点当前画面才隐藏，再点一次显示。
+        // 网络图片仍保留 3.5 秒自动收起，避免挡住内容。
+        if (playerType == TYPE_IMAGE && !watchLocal) {
             ui.postDelayed(hideImageChrome, 3500);
         }
     }
@@ -13223,6 +13240,7 @@ public class MainActivity extends Activity {
         taskList.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
         dlCount.setText(empty ? "" : active.size() + " 下载中 · " + finished.size() + " 已完成");
         if (dlClear != null) dlClear.setVisibility(hasFinished ? View.VISIBLE : View.GONE);
+        refreshQueueHeader();
         queueSummary.setText(empty ? "›" : active.size() + " 下载中 / " + finished.size() + " 已完成 ›");
 
         if (selectionOwner != PAGE_HOME) {
@@ -13302,6 +13320,7 @@ public class MainActivity extends Activity {
         selectedIds.clear();
         selectionBar.setVisibility(View.GONE);
         refreshFilesHeader();
+        refreshQueueHeader();
         notifyAdapters();
     }
 
@@ -13316,6 +13335,7 @@ public class MainActivity extends Activity {
         if (!selectionMode) {
             selectionBar.setVisibility(View.GONE);
             refreshFilesHeader();
+            refreshQueueHeader();
             return;
         }
         selectionBar.setVisibility(View.VISIBLE);
@@ -13324,11 +13344,29 @@ public class MainActivity extends Activity {
         boolean batchDownload = selectionOwner == PAGE_HOME;
         action.setText(batchDownload ? "下载" : "删除");
         action.setTextColor(batchDownload ? P.accentInk : P.danger);
-        // 文件页的「全选」挪到右上角替换「管理」，底部只留删除/取消。
+        // 文件页的「全选」挪到右上角替换「管理」；下载队列也照此处理，
+        // 底部只留删除/取消，不再占一个「全选」位置。
+        boolean queueSelecting = selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED;
         View selectAllButton = findViewById(R.id.sel_all);
         if (selectAllButton != null)
-            selectAllButton.setVisibility(selectionOwner == PAGE_FILES ? View.GONE : View.VISIBLE);
+            selectAllButton.setVisibility(selectionOwner == PAGE_FILES || queueSelecting
+                    ? View.GONE : View.VISIBLE);
         refreshFilesHeader();
+        refreshQueueHeader();
+    }
+
+    /** 下载队列右上角：多选时显示「全选」，并把清空记录让位。 */
+    private void refreshQueueHeader() {
+        if (dlSelectAll == null) return;
+        boolean selecting = selectionMode
+                && (selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED);
+        dlSelectAll.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        // 多选时把右上角的统计文字让出来，只保留「全选」；和下载文件页一致。
+        if (dlCount != null) dlCount.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        if (dlClear != null) {
+            dlClear.setVisibility(!selecting && finishedTasks != null
+                    && !finishedTasks.isEmpty() ? View.VISIBLE : View.GONE);
+        }
     }
 
     /** 文件页右上角在「管理 / 全选」之间切换；多选时不再显示文件总数。 */
@@ -13579,29 +13617,41 @@ public class MainActivity extends Activity {
                 updateSelectionBar();
             });
 
-            // 同一个 formatId 的下载任务：下载中显示进度环，完成后换成刷新图标。
-            JSONObject matchingTask = formatTask(f);
-            boolean downloading = isFormatDownloading(matchingTask);
-            boolean downloaded = isFormatDownloaded(matchingTask);
+            // 同一个 formatId 的下载任务：下载中显示进度环，暂停时环里换成播放三角；
+            // 完成后仍用下载图标，不再用刷新图标。
+            final JSONObject matchingTask = formatTask(f);
+            final String taskStatus = matchingTask == null ? "" : matchingTask.optString("status", "");
+            final String taskId = matchingTask == null ? "" : matchingTask.optString("taskId", "");
+            final boolean paused = "paused".equals(taskStatus);
+            final boolean downloading = isFormatDownloading(matchingTask);
+            final boolean downloaded = isFormatDownloaded(matchingTask);
             if (downloading) {
                 int pct = (int) Math.round(matchingTask.optDouble("progress", 0));
                 h.downloadProgress.setProgress(pct);
             }
+            h.downloadProgress.setPaused(paused);
             h.downloadProgress.setVisibility(downloading ? View.VISIBLE : View.GONE);
-            h.btnDownload.setEnabled(!downloading);
+            h.downloadProgress.setClickable(downloading);
+            h.downloadProgress.setFocusable(downloading);
+            h.downloadProgress.setOnClickListener(downloading
+                    ? v -> togglePause(taskId, taskStatus) : null);
+            h.downloadProgress.setContentDescription(paused ? "继续下载" : "暂停下载");
+            h.btnDownload.setEnabled(!downloading || paused);
             if (downloading) {
                 h.btnDownload.setImageDrawable(null);
-                h.btnDownload.setContentDescription("正在下载");
+                h.btnDownload.setContentDescription(paused ? "已暂停" : "正在下载");
             } else {
-                h.btnDownload.setImageResource(downloaded
-                        ? R.drawable.ic_refresh : R.drawable.ic_download);
+                h.btnDownload.setImageResource(R.drawable.ic_download);
                 h.btnDownload.setContentDescription(downloaded ? "重新下载" : "下载");
             }
 
             h.btnDownload.setOnClickListener(v -> {
                 if (choosing) toggleSelect(key);
                 else if (isFormatDownloading(formatTask(f))) {
-                    Toast.makeText(MainActivity.this, "正在下载，完成后可重新下载",
+                    JSONObject t = formatTask(f);
+                    String st = t == null ? "" : t.optString("status", "");
+                    if ("paused".equals(st)) togglePause(t.optString("taskId", ""), st);
+                    else Toast.makeText(MainActivity.this, "正在下载，点进度环可暂停",
                             Toast.LENGTH_SHORT).show();
                 } else {
                     startDownload(f, false);
@@ -13671,8 +13721,8 @@ public class MainActivity extends Activity {
 
         private boolean isFormatDownloaded(JSONObject t) {
             if (t == null) return false;
-            // 只要这个格式曾经下载成功，按钮就显示“刷新/重新下载”。
-            // 文件被移动或删除时也保留刷新图标，用户可以直接再下一份。
+            // 只要这个格式曾经下载成功，按钮就显示「重新下载」的下载图标。
+            // 文件被移动或删除时也保留下载图标，用户可以直接再下一份。
             return "done".equals(t.optString("status", ""));
         }
 

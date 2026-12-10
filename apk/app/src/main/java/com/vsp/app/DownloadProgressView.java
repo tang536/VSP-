@@ -21,6 +21,7 @@ public final class DownloadProgressView extends View {
     private final float density;
 
     private int progress = 0;
+    private boolean paused = false;
 
     public DownloadProgressView(Context context) {
         this(context, null);
@@ -57,6 +58,17 @@ public final class DownloadProgressView extends View {
         return progress;
     }
 
+    /** 暂停态：圆弧仍显示进度，中间换成播放三角，点一下继续。 */
+    public void setPaused(boolean value) {
+        if (paused == value) return;
+        paused = value;
+        invalidate();
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -73,6 +85,6 @@ public final class DownloadProgressView extends View {
         // 居中的文字基线要按字体度量校正，否则会偏下。
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) / 2f;
-        canvas.drawText(progress + "%", cx, baseline, textPaint);
+        canvas.drawText(paused ? "▶" : progress + "%", cx, baseline, textPaint);
     }
 }

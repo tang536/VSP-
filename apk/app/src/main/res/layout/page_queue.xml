@@ -58,6 +58,20 @@
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="12sp" />
+        <!-- 多选时替换底部「全选」，和下载文件页一样放在右上角 -->
+        <TextView
+            android:id="@+id/dl_select_all"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:text="全选"
+            android:textColor="#e8b400"
+            android:tag="accent"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="2dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout
