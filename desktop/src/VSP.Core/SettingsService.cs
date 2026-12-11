@@ -22,7 +22,8 @@ public sealed class SettingsService
         public bool LanTransferEnabled { get; set; }
         public bool LanRemoteEnabled { get; set; }
         public bool LanNotifyAvailable { get; set; }
-        public string LanQuality { get; set; } = "medium";
+        public string LanQuality { get; set; } = "1080p";
+        public int LanFps { get; set; } = 120;
         public string AppIconTheme { get; set; } = "amber";
         public string AppIconCustomPath { get; set; } = "";
         public bool LaunchAtStartup { get; set; }
@@ -131,8 +132,23 @@ public sealed class SettingsService
 
     public string LanQuality
     {
-        get => _data.LanQuality is "low" or "medium" or "high" ? _data.LanQuality : "medium";
-        set { _data.LanQuality = value is "low" or "medium" or "high" ? value : "medium"; Save(); }
+        get => NormalizeLanQuality(_data.LanQuality);
+        set { _data.LanQuality = NormalizeLanQuality(value); Save(); }
+    }
+
+    public static string NormalizeLanQuality(string? quality) => quality switch
+    {
+        "480p" or "low" => "480p",
+        "720p" or "medium" => "720p",
+        "1080p" or "high" => "1080p",
+        "2k" or "2K" => "2k",
+        _ => "1080p",
+    };
+
+    public int LanFps
+    {
+        get => _data.LanFps is 30 or 60 or 90 or 120 ? _data.LanFps : 120;
+        set { _data.LanFps = value is 30 or 60 or 90 or 120 ? value : 120; Save(); }
     }
 
     public string AppIconTheme

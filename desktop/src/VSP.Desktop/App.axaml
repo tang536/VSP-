@@ -512,6 +512,40 @@
             <Setter Property="Background" Value="#D93A2B" />
         </Style>
 
+        <!-- 远控画面的小胶囊：画质 / 帧率，样式对齐手机端的文字 chip -->
+        <Style Selector="Button.remoteChip">
+            <Setter Property="Background" Value="#99000000" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="9,0" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.remoteChip:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#CC000000" />
+        </Style>
+        <!-- 远控画面的圆形小按钮：截图 / 全屏 / 手柄 -->
+        <Style Selector="Button.remoteOrb">
+            <Setter Property="Background" Value="#99000000" />
+            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="15" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="7" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.remoteOrb:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#CC000000" />
+            <Setter Property="BorderBrush" Value="#66FFFFFF" />
+        </Style>
+        <Style Selector="Button.remoteOrb PathIcon">
+            <Setter Property="Foreground" Value="#F2FFFFFF" />
+        </Style>
+
         <!-- 远控画质：三档信号图标，选中态用品牌色实心圆，不出现文字 -->
         <Style Selector="Button.quality">
             <Setter Property="Background" Value="Transparent" />

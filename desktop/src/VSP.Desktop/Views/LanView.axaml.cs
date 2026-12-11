@@ -13,9 +13,10 @@ public partial class LanView : UserControl
     private bool _pressing;
     private double _downX, _downY;
     private MainViewModel? _bound;
+    private Window? _keyWindow;
     private readonly DispatcherTimer _overlayTimer;
     private DateTime _overlayTouchedAt = DateTime.MinValue;
-    private bool _overlayShown = true;
+    private bool _overlayShown;
 
     public LanView()
     {
@@ -35,7 +36,7 @@ public partial class LanView : UserControl
         {
             BindEvents();
             _overlayTimer.Start();
-            if (DataContext is MainViewModel vm) UpdateRemoteLayout(vm.IsRemoteControlling);
+            UpdateRemoteLayout();
             ShowOverlay();
         };
         DetachedFromVisualTree += (_, _) =>
@@ -57,7 +58,11 @@ public partial class LanView : UserControl
         vm.RequestControlDialog += OpenControlWindow;
         vm.PropertyChanged += OnViewModelPropertyChanged;
         if (OwnerWindow() is { } window)
+        {
+            _keyWindow = window;
             window.PropertyChanged += OnWindowPropertyChanged;
+            window.KeyDown += OnWindowKeyDown;
+        }
     }
 
     private void UnbindEvents()
@@ -68,46 +73,58 @@ public partial class LanView : UserControl
         _bound.RequestPairDialog -= OpenPairWindow;
         _bound.RequestControlDialog -= OpenControlWindow;
         _bound.PropertyChanged -= OnViewModelPropertyChanged;
-        if (OwnerWindow() is { } window)
+        if (_keyWindow is { } window)
+        {
             window.PropertyChanged -= OnWindowPropertyChanged;
+            window.KeyDown -= OnWindowKeyDown;
+        }
+        _keyWindow = null;
         _bound = null;
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.IsRemoteControlling))
+        if (e.PropertyName is nameof(MainViewModel.IsRemoteControlling) or nameof(MainViewModel.IsLanFullScreen))
         {
             var controlling = _bound is { IsRemoteControlling: true, IsLanPage: true };
-            UpdateRemoteLayout(controlling);
-            if (controlling)
+            UpdateRemoteLayout();
+            if (e.PropertyName == nameof(MainViewModel.IsRemoteControlling))
             {
-                ShowOverlay();
-            }
-            else
-            {
-                SetWindowFullscreen(false);
-                HideOverlay();
+                if (controlling) ShowOverlay();
+                else
+                {
+                    SetWindowFullscreen(false);
+                    HideOverlay();
+                }
             }
             return;
         }
 
         if (e.PropertyName == nameof(MainViewModel.IsLanPage) && (_bound is null || !_bound.IsLanPage))
         {
-            UpdateRemoteLayout(false);
+            UpdateRemoteLayout();
             SetWindowFullscreen(false);
             HideOverlay();
         }
     }
 
-    /// <summary>远控时去掉页面外边距和卡片留白，让画面尽量铺满。</summary>
-    private void UpdateRemoteLayout(bool controlling)
+    /// <summary>
+    /// 远控画面嵌在设备页取景框里；全屏时收起页面装饰，把同一块画面铺满窗口。
+    /// </summary>
+    private void UpdateRemoteLayout()
     {
-        LanRoot.Margin = controlling ? new Thickness(0) : new Thickness(28, 24);
-        DeviceCard.Padding = controlling ? new Thickness(0) : new Thickness(18);
-        DeviceCard.BorderThickness = controlling ? new Thickness(0) : new Thickness(1);
+        var vm = DataContext as MainViewModel;
+        var remote = vm?.IsRemoteControlling == true && vm.IsLanPage;
+        var full = remote && vm!.IsLanFullScreen;
+
+        LanRoot.Margin = full ? new Thickness(0) : remote ? new Thickness(16) : new Thickness(28, 24);
+        DeviceCard.Padding = full ? new Thickness(0) : remote ? new Thickness(10) : new Thickness(18);
+        DeviceCard.BorderThickness = full ? new Thickness(0) : new Thickness(1);
+        DeviceCard.CornerRadius = full ? new CornerRadius(0) : new CornerRadius(10);
+        StageBorder.CornerRadius = full ? new CornerRadius(0) : new CornerRadius(8);
     }
 
-    /// <summary>显示远控浮层并重置 5 秒计时。</summary>
+    /// <summary>显示远控浮层并重置 5 秒计时；浮层展开时收起右侧手柄。</summary>
     private void ShowOverlay()
     {
         if (DataContext is not MainViewModel vm || !vm.IsRemoteControlling) return;
@@ -116,6 +133,7 @@ public partial class LanView : UserControl
         _overlayShown = true;
         ControlOverlay.Opacity = 1;
         ControlOverlay.IsHitTestVisible = true;
+        OverlayHandle.IsVisible = false;
     }
 
     private void HideOverlay()
@@ -124,6 +142,8 @@ public partial class LanView : UserControl
         _overlayShown = false;
         ControlOverlay.Opacity = 0;
         ControlOverlay.IsHitTestVisible = false;
+        // 手柄放在浮层外，控件收起后仍能点它唤回；没有远控时父级整体隐藏。
+        OverlayHandle.IsVisible = true;
     }
 
     private void UpdateOverlayVisibility()
@@ -136,6 +156,17 @@ public partial class LanView : UserControl
     {
         if (e.Property != Window.WindowStateProperty || sender is not Window window) return;
         UpdateFullscreenUi(window.WindowState == WindowState.FullScreen);
+    }
+
+    /// <summary>Esc / 返回：全屏时先退出全屏，再按一次结束远控（与手机返回键一致）。</summary>
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || _bound is not { IsRemoteControlling: true, IsLanPage: true } vm) return;
+        if (OwnerWindow()?.WindowState == WindowState.FullScreen)
+            SetWindowFullscreen(false);
+        else
+            vm.LanStopControlCommand.Execute(null);
+        e.Handled = true;
     }
 
     private static Window? OwnerWindow() =>
@@ -181,30 +212,12 @@ public partial class LanView : UserControl
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 
-    private void ToggleOverlay_Click(object? sender, RoutedEventArgs e)
+    private void ExitRemote_Click(object? sender, RoutedEventArgs e)
     {
-        if (_overlayShown) HideOverlay();
-        else ShowOverlay();
+        if (_bound is { IsRemoteControlling: true } vm) vm.LanStopControlCommand.Execute(null);
     }
 
-    private void QualityLow_Click(object? sender, RoutedEventArgs e) => SetQuality("low");
-
-    private void QualityMedium_Click(object? sender, RoutedEventArgs e) => SetQuality("medium");
-
-    private void QualityHigh_Click(object? sender, RoutedEventArgs e) => SetQuality("high");
-
-    private void SetQuality(string quality)
-    {
-        if (DataContext is not MainViewModel vm) return;
-        vm.LanQuality = quality;
-        ShowOverlay();
-    }
-
-    private void StopControl_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel vm && (vm.IsRemoteControlling || vm.LanControlPending))
-            vm.LanToggleControlCommand.Execute(null);
-    }
+    private void ToggleOverlay_Click(object? sender, RoutedEventArgs e) => ShowOverlay();
 
     private void ToggleFullscreen()
     {
@@ -233,6 +246,7 @@ public partial class LanView : UserControl
         FullscreenExitIcon.IsVisible = fullscreen;
     }
 
+    /// <summary>把鼠标位置换算成画面内容的归一化坐标，跳过上下/左右黑边。</summary>
     private bool TryGetPoint(PointerEventArgs e, out double x, out double y)
     {
         x = y = 0;
@@ -241,6 +255,20 @@ public partial class LanView : UserControl
         var w = RemoteScreen.Bounds.Width;
         var h = RemoteScreen.Bounds.Height;
         if (w <= 0 || h <= 0) return false;
+
+        var frame = vm.LanScreenFrame;
+        if (frame is not null && frame.PixelSize.Width > 0 && frame.PixelSize.Height > 0)
+        {
+            var scale = Math.Min(w / frame.PixelSize.Width, h / frame.PixelSize.Height);
+            var contentW = frame.PixelSize.Width * scale;
+            var contentH = frame.PixelSize.Height * scale;
+            var left = (w - contentW) / 2;
+            var top = (h - contentH) / 2;
+            x = Math.Clamp((pos.X - left) / contentW, 0, 1);
+            y = Math.Clamp((pos.Y - top) / contentH, 0, 1);
+            return true;
+        }
+
         x = Math.Clamp(pos.X / w, 0, 1);
         y = Math.Clamp(pos.Y / h, 0, 1);
         return true;

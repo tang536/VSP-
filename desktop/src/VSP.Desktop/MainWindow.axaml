@@ -149,5 +149,16 @@
                 <views:PreviewView DataContext="{Binding Preview}" />
             </Panel>
         </Grid>
+
+        <!-- 本机被控时的性能探针：不挡操作，只在手机/其他电脑拉流时出现 -->
+        <Border Grid.RowSpan="2" Grid.ColumnSpan="2"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Margin="0,0,22,16" Padding="12,7"
+                Background="{DynamicResource Surface}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                CornerRadius="10" Opacity="0.94" IsHitTestVisible="False"
+                IsVisible="{Binding LanHostStatsVisible}">
+            <TextBlock Text="{Binding LanHostStatsText}" Classes="dim" FontSize="10.5" />
+        </Border>
     </Grid>
 </Window>

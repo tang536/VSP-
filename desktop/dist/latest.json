@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.10",
-  "msi": "dist/Toolbox-Setup-v1.5.10.msi",
-  "size": 88755161,
-  "sha256": "016131cfe7c6d42e31422912c328f7ae9f6ee3a3e3c78a23c8dcb8f924133a87",
-  "notes": "· 修复远控请求未等被控端确认就返回成功的问题：桌面端现在等待手机端允许并完成录屏授权后才建立连接\n· 远控被拒绝或超时后会正确提示失败，不再假连接",
+  "version": "1.5.11",
+  "msi": "dist/Toolbox-Setup-v1.5.11.msi",
+  "size": 88751065,
+  "sha256": "fce1e2d4fc4362857f80bb0a1201e4bef5a107a56e7e95445097c0f3a217a523",
+  "notes": "· 修复远控残留假授权：电脑端只在会话确实存活时复用授权，手机不会再绕过确认直接进黑屏控制页\n· 手机端等待首帧超过 8 秒自动退回设备页，不再永久卡在「正在连接对方屏幕」\n· 非全屏控制页的全屏按钮缩小，与切换显示屏 / 截图按钮一致\n· 解析页预览直接进入完整播放器，移除「全屏播放」文字按钮和分辨率提示\n· 120fps 远控下降低手机预览解码开销，改善高帧率稳定性",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.10/Toolbox-Setup-v1.5.10.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.10/Toolbox-Setup-v1.5.10.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.11/Toolbox-Setup-v1.5.11.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.11/Toolbox-Setup-v1.5.11.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.10"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.11"
 }

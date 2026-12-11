@@ -84,6 +84,16 @@ public sealed class LanControlRequest
 /// <summary>主控端发起远控后的返回值：Cid 用于轮询，Result 为 ok / wait / busy。</summary>
 public sealed record LanControlStart(string Cid, string Result);
 
+/// <summary>被控端屏幕流的实时性能快照，用于判断卡在采集、编码、发送还是主控端。</summary>
+public sealed record LanScreenStats(
+    double CaptureFps,
+    double EncodeFps,
+    double SendFps,
+    int BytesPerSecond,
+    bool Dxgi,
+    int Clients,
+    int TargetFps);
+
 /// <summary>
 /// 局域网直连服务：UDP 广播发现 + 内嵌 HTTP 服务（文件互传、屏幕查看、输入注入）。
 /// 两端协议完全一致，全部走局域网 IP，不经公网服务器、不消耗移动流量。
@@ -114,6 +124,11 @@ public sealed class LanService : IDisposable
     private readonly ConcurrentDictionary<string, bool> _controlAnswers = new();
     private string? _activeControlCid;
     private string? _activeControllerId;
+    // 授权/推流存活时间：手机进程被杀或断网时，_activeControlCid 会留在内存里。
+    // 只用设备 Id 判断“已授权”会把下一次全新申请直接回 ok，手机就会在电脑端没弹窗时
+    // 跳进黑屏控制页。这里要求授权后短时间内真的开过流，或刚授权还在等首帧。
+    private long _controlAuthorizedTicks;
+    private long _lastScreenStreamTicks;
     // 对端 hello 里声明"连着我"的最后时间；用于 /unpair 丢失时兜底检测断开。
     private long _peerClaimsMeAt;
     // 配对后为每台设备生成会话密钥，后续请求用 HMAC-SHA256 签名，不再只靠明文静态令牌。
@@ -146,6 +161,19 @@ public sealed class LanService : IDisposable
     private int _screenFps = 120;
     private int _screenMonitorIndex;
     private volatile bool _screenCaptureRestart;
+    // 被控端性能探针：采集/编码/发送分开计数，主控端只有“显示帧率”，
+    // 这组数据才能在电脑被控时直接指出瓶颈在 PC 还是手机/网络。
+    private long _statCapture;
+    private long _statEncode;
+    private long _statSend;
+    private long _statBytes;
+    private long _statWindowStart = Stopwatch.GetTimestamp();
+    private readonly object _statsLock = new();
+    private double _captureFps;
+    private double _encodeFps;
+    private double _sendFps;
+    private int _bytesPerSecond;
+    private volatile bool _dxgiCaptureActive;
     // 采集线程发布新帧时唤醒所有推流连接，替代 15ms 级别的轮询等待。
     private readonly object _frameSignalLock = new();
     private TaskCompletionSource _frameSignal = CreateFrameSignal();
@@ -783,6 +811,7 @@ public sealed class LanService : IDisposable
                         // 对端主动断开：同步清除本机连接状态。
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         if (IsConnectedTo(rid)) ClearConnected();
+                        if (!string.IsNullOrEmpty(rid) && rid == _activeControllerId) ClearControlState();
                         Respond(stream, 200, "ok");
                         break;
                     }
@@ -798,36 +827,45 @@ public sealed class LanService : IDisposable
                             { Respond(stream, 403, "not connected"); break; }
                             SetConnected(known);
                         }
-                        if (IsControlActiveFor(rid))
+                        if (IsControlActiveFor(rid) && IsControlSessionLive())
                         {
-                            // 同一台设备重复申请：视为已授权，允许它按新 cid 继续轮询。
+                            // 同一台设备确实还在拉流：重复申请视为已授权，允许它按新 cid 继续轮询。
                             Respond(stream, 200, "ok");
-                        }
-                        else if (_activeControllerId is not null || !_controlRequests.IsEmpty)
-                        {
-                            Respond(stream, 200, "busy");
                         }
                         else
                         {
-                            var req = new LanControlRequest
+                            // 上次会话只留下 _activeControlCid、却没有任何推流：这是断网/杀进程
+                            // 留下的假授权，必须先清掉，否则本次申请不会弹窗，手机直接进黑屏页。
+                            if (IsControlActiveFor(rid)) ClearControlState();
+                            // 另一台设备留下的假会话也不能永久占着 busy。
+                            if (_activeControllerId is not null && !IsControlSessionLive())
+                                ClearControlState();
+                            if (_activeControllerId is not null || !_controlRequests.IsEmpty)
                             {
-                                RequestId = cid,
-                                Id = rid,
-                                Name = qs.GetValueOrDefault("dn") ?? "设备",
-                                Kind = qs.GetValueOrDefault("t") ?? "android",
-                                Ip = qs.GetValueOrDefault("ip") ?? "",
-                                Port = int.TryParse(qs.GetValueOrDefault("p"), out var cp) ? cp : HttpPort,
-                            };
-                            if (_devices.TryGetValue(rid, out var known))
-                            {
-                                if (req.Name == "设备") req.Name = known.Name;
-                                if (string.IsNullOrEmpty(req.Ip)) req.Ip = known.Ip;
+                                Respond(stream, 200, "busy");
                             }
-                            _controlRequests[cid] = req;
-                            _controlAnswers.TryRemove(cid, out _);
-                            try { ControlRequested?.Invoke(req); } catch { }
-                            // 先回 wait：用户同意前不能给主控端发 ok，否则对方会误以为已经授权。
-                            Respond(stream, 200, "wait");
+                            else
+                            {
+                                var req = new LanControlRequest
+                                {
+                                    RequestId = cid,
+                                    Id = rid,
+                                    Name = qs.GetValueOrDefault("dn") ?? "设备",
+                                    Kind = qs.GetValueOrDefault("t") ?? "android",
+                                    Ip = qs.GetValueOrDefault("ip") ?? "",
+                                    Port = int.TryParse(qs.GetValueOrDefault("p"), out var cp) ? cp : HttpPort,
+                                };
+                                if (_devices.TryGetValue(rid, out var known))
+                                {
+                                    if (req.Name == "设备") req.Name = known.Name;
+                                    if (string.IsNullOrEmpty(req.Ip)) req.Ip = known.Ip;
+                                }
+                                _controlRequests[cid] = req;
+                                _controlAnswers.TryRemove(cid, out _);
+                                try { ControlRequested?.Invoke(req); } catch { }
+                                // 先回 wait：用户同意前不能给主控端发 ok，否则对方会误以为已经授权。
+                                Respond(stream, 200, "wait");
+                            }
                         }
                         break;
                     }
@@ -1101,6 +1139,39 @@ public sealed class LanService : IDisposable
         }
     }
 
+    /// <summary>取当前被控端屏幕流统计；没有主控端时各项会自然降到 0。</summary>
+    public LanScreenStats GetScreenStats()
+    {
+        RefreshScreenStats();
+        lock (_statsLock)
+        {
+            return new LanScreenStats(
+                _captureFps,
+                _encodeFps,
+                _sendFps,
+                _bytesPerSecond,
+                _dxgiCaptureActive,
+                Volatile.Read(ref _screenStreamClients),
+                Volatile.Read(ref _screenFps));
+        }
+    }
+
+    /// <summary>按约 1 秒窗口把累计计数换算成 fps，避免 UI 每帧做除法。</summary>
+    private void RefreshScreenStats()
+    {
+        var now = Stopwatch.GetTimestamp();
+        lock (_statsLock)
+        {
+            var elapsed = (now - _statWindowStart) / (double)Stopwatch.Frequency;
+            if (elapsed < 1.0) return;
+            _captureFps = Interlocked.Exchange(ref _statCapture, 0) / elapsed;
+            _encodeFps = Interlocked.Exchange(ref _statEncode, 0) / elapsed;
+            _sendFps = Interlocked.Exchange(ref _statSend, 0) / elapsed;
+            _bytesPerSecond = (int)(Interlocked.Exchange(ref _statBytes, 0) / elapsed);
+            _statWindowStart = now;
+        }
+    }
+
 #pragma warning disable CA1416 // 远控采集只在 Windows 桌面端启用
     private async Task ScreenCaptureLoopAsync(CancellationTokenSource cts)
     {
@@ -1130,14 +1201,18 @@ public sealed class LanService : IDisposable
                     // 采集、缩放、JPEG 编码拆成流水线：3 个编码线程并行，
                     // 1080p 单帧编码从 11ms 的串行瓶颈变成可跑满 120fps 的吞吐。
                     ResetScreenFrameSequence();
+                    _dxgiCaptureActive = true;
                     try
                     {
                         using var pipeline = new ScreenFramePipeline(
-                            dxgi, CurrentScreenStreamProfile, PublishScreenFrame);
+                            dxgi, CurrentScreenStreamProfile, PublishScreenFrame,
+                            onCaptured: () => Interlocked.Increment(ref _statCapture),
+                            onEncoded: () => Interlocked.Increment(ref _statEncode));
                         await pipeline.RunAsync(ct).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) { break; }
                     catch { }
+                    finally { _dxgiCaptureActive = false; }
 
                     if (ct.IsCancellationRequested || _activeControlCid is null) break;
                     // 分辨率变化或 DXGI 失效：销毁旧采集器，30 秒后再试，期间走 GDI。
@@ -1149,7 +1224,12 @@ public sealed class LanService : IDisposable
 
                 // GDI 兜底：单帧约 30~80ms，不加延迟也会自然限速。
                 var frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
-                if (frame is not null) PublishScreenFrame(frame);
+                if (frame is not null)
+                {
+                    Interlocked.Increment(ref _statCapture);
+                    Interlocked.Increment(ref _statEncode);
+                    PublishScreenFrame(frame);
+                }
                 int intervalMs = Math.Max(1, 1000 / Math.Max(1, targetFps));
                 int elapsedMs = (int)((Stopwatch.GetTimestamp() - loopStarted) * 1000 / Stopwatch.Frequency);
                 try { await Task.Delay(Math.Max(1, intervalMs - elapsedMs), ct); }
@@ -1248,6 +1328,7 @@ public sealed class LanService : IDisposable
         string? quality, string? fps)
     {
         Interlocked.Increment(ref _screenStreamClients);
+        Interlocked.Exchange(ref _lastScreenStreamTicks, DateTime.UtcNow.Ticks);
         try
         {
             ApplyScreenQuality(quality);
@@ -1275,6 +1356,9 @@ public sealed class LanService : IDisposable
                     BinaryPrimitives.WriteInt32BigEndian(packet, frame.Length);
                     Buffer.BlockCopy(frame, 0, packet, 4, frame.Length);
                     await stream.WriteAsync(packet.AsMemory(0, needed));
+                    Interlocked.Increment(ref _statSend);
+                    Interlocked.Add(ref _statBytes, needed);
+                    Interlocked.Exchange(ref _lastScreenStreamTicks, DateTime.UtcNow.Ticks);
                     lastStamp = stamp;
                     lastSendAt = now;
                 }
@@ -1631,10 +1715,28 @@ public sealed class LanService : IDisposable
     private bool IsControlActiveFor(string? id) =>
         !string.IsNullOrEmpty(id) && _activeControlCid is not null && id == _activeControllerId;
 
+    /// <summary>
+    /// 当前远控是否真的还活着。授权后 5 秒内算“等首帧”；之后必须有客户端正在读
+    /// /screen-stream 且最近 3 秒内发出过帧，否则视为断网/杀进程留下的假会话。
+    /// </summary>
+    private bool IsControlSessionLive()
+    {
+        if (_activeControlCid is null) return false;
+        var now = DateTime.UtcNow.Ticks;
+        var authorized = Interlocked.Read(ref _controlAuthorizedTicks);
+        var lastStream = Interlocked.Read(ref _lastScreenStreamTicks);
+        var clients = Volatile.Read(ref _screenStreamClients);
+        if (authorized > 0 && now - authorized < TimeSpan.FromSeconds(5).Ticks) return true;
+        return clients > 0 && lastStream > 0 &&
+               now - lastStream < TimeSpan.FromSeconds(3).Ticks;
+    }
+
     private void ClearControlState()
     {
         _activeControlCid = null;
         _activeControllerId = null;
+        Interlocked.Exchange(ref _controlAuthorizedTicks, 0);
+        Interlocked.Exchange(ref _lastScreenStreamTicks, 0);
         _controlRequests.Clear();
         _controlAnswers.Clear();
     }
@@ -1648,6 +1750,7 @@ public sealed class LanService : IDisposable
         {
             _activeControlCid = requestId;
             _activeControllerId = req.Id;
+            Interlocked.Exchange(ref _controlAuthorizedTicks, DateTime.UtcNow.Ticks);
         }
         return true;
     }
@@ -1667,12 +1770,13 @@ public sealed class LanService : IDisposable
     /// false 表示对方是旧版、只能退回 /screen 轮询。取消令牌用于停止远控。
     /// </summary>
     public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], Task> onFrame, string? quality,
-        CancellationToken ct)
+        int fps, CancellationToken ct)
     {
         var gotFrame = false;
         try
         {
-            var query = string.IsNullOrEmpty(quality) ? null : new Dictionary<string, string> { ["q"] = quality };
+            var query = new Dictionary<string, string> { ["fps"] = fps.ToString() };
+            if (!string.IsNullOrEmpty(quality)) query["q"] = quality;
             using var request = new HttpRequestMessage(HttpMethod.Get, SignedUrl(dev, "/screen-stream", query));
             using var response = await _streamClient.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, ct);

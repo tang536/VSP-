@@ -37,7 +37,8 @@ internal sealed class DxgiScreenCapture : IDisposable
     private long _jpegQuality = 55;
     private int _screenW;
     private int _screenH;
-    private long _lastFrameStamp;
+    private long _nextFrameStamp;
+    private int _pacingFps;
     private int _outputLeft;
     private int _outputTop;
     private bool _failed;
@@ -202,9 +203,7 @@ internal sealed class DxgiScreenCapture : IDisposable
                     acquired = true;
 
                     var now = Stopwatch.GetTimestamp();
-                    var minInterval = Stopwatch.Frequency / Math.Max(1, maxFps);
-                    if (_lastFrameStamp != 0 && now - _lastFrameStamp < minInterval)
-                        continue;
+                    if (!AllowCapture(now, maxFps)) continue;
 
                     using var texture = resource.QueryInterface<ID3D11Texture2D>();
                     var desc = texture.Description;
@@ -247,7 +246,6 @@ internal sealed class DxgiScreenCapture : IDisposable
                         CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, target);
                         // 鼠标指针只画一次；缩放由编码线程按目标宽度处理。
                         DrawCursor(graphics, 1.0);
-                        _lastFrameStamp = now;
                         return true;
                     }
                     finally
@@ -301,9 +299,7 @@ internal sealed class DxgiScreenCapture : IDisposable
                     // 高刷屏（120/144/165Hz）上按目标帧率节流：保持 60fps 以上，
                     // 又不会每 6ms 编码一次把 CPU 占满。低刷新率屏幕则每帧都编码。
                     var now = Stopwatch.GetTimestamp();
-                    var minInterval = Stopwatch.Frequency / Math.Max(1, maxFps);
-                    if (_lastFrameStamp != 0 && now - _lastFrameStamp < minInterval)
-                        continue;
+                    if (!AllowCapture(now, maxFps)) continue;
 
                     using var texture = resource.QueryInterface<ID3D11Texture2D>();
                     var desc = texture.Description;
@@ -340,7 +336,6 @@ internal sealed class DxgiScreenCapture : IDisposable
                         // 先整屏拷进普通 Bitmap，再从缓存内存缩放编码，整体更快。
                         CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, _full!);
                         var jpeg = EncodeJpeg(_full!, maxWidth);
-                        if (jpeg is not null) _lastFrameStamp = now;
                         return jpeg;
                     }
                     finally
@@ -393,6 +388,27 @@ internal sealed class DxgiScreenCapture : IDisposable
         {
             target.UnlockBits(data);
         }
+    }
+
+    /// <summary>
+    /// 按目标帧率决定这帧是否采集。关键点是使用“下一帧截止时间”而不是“距上一帧是否够久”：
+    /// 165Hz 屏跑 120fps 时，165/120 不是整数，按上一帧时间判断会稳定跳过一半的帧，
+    /// 实际只剩 82.5fps；按截止时间累积则会在 1 帧/2 帧之间交替，平均回到 120fps。
+    /// </summary>
+    private bool AllowCapture(long now, int maxFps)
+    {
+        maxFps = Math.Clamp(maxFps, 1, 240);
+        if (_pacingFps != maxFps || _nextFrameStamp == 0)
+        {
+            _pacingFps = maxFps;
+            _nextFrameStamp = now;
+        }
+        if (now < _nextFrameStamp) return false;
+        var interval = (long)(Stopwatch.Frequency / (double)maxFps);
+        _nextFrameStamp += interval;
+        // 静止画面恢复时截止时间已经落后很多，重新对齐到现在，避免补帧式突发。
+        if (_nextFrameStamp <= now) _nextFrameStamp = now + interval;
+        return true;
     }
 
     private void SetJpegQuality(long quality)

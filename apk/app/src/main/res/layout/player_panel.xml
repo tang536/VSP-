@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 全 app 唯一的观看层，对齐系统相册 / 系统播放器：
      纯黑底、细线白图标；顶部返回 + 文件名；底部横向进度条 + 控制行。
-     视频分两种形态：默认竖屏「预览态」（画面 + 下方全屏播放按钮），
-     点全屏才转横屏并展开完整控制条。
+     视频直接进完整播放器，不再保留「竖屏预览 + 全屏播放」那一行。
      顶部 / 底部的安全区内边距由 Java 按系统栏与刘海动态叠加，避免压到状态栏时间。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/player_panel"

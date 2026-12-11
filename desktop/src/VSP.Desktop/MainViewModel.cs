@@ -7,6 +7,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using VSP.Core;
 using VSP.Desktop.Views;
 
@@ -517,12 +518,64 @@ public sealed class MainViewModel : BindableBase
     private bool _lanDevicesSeeded;
     public bool HasNoLanDevices => LanDevices.Count == 0;
     public ObservableCollection<LanFileEntry> LanRemoteFiles { get; } = [];
-    public LanDevice? SelectedLanDevice { get => _selectedLan; set { if (Set(ref _selectedLan, value)) { _lanDirStack.Clear(); LanFilesVisible = false; _ = RefreshLanFilesAsync(); Raise(nameof(HasSelectedLanDevice)); Raise(nameof(LanBreadcrumb)); } } }
+    public LanDevice? SelectedLanDevice
+    {
+        get => _selectedLan;
+        set
+        {
+            // 未连接设备不进入设备/远控页：和手机端一致，先在列表里发起连接申请，
+            // 对方同意、真正连上后再由 ConnectionChanged 自动进入设备页。
+            if (value is not null && _lan?.IsConnectedTo(value.Id) != true)
+            {
+                _ = LanConnectAsync(value);
+                // ListBox 的双向绑定会先选中该项；这里通知一次，把高亮退回原状态。
+                Raise(nameof(SelectedLanDevice));
+                return;
+            }
+            if (!Set(ref _selectedLan, value)) return;
+            _lanDirStack.Clear();
+            LanFilesVisible = false;
+            LanRemoteFiles.Clear();
+            LanFilesMessage = "";
+            // 与手机端一致：未连接留在附近设备列表，连接成功才进入独立设备页。
+            LanDevicePageVisible = value is not null && _lan?.IsConnectedTo(value.Id) == true;
+            if (LanDevicePageVisible) _ = RefreshLanFilesAsync();
+            Raise(nameof(HasSelectedLanDevice));
+            Raise(nameof(IsSelectedLanConnected));
+            Raise(nameof(SelectedLanMeta));
+            Raise(nameof(LanBreadcrumb));
+        }
+    }
     private LanDevice? _selectedLan;
     public bool HasSelectedLanDevice => _selectedLan is not null;
+    /// <summary>当前选中的设备是否真的已连接；未连接时不能显示远控/传文件入口。</summary>
+    public bool IsSelectedLanConnected => _selectedLan?.IsConnected == true;
+    /// <summary>设备页与附近设备列表是两页：连接成功自动进入设备页，返回/断开回到列表。</summary>
+    public bool LanDevicePageVisible
+    {
+        get => _lanDevicePageVisible;
+        private set => Set(ref _lanDevicePageVisible, value);
+    }
+    private bool _lanDevicePageVisible;
+    public string SelectedLanMeta => _selectedLan is null
+        ? ""
+        : (IsSelectedLanConnected ? "已连接 · " : "未连接 · ") + _selectedLan.Ip
+          + " · " + (_selectedLan.IsAndroid ? "手机" : "电脑");
     public string LanLocalIp => _lan?.LocalIp ?? "启动中…";
     public string LanStatus { get => _lanStatus; private set => Set(ref _lanStatus, value); }
     private string _lanStatus = "正在发现附近设备…";
+    /// <summary>一次性结果（未响应、被拒绝、断开等）用 5 秒浮层提示，不常驻页面。</summary>
+    public string LanToastText { get => _lanToastText; private set => Set(ref _lanToastText, value); }
+    private string _lanToastText = "";
+    public bool LanToastVisible { get => _lanToastVisible; private set => Set(ref _lanToastVisible, value); }
+    private bool _lanToastVisible;
+    private DispatcherTimer? _lanToastTimer;
+    /// <summary>本机被控时的采集/编码/发送实时值；用于区分 PC 瓶颈和主控端瓶颈。</summary>
+    public string LanHostStatsText { get => _lanHostStatsText; private set => Set(ref _lanHostStatsText, value); }
+    private string _lanHostStatsText = "";
+    public bool LanHostStatsVisible { get => _lanHostStatsVisible; private set => Set(ref _lanHostStatsVisible, value); }
+    private bool _lanHostStatsVisible;
+    private DispatcherTimer? _lanStatsTimer;
     public string LanBreadcrumb => _lanDirStack.Count == 0 ? "共享目录" : "共享目录 / " + string.Join(" / ", _lanDirStack);
     private readonly Stack<string> _lanDirStack = new();
     /// <summary>文件列表的空目录 / 读取失败提示，和「没有选中设备」区分开。</summary>
@@ -575,53 +628,132 @@ public sealed class MainViewModel : BindableBase
     }
 
     /// <summary>远控画质：low / medium / high；修改后当前拉流会立即用新档位重连。</summary>
+    /// <summary>远控画质：与手机端一致的 480p / 720p / 1080p / 2K 四档。</summary>
     public string LanQuality
     {
         get => _services.Settings.LanQuality;
         set
         {
-            var normalized = value is "low" or "medium" or "high" ? value : "medium";
+            var normalized = VSP.Core.SettingsService.NormalizeLanQuality(value);
             if (normalized == _services.Settings.LanQuality) return;
             _services.Settings.LanQuality = normalized;
-            Raise(nameof(LanQuality));
-            Raise(nameof(LanQualityLow));
-            Raise(nameof(LanQualityMedium));
-            Raise(nameof(LanQualityHigh));
-            Raise(nameof(LanQualityIndex));
-            if (IsRemoteControlling)
-            {
-                try { _lanStreamCts?.Cancel(); } catch { }
-            }
+            RaiseLanQuality();
+            RestartLanStreamForProfileChange();
         }
     }
 
+    private void RaiseLanQuality()
+    {
+        Raise(nameof(LanQuality));
+        Raise(nameof(LanQualityLabel));
+        Raise(nameof(LanQuality480));
+        Raise(nameof(LanQuality720));
+        Raise(nameof(LanQuality1080));
+        Raise(nameof(LanQuality2K));
+        Raise(nameof(LanQualityLow));
+        Raise(nameof(LanQualityMedium));
+        Raise(nameof(LanQualityHigh));
+        Raise(nameof(LanQualityIndex));
+    }
+
+    public string LanQualityLabel => LanQuality switch
+    {
+        "480p" => "480p",
+        "720p" => "720p",
+        "2k" => "2K",
+        _ => "1080p",
+    };
+
+    public bool LanQuality480
+    {
+        get => LanQuality == "480p";
+        set { if (value) LanQuality = "480p"; }
+    }
+
+    public bool LanQuality720
+    {
+        get => LanQuality == "720p";
+        set { if (value) LanQuality = "720p"; }
+    }
+
+    public bool LanQuality1080
+    {
+        get => LanQuality == "1080p";
+        set { if (value) LanQuality = "1080p"; }
+    }
+
+    public bool LanQuality2K
+    {
+        get => LanQuality == "2k";
+        set { if (value) LanQuality = "2k"; }
+    }
+
+    // 兼容旧界面/旧设置里遗留的三档属性。
     public bool LanQualityLow
     {
-        get => LanQuality == "low";
-        set { if (value) LanQuality = "low"; }
+        get => LanQuality == "480p";
+        set { if (value) LanQuality = "480p"; }
     }
 
     public bool LanQualityMedium
     {
-        get => LanQuality == "medium";
-        set { if (value) LanQuality = "medium"; }
+        get => LanQuality == "720p";
+        set { if (value) LanQuality = "720p"; }
     }
 
     public bool LanQualityHigh
     {
-        get => LanQuality == "high";
-        set { if (value) LanQuality = "high"; }
+        get => LanQuality == "1080p";
+        set { if (value) LanQuality = "1080p"; }
     }
 
-    /// <summary>远控浮层画质选择器索引：0 流畅 / 1 均衡 / 2 高清。</summary>
+    /// <summary>远控浮层画质选择器索引：0 480p / 1 720p / 2 1080p / 3 2K。</summary>
     public int LanQualityIndex
     {
-        get => LanQuality switch { "low" => 0, "high" => 2, _ => 1 };
+        get => LanQuality switch { "480p" => 0, "720p" => 1, "2k" => 3, _ => 2 };
         set
         {
-            if (value is < 0 or > 2) return;
-            LanQuality = value switch { 0 => "low", 2 => "high", _ => "medium" };
+            if (value is < 0 or > 3) return;
+            LanQuality = value switch { 0 => "480p", 1 => "720p", 3 => "2k", _ => "1080p" };
         }
+    }
+
+    /// <summary>请求被控端采集/编码的目标帧率。</summary>
+    public int LanFps
+    {
+        get => _services.Settings.LanFps;
+        set
+        {
+            var normalized = value switch
+            {
+                >= 120 => 120,
+                >= 90 => 90,
+                >= 60 => 60,
+                _ => 30,
+            };
+            if (normalized == _services.Settings.LanFps) return;
+            _services.Settings.LanFps = normalized;
+            Raise(nameof(LanFps));
+            Raise(nameof(LanFpsLabel));
+            Raise(nameof(LanFps30));
+            Raise(nameof(LanFps60));
+            Raise(nameof(LanFps90));
+            Raise(nameof(LanFps120));
+            RestartLanStreamForProfileChange();
+        }
+    }
+
+    public string LanFpsLabel => $"{LanFps}帧";
+    public bool LanFps30 { get => LanFps == 30; set { if (value) LanFps = 30; } }
+    public bool LanFps60 { get => LanFps == 60; set { if (value) LanFps = 60; } }
+    public bool LanFps90 { get => LanFps == 90; set { if (value) LanFps = 90; } }
+    public bool LanFps120 { get => LanFps == 120; set { if (value) LanFps = 120; } }
+
+    /// <summary>画质/帧率切换后重连推流，让被控端立刻按新参数采集。</summary>
+    private void RestartLanStreamForProfileChange()
+    {
+        if (!IsRemoteControlling) return;
+        try { _lanStreamCts?.Cancel(); } catch { }
     }
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
@@ -647,6 +779,10 @@ public sealed class MainViewModel : BindableBase
     // 网络线程只把最新一帧放进这个槽位，解码任务跟不上时自动丢旧帧。
     private byte[]? _lanLatestFrameBytes;
     private int _lanDecodeBusy;
+    // 解码线程只把「最新一张已解码位图」交给 UI 线程，UI 忙时覆盖旧图而不是排队。
+    private readonly object _lanFrameLock = new();
+    private Bitmap? _lanPendingFrame;
+    private bool _lanFrameUiScheduled;
     public bool IsRemoteControlling { get => _remoteCtl; private set { if (Set(ref _remoteCtl, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _remoteCtl;
     /// <summary>正在等待对方同意远控申请（尚未开始拉画面）。</summary>
@@ -666,6 +802,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanStartControlCommand { get; }
     public ICommand LanToggleControlCommand { get; }
     public ICommand LanStopControlCommand { get; }
+    public ICommand LanScreenshotCommand { get; }
     public ICommand LanTapCommand { get; }
     public ICommand LanSwipeCommand { get; }
     public ICommand LanKeyCommand { get; }
@@ -680,6 +817,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanDisconnectConfirmCommand { get; }
     public ICommand LanDisconnectCancelCommand { get; }
     public ICommand LanShowDevicesCommand { get; }
+    public ICommand LanBackCommand { get; }
     public ICommand LanShowFilesCommand { get; }
     public ICommand LanToggleFilesCommand { get; }
     public ICommand LanRefreshCommand { get; }
@@ -803,6 +941,7 @@ public sealed class MainViewModel : BindableBase
             else _ = StartLanControlAsync();
         });
         LanStopControlCommand = new RelayCommand(StopLanControl);
+        LanScreenshotCommand = new RelayCommand(SaveLanScreenshot);
         LanTapCommand = new RelayCommand(p => _ = LanTapAsync(p));
         LanSwipeCommand = new RelayCommand(p => _ = LanSwipeAsync(p));
         LanKeyCommand = new RelayCommand(p => _ = LanSendKeyAsync(p?.ToString() ?? ""));
@@ -820,13 +959,24 @@ public sealed class MainViewModel : BindableBase
             DisconnectLan();
         });
         LanDisconnectCancelCommand = new RelayCommand(() => LanDisconnectConfirmVisible = false);
-        LanShowDevicesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice = null; LanFilesVisible = false; });
+        LanShowDevicesCommand = new RelayCommand(ShowLanDevicesPage);
+        LanBackCommand = new RelayCommand(() =>
+        {
+            // 远控中先退出远控回到设备页；非远控时返回附近设备列表（保持连接）。
+            if (IsRemoteControlling || LanControlPending) { StopLanControl(); return; }
+            ShowLanDevicesPage();
+        });
         LanShowFilesCommand = new RelayCommand(() => { StopLanControl(); SelectedLanDevice ??= _lan?.ConnectedPeer; LoadReceivedFiles(); LanFilesVisible = true; });
         LanToggleFilesCommand = new RelayCommand(() =>
         {
+            if (_lan?.IsConnectedTo(SelectedLanDevice?.Id ?? "") != true)
+            {
+                LanStatus = "请先连接设备，再查看对方文件";
+                return;
+            }
             if (LanFilesVisible) { LanFilesVisible = false; return; }
             StopLanControl();
-            SelectedLanDevice ??= _lan?.ConnectedPeer;
+            SelectedLanDevice ??= _lan.ConnectedPeer;
             LoadReceivedFiles();
             LanFilesVisible = true;
         });
@@ -1831,7 +1981,6 @@ public sealed class MainViewModel : BindableBase
                 // 已连接时不再弹申请窗（底层已去重，这里再兜一层）
                 if (_lan.IsConnectedTo(req.Id)) return;
                 IncomingPair = req;
-                LanStatus = $"{req.Name} 请求连接，请在弹窗中选择是否同意";
                 RequestPairDialog?.Invoke();
             });
             _lan.ControlRequested += req => Dispatch(() =>
@@ -1841,7 +1990,6 @@ public sealed class MainViewModel : BindableBase
                 // 同一时间只处理一个申请，后来的直接拒绝，避免覆盖正在显示的申请。
                 if (IncomingControl is not null) { _lan.DecideControl(req.RequestId, false); return; }
                 IncomingControl = req;
-                LanStatus = $"{req.Name} 请求远程控制本机，请在弹窗中选择是否允许";
                 RequestControlDialog?.Invoke();
             });
             _lan.FileIncoming += (name, received, total) => Dispatch(() =>
@@ -1868,12 +2016,37 @@ public sealed class MainViewModel : BindableBase
                 LanNotification?.Invoke($"收到文本：{shown}", null);
             });
             _lan.Start();
+            StartLanStatsTimer();
             Dispatch(() => { Raise(nameof(LanLocalIp)); LanStatus = "正在发现附近设备…"; });
         }
         catch (Exception ex)
         {
             Dispatch(() => LanStatus = "局域网服务启动失败：" + ex.Message);
         }
+    }
+
+    /// <summary>每秒钟刷新一次被控端统计；只有真的有主控端拉流时才显示。</summary>
+    private void StartLanStatsTimer()
+    {
+        _lanStatsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _lanStatsTimer.Tick -= OnLanStatsTick;
+        _lanStatsTimer.Tick += OnLanStatsTick;
+        _lanStatsTimer.Start();
+    }
+
+    private void OnLanStatsTick(object? sender, EventArgs e)
+    {
+        var stats = _lan?.GetScreenStats();
+        if (stats is null || stats.Clients <= 0)
+        {
+            LanHostStatsVisible = false;
+            LanHostStatsText = "";
+            return;
+        }
+
+        var mbps = stats.BytesPerSecond / 1024d / 1024d;
+        LanHostStatsText = $"被控中 · 采集 {stats.CaptureFps:0} / 编码 {stats.EncodeFps:0} / 发送 {stats.SendFps:0} fps · {mbps:0.0} MB/s · {(stats.Dxgi ? "DXGI" : "GDI")}";
+        LanHostStatsVisible = true;
     }
 
     /// <summary>向选中设备发起连接申请，轮询对方是否同意，同意后两端同时进入已连接。</summary>
@@ -1895,7 +2068,16 @@ public sealed class MainViewModel : BindableBase
         try
         {
             var sent = await _lan.RequestPairAsync(dev);
-            if (!sent) { if (!cts.IsCancellationRequested) LanStatus = "连接申请发送失败，请确认对方在线"; LanPairing = false; return; }
+            if (!sent)
+            {
+                if (!cts.IsCancellationRequested)
+                {
+                    ShowLanToast("连接申请发送失败，请确认对方在线");
+                    ResetLanStatus();
+                }
+                LanPairing = false;
+                return;
+            }
             for (var i = 0; i < 120 && !cts.IsCancellationRequested; i++) // 最多等 40 秒
             {
                 await Task.Delay(1000, cts.Token);
@@ -1907,12 +2089,26 @@ public sealed class MainViewModel : BindableBase
                     RequestCloseLanDevices?.Invoke();
                     return;
                 }
-                if (result == "no") { LanStatus = "对方拒绝了连接申请"; LanPairing = false; return; }
+                if (result == "no")
+                {
+                    ShowLanToast("对方拒绝了连接申请");
+                    ResetLanStatus();
+                    LanPairing = false;
+                    return;
+                }
             }
-            if (!cts.IsCancellationRequested) LanStatus = "对方未响应，连接超时";
+            if (!cts.IsCancellationRequested)
+            {
+                ShowLanToast("对方未响应，连接超时");
+                ResetLanStatus();
+            }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { LanStatus = "连接失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            ShowLanToast("连接失败：" + ex.Message);
+            ResetLanStatus();
+        }
         LanPairing = false;
     }
 
@@ -1931,8 +2127,11 @@ public sealed class MainViewModel : BindableBase
             _lanConnectedName = peer.Name;
             _lanLocalDisconnect = false;
             LanDisconnectConfirmVisible = false;
+            // 连接成功自动跳到独立设备页（与手机端一致），不再把列表和设备详情并排显示。
+            LanDevicePageVisible = true;
             LanStatus = $"已连接 {peer.Name}，可互传文件或远程控制";
             RequestCloseLanDevices?.Invoke();
+            if (IsSelectedLanConnected) _ = RefreshLanFilesAsync();
         }
         else
         {
@@ -1945,17 +2144,59 @@ public sealed class MainViewModel : BindableBase
             LanDisconnectConfirmVisible = false;
             AbortLanControl();
             if (SelectedLanDevice is not null) SelectedLanDevice = null;
+            LanDevicePageVisible = false;
             if (local)
             {
-                LanStatus = "已断开连接";
+                ShowLanToast("已断开连接");
             }
             else
             {
-                LanStatus = "对方已断开连接";
+                ShowLanToast($"{droppedName} 已断开连接");
                 if (hadPeer) LanNotification?.Invoke($"{droppedName} 已断开连接", null);
             }
+            ResetLanStatus();
         }
+        Raise(nameof(IsSelectedLanConnected));
+        Raise(nameof(SelectedLanMeta));
         RefreshLanDevices();
+    }
+
+    /// <summary>返回附近设备列表；连接保持，已连接设备仍显示绿点，再点可回到设备页。</summary>
+    private void ShowLanDevicesPage()
+    {
+        StopLanControl();
+        SelectedLanDevice = null;
+        LanFilesVisible = false;
+        LanDevicePageVisible = false;
+    }
+
+    /// <summary>一次性结果用 5 秒浮层提示，不常驻页面。</summary>
+    private void ShowLanToast(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        Dispatch(() =>
+        {
+            LanToastText = text;
+            LanToastVisible = true;
+            if (_lanToastTimer is null)
+            {
+                _lanToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _lanToastTimer.Tick += (_, _) =>
+                {
+                    _lanToastTimer?.Stop();
+                    LanToastVisible = false;
+                };
+            }
+            _lanToastTimer.Stop();
+            _lanToastTimer.Start();
+        });
+    }
+
+    /// <summary>失败/断开的结果交给浮层后，页面状态回到中性，不留下过期提示。</summary>
+    private void ResetLanStatus()
+    {
+        if (_lan?.ConnectedPeer is not null) return;
+        LanStatus = LanDevices.Count == 0 ? "正在发现附近设备…" : "点设备发起连接";
     }
 
     /// <summary>断开前弹确认，避免误触。</summary>
@@ -1977,7 +2218,9 @@ public sealed class MainViewModel : BindableBase
         {
             _lanConnectedName = null;
             SelectedLanDevice = null;
-            LanStatus = "已断开连接";
+            LanDevicePageVisible = false;
+            ShowLanToast("已断开连接");
+            ResetLanStatus();
         }
     }
 
@@ -1988,7 +2231,7 @@ public sealed class MainViewModel : BindableBase
         IncomingPair = null;
         RequestClosePairDialog?.Invoke();
         _lan.DecidePair(req.Id, accept); // 同意时连接事件会把两端界面切到"已连接"
-        if (!accept) LanStatus = $"已拒绝 {req.Name} 的连接申请";
+        if (!accept) ShowLanToast($"已拒绝 {req.Name} 的连接申请");
         else LanStatus = $"正在连接 {req.Name}…";
     }
 
@@ -2001,12 +2244,12 @@ public sealed class MainViewModel : BindableBase
         RequestCloseControlDialog?.Invoke();
         if (!_lan.DecideControl(req.RequestId, accept))
         {
-            LanStatus = "该远控申请已失效";
+            ShowLanToast("该远控申请已失效");
             return;
         }
-        LanStatus = accept
+        ShowLanToast(accept
             ? $"已允许 {req.Name} 远程控制本机"
-            : $"已拒绝 {req.Name} 的远控申请";
+            : $"已拒绝 {req.Name} 的远控申请");
     }
 
     /// <summary>UI 事件：连接成功后关闭「附近设备」弹窗。</summary>
@@ -2043,6 +2286,8 @@ public sealed class MainViewModel : BindableBase
             if (match is not null) { _selectedLan = match; Raise(nameof(SelectedLanDevice)); }
         }
         Raise(nameof(HasNoLanDevices));
+        Raise(nameof(IsSelectedLanConnected));
+        Raise(nameof(SelectedLanMeta));
 
         // 与手机端一致：新设备出现且用户打开提醒时弹通知；首次渲染只记录，不打扰。
         var added = false;
@@ -2149,6 +2394,7 @@ public sealed class MainViewModel : BindableBase
     private async Task UploadLanAsync()
     {
         if (_lan is null || SelectedLanDevice is null) return;
+        if (!_lan.IsConnectedTo(SelectedLanDevice.Id)) { LanStatus = "请先连接设备，再发送文件"; return; }
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         if (lifetime?.MainWindow?.StorageProvider is not { } storage) return;
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = true, Title = "选择要发送的文件" });
@@ -2181,6 +2427,7 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null) return;
         var dev = SelectedLanDevice ?? _lan.ConnectedPeer;
         if (dev is null) { LanStatus = "请先连接一台设备"; return; }
+        if (!_lan.IsConnectedTo(dev.Id)) { LanStatus = "请先连接设备，再发送文本"; return; }
         if (string.IsNullOrWhiteSpace(text)) { LanStatus = "请先输入要发送的文本"; return; }
         LanStatus = "正在发送文本…";
         var ok = await _lan.SendTextAsync(dev, text);
@@ -2223,6 +2470,12 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null || SelectedLanDevice is null) return;
         if (IsRemoteControlling || LanControlPending) return;
         var dev = SelectedLanDevice;
+        // 未配对的设备只允许发连接申请，不能直接拉画面或传文件。
+        if (!_lan.IsConnectedTo(dev.Id))
+        {
+            LanStatus = "请先连接设备，再发起远程控制";
+            return;
+        }
         LanFilesVisible = false;
         _lanControlCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -2283,7 +2536,7 @@ public sealed class MainViewModel : BindableBase
                         if (IsRemoteControlling && !cts.IsCancellationRequested)
                             ShowLanScreenFrame(bytes);
                         return Task.CompletedTask;
-                    }, LanQuality, streamCts.Token);
+                    }, LanQuality, LanFps, streamCts.Token);
                     if (cts.IsCancellationRequested || !IsRemoteControlling) return;
                     // 画质切换只取消当前拉流，保留授权会话，立即用新档位重连。
                     if (streamCts.IsCancellationRequested)
@@ -2368,6 +2621,30 @@ public sealed class MainViewModel : BindableBase
         LanStatus = "已停止远控";
     }
 
+    /// <summary>把当前远控画面存到系统图片目录，方便直接分享或留证。</summary>
+    private void SaveLanScreenshot()
+    {
+        var frame = _lanScreenFrame;
+        if (frame is null)
+        {
+            LanStatus = "远控画面还没有准备好";
+            return;
+        }
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "VSP");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, $"远控截图_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+            frame.Save(path);
+            LanStatus = "远控截图已保存：" + path;
+            LanNotification?.Invoke("远控截图已保存", path);
+        }
+        catch (Exception ex)
+        {
+            LanStatus = "截图保存失败：" + ex.Message;
+        }
+    }
+
     /// <summary>连接断开时本地收尾，不再向已离线设备发请求。</summary>
     private void AbortLanControl()
     {
@@ -2422,7 +2699,7 @@ public sealed class MainViewModel : BindableBase
         _ = Task.Run(DecodeLatestLanFrame);
     }
 
-    /// <summary>后台线程解码 JPEG，再切回 UI 线程只做一次绑定赋值。</summary>
+    /// <summary>后台线程解码 JPEG，再把最新位图异步交给 UI；UI 没画完时旧帧直接覆盖，不排队。</summary>
     private void DecodeLatestLanFrame()
     {
         try
@@ -2441,20 +2718,19 @@ public sealed class MainViewModel : BindableBase
                 catch { continue; }
 
                 var frame = decoded;
-                Dispatch(() =>
+                Bitmap? discard;
+                lock (_lanFrameLock)
                 {
-                    if (!IsRemoteControlling)
+                    discard = _lanPendingFrame;
+                    _lanPendingFrame = frame;
+                    if (!_lanFrameUiScheduled)
                     {
-                        frame.Dispose();
-                        return;
+                        _lanFrameUiScheduled = true;
+                        Dispatcher.UIThread.Post(ApplyPendingLanFrame, DispatcherPriority.Render);
                     }
-                    var old = _lanScreenFrame;
-                    LanScreenFrame = frame;
-                    // 等这一轮渲染结束后再释放旧帧，避免渲染线程仍持有旧位图。
-                    if (old is not null)
-                        Avalonia.Threading.Dispatcher.UIThread.Post(() => { try { old.Dispose(); } catch { } }, Avalonia.Threading.DispatcherPriority.Background);
-                    CountLanFrame();
-                });
+                }
+                // 这张旧图从未上屏，直接在后台释放，避免解码领先时堆积位图。
+                if (discard is not null) discard.Dispose();
             }
         }
         finally
@@ -2465,6 +2741,29 @@ public sealed class MainViewModel : BindableBase
                 Interlocked.CompareExchange(ref _lanDecodeBusy, 1, 0) == 0)
                 _ = Task.Run(DecodeLatestLanFrame);
         }
+    }
+
+    private void ApplyPendingLanFrame()
+    {
+        Bitmap? frame;
+        lock (_lanFrameLock)
+        {
+            frame = _lanPendingFrame;
+            _lanPendingFrame = null;
+            _lanFrameUiScheduled = false;
+        }
+        if (frame is null) return;
+        if (!IsRemoteControlling)
+        {
+            frame.Dispose();
+            return;
+        }
+        var old = _lanScreenFrame;
+        LanScreenFrame = frame;
+        // 等这一轮渲染结束后再释放旧帧，避免渲染线程仍持有旧位图。
+        if (old is not null)
+            Dispatcher.UIThread.Post(() => { try { old.Dispose(); } catch { } }, DispatcherPriority.Background);
+        CountLanFrame();
     }
 
     private void CountLanFrame()
@@ -2482,6 +2781,14 @@ public sealed class MainViewModel : BindableBase
     private void ClearLanScreenFrame()
     {
         Interlocked.Exchange(ref _lanLatestFrameBytes, null);
+        Bitmap? pending;
+        lock (_lanFrameLock)
+        {
+            pending = _lanPendingFrame;
+            _lanPendingFrame = null;
+            _lanFrameUiScheduled = false;
+        }
+        if (pending is not null) pending.Dispose();
         Dispatch(() =>
         {
             var old = _lanScreenFrame;

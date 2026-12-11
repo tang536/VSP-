@@ -6,122 +6,261 @@
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
     <Grid x:Name="LanRoot" Margin="28,24" RowDefinitions="Auto,*">
-        <!-- 页头：设置收进弹窗，页面上不再摆两个开关 -->
+        <!-- 页头：列表页与设备页各一套；全屏远控时整行收起 -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,16"
-              IsVisible="{Binding !IsRemoteControlling}">
-            <StackPanel>
-                <TextBlock Text="互传与远控" Classes="h1" />
-                <ProgressBar Height="4" Minimum="0" Maximum="1" Margin="0,8,0,0"
-                             Value="{Binding LanTransferProgress}" IsVisible="{Binding LanTransferring}" />
-            </StackPanel>
-            <Button Grid.Column="1" Classes="ghost small" Command="{Binding LanSettingsCommand}"
-                    VerticalAlignment="Top">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <PathIcon Data="{StaticResource IconSettings}" Width="13" Height="13" />
-                    <TextBlock Text="设置" VerticalAlignment="Center" />
+              IsVisible="{Binding !IsLanFullScreen}">
+            <!-- 列表页页头 -->
+            <StackPanel Orientation="Horizontal" Spacing="10"
+                        IsVisible="{Binding !LanDevicePageVisible}">
+                <StackPanel>
+                    <TextBlock Text="互传与远控" Classes="h1" />
+                    <ProgressBar Height="4" Minimum="0" Maximum="1" Margin="0,8,0,0"
+                                 Value="{Binding LanTransferProgress}" IsVisible="{Binding LanTransferring}" />
                 </StackPanel>
-            </Button>
+            </StackPanel>
+
+            <!-- 设备页页头：返回箭头 + 设备名/状态，和手机端一致 -->
+            <StackPanel Orientation="Horizontal" Spacing="10"
+                        IsVisible="{Binding LanDevicePageVisible}">
+                <Button Classes="icon" Width="32" Height="32" Padding="0"
+                        Command="{Binding LanBackCommand}"
+                        ToolTip.Tip="返回附近设备" AutomationProperties.Name="返回附近设备">
+                    <PathIcon Data="{StaticResource IconBack}" Width="15" Height="15" />
+                </Button>
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedLanDevice.Name}" Classes="h1" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Width="6" Height="6" Fill="{DynamicResource Ok}"
+                                 VerticalAlignment="Center"
+                                 IsVisible="{Binding IsSelectedLanConnected}" />
+                        <Ellipse Width="6" Height="6" Fill="{DynamicResource InkDim}"
+                                 Opacity="0.5" VerticalAlignment="Center"
+                                 IsVisible="{Binding !IsSelectedLanConnected}" />
+                        <TextBlock Text="{Binding SelectedLanMeta}" Classes="dim"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                        VerticalAlignment="Top">
+                <!-- 开关都关时只保留列表页中间那个「打开连接设置」入口 -->
+                <Button Classes="ghost small" Command="{Binding LanSettingsCommand}"
+                        IsVisible="{Binding LanAnyEnabled}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Data="{StaticResource IconSettings}" Width="13" Height="13" />
+                        <TextBlock Text="设置" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Classes="ghost small" Width="32" Height="32" Padding="0"
+                        ToolTip.Tip="更多" IsVisible="{Binding LanDevicePageVisible}">
+                    <PathIcon Data="{StaticResource IconMore}" Width="15" Height="15" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuItem Header="断开连接"
+                                      Command="{Binding LanDisconnectRequestCommand}" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
         </Grid>
 
-        <!-- 左：附近设备；右：设备详情 / 未开启提示 -->
-        <Grid Grid.Row="1" ColumnDefinitions="236,*" ColumnSpacing="22"
-              IsVisible="{Binding !IsRemoteControlling}">
-            <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*">
-                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,0,8">
-                    <TextBlock Text="附近设备" Classes="h2" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
-                                VerticalAlignment="Center">
-                        <TextBlock Text="{Binding LanDevices.Count}" Classes="dim" VerticalAlignment="Center" />
-                        <TextBlock Text="台" Classes="dim" VerticalAlignment="Center" />
-                        <Button Classes="ghost small" Width="28" Height="28" Padding="0"
-                                Command="{Binding LanRefreshCommand}" ToolTip.Tip="刷新设备">
-                            <PathIcon Data="{StaticResource IconRefresh}" Width="13" Height="13" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-                <TextBlock Grid.Row="1" Text="{Binding LanStatus}" Classes="dim" Margin="2,0,0,8"
-                           TextWrapping="Wrap" />
-                <ListBox Grid.Row="2" Classes="devices" ItemsSource="{Binding LanDevices}"
-                         SelectedItem="{Binding SelectedLanDevice, Mode=TwoWay}"
-                         VerticalAlignment="Top">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="8,8"
-                                  Background="Transparent">
-                                <Border Grid.Column="0" Width="30" Height="30" CornerRadius="7"
-                                        Background="{DynamicResource Surface2}">
-                                    <PathIcon Data="{StaticResource IconMonitor}" Width="15" Height="15"
-                                              Foreground="{DynamicResource InkDim}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Ip}" Classes="dim" FontSize="10.5"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <Ellipse Grid.Column="2" Width="6" Height="6" VerticalAlignment="Center"
-                                         Fill="{DynamicResource Ok}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </Grid>
-
-            <!-- 未选择设备：未开启时给一个设置入口，已开启时提示从左侧选择 -->
-            <Border Grid.Column="1" Classes="card" Padding="28" IsVisible="{Binding !HasSelectedLanDevice}">
-                <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                            MaxWidth="360">
-                    <TextBlock Text="互传与远控" Classes="h2" HorizontalAlignment="Center" />
-                    <TextBlock Text="连接到同一 Wi-Fi 的手机或电脑后，可互传文件并远程查看、控制对方屏幕。"
-                               Classes="sub" TextAlignment="Center" TextWrapping="Wrap"
-                               IsVisible="{Binding !LanAnyEnabled}" />
-                    <TextBlock Text="从左侧选择一台设备，或点刷新重新发现附近设备。"
-                               Classes="sub" TextAlignment="Center" TextWrapping="Wrap"
-                               IsVisible="{Binding LanAnyEnabled}" />
-                    <Button Classes="primary" Content="打开设置" HorizontalAlignment="Center"
-                            Command="{Binding LanSettingsCommand}"
-                            IsVisible="{Binding !LanAnyEnabled}" />
-                </StackPanel>
-            </Border>
-
-            <!-- 已选择设备：预览区 + 文件区 + 一行紧凑操作 -->
-            <Border x:Name="DeviceCard" Grid.Column="1" Classes="card" Padding="18"
-                    IsVisible="{Binding HasSelectedLanDevice}">
-                <Grid RowDefinitions="Auto,*,Auto">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="{Binding SelectedLanDevice.Name}" Classes="h2" />
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource Ok}"
-                                         VerticalAlignment="Center" />
-                                <TextBlock Text="在线" Classes="dim" VerticalAlignment="Center" />
-                                <TextBlock Text="·" Classes="dim" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding SelectedLanDevice.Ip}" Classes="dim"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
+        <!-- 列表与设备页二选一：连接成功自动跳到设备页，返回/断开回到列表 -->
+        <Grid x:Name="LanContentGrid" Grid.Row="1">
+            <!-- 附近设备列表页 -->
+            <Border x:Name="DeviceListCard" Classes="card" Padding="22"
+                    IsVisible="{Binding !LanDevicePageVisible}">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="附近设备" Classes="h2" />
+                            <TextBlock Text="{Binding LanStatus}" Classes="dim"
+                                       TextWrapping="Wrap" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="ghost small" Width="30" Height="30" Padding="0"
-                                ToolTip.Tip="更多">
-                            <PathIcon Data="{StaticResource IconMore}" Width="15" Height="15" />
-                            <Button.Flyout>
-                                <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <MenuItem Header="断开连接"
-                                              Command="{Binding LanDisconnectRequestCommand}" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LanDevices.Count}" Classes="dim"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="台" Classes="dim" VerticalAlignment="Center" />
+                            <Button Classes="ghost small" Width="28" Height="28" Padding="0"
+                                    Command="{Binding LanRefreshCommand}" ToolTip.Tip="刷新设备">
+                                <PathIcon Data="{StaticResource IconRefresh}" Width="13" Height="13" />
+                            </Button>
+                        </StackPanel>
                     </Grid>
 
                     <Grid Grid.Row="1">
-                        <!-- 设备预览：中央主操作是远程控制 -->
-                        <Border Classes="stage" IsVisible="{Binding !LanFilesVisible}">
+                        <!-- 任一开关开启后才展示发现列表 -->
+                        <Grid RowDefinitions="Auto,*" IsVisible="{Binding LanAnyEnabled}">
+                            <ProgressBar Grid.Row="0" Height="3" Margin="0,0,0,8"
+                                         IsIndeterminate="True"
+                                         IsVisible="{Binding LanPairing}" />
+                            <ListBox Grid.Row="1" Classes="devices"
+                                     ItemsSource="{Binding LanDevices}"
+                                     SelectedItem="{Binding SelectedLanDevice, Mode=TwoWay}"
+                                     VerticalAlignment="Stretch">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10"
+                                              Margin="8,10" Background="Transparent">
+                                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8"
+                                                    Background="{DynamicResource Surface2}">
+                                                <PathIcon Data="{StaticResource IconMonitor}" Width="15" Height="15"
+                                                          Foreground="{DynamicResource InkDim}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Ink}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <TextBlock Text="{Binding Ip}" Classes="dim" FontSize="10.5"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="· 已连接" Classes="dim" FontSize="10.5"
+                                                               IsVisible="{Binding IsConnected}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <!-- 只有真正配对成功的设备才亮绿点，发现≠已连接 -->
+                                            <Ellipse Grid.Column="2" Width="6" Height="6" VerticalAlignment="Center"
+                                                     Fill="{DynamicResource Ok}" IsVisible="{Binding IsConnected}" />
+                                            <Ellipse Grid.Column="2" Width="6" Height="6" VerticalAlignment="Center"
+                                                     Fill="{DynamicResource InkDim}" Opacity="0.45"
+                                                     IsVisible="{Binding !IsConnected}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- 两个开关都关：只保留一个入口，点开连接设置 -->
+                        <StackPanel IsVisible="{Binding !LanAnyEnabled}"
+                                    Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="互传与远控未开启" Classes="h2"
+                                       HorizontalAlignment="Center" />
+                            <Button Classes="primary" Content="打开连接设置"
+                                    HorizontalAlignment="Center"
+                                    Command="{Binding LanSettingsCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 独立设备页：进入即已连接，可直接远控或互传 -->
+            <Border x:Name="DeviceCard" Classes="card" Padding="18"
+                    IsVisible="{Binding LanDevicePageVisible}">
+                <Grid RowDefinitions="*,Auto">
+                    <Grid Grid.Row="0">
+                        <!-- 设备预览：进入本页即已连接，直接提供远程控制 -->
+                        <Border x:Name="StageBorder" Classes="stage" IsVisible="{Binding !LanFilesVisible}">
                             <Grid>
-                                <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}" />
-                                <Button Classes="primary" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Command="{Binding LanToggleControlCommand}"
-                                        Content="{Binding LanControlToggleText}"
-                                        IsVisible="{Binding !IsRemoteControlling}" />
+                                <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}"
+                                                       IsVisible="{Binding !IsRemoteControlling}" />
+
+                                <Panel IsVisible="{Binding !IsRemoteControlling}">
+                                    <Button Classes="primary" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Command="{Binding LanToggleControlCommand}"
+                                            Content="{Binding LanControlToggleText}"
+                                            IsVisible="{Binding IsSelectedLanConnected}" />
+                                </Panel>
+
+                                <!-- 远控画面：嵌入设备页取景框，保持页面上下文；控件浮层 5 秒无操作淡出 -->
+                                <Grid IsVisible="{Binding IsRemoteControlling}">
+                                    <Image x:Name="RemoteScreen"
+                                           Source="{Binding LanScreenFrame}"
+                                           Stretch="Uniform" StretchDirection="Both" Cursor="Hand" />
+
+                                    <TextBlock Text="远控画面加载中…" Classes="dim"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
+
+                                    <Grid x:Name="ControlOverlay">
+                                        <Grid.Transitions>
+                                            <Transitions>
+                                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                                            </Transitions>
+                                        </Grid.Transitions>
+
+                                        <!-- 左上角：保存截图（与手机端一致） -->
+                                        <StackPanel Orientation="Horizontal" Spacing="4"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                    Margin="10">
+                                            <Button Classes="remoteOrb" Command="{Binding LanScreenshotCommand}"
+                                                    ToolTip.Tip="保存远控截图" AutomationProperties.Name="保存远控截图">
+                                                <PathIcon Data="{StaticResource IconSnapshot}" Width="15" Height="15" />
+                                            </Button>
+                                        </StackPanel>
+
+                                        <!-- 右上角：实时帧率 -->
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12"
+                                                Background="#99000000" CornerRadius="5" Padding="8,4">
+                                            <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
+                                                       Foreground="#5EE7A8" FontSize="10.5" FontWeight="Bold" />
+                                        </Border>
+
+                                        <!-- 左下角：画质 / 帧率两个小胶囊，点开单选 -->
+                                        <StackPanel Orientation="Horizontal" Spacing="5"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8">
+                                            <Button Classes="remoteChip" Content="{Binding LanQualityLabel}"
+                                                    ToolTip.Tip="远程画质" AutomationProperties.Name="远程画质">
+                                                <Button.Flyout>
+                                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                                        <StackPanel Width="190" Spacing="2">
+                                                            <TextBlock Text="远程画质" Classes="h2" Margin="8,4,0,6" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanQuality"
+                                                                         Content="480p · 省流量" IsChecked="{Binding LanQuality480}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanQuality"
+                                                                         Content="720p · 均衡" IsChecked="{Binding LanQuality720}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanQuality"
+                                                                         Content="1080p · 高清" IsChecked="{Binding LanQuality1080}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanQuality"
+                                                                         Content="2K · 最清晰" IsChecked="{Binding LanQuality2K}" />
+                                                        </StackPanel>
+                                                    </Flyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                            <Button Classes="remoteChip" Content="{Binding LanFpsLabel}"
+                                                    ToolTip.Tip="远程帧率" AutomationProperties.Name="远程帧率">
+                                                <Button.Flyout>
+                                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                                        <StackPanel Width="190" Spacing="2">
+                                                            <TextBlock Text="远程帧率" Classes="h2" Margin="8,4,0,6" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanFps"
+                                                                         Content="30 帧 · 省电" IsChecked="{Binding LanFps30}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanFps"
+                                                                         Content="60 帧 · 流畅" IsChecked="{Binding LanFps60}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanFps"
+                                                                         Content="90 帧 · 高刷" IsChecked="{Binding LanFps90}" />
+                                                            <RadioButton Classes="qualityOption" GroupName="LanFps"
+                                                                         Content="120 帧 · 极致" IsChecked="{Binding LanFps120}" />
+                                                        </StackPanel>
+                                                    </Flyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                        </StackPanel>
+
+                                        <!-- 右下角：全屏 / 退出全屏 -->
+                                        <Button x:Name="LanFullscreenButton" Classes="remoteOrb"
+                                                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="9"
+                                                Click="FullScreen_Click" ToolTip.Tip="全屏 / 退出全屏（双击画面）"
+                                                AutomationProperties.Name="全屏">
+                                            <Panel>
+                                                <PathIcon x:Name="FullscreenEnterIcon" Data="{StaticResource IconFullscreen}"
+                                                          Width="15" Height="15" />
+                                                <PathIcon x:Name="FullscreenExitIcon" Data="{StaticResource IconFullscreenExit}"
+                                                          Width="15" Height="15" IsVisible="False" />
+                                            </Panel>
+                                        </Button>
+                                    </Grid>
+
+                                    <!-- 常驻手柄放在浮层外：控件展开时收起，浮层淡出后再露出 -->
+                                    <Button x:Name="OverlayHandle" Classes="remoteOrb" Width="26" Height="50"
+                                            CornerRadius="13" Padding="0" Opacity="0.82"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                                            Click="ToggleOverlay_Click" ToolTip.Tip="显示远控控件"
+                                            AutomationProperties.Name="远控控件">
+                                        <PathIcon Data="{StaticResource IconTune}" Width="14" Height="14" />
+                                    </Button>
+                                </Grid>
                             </Grid>
                         </Border>
 
@@ -183,15 +322,18 @@
                         </Border>
                     </Grid>
 
-                    <!-- 一行紧凑操作：发送文件 / 发送文本 / 查看文件 / 更多（断开） -->
-                    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,10,0,0">
-                        <Button Grid.Column="0" Classes="ghost small" Command="{Binding LanUploadCommand}">
+                    <!-- 一行紧凑操作：连接后才允许发送文件 / 文本 / 查看文件 -->
+                    <Grid x:Name="DeviceFooter" Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*"
+                          Margin="0,10,0,0" IsVisible="{Binding !IsLanFullScreen}">
+                        <Button Grid.Column="0" Classes="ghost small" Command="{Binding LanUploadCommand}"
+                                IsVisible="{Binding IsSelectedLanConnected}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <PathIcon Data="{StaticResource IconUpload}" Width="13" Height="13" />
                                 <TextBlock Text="发送文件" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="1" Classes="ghost small" Margin="8,0,0,0" Content="发送文本">
+                        <Button Grid.Column="1" Classes="ghost small" Margin="8,0,0,0" Content="发送文本"
+                                IsVisible="{Binding IsSelectedLanConnected}">
                             <Button.Flyout>
                                 <Flyout Placement="Top">
                                     <StackPanel Width="280" Spacing="8">
@@ -211,7 +353,8 @@
                             </Button.Flyout>
                         </Button>
                         <Button Grid.Column="2" Classes="ghost small" Margin="8,0,0,0"
-                                Command="{Binding LanToggleFilesCommand}">
+                                Command="{Binding LanToggleFilesCommand}"
+                                IsVisible="{Binding IsSelectedLanConnected}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <PathIcon Data="{StaticResource IconFolder}" Width="13" Height="13" />
                                 <TextBlock Text="{Binding LanFilesToggleText}" VerticalAlignment="Center" />
@@ -219,20 +362,10 @@
                         </Button>
                         <TextBlock Grid.Column="3" Text="{Binding LanStatus}" Classes="dim"
                                    VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0" />
-                        <Button Grid.Column="4" Classes="ghost small" Width="30" Padding="0"
-                                ToolTip.Tip="更多">
-                            <PathIcon Data="{StaticResource IconMore}" Width="15" Height="15" />
-                            <Button.Flyout>
-                                <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <MenuItem Header="断开连接"
-                                              Command="{Binding LanDisconnectRequestCommand}" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
                     </Grid>
 
                     <!-- 断开确认：避免误触后直接失去连接 -->
-                    <Border Grid.RowSpan="3" IsVisible="{Binding LanDisconnectConfirmVisible}"
+                    <Border Grid.RowSpan="2" IsVisible="{Binding LanDisconnectConfirmVisible}"
                             Background="#99000000" CornerRadius="8">
                         <Border Classes="card" Padding="24" MaxWidth="380"
                                 HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -253,86 +386,15 @@
             </Border>
         </Grid>
 
-        <!-- 远控：整个内容区铺满画面，控件浮层 5 秒无操作自动淡出 -->
-        <Grid Grid.RowSpan="2" Background="#000000" IsVisible="{Binding IsRemoteControlling}">
-            <Image x:Name="RemoteScreen"
-                   Source="{Binding LanScreenFrame}"
-                   Stretch="Uniform" StretchDirection="Both" Cursor="Hand" />
-
-            <TextBlock Text="远控画面加载中…" Classes="dim"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       IsVisible="{Binding LanScreenFrame, Converter={x:Static ObjectConverters.IsNull}}" />
-
-            <Grid x:Name="ControlOverlay">
-                <Grid.Transitions>
-                    <Transitions>
-                        <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
-                    </Transitions>
-                </Grid.Transitions>
-
-                <!-- 左上角：实时帧率 -->
-                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12"
-                        Background="#99000000" CornerRadius="5" Padding="8,4">
-                    <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
-                               Foreground="#5EE7A8" FontSize="11" FontWeight="Bold" />
-                </Border>
-
-                <!-- 右上角：退出远控（红色） -->
-                <Button Classes="overlay danger" HorizontalAlignment="Right" VerticalAlignment="Top"
-                        Margin="12" Click="StopControl_Click" ToolTip.Tip="退出远控"
-                        AutomationProperties.Name="退出远控">
-                    <PathIcon Data="{StaticResource IconClose}" Width="15" Height="15" />
-                </Button>
-
-                <!-- 左下角：单一画质入口，点开三档单选 -->
-                <Button Classes="quality" Width="38" Height="38" Padding="0"
-                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12"
-                        Background="#99000000" ToolTip.Tip="远程画质"
-                        AutomationProperties.Name="远程画质">
-                    <Panel>
-                        <PathIcon Data="{StaticResource IconSignalLow}" Width="16" Height="16"
-                                  IsVisible="{Binding LanQualityLow}" />
-                        <PathIcon Data="{StaticResource IconSignalMedium}" Width="16" Height="16"
-                                  IsVisible="{Binding LanQualityMedium}" />
-                        <PathIcon Data="{StaticResource IconSignalHigh}" Width="16" Height="16"
-                                  IsVisible="{Binding LanQualityHigh}" />
-                    </Panel>
-                    <Button.Flyout>
-                        <Flyout Placement="TopEdgeAlignedLeft">
-                            <StackPanel Width="190" Spacing="2">
-                                <TextBlock Text="远程画质" Classes="h2" Margin="8,4,0,6" />
-                                <RadioButton Classes="qualityOption" GroupName="LanQuality"
-                                             Content="流畅 · 低带宽" IsChecked="{Binding LanQualityLow}" />
-                                <RadioButton Classes="qualityOption" GroupName="LanQuality"
-                                             Content="均衡 · 推荐" IsChecked="{Binding LanQualityMedium}" />
-                                <RadioButton Classes="qualityOption" GroupName="LanQuality"
-                                             Content="高清 · 更清晰" IsChecked="{Binding LanQualityHigh}" />
-                            </StackPanel>
-                        </Flyout>
-                    </Button.Flyout>
-                </Button>
-
-                <!-- 右下角：全屏 / 退出全屏 -->
-                <Button x:Name="LanFullscreenButton" Classes="overlay"
-                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12"
-                        Click="FullScreen_Click" ToolTip.Tip="全屏 / 退出全屏（双击画面）"
-                        AutomationProperties.Name="全屏">
-                    <Panel>
-                        <PathIcon x:Name="FullscreenEnterIcon" Data="{StaticResource IconFullscreen}"
-                                  Width="16" Height="16" />
-                        <PathIcon x:Name="FullscreenExitIcon" Data="{StaticResource IconFullscreenExit}"
-                                  Width="16" Height="16" IsVisible="False" />
-                    </Panel>
-                </Button>
-
-                <!-- 右侧常驻手柄：隐藏后点它或动一下鼠标即可唤出 -->
-                <Button Classes="overlay" Width="26" Height="64" CornerRadius="13" Padding="0"
-                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
-                        Opacity="0.82" Click="ToggleOverlay_Click" ToolTip.Tip="显示 / 隐藏远控控件"
-                        AutomationProperties.Name="远控控件">
-                    <PathIcon Data="{StaticResource IconTune}" Width="14" Height="14" />
-                </Button>
-            </Grid>
-        </Grid>
+        <!-- 一次性结果提示：5 秒自动消失，不占页面状态栏 -->
+        <Border Grid.Row="0" Grid.RowSpan="2"
+                IsVisible="{Binding LanToastVisible}"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26"
+                Background="{DynamicResource Surface2}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                CornerRadius="10" Padding="16,10" MaxWidth="460">
+            <TextBlock Text="{Binding LanToastText}" Foreground="{DynamicResource Ink}"
+                       FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" />
+        </Border>
     </Grid>
 </UserControl>

@@ -1,10 +1,10 @@
 {
   "desktop": {
-    "version": "1.5.10"
+    "version": "1.5.11"
   },
   "android": {
-    "version": "1.6.9",
-    "versionCode": 11609
+    "version": "1.6.10",
+    "versionCode": 11610
   },
   "tagPrefix": {
     "desktop": "desktop-v",

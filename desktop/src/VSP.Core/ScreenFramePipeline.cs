@@ -23,6 +23,8 @@ internal sealed class ScreenFramePipeline : IDisposable
     private readonly Func<ScreenStreamProfile> _profile;
     private readonly Action<byte[], long> _publish;
     private readonly int _workerCount;
+    private readonly Action? _onCaptured;
+    private readonly Action? _onEncoded;
     private readonly BlockingCollection<FrameBuffer> _free;
     private readonly BlockingCollection<FrameBuffer> _work;
     private readonly int _width;
@@ -32,12 +34,16 @@ internal sealed class ScreenFramePipeline : IDisposable
     public ScreenFramePipeline(DxgiScreenCapture capture,
         Func<ScreenStreamProfile> profile,
         Action<byte[], long> publish,
-        int workerCount = 3)
+        int workerCount = 3,
+        Action? onCaptured = null,
+        Action? onEncoded = null)
     {
         _capture = capture;
         _profile = profile;
         _publish = publish;
         _workerCount = Math.Clamp(workerCount, 1, 4);
+        _onCaptured = onCaptured;
+        _onEncoded = onEncoded;
 
         if (!capture.GetScreenSize(out var width, out var height) || width <= 0 || height <= 0)
             throw new InvalidOperationException("DXGI screen size unavailable");
@@ -115,6 +121,7 @@ internal sealed class ScreenFramePipeline : IDisposable
             buffer.Sequence = sequence++;
             buffer.MaxWidth = profile.MaxWidth;
             buffer.SetQuality(profile.JpegQuality);
+            try { _onCaptured?.Invoke(); } catch { }
 
             // 队列满时丢掉最旧的一帧，永远保留最新画面；宁可掉帧也不堆积延迟。
             if (!_work.TryAdd(buffer))
@@ -134,7 +141,11 @@ internal sealed class ScreenFramePipeline : IDisposable
                 try
                 {
                     var jpeg = buffer.Encode();
-                    if (jpeg is not null) _publish(jpeg, buffer.Sequence);
+                    if (jpeg is not null)
+                    {
+                        try { _onEncoded?.Invoke(); } catch { }
+                        _publish(jpeg, buffer.Sequence);
+                    }
                 }
                 catch { }
                 finally

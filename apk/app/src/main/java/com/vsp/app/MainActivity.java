@@ -262,6 +262,9 @@ public class MainActivity extends Activity {
     private LanCore.Device lanConnecting;
     private android.widget.ProgressBar lanPairingBar, lanTransferBar;
     private TextView lanStatusText, lanBreadcrumbText;
+    /** 页面内 5 秒提示条：连接结果不常驻在状态栏里。 */
+    private TextView lanToastView;
+    private final Runnable hideLanToastRunnable = this::hideLanToast;
     private TextView lanStreamFpsText, lanStreamFpsFullText;
     private TextView lanQualityTrigger, lanQualityTriggerFull;
     private TextView lanFpsTrigger, lanFpsTriggerFull;
@@ -478,10 +481,8 @@ public class MainActivity extends Activity {
     // 视频预览态：时长 / 分辨率 + 全屏播放按钮；音量浮层（竖排）
     private View playerInlineBar, playerVolumePop;
     private TextView playerInlineMeta, playerFullBtn;
-    /** 视频是否已进入「全屏播放」。false = 竖屏预览态（画面照常播，底部给全屏按钮） */
+    /** 视频是否已进入完整播放器；视频现在一律直接进完整控制条，不再有竖屏预览态 */
     private boolean playerFull = false;
-    /** 下一次 openPlayer 来自解析页预览：强制回到「竖屏预览态」，不要把上次的全屏状态带进来 */
-    private boolean pendingPreviewOpen = false;
     private LinearLayout playerThumbs;
     /** 缩略图条当前对应的媒体列表：同一批图片/视频来回切换时直接复用，避免重建几十个 View */
     private List<MediaItem> watchThumbsFor;
@@ -3309,6 +3310,60 @@ public class MainActivity extends Activity {
         Drawable d = lanLoading.getIndeterminateDrawable();
         if (d != null) d.mutate().setTint(P.accentInk);
     }
+    /** 页面底部的短提示：5 秒后自动消失，不把连接结果长期留在状态栏。 */
+    private void showLanToast(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (!(pageLan instanceof ViewGroup)) {
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+            return;
+        }
+        ViewGroup host = (ViewGroup) pageLan;
+        host.removeCallbacks(hideLanToastRunnable);
+        if (lanToastView != null) {
+            ViewGroup oldParent = (ViewGroup) lanToastView.getParent();
+            if (oldParent != null) oldParent.removeView(lanToastView);
+            lanToastView = null;
+        }
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12.5f);
+        tv.setTextColor(P.card);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(16), dp(9), dp(16), dp(9));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor((P.text & 0x00ffffff) | 0xe6000000);
+        bg.setCornerRadius(dp(22));
+        tv.setBackground(bg);
+        tv.setElevation(dp(6));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.bottomMargin = dp(24);
+        host.addView(tv, lp);
+        tv.setAlpha(0f);
+        tv.animate().alpha(1f).setDuration(150).start();
+        lanToastView = tv;
+        host.postDelayed(hideLanToastRunnable, 5000);
+    }
+
+    private void hideLanToast() {
+        TextView tv = lanToastView;
+        lanToastView = null;
+        if (tv == null) return;
+        tv.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+            ViewGroup parent = (ViewGroup) tv.getParent();
+            if (parent != null) parent.removeView(tv);
+        }).start();
+    }
+
+    /** 失败或断开后回到中性状态；不在页面上留下过期错误。 */
+    private void resetLanStatus() {
+        if (lanStatusText == null) return;
+        if (lan != null && lan.getConnectedDevice() != null) return;
+        lanStatusText.setText("");
+        lanStatusText.setVisibility(View.GONE);
+    }
+
     private void applyLanConnection() {
         if (lan == null || isFinishing() || isDestroyed()) return;
         LanCore.Device peer = lan.getConnectedDevice();
@@ -3334,7 +3389,10 @@ public class MainActivity extends Activity {
                 } else {
                     showLanFiles(false);
                 }
-                if (lanStatusText != null) lanStatusText.setText("已连接 " + peer.name);
+                if (lanStatusText != null) {
+                    lanStatusText.setVisibility(View.VISIBLE);
+                    lanStatusText.setText("已连接 " + peer.name);
+                }
                 applyLanToggleUi();
             } else {
                 // 远控中的连接状态回调不能把文件区、发送按钮重新放出来，
@@ -3369,10 +3427,8 @@ public class MainActivity extends Activity {
             if (currentPage == PAGE_LAN_DEVICE) switchPage(PAGE_LAN);
             if (lanDiscovery != null) lanDiscovery.setVisibility(lanAnyEnabled() ? View.VISIBLE : View.GONE);
             renderLanDevices();
-            if (lanStatusText != null)
-                lanStatusText.setText(local ? "已断开连接" : "对方已断开连接");
-            if (!local && hadPeer)
-                Toast.makeText(this, droppedName + " 已断开连接", Toast.LENGTH_LONG).show();
+            if (hadPeer) showLanToast(local ? "已断开连接" : (droppedName + " 已断开连接"));
+            resetLanStatus();
         }
     }
 
@@ -3396,7 +3452,11 @@ public class MainActivity extends Activity {
         lanLocalDisconnect = true;
         stopLanControl(true);
         if (lan != null) lan.disconnect();
-        if (lanStatusText != null) lanStatusText.setText("已断开连接");
+        showLanToast("已断开连接");
+        if (lanStatusText != null) {
+            lanStatusText.setText("");
+            lanStatusText.setVisibility(View.GONE);
+        }
         switchPage(PAGE_LAN);
     }
 
@@ -3594,7 +3654,10 @@ public class MainActivity extends Activity {
         }
         lanConnecting = d; // 切换目标时，旧轮询会自动退出
         if (lanPairingBar != null) lanPairingBar.setVisibility(View.VISIBLE);
-        if (lanStatusText != null) lanStatusText.setText("正在请求连接 " + d.name + "，等待对方同意…");
+        if (lanStatusText != null) {
+            lanStatusText.setVisibility(View.VISIBLE);
+            lanStatusText.setText("正在请求连接 " + d.name + "，等待对方同意…");
+        }
         new Thread(() -> {
             try {
                 boolean sent = core.requestPair(d);
@@ -3602,7 +3665,9 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
-                        if (lanStatusText != null) lanStatusText.setText("连接申请发送失败，请确认对方在线");
+                        lanConnecting = null;
+                        showLanToast("连接申请发送失败，请确认对方在线");
+                        resetLanStatus();
                     });
                     return;
                 }
@@ -3623,9 +3688,9 @@ public class MainActivity extends Activity {
                         ui.post(() -> {
                             if (isFinishing() || isDestroyed()) return;
                             if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
-                            if (lanStatusText != null) lanStatusText.setText("对方拒绝了连接申请");
-                            try { Toast.makeText(this, "对方拒绝了连接申请", Toast.LENGTH_SHORT).show(); }
-                            catch (Throwable ignored) { }
+                            lanConnecting = null;
+                            showLanToast("对方拒绝了连接申请");
+                            resetLanStatus();
                         });
                         return;
                     }
@@ -3634,7 +3699,9 @@ public class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     if (lanConnecting == d) {
                         if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
-                        if (lanStatusText != null) lanStatusText.setText("对方未响应，连接超时");
+                        lanConnecting = null;
+                        showLanToast("对方未响应，连接超时");
+                        resetLanStatus();
                     }
                 });
             } catch (Throwable t) {
@@ -3643,7 +3710,9 @@ public class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     if (lanConnecting == d) {
                         if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
-                        if (lanStatusText != null) lanStatusText.setText("连接失败，请检查网络后重试");
+                        lanConnecting = null;
+                        showLanToast("连接失败，请检查网络后重试");
+                        resetLanStatus();
                     }
                 });
             }
@@ -3665,18 +3734,22 @@ public class MainActivity extends Activity {
         try {
             dialogBuilder()
                     .setTitle("收到连接申请")
-                    .setMessage(req.name + "（" + type + " · " + req.ip + "）请求连接本设备，是否同意？\n同意后可互传文件；远程控制需要在本机再次确认。")
+                    .setMessage(req.name + "（" + type + " · " + req.ip + "）请求连接本设备，是否同意？")
                     .setPositiveButton("同意连接", (dialog, which) -> {
                         if (lan != null) {
                             // 同意后 LanCore 会进入已连接状态并同步两端界面
-                            if (lanStatusText != null) lanStatusText.setText("正在连接 " + req.name + "…");
+                            if (lanStatusText != null) {
+                                lanStatusText.setVisibility(View.VISIBLE);
+                                lanStatusText.setText("正在连接 " + req.name + "…");
+                            }
                             lan.decidePair(req.id, true);
                         }
                     })
                     .setNegativeButton("拒绝", (dialog, which) -> {
                         if (lan != null) {
                             lan.decidePair(req.id, false);
-                            if (lanStatusText != null) lanStatusText.setText("已拒绝 " + req.name + " 的连接申请");
+                            showLanToast("已拒绝 " + req.name + " 的连接申请");
+                            resetLanStatus();
                         }
                     })
                     .setCancelable(false)
@@ -3810,7 +3883,10 @@ public class MainActivity extends Activity {
                 lanTransferBar.setProgress(Math.max(0, Math.min(100, percent)));
             }
         }
-        if (text != null && lanStatusText != null) lanStatusText.setText(text);
+        if (text != null && lanStatusText != null) {
+            lanStatusText.setVisibility(View.VISIBLE);
+            lanStatusText.setText(text);
+        }
     }
 
     /** 接收目录可能因外部存储未挂载而回退到内部存储，FileProvider 两处都已声明。 */
@@ -4021,6 +4097,22 @@ public class MainActivity extends Activity {
         }, "lan-screenshot").start();
     }
 
+    /** 远控授权等待态：按钮变灰显示「等待授权…」，设备页保持可见，不提前切黑屏。 */
+    private void setLanControlPendingUi(boolean pending) {
+        if (lanControlButton != null) {
+            lanControlButton.setEnabled(!pending);
+            lanControlButton.setAlpha(pending ? 0.62f : 1f);
+            lanControlButton.setText(pending ? "等待授权…" : "远程控制");
+        }
+        android.widget.TextView meta = pageLanDevice == null
+                ? null : pageLanDevice.findViewById(R.id.lan_device_meta);
+        if (meta != null && lanSelected != null) {
+            meta.setText(pending
+                    ? "等待对方授权…"
+                    : "在线 · " + lanSelected.ip + " · " + (lanSelected.isAndroid() ? "手机" : "电脑"));
+        }
+    }
+
     /** 先向对方申请远控，对方弹窗同意并完成系统授权后才开始拉画面。 */
     private void startLanControl() {
         final LanCore core = lan;
@@ -4029,10 +4121,9 @@ public class MainActivity extends Activity {
         final LanCore.Device dev = lanSelected;
         final int token = ++lanControlToken;
         lanControlRequesting = true;
-        lanControlPanel.setVisibility(View.VISIBLE);
-        // 一旦开始请求就收起标题栏、发送入口和主按钮，避免远控画面上还压着旧操作。
-        setLanPageImmersive(true);
-        showLanFiles(false);
+        // 等待授权期间继续显示设备页：只把主按钮改成「等待授权…」，
+        // 不提前铺黑画面，也不进入沉浸模式，避免白屏/空页。
+        setLanControlPendingUi(true);
         if (lanStatusText != null) lanStatusText.setText("正在请求 " + dev.name + " 授权远程控制…");
         new Thread(() -> {
             try {
@@ -4079,6 +4170,7 @@ public class MainActivity extends Activity {
         lanControlRequesting = false;
         lanControlling = true;
         lanControlCid = cid;
+        setLanControlPendingUi(false);
         // 旧版被控端只认 tap/swipe；等 /screen-stream 握手成功后再切到 down/move/up。
         lanLegacyPeer = true;
         // 先留在竖屏的取景框里，用户点右下角全屏再进横屏；
@@ -4116,6 +4208,12 @@ public class MainActivity extends Activity {
         startLanInputLoop();
         startLanScreenStream(dev, token);
         loadLanMonitors(dev);
+        // 电脑端可能已经回了 ok，但采集/推流没有真正起来。不能把用户永久扔在
+        // “正在连接对方屏幕…”的黑页里；首帧 8 秒没到就退回设备页并说明原因。
+        ui.postDelayed(() -> {
+            if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+            if (lanLastFrameBytes == null) finishLanStream(token, "电脑端未响应，已退出远控");
+        }, 8000);
     }
 
     /**
@@ -4215,11 +4313,15 @@ public class MainActivity extends Activity {
 
     /** 推流断开且确认无法恢复：收尾并给出明确提示。 */
     private void finishLanStream(final int token) {
+        finishLanStream(token, "对方已停止屏幕共享");
+    }
+
+    private void finishLanStream(final int token, final String message) {
         ui.post(() -> {
             if (isFinishing() || isDestroyed()) return;
             if (lanControlling && token == lanControlToken) {
                 stopLanControl(false);
-                if (lanStatusText != null) lanStatusText.setText("对方已停止屏幕共享");
+                if (lanStatusText != null) lanStatusText.setText(message);
             }
         });
     }
@@ -4268,7 +4370,10 @@ public class MainActivity extends Activity {
             int sourceWidth = bounds.outWidth;
             int targetWidth = lanDecodeTargetWidth();
             int sample = 1;
-            while (sourceWidth > 0 && sourceWidth / (sample * 2) >= targetWidth) {
+            // 预览卡宽度接近 1080p 时，旧条件会判成 sample=1，手机每帧都要解完整
+            // 1920x1080；120fps 下解码线程被拖出抖动。只要 1/2 分辨率仍覆盖 85%
+            // 的目标宽度，就直接解 960x540，手机上几乎看不出差别，帧率会稳很多。
+            while (sourceWidth > 0 && sourceWidth / (sample * 2) >= targetWidth * 0.85) {
                 sample *= 2;
             }
             return sample;
@@ -4444,6 +4549,7 @@ public class MainActivity extends Activity {
             lanControlRequesting = false;
             lanControlling = false;
             lanControlCid = null;
+            setLanControlPendingUi(false);
             dismissLanQualityPopup();
             if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
             if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
@@ -4488,6 +4594,7 @@ public class MainActivity extends Activity {
         stopLanScreenStream();
         stopLanInputLoop();
         setLanFullscreen(false);
+        setLanControlPendingUi(false);
         if (lanScreen != null) lanScreen.setCursorVisible(false);
         if (lanScreenFull != null) lanScreenFull.setCursorVisible(false);
         if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
@@ -6213,6 +6320,12 @@ public class MainActivity extends Activity {
             stopLanControlAndShowDevice();
             return;
         }
+        if (lanControlRequesting) {
+            // 还在等对方授权时返回：撤销申请，留在设备页，避免后台悄悄开始拉流。
+            stopLanControl(true);
+            if (lanStatusText != null) lanStatusText.setText("已取消远程控制申请");
+            return;
+        }
         if (fullscreen) {
             exitWatch();
             return;
@@ -7619,10 +7732,9 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 解析页预览：仍打开观看页，但强制从「竖屏预览态」开始，显示全屏播放按钮。 */
+    /** 解析页预览：直接进入完整播放器，不再经过「竖屏预览 + 全屏播放按钮」。 */
     private void openPreviewPlayer(String source, int type, String title,
                                    List<MediaItem> siblings, int index, JSONObject fmt) {
-        pendingPreviewOpen = true;
         openPlayer(source, type, title, false, siblings, index, fmt);
     }
 
@@ -7979,9 +8091,6 @@ public class MainActivity extends Activity {
 
     private void openPlayer(String source, int type, String title, boolean local,
                             List<MediaItem> siblings, int index, JSONObject fmt) {
-        // 解析页预览：无论上一次是不是全屏，都从竖屏预览态开始。
-        final boolean fromPreview = pendingPreviewOpen;
-        pendingPreviewOpen = false;
         // 解析输入框还带着焦点时直接进观看层，软键盘会把窗口顶起来：
         // 观看层被压扁、底部进度条跑到屏幕外，只能退出 app 重进才恢复。先进来先收键盘。
         dismissKeyboard();
@@ -8001,7 +8110,6 @@ public class MainActivity extends Activity {
         playerPanel.setBackgroundColor(Color.BLACK);
         playerPanel.setVisibility(View.VISIBLE);
         boolean media = type != TYPE_IMAGE;
-        boolean keepFull = playerFull;
         playerType = type;
         fullscreen = true;
         updateBottomTabVisibility();
@@ -8065,9 +8173,9 @@ public class MainActivity extends Activity {
         if (fmt != null) {
             previewFormatId = fmt.optString("formatId", previewFormatId);
         }
-        // 视频沿用上一次是否全屏；图片 / 音频不进全屏播放态。
-        // 解析页预览例外：强制预览态，显示「全屏播放」按钮而不是进度条。
-        playerFull = !fromPreview && keepFull && type == TYPE_VIDEO;
+        // 视频一律直接进完整播放器：解析页预览也不再停在「竖屏预览态」，
+        // 因此不会出现「全屏播放」按钮和分辨率提示，进来就是进度条。
+        playerFull = type == TYPE_VIDEO;
         // 切换文件时不触发顶部标题的淡出动画，末尾统一按类型亮一次
         ui.removeCallbacks(hideOverlay);
         ui.removeCallbacks(hideImageChrome);
@@ -8498,10 +8606,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 视频预览态底部那一行（时长 · 分辨率 · 体积）：只放媒体信息，不放路径 */
+    /** 旧的「时长 · 分辨率 + 全屏播放」预览条已废弃：视频直接进控制条，不再显示它 */
     private void setInlineBarVisible(boolean visible) {
-        if (playerInlineBar == null) return;
-        playerInlineBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (playerInlineBar != null) playerInlineBar.setVisibility(View.GONE);
     }
 
     private void updateVideoInlineMeta(MediaPlayer mp, String source, boolean local) {
