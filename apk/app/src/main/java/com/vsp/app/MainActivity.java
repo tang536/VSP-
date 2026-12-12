@@ -2674,7 +2674,8 @@ public class MainActivity extends Activity {
             boolean showTransfer = lanTransferEnabled && !lanControlling;
             if (upload != null) upload.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
             if (text != null) text.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
-            boolean showControl = lanRemoteEnabled && !lanControlling;
+            boolean showControl = lanRemoteEnabled && !lanControlling
+                    && lanSelected != null && "pc".equalsIgnoreCase(lanSelected.kind);
             if (lanControlButton != null) {
                 lanControlButton.setVisibility(showControl ? View.VISIBLE : View.GONE);
                 if (showControl) lanControlButton.post(this::positionLanControlButton);
@@ -4119,6 +4120,11 @@ public class MainActivity extends Activity {
         if (core == null || lanSelected == null) return;
         if (lanControlling || lanControlRequesting) return;
         final LanCore.Device dev = lanSelected;
+        // 产品规则：手机只能远控电脑，手机对手机不提供远控入口。
+        if (!"pc".equalsIgnoreCase(dev.kind)) {
+            if (lanStatusText != null) lanStatusText.setText("仅支持手机控制电脑");
+            return;
+        }
         final int token = ++lanControlToken;
         lanControlRequesting = true;
         // 等待授权期间继续显示设备页：只把主按钮改成「等待授权…」，

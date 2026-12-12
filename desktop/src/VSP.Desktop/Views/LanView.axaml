@@ -160,7 +160,7 @@
                                     <Button Classes="primary" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             Command="{Binding LanToggleControlCommand}"
                                             Content="{Binding LanControlToggleText}"
-                                            IsVisible="{Binding IsSelectedLanConnected}" />
+                                            IsVisible="{Binding CanRemoteControl}" />
                                 </Panel>
 
                                 <!-- 远控画面：嵌入设备页取景框，保持页面上下文；控件浮层 5 秒无操作淡出 -->

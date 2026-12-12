@@ -542,6 +542,7 @@ public sealed class MainViewModel : BindableBase
             if (LanDevicePageVisible) _ = RefreshLanFilesAsync();
             Raise(nameof(HasSelectedLanDevice));
             Raise(nameof(IsSelectedLanConnected));
+            Raise(nameof(CanRemoteControl));
             Raise(nameof(SelectedLanMeta));
             Raise(nameof(LanBreadcrumb));
         }
@@ -550,6 +551,9 @@ public sealed class MainViewModel : BindableBase
     public bool HasSelectedLanDevice => _selectedLan is not null;
     /// <summary>当前选中的设备是否真的已连接；未连接时不能显示远控/传文件入口。</summary>
     public bool IsSelectedLanConnected => _selectedLan?.IsConnected == true;
+    /// <summary>只有目标也是电脑时才显示远程控制：电脑→电脑、手机→电脑；电脑→手机/手机→手机不提供。</summary>
+    public bool CanRemoteControl => IsSelectedLanConnected
+        && string.Equals(_selectedLan?.Kind, "pc", StringComparison.OrdinalIgnoreCase);
     /// <summary>设备页与附近设备列表是两页：连接成功自动进入设备页，返回/断开回到列表。</summary>
     public bool LanDevicePageVisible
     {
@@ -2164,6 +2168,7 @@ public sealed class MainViewModel : BindableBase
             ResetLanStatus();
         }
         Raise(nameof(IsSelectedLanConnected));
+        Raise(nameof(CanRemoteControl));
         Raise(nameof(SelectedLanMeta));
         RefreshLanDevices();
     }
@@ -2294,6 +2299,7 @@ public sealed class MainViewModel : BindableBase
         }
         Raise(nameof(HasNoLanDevices));
         Raise(nameof(IsSelectedLanConnected));
+        Raise(nameof(CanRemoteControl));
         Raise(nameof(SelectedLanMeta));
 
         // 与手机端一致：新设备出现且用户打开提醒时弹通知；首次渲染只记录，不打扰。
@@ -2477,6 +2483,12 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null || SelectedLanDevice is null) return;
         if (IsRemoteControlling || LanControlPending) return;
         var dev = SelectedLanDevice;
+        // 产品规则：电脑只能远控电脑；手机作为被控端时不提供入口。
+        if (!string.Equals(dev.Kind, "pc", StringComparison.OrdinalIgnoreCase))
+        {
+            LanStatus = "不能远程控制手机，请用手机控制电脑";
+            return;
+        }
         // 未配对的设备只允许发连接申请，不能直接拉画面或传文件。
         if (!_lan.IsConnectedTo(dev.Id))
         {
