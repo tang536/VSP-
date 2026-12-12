@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.5.11",
-  "msi": "dist/Toolbox-Setup-v1.5.11.msi",
-  "size": 88751065,
-  "sha256": "fce1e2d4fc4362857f80bb0a1201e4bef5a107a56e7e95445097c0f3a217a523",
-  "notes": "· 修复远控残留假授权：电脑端只在会话确实存活时复用授权，手机不会再绕过确认直接进黑屏控制页\n· 手机端等待首帧超过 8 秒自动退回设备页，不再永久卡在「正在连接对方屏幕」\n· 非全屏控制页的全屏按钮缩小，与切换显示屏 / 截图按钮一致\n· 解析页预览直接进入完整播放器，移除「全屏播放」文字按钮和分辨率提示\n· 120fps 远控下降低手机预览解码开销，改善高帧率稳定性",
+  "version": "1.5.12",
+  "msi": "dist/Toolbox-Setup-v1.5.12.msi",
+  "size": 88759257,
+  "sha256": "2dacc9d43e5f66ee22e5e53cb7cdb0fc16c03eca2ad0dfa5442b36c19d62a78f",
+  "notes": "· 远程控制入口按设备类型收紧：只有电脑→电脑、手机→电脑显示远程控制；电脑→手机、手机→手机不再出现远控按钮\n· 120fps 远控稳定性提升：桌面被控端改用轻量读超时与 ArrayPool 帧缓冲，增加 30 秒心跳；手机被控端改为双缓冲丢帧，90fps 以上自动降到 720p 档\n· 桌面主控端按实际显示节流解码，避免高帧率下后台解码堆积；手机主控端复用帧缓冲，降低预览抖动\n· 修复电脑同时有 Wi-Fi、VPN、虚拟网卡时把不可达地址报给手机，导致配对或远控连不回来；现在优先选择与对端同网段的本机地址\n· 首次远控申请必须由被控端确认；手机端等待首帧超过 8 秒自动退回设备页",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.11/Toolbox-Setup-v1.5.11.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.11/Toolbox-Setup-v1.5.11.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.5.12/Toolbox-Setup-v1.5.12.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.5.12/Toolbox-Setup-v1.5.12.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.11"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.5.12"
 }
