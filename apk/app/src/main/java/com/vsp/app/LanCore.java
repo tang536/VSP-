@@ -439,7 +439,8 @@ public final class LanCore {
                     if (connectedPeerId != null) {
                         long last = peerClaimsMeAt;
                         if (last == 0) peerClaimsMeAt = System.currentTimeMillis();
-                        else if (System.currentTimeMillis() - last > 12000) {
+                        // 30 秒：满速远控时 UDP hello 可能连续丢包，纯视频流活跃也会刷新心跳。
+                        else if (System.currentTimeMillis() - last > 30000) {
                             status("对方已断开连接");
                             clearConnected();
                         }
@@ -679,11 +680,16 @@ public final class LanCore {
                     return;
                 }
                 String quality = uri.getQueryParameter("q");
-                LanScreenService.setQuality(quality);
-                LanScreenService.setFps(parseInt(uri.getQueryParameter("fps"), LanCore.FPS_60));
-                byte[] shot = captureScreen();
+                LanScreenService.setProfile(quality,
+                        parseInt(uri.getQueryParameter("fps"), LanCore.FPS_60));
+                notePeerAlive(uri.getQueryParameter("id"));
+                LanScreenService.Frame shot = LanScreenService.isProjecting()
+                        ? LanScreenService.acquireFrame() : null;
                 if (shot == null) respond(out, 503, "text/plain", "no projection".getBytes());
-                else respond(out, 200, "image/jpeg", shot);
+                else {
+                    try { respond(out, 200, "image/jpeg", shot.data, shot.length); }
+                    finally { LanScreenService.releaseFrame(); }
+                }
             } else if ("/screen-stream".equals(path)) {
                 // 长连接推帧：每帧 4 字节大端长度 + JPEG。主控端不用再每 600ms 发一次请求。
                 if (!isControlActiveFor(uri.getQueryParameter("id"))) {
@@ -698,7 +704,12 @@ public final class LanCore {
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 String remoteIp = hostOf(socket.getInetAddress());
                 String rip = nullToEmpty(uri.getQueryParameter("ip"));
-                String ip = isPrivate(rip) ? rip : (isPrivate(remoteIp) ? remoteIp : rip);
+                // 回连地址以 TCP 对端为准：对方自报的私网地址可能是 VPN/虚拟网卡，
+                // 手机按那个地址发远控申请会一直收不到回执，最后落进空白远控页。
+                String ip;
+                if (isPrivate(remoteIp) && !isLoopback(remoteIp)) ip = remoteIp;
+                else if (isPrivate(rip)) ip = rip;
+                else ip = remoteIp;
                 if (rid.isEmpty() || !isPrivate(ip)) {
                     respond(out, 400, "text/plain", "bad request".getBytes());
                 } else if (isConnectedTo(rid)) {
@@ -1041,20 +1052,23 @@ public final class LanCore {
         controlAnswers.clear();
     }
 
-    private byte[] captureScreen() {
-        return LanScreenService.isProjecting() ? LanScreenService.getLatestFrame() : null;
+    /** 正在推流/拉流说明对端还活着，刷新连接心跳，避免满速 Wi-Fi 丢掉 UDP hello 后误判断开。 */
+    private void notePeerAlive(String peerId) {
+        if (peerId != null && peerId.equals(connectedPeerId))
+            peerClaimsMeAt = System.currentTimeMillis();
     }
 
     /**
      * 持续把最新帧写给主控端。手机端把虚拟屏 RGBA 帧压成 JPEG，这里只控制发送节奏：
      * 有新帧最多 8ms 发一次（约 120fps），画面静止时每秒补一帧保活。
+     * 帧缓冲由 LanScreenService 复用，写完必须 releaseFrame；网络慢时编码线程会自动丢帧。
      */
     private void serveScreenStream(OutputStream out, String controllerId, String quality, String fpsParam) {
+        LanScreenService.beginStream();
         try {
             // 主控端带画质/帧率时在推流开始时切换采集规格；旧版不带参数则回到默认档位。
-            LanScreenService.setQuality(quality);
             int fps = LanCore.normalizeFps(parseInt(fpsParam, LanCore.FPS_60));
-            LanScreenService.setFps(fps);
+            LanScreenService.setProfile(quality, fps);
             String head = """
                     HTTP/1.1 200 OK\r
                     Content-Type: application/octet-stream\r
@@ -1064,30 +1078,42 @@ public final class LanCore {
                     """;
             out.write(head.getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
-            byte[] last = null;
+            long lastSeq = -1;
             long lastSentAt = 0;
             byte[] lenBuf = new byte[4];
+            int frameInterval = Math.max(4, 1000 / fps);
+            long pollMs = Math.max(2, Math.min(8, frameInterval / 4));
             while (running && isControlActiveFor(controllerId)) {
-                byte[] frame = captureScreen();
-                long now = System.currentTimeMillis();
-                boolean fresh = frame != null && frame != last;
-                boolean keepAlive = frame != null && now - lastSentAt >= 1000;
-                boolean paced = last == null || now - lastSentAt >= Math.max(4, 1000 / fps);
-                if ((fresh || keepAlive) && paced) {
-                    int n = frame.length;
-                    lenBuf[0] = (byte) (n >>> 24);
-                    lenBuf[1] = (byte) (n >>> 16);
-                    lenBuf[2] = (byte) (n >>> 8);
-                    lenBuf[3] = (byte) n;
-                    out.write(lenBuf);
-                    out.write(frame);
-                    out.flush();
-                    last = frame;
-                    lastSentAt = now;
+                notePeerAlive(controllerId);
+                LanScreenService.Frame frame = LanScreenService.isProjecting()
+                        ? LanScreenService.acquireFrame() : null;
+                if (frame != null) {
+                    try {
+                        long now = System.currentTimeMillis();
+                        boolean fresh = frame.seq != lastSeq;
+                        boolean keepAlive = now - lastSentAt >= 1000;
+                        boolean paced = lastSentAt == 0 || now - lastSentAt >= frameInterval;
+                        if ((fresh || keepAlive) && paced) {
+                            int n = frame.length;
+                            lenBuf[0] = (byte) (n >>> 24);
+                            lenBuf[1] = (byte) (n >>> 16);
+                            lenBuf[2] = (byte) (n >>> 8);
+                            lenBuf[3] = (byte) n;
+                            out.write(lenBuf);
+                            out.write(frame.data, 0, n);
+                            out.flush();
+                            lastSeq = frame.seq;
+                            lastSentAt = now;
+                        }
+                    } finally {
+                        LanScreenService.releaseFrame();
+                    }
                 }
-                sleep(4);
+                sleep(pollMs);
             }
         } catch (Throwable ignored) {
+        } finally {
+            LanScreenService.endStream();
         }
     }
 
@@ -1412,10 +1438,12 @@ public final class LanCore {
     public static final class ScreenStream {
         private final Socket socket;
         private final InputStream in;
+        private final Runnable onFrame;
 
-        ScreenStream(Socket socket, InputStream in) {
+        ScreenStream(Socket socket, InputStream in, Runnable onFrame) {
             this.socket = socket;
             this.in = in;
+            this.onFrame = onFrame;
         }
 
         /** 读取下一帧 JPEG；连接断开或数据异常时返回 null。 */
@@ -1427,7 +1455,10 @@ public final class LanCore {
                         | ((len[2] & 0xff) << 8) | (len[3] & 0xff);
                 if (n <= 0 || n > 8 * 1024 * 1024) return null;
                 byte[] frame = new byte[n];
-                return readFully(in, frame) ? frame : null;
+                if (!readFully(in, frame)) return null;
+                Runnable cb = onFrame;
+                if (cb != null) { try { cb.run(); } catch (Throwable ignored) { } }
+                return frame;
             } catch (Throwable t) {
                 return null;
             }
@@ -1476,7 +1507,7 @@ public final class LanCore {
                 String line = readLine(in);
                 if (line == null || line.isEmpty()) break;
             }
-            return new ScreenStream(s, in);
+            return new ScreenStream(s, in, () -> notePeerAlive(d.id));
         } catch (Throwable t) {
             try { if (s != null) s.close(); } catch (Throwable ignored) { }
             return null;
@@ -1589,11 +1620,17 @@ public final class LanCore {
     }
 
     private static void respond(OutputStream out, int code, String type, byte[] body) throws java.io.IOException {
+        respond(out, code, type, body, body.length);
+    }
+
+    /** 复用帧缓冲通常比实际 JPEG 长，必须按 length 写，不能把尾部旧数据发出去。 */
+    private static void respond(OutputStream out, int code, String type, byte[] body, int length)
+            throws java.io.IOException {
         String reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 503 ? "Service Unavailable" : "Not Found";
         String head = "HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + type
-                + "\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+                + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.ISO_8859_1));
-        out.write(body); out.flush();
+        out.write(body, 0, length); out.flush();
     }
 
     private static boolean isEmulator() {
@@ -1615,6 +1652,10 @@ public final class LanCore {
             if (a == 172 && c >= 16 && c <= 31) return true;
         } catch (Throwable ignored) { }
         return false;
+    }
+
+    private static boolean isLoopback(String ip) {
+        return "127.0.0.1".equals(ip) || ip.startsWith("127.");
     }
 
     private void collectLocalIps() {

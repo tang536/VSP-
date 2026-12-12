@@ -48,45 +48,109 @@ public final class LanScreenService extends Service {
 
     private static final String TAG = "LanScreenService";
 
+    /** 已编码好的 JPEG 帧。data 由双缓冲复用，读取期间编码线程不会覆盖。 */
+    public static final class Frame {
+        public final byte[] data;
+        public final int length;
+        public final long seq;
+
+        Frame(byte[] data, int length, long seq) {
+            this.data = data;
+            this.length = length;
+            this.seq = seq;
+        }
+    }
+
+    private static final Object frameLock = new Object();
     private static volatile LanScreenService instance;
-    private static volatile byte[] latestFrame;
+    private static Frame latestFrame;
+    /** 主控端正在写 socket 时置位，编码线程直接丢帧，避免堆出越来越多的旧画面。 */
+    private static boolean frameInUse;
+    private static final byte[][] frameSlots = new byte[2][];
+    private static int nextSlot;
+    private static long frameSeq;
     /** 当前远控画质档位，由 /screen-stream、/screen 的 q 参数切换。 */
     private static volatile String quality = LanCore.QUALITY_MEDIUM;
     /** 当前远控帧率上限，由主控端 fps 参数切换。 */
     private static volatile int targetFps = LanCore.FPS_60;
+    /** 活跃的 /screen-stream 连接数：全部结束后把采集帧率降到空闲档，避免持续满负载发热降频。 */
+    private static final java.util.concurrent.atomic.AtomicInteger streamClients =
+            new java.util.concurrent.atomic.AtomicInteger();
     /** 系统/用户在通知栏停止共享时通知 LanCore 清理远控会话。 */
     public static volatile Runnable onStopped;
     /** 系统授权/前台服务失败时把原因回传给 LanCore，避免静默停掉后 UI 一直等。 */
     public static volatile java.util.function.Consumer<String> onError;
 
-    /** LanCore 的 /screen 取最新帧；只有真正拿到授权并建起虚拟屏才算在共享。 */
-    public static byte[] getLatestFrame() { return latestFrame; }
+    /**
+     * 取一帧待发送的 JPEG。返回后必须调用 {@link #releaseFrame()}，否则编码线程会一直丢帧。
+     * 网络写不动时返回 null，让主控端等下一轮，而不是把旧帧堆在内存里。
+     */
+    public static Frame acquireFrame() {
+        synchronized (frameLock) {
+            if (latestFrame == null || frameInUse) return null;
+            frameInUse = true;
+            return latestFrame;
+        }
+    }
+
+    /** 一帧已经写完 socket，允许编码线程覆盖对应缓冲。 */
+    public static void releaseFrame() {
+        synchronized (frameLock) { frameInUse = false; }
+    }
+
     public static boolean isProjecting() {
         LanScreenService s = instance;
         return s != null && s.projection != null && s.virtualDisplay != null;
     }
 
-    /** 主控端切换画质时重建虚拟屏；旧帧会清空，避免先看到旧规格画面。 */
-    public static void setQuality(String q) {
-        String normalized = LanCore.normalizeQuality(q);
-        if (normalized.equals(quality)) return;
-        quality = normalized;
+    /** 远控长连接开始/结束；结束后降到空闲帧率，避免手机持续 120fps 编码发热降频。 */
+    public static void beginStream() { streamClients.incrementAndGet(); }
+
+    public static void endStream() {
+        if (streamClients.decrementAndGet() <= 0) {
+            streamClients.set(0);
+            if (targetFps > LanCore.FPS_30) targetFps = LanCore.FPS_30;
+        }
+    }
+
+    /**
+     * 同时应用主控端请求的画质和帧率，只在采集分辨率真正变化时重建虚拟屏。
+     * 90/120fps 自动把长边限制在 1280：1080p@120 的 MJPEG 带宽和软件编码耗时
+     * 都超出大多数手机/Wi-Fi 的稳定范围，720p 才是能长期跑满的档位。
+     */
+    public static void setProfile(String q, int fps) {
+        String normalizedQuality = LanCore.normalizeQuality(q);
+        int normalizedFps = LanCore.normalizeFps(fps);
+        int newSide = effectiveMaxSide(normalizedQuality, normalizedFps);
+        quality = normalizedQuality;
+        targetFps = normalizedFps;
         LanScreenService s = instance;
-        if (s != null) s.main.post(s::applyQuality);
+        if (s != null && s.projection != null && newSide != s.displayMaxSide)
+            s.main.post(s::applyQuality);
     }
 
-    /** 主控端切换帧率时只改节流阈值，不需要重建虚拟屏。 */
-    public static void setFps(int fps) {
-        targetFps = LanCore.normalizeFps(fps);
+    public static void setQuality(String q) { setProfile(q, targetFps); }
+
+    public static void setFps(int fps) { setProfile(quality, fps); }
+
+    /** 90fps 以上统一按 720p 采集；低于该帧率保留用户选择的清晰度。 */
+    private static int effectiveMaxSide(String q, int fps) {
+        int side = LanCore.maxSideForQuality(q);
+        if (fps >= LanCore.FPS_90) side = Math.min(side, 1280);
+        return side;
     }
 
-    /** RGBA 转 JPEG 的量化档：分辨率越高越降一点，优先保证推流帧率。 */
+    /** RGBA 转 JPEG 的量化档：分辨率越高、帧率越高越降，优先保证稳定帧率。 */
     private static int jpegQuality() {
         String q = quality;
-        if (LanCore.QUALITY_LOW.equals(q)) return 62;
-        if (LanCore.QUALITY_2K.equals(q)) return 66;
-        if (LanCore.QUALITY_HIGH.equals(q)) return 70;
-        return 74;
+        int base;
+        if (LanCore.QUALITY_LOW.equals(q)) base = 62;
+        else if (LanCore.QUALITY_2K.equals(q)) base = 66;
+        else if (LanCore.QUALITY_HIGH.equals(q)) base = 70;
+        else base = 74;
+        if (targetFps >= LanCore.FPS_120) return Math.min(base, 58);
+        if (targetFps >= LanCore.FPS_90) return Math.min(base, 64);
+        return base;
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -97,8 +161,15 @@ public final class LanScreenService extends Service {
     private volatile long lastFrameAt;
     /** RGBA 采集复用对象，只在 captureHandler 线程读写，避免每帧分配 Bitmap/大数组。 */
     private Bitmap captureBitmap;
-    private ByteArrayOutputStream jpegBuffer;
+    private JpegBuffer jpegBuffer;
     private byte[] compactRgba;
+    /** 当前虚拟屏实际使用的长边，用于判断画质/帧率切换是否需要重建。 */
+    private volatile int displayMaxSide;
+
+    private static final class JpegBuffer extends ByteArrayOutputStream {
+        JpegBuffer(int size) { super(size); }
+        byte[] raw() { return buf; }
+    }
     /** 每次授权/释放递增；旧 MediaProjection 的 onStop 不能误停新会话。 */
     private volatile int sessionGen;
     private volatile MediaProjection projection;
@@ -270,7 +341,8 @@ public final class LanScreenService extends Service {
         int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
 
         // 输入坐标始终是 0~1 归一化值，按真实屏幕尺寸换算，不受这里缩放影响。
-        final int maxSide = LanCore.maxSideForQuality(quality);
+        // 90fps 以上强制 720p 档，保证编码和 Wi-Fi 都有余量。
+        final int maxSide = effectiveMaxSide(quality, targetFps);
         float scale = Math.min(1f, maxSide / (float) Math.max(realW, realH));
         int w = Math.max(2, Math.round(realW * scale));
         int h = Math.max(2, Math.round(realH * scale));
@@ -289,6 +361,12 @@ public final class LanScreenService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 int minInterval = Math.max(4, 1000 / Math.max(1, targetFps));
                 if (now - lastFrameAt < minInterval) return; // 按主控端帧率节流；仍在 try 内，Image 会被自动关闭
+
+                // 上一帧还在写 socket：说明网络/主控端消化不了，直接丢弃本次采集，
+                // 既省一次 JPEG 编码，也不会让延迟越堆越高。
+                synchronized (frameLock) {
+                    if (frameInUse) return;
+                }
 
                 Image.Plane plane = img.getPlanes()[0];
                 ByteBuffer src = plane.getBuffer();
@@ -318,15 +396,30 @@ public final class LanScreenService extends Service {
                     bmp.copyPixelsFromBuffer(ByteBuffer.wrap(compact));
                 }
 
-                ByteArrayOutputStream jpeg = jpegBuffer;
+                JpegBuffer jpeg = jpegBuffer;
                 if (jpeg == null) {
-                    jpeg = new ByteArrayOutputStream(256 * 1024);
+                    jpeg = new JpegBuffer(256 * 1024);
                     jpegBuffer = jpeg;
                 } else {
                     jpeg.reset();
                 }
                 if (!bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality(), jpeg)) return;
-                latestFrame = jpeg.toByteArray();
+
+                // 在锁内发布到双缓冲槽。主控端可能刚好取走上一帧并开始写 socket，
+                // 这里再检查一次 frameInUse，避免覆盖正在发送的缓冲。
+                int n = jpeg.size();
+                synchronized (frameLock) {
+                    if (frameInUse) return;
+                    int slotIndex = nextSlot;
+                    byte[] slot = frameSlots[slotIndex];
+                    if (slot == null || slot.length < n) {
+                        slot = new byte[Math.max(n + (n >> 2), 256 * 1024)];
+                        frameSlots[slotIndex] = slot;
+                    }
+                    System.arraycopy(jpeg.raw(), 0, slot, 0, n);
+                    latestFrame = new Frame(slot, n, ++frameSeq);
+                    nextSlot = 1 - slotIndex;
+                }
                 lastFrameAt = now;
             } catch (Throwable ignored) { }
         }, captureHandler());
@@ -351,7 +444,10 @@ public final class LanScreenService extends Service {
         } else {
             // 复用已有虚拟屏：改尺寸 + 换 surface，远控授权和会话都不中断。
             ImageReader old = imageReader;
-            latestFrame = null;
+            synchronized (frameLock) {
+                latestFrame = null;
+                frameInUse = false;
+            }
             imageReader = reader;
             try {
                 display.resize(w, h, dpi);
@@ -363,6 +459,7 @@ public final class LanScreenService extends Service {
             }
             try { if (old != null) old.close(); } catch (Throwable ignored) { }
         }
+        displayMaxSide = maxSide;
     }
 
     private void releaseDisplay() {
@@ -370,7 +467,11 @@ public final class LanScreenService extends Service {
         ImageReader reader = imageReader;
         virtualDisplay = null;
         imageReader = null;
-        latestFrame = null;
+        displayMaxSide = 0;
+        synchronized (frameLock) {
+            latestFrame = null;
+            frameInUse = false;
+        }
         lastFrameAt = 0;
         // 不在主线程 recycle：旧 captureHandler 可能还在压缩上一帧，交给 GC 回收更安全。
         captureBitmap = null;

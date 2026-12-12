@@ -358,7 +358,7 @@ public sealed class LanService : IDisposable
                     {
                         var r = await _udp!.ReceiveAsync(ct);
                         var ip = r.RemoteEndPoint.Address;
-                        if (!IsPrivate(ip) || _localIps.Contains(ip.ToString())) continue;
+                        if (!IsPrivateOrLoopback(ip.ToString()) || _localIps.Contains(ip.ToString())) continue;
                         using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(r.Buffer));
                         var root = doc.RootElement;
                         if (!root.TryGetProperty("k", out var k) || k.GetString() != Token) continue;
@@ -416,12 +416,13 @@ public sealed class LanService : IDisposable
                             // 已连接设备不因"没收到 hello"直接剔除：手机锁屏/休眠很常见。
                             DevicesChanged?.Invoke();
                         }
-                        // /unpair 丢包兜底：连续约 12 秒没看到对端声明"连着我"，视为对方已断开。
+                        // /unpair 丢包兜底：连续约 30 秒没看到对端声明"连着我"，视为对方已断开。
+                        // 远控满速推流时会用视频帧刷新心跳，只有真的没画面、没 hello 才走到这里。
                         if (ConnectedPeerId is not null)
                         {
                             var last = Interlocked.Read(ref _peerClaimsMeAt);
                             if (last == 0) Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
-                            else if (DateTime.UtcNow.Ticks - last > TimeSpan.FromSeconds(12).Ticks)
+                            else if (DateTime.UtcNow.Ticks - last > TimeSpan.FromSeconds(30).Ticks)
                                 ClearConnected();
                         }
                     }
@@ -1351,6 +1352,9 @@ public sealed class LanService : IDisposable
                 var now = Stopwatch.GetTimestamp();
                 if (frame is not null && (stamp != lastStamp || now - lastSendAt > Stopwatch.Frequency))
                 {
+                    // 视频帧本身就是最强的心跳：满速 Wi-Fi 丢几个 UDP hello 也不会误判断开。
+                    if (controllerId == ConnectedPeerId)
+                        Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
                     var needed = 4 + frame.Length;
                     if (packet.Length < needed) packet = new byte[needed + 64 * 1024];
                     BinaryPrimitives.WriteInt32BigEndian(packet, frame.Length);
@@ -1405,16 +1409,16 @@ public sealed class LanService : IDisposable
         var targetFps = Volatile.Read(ref _screenStreamClients) > 0
             ? Volatile.Read(ref _screenFps)
             : PollCaptureFps;
-        // 分辨率不变，只在高帧率下适当降低 JPEG 量化：1080p120 的原始 MJPEG
-        // 约 28MB/s，Wi-Fi 5 很容易被带宽卡回 50fps；q72 通常能压到 15MB/s 左右，
-        // 画面细节仍在，帧率优先。60fps 及以下继续用原来的高质量档。
+        // 高帧率下同时收紧分辨率与 JPEG 量化：1080p120 的 MJPEG 带宽和软件编码都
+        // 超出稳定范围，720p 档才能长期跑满；60fps 及以下继续用原来的清晰度。
+        var maxWidth = targetFps >= 90 ? Math.Min(profile.MaxWidth, 1280) : profile.MaxWidth;
         long quality = targetFps switch
         {
-            >= 120 => Math.Min(profile.JpegQuality, 72),
-            >= 90 => Math.Min(profile.JpegQuality, 76),
+            >= 120 => Math.Min(profile.JpegQuality, 64),
+            >= 90 => Math.Min(profile.JpegQuality, 68),
             _ => profile.JpegQuality,
         };
-        return new ScreenStreamProfile(profile.MaxWidth, quality, targetFps);
+        return new ScreenStreamProfile(maxWidth, quality, targetFps);
     }
 
     /// <summary>新建流水线时序号从 1 开始；清掉旧序号，否则新帧会被当成过期帧丢掉。</summary>
@@ -1769,7 +1773,7 @@ public sealed class LanService : IDisposable
     /// 主控端持续读取对方推送的屏幕帧。返回 true 表示流式接口可用（至少收到过一帧），
     /// false 表示对方是旧版、只能退回 /screen 轮询。取消令牌用于停止远控。
     /// </summary>
-    public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], Task> onFrame, string? quality,
+    public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], int, Task> onFrame, string? quality,
         int fps, CancellationToken ct)
     {
         var gotFrame = false;
@@ -1783,15 +1787,35 @@ public sealed class LanService : IDisposable
             if (!response.IsSuccessStatusCode) return false;
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             var lenBuf = new byte[4];
+            // 读超时用一只每 2 秒检查的看门狗，而不是每次 ReadExact 都新建 CTS + 定时器：
+            // 120fps 下每帧读两次，旧写法每秒会制造两百多个 CTS，GC 压力很大。
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var watchdog = new StreamWatchdog(readCts);
             while (!ct.IsCancellationRequested)
             {
-                if (!await ReadExactAsync(stream, lenBuf, ct)) break;
+                if (!await ReadExactAsync(stream, lenBuf, 4, readCts.Token)) break;
+                watchdog.Beat();
                 var len = BinaryPrimitives.ReadInt32BigEndian(lenBuf);
                 if (len <= 0 || len > 8 * 1024 * 1024) break;
-                var frame = new byte[len];
-                if (!await ReadExactAsync(stream, frame, ct)) break;
-                gotFrame = true;
-                await onFrame(frame);
+                // 120fps 下每帧都 new byte[] 会直接进 LOH（>85KB），每秒十几 MB 触发 GC 停顿；
+                // 从共享池租用，解码完由 UI 层归还。
+                var frame = System.Buffers.ArrayPool<byte>.Shared.Rent(len);
+                var handedOff = false;
+                try
+                {
+                    if (!await ReadExactAsync(stream, frame, len, readCts.Token)) break;
+                    watchdog.Beat();
+                    gotFrame = true;
+                    // 有画面在持续到达就说明对方在线，刷新心跳，避免 UDP hello 丢包导致中途断开。
+                    if (IsConnectedTo(dev.Id))
+                        Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
+                    handedOff = true;
+                    await onFrame(frame, len);
+                }
+                finally
+                {
+                    if (!handedOff) System.Buffers.ArrayPool<byte>.Shared.Return(frame);
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -1799,15 +1823,42 @@ public sealed class LanService : IDisposable
         return gotFrame;
     }
 
-    private static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    /// <summary>连接级读超时：持续有数据就刷新，10 秒没有任何字节才取消。</summary>
+    private sealed class StreamWatchdog : IDisposable
     {
-        // 被控端每秒至少发一帧保活；10 秒没有任何数据说明连接已死，主动断开让上层重连。
-        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        readCts.CancelAfter(TimeSpan.FromSeconds(10));
-        var offset = 0;
-        while (offset < buffer.Length)
+        private readonly CancellationTokenSource _cts;
+        private readonly Timer _timer;
+        private long _lastBeat;
+        private int _tripped;
+
+        public StreamWatchdog(CancellationTokenSource cts)
         {
-            var n = await stream.ReadAsync(buffer.AsMemory(offset), readCts.Token);
+            _cts = cts;
+            _lastBeat = Environment.TickCount64;
+            _timer = new Timer(_ => Check(), null, 2000, 2000);
+        }
+
+        public void Beat() => Interlocked.Exchange(ref _lastBeat, Environment.TickCount64);
+
+        private void Check()
+        {
+            if (Environment.TickCount64 - Interlocked.Read(ref _lastBeat) <= 10000) return;
+            if (Interlocked.Exchange(ref _tripped, 1) != 0) return;
+            try { _cts.Cancel(); } catch { }
+        }
+
+        public void Dispose()
+        {
+            try { _timer.Dispose(); } catch { }
+        }
+    }
+
+    private static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, int length, CancellationToken ct)
+    {
+        var offset = 0;
+        while (offset < length)
+        {
+            var n = await stream.ReadAsync(buffer.AsMemory(offset, length - offset), ct);
             if (n <= 0) return false;
             offset += n;
         }
@@ -1864,7 +1915,7 @@ public sealed class LanService : IDisposable
         try
         {
             var cid = Guid.NewGuid().ToString("N");
-            var myIp = GetLocalPrivateIps().FirstOrDefault() ?? LocalIp;
+            var myIp = GetLocalIpForPeer(dev.Ip);
             var url = SignedUrl(dev, "/control-request", new()
             {
                 ["cid"] = cid, ["dn"] = _deviceName, ["t"] = "pc",
@@ -1902,7 +1953,7 @@ public sealed class LanService : IDisposable
     {
         try
         {
-            var myIp = GetLocalPrivateIps().FirstOrDefault() ?? LocalIp;
+            var myIp = GetLocalIpForPeer(dev.Ip);
             var url = SignedUrl(dev, "/pair", new()
             {
                 ["dn"] = _deviceName, ["t"] = "pc",
@@ -2047,6 +2098,31 @@ public sealed class LanService : IDisposable
         if (b[0] == 10) return true;
         if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
         return false;
+    }
+
+    /// <summary>
+    /// 选取与对端同网段的本机地址。电脑常同时有 Wi-Fi、VPN、虚拟网卡，
+    /// 直接取第一个私网地址可能把 10.x VPN 报给 192.168.x 手机，配对能成但远控/回执连不回来。
+    /// </summary>
+    private string GetLocalIpForPeer(string peerIp)
+    {
+        var candidates = GetLocalPrivateIps();
+        if (System.Net.IPAddress.TryParse(peerIp, out var peer) &&
+            peer.AddressFamily == AddressFamily.InterNetwork)
+        {
+            // 模拟器/同机回环测试：对端就在本机，直接报 127.0.0.1。
+            if (System.Net.IPAddress.IsLoopback(peer)) return "127.0.0.1";
+            var p = peer.GetAddressBytes();
+            foreach (var text in candidates)
+            {
+                if (!System.Net.IPAddress.TryParse(text, out var local) ||
+                    local.AddressFamily != AddressFamily.InterNetwork) continue;
+                var l = local.GetAddressBytes();
+                // 局域网绝大多数是 /24；同前三段才认为手机能回连。
+                if (l[0] == p[0] && l[1] == p[1] && l[2] == p[2]) return text;
+            }
+        }
+        return candidates.FirstOrDefault() ?? LocalIp;
     }
 
     private static List<string> GetLocalPrivateIps()

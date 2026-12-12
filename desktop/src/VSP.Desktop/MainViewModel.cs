@@ -777,7 +777,14 @@ public sealed class MainViewModel : BindableBase
     private long _lanFpsWindowStart;
     private int _lanFpsFrames;
     // 网络线程只把最新一帧放进这个槽位，解码任务跟不上时自动丢旧帧。
-    private byte[]? _lanLatestFrameBytes;
+    private sealed class EncodedLanFrame(byte[] data, int length, bool pooled)
+    {
+        public byte[] Data { get; } = data;
+        public int Length { get; } = length;
+        public bool Pooled { get; } = pooled;
+    }
+
+    private EncodedLanFrame? _lanLatestFrame;
     private int _lanDecodeBusy;
     // 解码线程只把「最新一张已解码位图」交给 UI 线程，UI 忙时覆盖旧图而不是排队。
     private readonly object _lanFrameLock = new();
@@ -2531,10 +2538,12 @@ public sealed class MainViewModel : BindableBase
                 _lanStreamCts = streamCts;
                 try
                 {
-                    var gotFrame = await _lan.StreamScreenAsync(dev, bytes =>
+                    var gotFrame = await _lan.StreamScreenAsync(dev, (bytes, length) =>
                     {
                         if (IsRemoteControlling && !cts.IsCancellationRequested)
-                            ShowLanScreenFrame(bytes);
+                            ShowLanScreenFrame(bytes, length, pooled: true);
+                        else
+                            System.Buffers.ArrayPool<byte>.Shared.Return(bytes);
                         return Task.CompletedTask;
                     }, LanQuality, LanFps, streamCts.Token);
                     if (cts.IsCancellationRequested || !IsRemoteControlling) return;
@@ -2574,7 +2583,7 @@ public sealed class MainViewModel : BindableBase
             {
                 var bytes = await _lan.GetScreenAsync(dev, LanQuality);
                 if (cts.IsCancellationRequested || !IsRemoteControlling) break;
-                if (bytes is not null) ShowLanScreenFrame(bytes);
+                if (bytes is not null) ShowLanScreenFrame(bytes, bytes.Length, pooled: false);
                 // 每 2 秒确认一次对方是否已停止共享，避免画面卡在最后一帧。
                 if (++ticks % 8 == 0)
                 {
@@ -2692,11 +2701,19 @@ public sealed class MainViewModel : BindableBase
     /// 网络线程只保存最新一帧并唤醒解码任务；解码跟不上时旧帧直接覆盖丢弃，
     /// 避免 TCP 缓冲区堆积让画面越看越滞后。
     /// </summary>
-    private void ShowLanScreenFrame(byte[] bytes)
+    private void ShowLanScreenFrame(byte[] bytes, int length, bool pooled)
     {
-        Interlocked.Exchange(ref _lanLatestFrameBytes, bytes);
+        var next = new EncodedLanFrame(bytes, length, pooled);
+        var old = Interlocked.Exchange(ref _lanLatestFrame, next);
+        if (old is not null) ReturnLanFrame(old);
         if (Interlocked.CompareExchange(ref _lanDecodeBusy, 1, 0) != 0) return;
         _ = Task.Run(DecodeLatestLanFrame);
+    }
+
+    private static void ReturnLanFrame(EncodedLanFrame frame)
+    {
+        // 只有从 ArrayPool 租来的缓冲才归还；旧版 /screen 轮询的 byte[] 交给 GC。
+        if (frame.Pooled) System.Buffers.ArrayPool<byte>.Shared.Return(frame.Data);
     }
 
     /// <summary>后台线程解码 JPEG，再把最新位图异步交给 UI；UI 没画完时旧帧直接覆盖，不排队。</summary>
@@ -2706,22 +2723,38 @@ public sealed class MainViewModel : BindableBase
         {
             while (true)
             {
-                var bytes = Interlocked.Exchange(ref _lanLatestFrameBytes, null);
-                if (bytes is null || !IsRemoteControlling) return;
+                var pending = Interlocked.Exchange(ref _lanLatestFrame, null);
+                if (pending is null || !IsRemoteControlling)
+                {
+                    if (pending is not null) ReturnLanFrame(pending);
+                    return;
+                }
 
-                Bitmap? decoded;
+                Bitmap? decoded = null;
                 try
                 {
-                    using var ms = new MemoryStream(bytes);
+                    using var ms = new MemoryStream(pending.Data, 0, pending.Length, writable: false);
                     decoded = new Bitmap(ms);
                 }
-                catch { continue; }
+                catch { }
+                finally
+                {
+                    ReturnLanFrame(pending);
+                }
+                if (decoded is null) continue;
 
                 var frame = decoded;
-                Bitmap? discard;
                 lock (_lanFrameLock)
                 {
-                    discard = _lanPendingFrame;
+                    // 等 UI 把上一张图取走再交付下一张：60Hz 屏不需要按 120fps 解码，
+                    // 否则大量位图解码完立刻被丢弃，既浪费 CPU 又制造 GC/显存压力。
+                    while (_lanPendingFrame is not null && IsRemoteControlling)
+                        Monitor.Wait(_lanFrameLock, 20);
+                    if (!IsRemoteControlling)
+                    {
+                        frame.Dispose();
+                        return;
+                    }
                     _lanPendingFrame = frame;
                     if (!_lanFrameUiScheduled)
                     {
@@ -2729,15 +2762,13 @@ public sealed class MainViewModel : BindableBase
                         Dispatcher.UIThread.Post(ApplyPendingLanFrame, DispatcherPriority.Render);
                     }
                 }
-                // 这张旧图从未上屏，直接在后台释放，避免解码领先时堆积位图。
-                if (discard is not null) discard.Dispose();
             }
         }
         finally
         {
             Volatile.Write(ref _lanDecodeBusy, 0);
             // 退出前刚好来了新帧时把解码任务重新拉起，避免最后一帧一直停在槽位里。
-            if (Volatile.Read(ref _lanLatestFrameBytes) is not null &&
+            if (Volatile.Read(ref _lanLatestFrame) is not null &&
                 Interlocked.CompareExchange(ref _lanDecodeBusy, 1, 0) == 0)
                 _ = Task.Run(DecodeLatestLanFrame);
         }
@@ -2751,6 +2782,8 @@ public sealed class MainViewModel : BindableBase
             frame = _lanPendingFrame;
             _lanPendingFrame = null;
             _lanFrameUiScheduled = false;
+            // 唤醒在后台等上屏的解码线程，允许它解码下一帧。
+            Monitor.PulseAll(_lanFrameLock);
         }
         if (frame is null) return;
         if (!IsRemoteControlling)
@@ -2780,13 +2813,15 @@ public sealed class MainViewModel : BindableBase
 
     private void ClearLanScreenFrame()
     {
-        Interlocked.Exchange(ref _lanLatestFrameBytes, null);
+        var latest = Interlocked.Exchange(ref _lanLatestFrame, null);
+        if (latest is not null) ReturnLanFrame(latest);
         Bitmap? pending;
         lock (_lanFrameLock)
         {
             pending = _lanPendingFrame;
             _lanPendingFrame = null;
             _lanFrameUiScheduled = false;
+            Monitor.PulseAll(_lanFrameLock);
         }
         if (pending is not null) pending.Dispose();
         Dispatch(() =>
