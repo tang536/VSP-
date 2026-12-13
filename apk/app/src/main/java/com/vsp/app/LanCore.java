@@ -179,6 +179,12 @@ public final class LanCore {
     private volatile String activeControllerId;
     private final Map<String, String> sessionKeys = new ConcurrentHashMap<>();
     private final Map<String, Long> seenNonces = new ConcurrentHashMap<>();
+    // 配对答复与来源 IP 绑定；配对申请限速，避免同网段刷弹窗。
+    private final Map<String, String> pairAnswerIps = new ConcurrentHashMap<>();
+    private final Map<String, long[]> pairRate = new ConcurrentHashMap<>();
+    // 互传 / 远控开关由服务端真正执行，不只是隐藏 UI。
+    private volatile boolean transferEnabled = true;
+    private volatile boolean remoteEnabled = true;
     private final Object connLock = new Object();
     private volatile String connectedPeerId;
     private volatile Device connectedPeer;
@@ -235,7 +241,8 @@ public final class LanCore {
     }
 
     private boolean verify(Uri uri, String method, String path, byte[] body) {
-        if (!"2".equals(nullToEmpty(uri.getQueryParameter("v")))) return true; // 兼容旧版
+        // 所有接口都必须带 v2 签名；旧版“无签名直接放行”的兼容分支等于门不上锁。
+        if (!"2".equals(nullToEmpty(uri.getQueryParameter("v")))) return false;
         String sig = uri.getQueryParameter("s"), nonce = uri.getQueryParameter("n");
         if (sig == null || nonce == null) return false;
         long now = System.currentTimeMillis();
@@ -244,11 +251,17 @@ public final class LanCore {
         if (seenNonces.putIfAbsent(nonce, now) != null) return false;
         String peer = nullToEmpty(uri.getQueryParameter("id"));
         String p = nullToEmpty(path);
-        boolean pairing = "/pair".equals(p) || "/pair-result".equals(p) || "/unpair".equals(p);
+        // 静态令牌只用于发现和配对握手；文件、剪贴板、远控等业务接口必须用会话密钥。
+        boolean bootstrap = "/hello".equals(p) || "/pair".equals(p) || "/pair-result".equals(p);
+        boolean hasSession = sessionKeys.containsKey(peer);
+        if (!bootstrap && !hasSession) return false;
         String canon = canonical(uri);
-        if (sign(peer, method, path, canon, body, pairing ? TOKEN : null).equalsIgnoreCase(sig)) return true;
-        // 会话密钥尚未同步时退回静态令牌，避免刚配对成功就丢远控/断开消息。
-        return sign(peer, method, path, canon, body, TOKEN).equalsIgnoreCase(sig);
+        String key = hasSession ? sessionKeys.get(peer) : TOKEN;
+        if (sign(peer, method, path, canon, body, key).equalsIgnoreCase(sig)) return true;
+        if (bootstrap && hasSession) {
+            return sign(peer, method, path, canon, body, TOKEN).equalsIgnoreCase(sig);
+        }
+        return false;
     }
 
     private String signedUrl(Device d, String path, Map<String, String> params, String method, byte[] body) {
@@ -257,8 +270,9 @@ public final class LanCore {
         all.put("n", java.util.UUID.randomUUID().toString().replace("-", ""));
         all.put("v", "2");
         String p = nullToEmpty(path);
-        boolean pairing = "/pair".equals(p) || "/pair-result".equals(p) || "/unpair".equals(p);
-        all.put("s", sign(d.id, method, path, canonicalFromMap(all), body, pairing ? TOKEN : null));
+        // 配对握手用静态令牌；其余接口（包括 /unpair）必须用会话密钥。
+        boolean bootstrap = "/pair".equals(p) || "/pair-result".equals(p);
+        all.put("s", sign(d.id, method, path, canonicalFromMap(all), body, bootstrap ? TOKEN : null));
         Uri.Builder b = Uri.parse(base(d) + path).buildUpon().appendQueryParameter("k", TOKEN);
         for (Map.Entry<String, String> e : all.entrySet()) b.appendQueryParameter(e.getKey(), e.getValue());
         return b.toString();
@@ -301,6 +315,17 @@ public final class LanCore {
     }
     public Device getConnectedDevice() { return connectedPeer; }
     public boolean isConnectedTo(String id) { return id != null && id.equals(connectedPeerId); }
+
+    /** 设置互传 / 远控是否允许；关闭远控时立即撤销当前授权并停止共享。 */
+    public void setFeatures(boolean transfer, boolean control) {
+        transferEnabled = transfer;
+        boolean wasRemote = remoteEnabled;
+        remoteEnabled = control;
+        if (!control && wasRemote) {
+            clearControlState();
+            stopProjectionService();
+        }
+    }
 
     /** 把一段文本（例如剪贴板里的链接）发给已连接设备；调用方应在后台线程执行。 */
     public boolean sendText(String text) {
@@ -657,6 +682,10 @@ public final class LanCore {
                     respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/files".equals(path)) {
+                if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "transfer disabled".getBytes());
+                    return;
+                }
                 String dir = decode(uri.getQueryParameter("dir"));
                 JSONArray files = listFiles(dir);
                 if (files == null) {
@@ -666,8 +695,16 @@ public final class LanCore {
                     respond(out, 200, "application/json; charset=utf-8", files.toString().getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/dl".equals(path)) {
+                if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "transfer disabled".getBytes());
+                    return;
+                }
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
             } else if ("/ul".equals(path)) {
+                if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "transfer disabled".getBytes());
+                    return;
+                }
                 long off = parseLong(uri.getQueryParameter("off"));
                 long total = parseLong(uri.getQueryParameter("size"));
                 boolean last = "1".equals(uri.getQueryParameter("last"));
@@ -675,7 +712,7 @@ public final class LanCore {
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/screen".equals(path)) {
                 // 只有当前被授权的主控端才能取帧，防止配对后任意设备直接窥屏。
-                if (!isControlActiveFor(uri.getQueryParameter("id"))) {
+                if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
@@ -692,7 +729,7 @@ public final class LanCore {
                 }
             } else if ("/screen-stream".equals(path)) {
                 // 长连接推帧：每帧 4 字节大端长度 + JPEG。主控端不用再每 600ms 发一次请求。
-                if (!isControlActiveFor(uri.getQueryParameter("id"))) {
+                if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
@@ -710,6 +747,14 @@ public final class LanCore {
                 if (isPrivate(remoteIp) && !isLoopback(remoteIp)) ip = remoteIp;
                 else if (isPrivate(rip)) ip = rip;
                 else ip = remoteIp;
+                if (!pairRateAllowed(remoteIp)) {
+                    respond(out, 429, "text/plain", "too many requests".getBytes());
+                    return;
+                }
+                if (!transferEnabled && !remoteEnabled) {
+                    respond(out, 200, "text/plain", "no".getBytes());
+                    return;
+                }
                 if (rid.isEmpty() || !isPrivate(ip)) {
                     respond(out, 400, "text/plain", "bad request".getBytes());
                 } else if (isConnectedTo(rid)) {
@@ -725,6 +770,7 @@ public final class LanCore {
                     if (answeredAt != null && System.currentTimeMillis() - answeredAt > 60000) {
                         pairAnswers.remove(rid);
                         pairAnswerTimes.remove(rid);
+                        pairAnswerIps.remove(rid);
                     }
                     if (old != null || pairAnswers.containsKey(rid)) {
                         respond(out, 200, "text/plain", "wait".getBytes());
@@ -733,6 +779,7 @@ public final class LanCore {
                                 nullToEmpty(uri.getQueryParameter("t")), ip,
                                 parseInt(uri.getQueryParameter("p"), HTTP_PORT));
                         pairRequests.put(rid, req);
+                        pairAnswerIps.put(rid, remoteIp);
                         pairAnswers.remove(rid);
                         pairAnswerTimes.remove(rid);
                         try { callback.onPairRequest(req); } catch (Throwable ignored) { }
@@ -742,21 +789,37 @@ public final class LanCore {
             } else if ("/pair-result".equals(path)) {
                 // 发起方轮询：已连接 / 我是否同意 / 拒绝它的申请
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
+                String remoteIp = hostOf(socket.getInetAddress());
+                String expectedIp = pairAnswerIps.get(rid);
+                if (expectedIp != null && !expectedIp.equals(remoteIp)) {
+                    respond(out, 403, "text/plain", "wrong peer".getBytes());
+                    return;
+                }
                 Boolean ans = pairAnswers.get(rid);
                 String result = isConnectedTo(rid) ? "ok" : (ans == null ? "wait" : (ans ? "ok" : "no"));
                 if ("ok".equals(result) && sessionKeys.containsKey(rid)) result += ":" + sessionKeys.get(rid);
                 respond(out, 200, "text/plain", result.getBytes(StandardCharsets.UTF_8));
                 if (!"wait".equals(result) && !isConnectedTo(rid)) {
-                    pairAnswers.remove(rid); pairAnswerTimes.remove(rid); pairRequests.remove(rid);
+                    pairAnswers.remove(rid); pairAnswerTimes.remove(rid);
+                    pairAnswerIps.remove(rid); pairRequests.remove(rid);
                 }
             } else if ("/unpair".equals(path)) {
                 // 对端主动断开：同步清除本机状态（clearConnected 会停止被控共享）
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
-                if (isConnectedTo(rid)) clearConnected();
+                if (!isConnectedTo(rid)) {
+                    respond(out, 403, "text/plain", "not connected".getBytes());
+                    return;
+                }
+                // 明确解除配对：会话密钥一并作废，避免旧密钥继续可用。
+                clearConnected(true);
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/control-request".equals(path)) {
                 String cid = nullToEmpty(uri.getQueryParameter("cid"));
                 String requester = nullToEmpty(uri.getQueryParameter("id"));
+                if (!remoteEnabled) {
+                    respond(out, 200, "text/plain", "no".getBytes());
+                    return;
+                }
                 if (cid.isEmpty()) {
                     respond(out, 403, "text/plain", "bad request".getBytes());
                 } else {
@@ -797,6 +860,8 @@ public final class LanCore {
                 String requester = nullToEmpty(uri.getQueryParameter("id"));
                 if (!isConnectedTo(requester)) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
+                } else if (!remoteEnabled) {
+                    respond(out, 200, "text/plain", "no".getBytes());
                 } else {
                     String result;
                     if (activeControlCid != null && requester.equals(activeControllerId)) {
@@ -837,7 +902,7 @@ public final class LanCore {
                     respond(out, 200, "text/plain", "ok".getBytes());
                 }
             } else if ("/input".equals(path)) {
-                if (!isControlActiveFor(uri.getQueryParameter("id"))) {
+                if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
@@ -845,7 +910,7 @@ public final class LanCore {
                 respond(out, ok ? 200 : 503, "text/plain", (ok ? "ok" : "no accessibility").getBytes());
             } else if ("/clip".equals(path)) {
                 // 文本 / 剪贴板互传：只接受已配对设备，收到后直接写入系统剪贴板。
-                if (!isConnectedTo(uri.getQueryParameter("id"))) {
+                if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
                 } else {
                     String text = new String(body, StandardCharsets.UTF_8);
@@ -866,7 +931,7 @@ public final class LanCore {
                 }
             } else if ("/text-focus".equals(path)) {
                 // 主控端轮询：当前焦点是不是可编辑输入框，用来决定是否自动弹输入法。
-                if (!isControlActiveFor(uri.getQueryParameter("id"))) {
+                if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
@@ -1052,6 +1117,19 @@ public final class LanCore {
         controlAnswers.clear();
     }
 
+    /** 同一来源 10 秒内最多 6 次配对申请，避免弹窗被刷屏。 */
+    private synchronized boolean pairRateAllowed(String ip) {
+        if (ip == null || ip.isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        long[] old = pairRate.get(ip);
+        if (old == null || now - old[1] > 10000) {
+            pairRate.put(ip, new long[]{1, now});
+            return true;
+        }
+        old[0]++;
+        return old[0] <= 6;
+    }
+
     /** 正在推流/拉流说明对端还活着，刷新连接心跳，避免满速 Wi-Fi 丢掉 UDP hello 后误判断开。 */
     private void notePeerAlive(String peerId) {
         if (peerId != null && peerId.equals(connectedPeerId))
@@ -1083,7 +1161,7 @@ public final class LanCore {
             byte[] lenBuf = new byte[4];
             int frameInterval = Math.max(4, 1000 / fps);
             long pollMs = Math.max(2, Math.min(8, frameInterval / 4));
-            while (running && isControlActiveFor(controllerId)) {
+            while (running && remoteEnabled && isControlActiveFor(controllerId)) {
                 notePeerAlive(controllerId);
                 LanScreenService.Frame frame = LanScreenService.isProjecting()
                         ? LanScreenService.acquireFrame() : null;
@@ -1237,19 +1315,25 @@ public final class LanCore {
     /** 断开连接：清除本机状态并通知对端同步清除。 */
     public void disconnect() {
         Device d = connectedPeer;
+        final String oldId = connectedPeerId;
         if (d == null && connectedPeerId != null) d = devices.get(connectedPeerId);
+        // 先清连接状态但保留会话密钥，后面的 /unpair 还需要它来签名；
+        // 通知发送完再吊销，避免“本机已断开、对端还连着”的残留授权。
         clearConnected();
         final Device target = d;
-        if (target != null) pool.execute(() -> {
-            // 重试几次，避免一次 UDP/TCP 丢包让对端一直停在"已连接"。
-            for (int i = 0; i < 3; i++) {
-                try {
-                    httpGetRaw(signedUrl(target, "/unpair", null, "GET", null));
-                    break;
-                } catch (Throwable ignored) {
-                    sleep(300);
+        pool.execute(() -> {
+            if (target != null) {
+                // 重试几次，避免一次 UDP/TCP 丢包让对端一直停在"已连接"。
+                for (int i = 0; i < 3; i++) {
+                    try {
+                        httpGetRaw(signedUrl(target, "/unpair", null, "GET", null));
+                        break;
+                    } catch (Throwable ignored) {
+                        sleep(300);
+                    }
                 }
             }
+            if (oldId != null) revokePeerSession(oldId);
         });
     }
 
@@ -1270,16 +1354,45 @@ public final class LanCore {
         try { callback.onConnectionChanged(); } catch (Throwable ignored) { }
     }
 
-    private void clearConnected() {
+    private void clearConnected() { clearConnected(false); }
+
+    private void clearConnected(boolean revoke) {
         boolean changed;
-        synchronized (connLock) { changed = connectedPeerId != null; connectedPeerId = null; connectedPeer = null; }
+        String oldPeerId;
+        synchronized (connLock) {
+            oldPeerId = connectedPeerId;
+            changed = oldPeerId != null;
+            connectedPeerId = null;
+            connectedPeer = null;
+        }
         peerClaimsMeAt = 0;
+        // 待领取的配对答复必须清掉：否则断开后 60 秒内轮询 /pair-result
+        // 还能拿到旧的 ok，出现“已断开却自动连回”的假连接。
+        if (oldPeerId != null) {
+            pairAnswers.remove(oldPeerId);
+            pairAnswerTimes.remove(oldPeerId);
+            pairAnswerIps.remove(oldPeerId);
+            pairRequests.remove(oldPeerId);
+            // 明确解除配对时连会话密钥一起作废；心跳超时保留密钥，
+            // 允许同一台已配对设备用 /control-request 重新同步状态。
+            if (revoke) sessionKeys.remove(oldPeerId);
+        }
         // 断开时立即撤销申请并停止被控：否则对端断开后手机还在后台共享屏幕。
         boolean wasControlling = activeControlCid != null;
         clearControlState();
         if (wasControlling) stopProjectionService();
         syncDeviceFlags();
         if (changed) { try { callback.onConnectionChanged(); } catch (Throwable ignored) { } }
+    }
+
+    private void revokePeerSession(String peerId) {
+        sessionKeys.remove(peerId);
+        pairAnswers.remove(peerId);
+        pairAnswerTimes.remove(peerId);
+        pairAnswerIps.remove(peerId);
+        pairRequests.remove(peerId);
+        controlRequests.clear();
+        controlAnswers.clear();
     }
 
     private void syncDeviceFlags() {

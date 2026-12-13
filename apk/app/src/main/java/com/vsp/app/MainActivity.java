@@ -2448,6 +2448,7 @@ public class MainActivity extends Activity {
                 });
             }
         });
+        lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
         ensureNotificationPermission();
         lan.start();
     }
@@ -3153,6 +3154,7 @@ public class MainActivity extends Activity {
             lanTransferEnabled = checked;
             if (checked) lanNetPermissionAsked = false;
             saveLanSettings();
+            if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
             applyLanToggleUi();
         });
         box.addView(transferSwitch);
@@ -3167,6 +3169,7 @@ public class MainActivity extends Activity {
             lanRemoteEnabled = checked;
             if (checked) lanNetPermissionAsked = false;
             saveLanSettings();
+            if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
             applyLanToggleUi();
         });
         box.addView(controlSwitch);

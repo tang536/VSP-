@@ -134,6 +134,14 @@ public sealed class LanService : IDisposable
     // 配对后为每台设备生成会话密钥，后续请求用 HMAC-SHA256 签名，不再只靠明文静态令牌。
     private readonly ConcurrentDictionary<string, string> _sessionKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _seenNonces = new(StringComparer.OrdinalIgnoreCase);
+    // 配对答复与来源 IP 绑定：会话密钥只交给发起方，同网段其他设备拿设备 Id
+    // 轮询 /pair-result 也骗不走密钥。
+    private readonly ConcurrentDictionary<string, string> _pairAnswerIps = new(StringComparer.OrdinalIgnoreCase);
+    // 配对申请限速：防止局域网里有人反复刷确认弹窗。
+    private readonly ConcurrentDictionary<string, (int Count, long Start)> _pairRate = new(StringComparer.OrdinalIgnoreCase);
+    // 互传 / 远控开关必须由服务端真正生效，不能只在 UI 上隐藏入口。
+    private volatile bool _transferEnabled = true;
+    private volatile bool _remoteEnabled = true;
     private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(8) };
     // 子网 TCP 探测要扫 254 个地址，必须用毫秒级超时，不能套普通请求的 8 秒。
     // 局域网地址绝不能走系统代理，否则公司/校园网的代理会把探测全部吞掉。
@@ -221,7 +229,9 @@ public sealed class LanService : IDisposable
 
     private bool Verify(IReadOnlyDictionary<string, string> qs, string method, string path, byte[] body)
     {
-        if (!qs.TryGetValue("v", out var v) || v != "2") return true; // 兼容旧版客户端
+        // 所有接口都必须带 v2 签名；曾经这里对旧客户端直接放行，等于同网段
+        // 任何人只要不带 v=2 就能读文件 / 窥屏。宁可要求两端同时升级。
+        if (!qs.TryGetValue("v", out var v) || v != "2") return false;
         if (!qs.TryGetValue("s", out var sig) || string.IsNullOrEmpty(sig)) return false;
         if (!qs.TryGetValue("n", out var nonce) || string.IsNullOrEmpty(nonce)) return false;
 
@@ -231,16 +241,25 @@ public sealed class LanService : IDisposable
         if (!_seenNonces.TryAdd(nonce, now)) return false;
 
         var peer = qs.GetValueOrDefault("id") ?? "";
-        var pairing = path is "/pair" or "/pair-result" or "/unpair";
+        // 静态令牌只用于配对握手和发现探测；文件、剪贴板、远控等业务接口
+        // 必须使用配对后生成的会话密钥，否则同网段任何人拿公开令牌就能访问。
+        var bootstrap = path is "/hello" or "/pair" or "/pair-result";
+        var hasSession = _sessionKeys.TryGetValue(peer, out var sessionKey);
+        if (!bootstrap && !hasSession) return false;
         var canonical = CanonicalQuery(qs);
-        var expected = Sign(peer, method, path, canonical, body, pairing ? Token : null);
+        var verifyKey = hasSession ? sessionKey : Token;
+        var expected = Sign(peer, method, path, canonical, body, verifyKey);
         if (CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(sig.ToLowerInvariant())))
             return true;
-        // 兼容会话密钥还没同步完成的窗口：静态令牌也认，避免配对刚完成时远控/断开消息丢失。
-        var fallback = Sign(peer, method, path, canonical, body, Token);
-        return CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(fallback), Encoding.UTF8.GetBytes(sig.ToLowerInvariant()));
+        // 配对握手在会话密钥生成前后都可能重试，兼容静态令牌签名。
+        if (bootstrap && hasSession)
+        {
+            var fallback = Sign(peer, method, path, canonical, body, Token);
+            return CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(fallback), Encoding.UTF8.GetBytes(sig.ToLowerInvariant()));
+        }
+        return false;
     }
 
     private string SignedUrl(LanDevice dev, string path, Dictionary<string, string>? query = null,
@@ -250,15 +269,28 @@ public sealed class LanService : IDisposable
         query["id"] = DeviceId;
         query["n"] = Guid.NewGuid().ToString("N");
         query["v"] = "2";
-        var pairing = path is "/pair" or "/pair-result" or "/unpair";
+        // 配对握手用静态令牌；其余接口（包括 /unpair）必须用会话密钥。
+        var bootstrap = path is "/pair" or "/pair-result";
         query["s"] = Sign(dev.Id, method, path, CanonicalQuery(query), body ?? [],
-            pairing ? Token : null);
+            bootstrap ? Token : null);
         var text = string.Join("&", query.Select(x => $"{x.Key}={Uri.EscapeDataString(x.Value)}"));
         return $"http://{dev.Ip}:{dev.Port}{path}?k={Token}&{text}";
     }
 
     public string LocalIp { get; private set; } = "127.0.0.1";
     public string ShareRoot => _shareRoot;
+    /// <summary>是否允许互传文件（服务端强制，不只是 UI 开关）。</summary>
+    public bool TransferEnabled { get => _transferEnabled; set => _transferEnabled = value; }
+    /// <summary>是否允许远程控制（服务端强制，不只是 UI 开关）。</summary>
+    public bool RemoteEnabled
+    {
+        get => _remoteEnabled;
+        set
+        {
+            _remoteEnabled = value;
+            if (!value) ClearControlState();
+        }
+    }
     /// <summary>本机在局域网里的设备 Id（诊断/回环测试用）。</summary>
     public string SelfId => _deviceId;
     /// <summary>发现/HTTP 服务启动失败时非空，UI 必须显示出来，不能静默失败。</summary>
@@ -358,7 +390,7 @@ public sealed class LanService : IDisposable
                     {
                         var r = await _udp!.ReceiveAsync(ct);
                         var ip = r.RemoteEndPoint.Address;
-                        if (!IsPrivateOrLoopback(ip.ToString()) || _localIps.Contains(ip.ToString())) continue;
+                        if (!IsLanAddress(ip.ToString()) || _localIps.Contains(ip.ToString())) continue;
                         using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(r.Buffer));
                         var root = doc.RootElement;
                         if (!root.TryGetProperty("k", out var k) || k.GetString() != Token) continue;
@@ -679,24 +711,36 @@ public sealed class LanService : IDisposable
                 case "/hello": Respond(stream, 200, $"{_deviceName}|pc"); break;
                 case "/screens":
                     // 主控端用这个列表做多显示器切换；单屏时只返回一项。
+                    if (!_remoteEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                    { Respond(stream, 403, "remote disabled"); break; }
                     await RespondJsonAsync(stream, DxgiScreenCapture.EnumerateOutputs());
                     break;
                 case "/files":
                     {
                         // 返回 null 表示目录读取失败；空列表只代表目录确实为空。
+                        if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                        { Respond(stream, 403, "transfer disabled"); break; }
                         var files = ListFiles(qs.GetValueOrDefault("dir"));
                         if (files is null) Respond(stream, 500, "read failed");
                         else await RespondJsonAsync(stream, files);
                         break;
                     }
-                case "/dl": await ServeDownloadAsync(stream, qs.GetValueOrDefault("path"), headers.GetValueOrDefault("Range")); break;
-                case "/ul": await ReceiveUploadAsync(stream, qs.GetValueOrDefault("name"), body,
+                case "/dl":
+                    if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                    { Respond(stream, 403, "transfer disabled"); break; }
+                    await ServeDownloadAsync(stream, qs.GetValueOrDefault("path"), headers.GetValueOrDefault("Range"));
+                    break;
+                case "/ul":
+                    if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                    { Respond(stream, 403, "transfer disabled"); break; }
+                    await ReceiveUploadAsync(stream, qs.GetValueOrDefault("name"), body,
                                long.TryParse(qs.GetValueOrDefault("off"), out var off) ? off : 0,
                                long.TryParse(qs.GetValueOrDefault("size"), out var total) ? total : 0,
-                               qs.GetValueOrDefault("last") == "1"); break;
+                               qs.GetValueOrDefault("last") == "1");
+                    break;
                 case "/screen":
                     // 只有当前被授权的主控端才能取帧，防止配对后任意设备直接窥屏。
-                    if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeScreenAsync(stream, qs.GetValueOrDefault("q"));
                     break;
@@ -704,26 +748,26 @@ public sealed class LanService : IDisposable
                     // 长连接持续推帧：每帧 4 字节大端长度 + JPEG。
                     // 轮询一帧要一次完整 HTTP 往返，延迟被固定间隔和慢启动放大；
                     // 流式连接只在授权期间保持一次握手。
-                    if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "",
                         qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
                     break;
                 case "/input":
-                    if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ReceiveInputAsync(stream, body);
                     break;
                 case "/text-focus":
                     // 手机端轮询当前焦点是否是输入框，用来决定何时自动弹出输入法。
-                    if (!IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     Respond(stream, 200, IsTextInputFocused() ? "1" : "0");
                     break;
                 case "/clip":
                     {
                         // 文本 / 剪贴板互传：只接受已连接设备，最多 200 KB。
-                        if (!IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                        if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                         { Respond(stream, 403, "not connected"); break; }
                         var text = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 200_000));
                         try { TextReceived?.Invoke(text); } catch { }
@@ -738,10 +782,19 @@ public sealed class LanService : IDisposable
                         var remoteIp = remote is { Address.AddressFamily: AddressFamily.InterNetwork }
                             ? remote.Address.ToString() : "";
                         var reportedIp = qs.GetValueOrDefault("ip") ?? "";
-                        var ip = IsPrivateOrLoopback(remoteIp) && remoteIp != "127.0.0.1"
-                            ? remoteIp
-                            : reportedIp;
-                        if (!IsPrivateOrLoopback(ip)) ip = remoteIp;
+                        var ip = IsLanAddress(remoteIp) ? remoteIp : reportedIp;
+                        if (!IsLanAddress(ip)) ip = remoteIp;
+                        // 连配对申请都刷屏的设备直接限速，不让弹窗无限出现。
+                        if (!PairRateAllowed(remoteIp))
+                        {
+                            Respond(stream, 429, "too many requests");
+                            break;
+                        }
+                        if (!_transferEnabled && !_remoteEnabled)
+                        {
+                            Respond(stream, 200, "no");
+                            break;
+                        }
                         var req = new LanPairRequest
                         {
                             Id = qs.GetValueOrDefault("id") ?? "",
@@ -751,7 +804,7 @@ public sealed class LanService : IDisposable
                             Port = int.TryParse(qs.GetValueOrDefault("p"), out var pp) && pp > 0 && pp < 65536
                                 ? pp : HttpPort,
                         };
-                        if (string.IsNullOrEmpty(req.Id) || !IsPrivateOrLoopback(req.Ip))
+                        if (string.IsNullOrEmpty(req.Id) || !IsLanAddress(req.Ip))
                         {
                             Respond(stream, 400, "bad request");
                             break;
@@ -772,6 +825,7 @@ public sealed class LanService : IDisposable
                         {
                             _pairAnswers.TryRemove(req.Id, out _);
                             _pairAnswerTimes.TryRemove(req.Id, out _);
+                            _pairAnswerIps.TryRemove(req.Id, out _);
                         }
 
                         if (_pairRequests.ContainsKey(req.Id) || _pairAnswers.ContainsKey(req.Id))
@@ -784,6 +838,8 @@ public sealed class LanService : IDisposable
                             _pairRequests[req.Id] = req;
                             _pairAnswers.TryRemove(req.Id, out _);
                             _pairAnswerTimes.TryRemove(req.Id, out _);
+                            // 记住实际 TCP 来源，轮询结果时只把会话密钥交给这个地址。
+                            _pairAnswerIps[req.Id] = remoteIp;
                             try { PairRequested?.Invoke(req); } catch { }
                             Respond(stream, 200, "ok");
                         }
@@ -793,6 +849,15 @@ public sealed class LanService : IDisposable
                     {
                         // 发起方轮询：已连接/我是否同意/拒绝它的申请。
                         var rid = qs.GetValueOrDefault("id") ?? "";
+                        var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
+                        // 会话密钥只交给真正发起配对的那台设备；同网段其他人即使
+                        // 知道设备 Id，也不能靠轮询这个接口把密钥骗走。
+                        if (_pairAnswerIps.TryGetValue(rid, out var answerIp)
+                            && !string.IsNullOrEmpty(answerIp) && answerIp != remoteIp)
+                        {
+                            Respond(stream, 403, "wrong peer");
+                            break;
+                        }
                         var answer = IsConnectedTo(rid) ? "ok"
                             : _pairAnswers.TryGetValue(rid, out var a) ? (a ? "ok" : "no") : "wait";
                         // 同意配对时把本次会话密钥交给发起方，之后的请求用 HMAC 签名。
@@ -803,6 +868,7 @@ public sealed class LanService : IDisposable
                         {
                             _pairAnswers.TryRemove(rid, out _);
                             _pairAnswerTimes.TryRemove(rid, out _);
+                            _pairAnswerIps.TryRemove(rid, out _);
                             _pairRequests.TryRemove(rid, out _);
                         }
                         break;
@@ -811,8 +877,10 @@ public sealed class LanService : IDisposable
                     {
                         // 对端主动断开：同步清除本机连接状态。
                         var rid = qs.GetValueOrDefault("id") ?? "";
-                        if (IsConnectedTo(rid)) ClearConnected();
-                        if (!string.IsNullOrEmpty(rid) && rid == _activeControllerId) ClearControlState();
+                        if (!IsConnectedTo(rid))
+                        { Respond(stream, 403, "not connected"); break; }
+                        // 明确解除配对：会话密钥一并作废，避免旧密钥继续可用。
+                        ClearConnected(revoke: true);
                         Respond(stream, 200, "ok");
                         break;
                     }
@@ -821,6 +889,8 @@ public sealed class LanService : IDisposable
                         var cid = qs.GetValueOrDefault("cid") ?? "";
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         if (string.IsNullOrEmpty(cid)) { Respond(stream, 403, "bad request"); break; }
+                        if (!_remoteEnabled)
+                        { Respond(stream, 200, "no"); break; }
                         if (!IsConnectedTo(rid))
                         {
                             // 会话密钥还在说明之前配对过：借这次申请把两端状态重新同步回来。
@@ -876,6 +946,8 @@ public sealed class LanService : IDisposable
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         if (!IsConnectedTo(rid))
                         { Respond(stream, 403, "not connected"); break; }
+                        if (!_remoteEnabled)
+                        { Respond(stream, 200, "no"); break; }
                         string result;
                         if (_activeControlCid is not null && rid == _activeControllerId)
                         {
@@ -2001,6 +2073,7 @@ public sealed class LanService : IDisposable
         _pairRequests.TryRemove(reqId, out _);
         _pairAnswers[reqId] = accept;
         _pairAnswerTimes[reqId] = DateTime.Now;
+        _pairAnswerIps.TryAdd(reqId, req.Ip);
         if (accept)
         {
             _sessionKeys[reqId] = Guid.NewGuid().ToString("N");
@@ -2029,26 +2102,31 @@ public sealed class LanService : IDisposable
     public void Disconnect()
     {
         LanDevice? dev;
+        string? oldPeerId;
         lock (_connLock)
         {
+            oldPeerId = _connectedPeerId;
             dev = _connectedPeer;
             if (dev is null && _connectedPeerId is not null)
                 _devices.TryGetValue(_connectedPeerId, out dev);
         }
+        // 先清连接状态但保留会话密钥，后面的 /unpair 还需要它来签名；
+        // 通知发送完再吊销，避免“本机已断开、对端还连着”的残留授权。
         ClearConnected();
-        if (dev is not null)
+        var target = dev;
+        _ = Task.Run(async () =>
         {
-            var target = dev;
-            // 重试几次，避免单个 UDP/TCP 丢包让对端一直留在"已连接"。
-            _ = Task.Run(async () =>
+            if (target is not null)
             {
+                // 重试几次，避免单个 UDP/TCP 丢包让对端一直留在"已连接"。
                 for (var i = 0; i < 3; i++)
                 {
                     try { await _client.GetStringAsync(SignedUrl(target, "/unpair")); break; }
                     catch { await Task.Delay(300); }
                 }
-            });
-        }
+            }
+            if (!string.IsNullOrEmpty(oldPeerId)) RevokePeerSession(oldPeerId);
+        });
     }
 
     private void SetConnected(LanDevice dev)
@@ -2059,15 +2137,45 @@ public sealed class LanService : IDisposable
         try { ConnectionChanged?.Invoke(); } catch { }
     }
 
-    private void ClearConnected()
+    private void ClearConnected(bool revoke = false)
     {
         bool changed;
-        lock (_connLock) { changed = _connectedPeerId is not null; _connectedPeerId = null; _connectedPeer = null; }
+        string? oldPeerId;
+        lock (_connLock)
+        {
+            oldPeerId = _connectedPeerId;
+            changed = oldPeerId is not null;
+            _connectedPeerId = null;
+            _connectedPeer = null;
+        }
         Interlocked.Exchange(ref _peerClaimsMeAt, 0);
+        // 待领取的配对答复必须清掉：否则断开后 60 秒内轮询 /pair-result
+        // 还能拿到旧的 ok，出现“已断开却自动连回”的假连接。
+        if (oldPeerId is not null)
+        {
+            _pairAnswers.TryRemove(oldPeerId, out _);
+            _pairAnswerTimes.TryRemove(oldPeerId, out _);
+            _pairAnswerIps.TryRemove(oldPeerId, out _);
+            _pairRequests.TryRemove(oldPeerId, out _);
+            // 明确解除配对时连会话密钥一起作废；心跳超时保留密钥，
+            // 允许同一台已配对设备用 /control-request 重新同步状态。
+            if (revoke) _sessionKeys.TryRemove(oldPeerId, out _);
+        }
         // 断开时立即撤销远控授权，避免旧主控端在重连前继续取帧。
         ClearControlState();
         SyncDeviceFlags();
         if (changed) { try { ConnectionChanged?.Invoke(); } catch { } }
+    }
+
+    private void RevokePeerSession(string peerId)
+    {
+        _sessionKeys.TryRemove(peerId, out _);
+        _pairAnswers.TryRemove(peerId, out _);
+        _pairAnswerTimes.TryRemove(peerId, out _);
+        _pairAnswerIps.TryRemove(peerId, out _);
+        _pairRequests.TryRemove(peerId, out _);
+        _controlRequests.Clear();
+        _controlAnswers.Clear();
     }
 
     private void SyncDeviceFlags()
@@ -2078,14 +2186,25 @@ public sealed class LanService : IDisposable
         if (peer is not null) peer.IsConnected = true;
     }
 
-    private static bool IsPrivateOrLoopback(string ipText)
+    // 模拟器/同机回环测试默认关闭；需要时用环境变量显式打开，发布版仍只收私网地址。
+    private static bool AllowLoopback =>
+        string.Equals(Environment.GetEnvironmentVariable("VSP_LAN_ALLOW_LOOPBACK"), "1", StringComparison.Ordinal);
+
+    private static bool IsLanAddress(string ipText)
     {
-        if (System.Net.IPAddress.TryParse(ipText, out var ip))
-        {
-            if (System.Net.IPAddress.IsLoopback(ip)) return true;
-            return IsPrivate(ip);
-        }
-        return false;
+        if (!IPAddress.TryParse(ipText, out var ip)) return false;
+        return IsPrivate(ip) || (AllowLoopback && IPAddress.IsLoopback(ip));
+    }
+
+    /// <summary>同一来源 10 秒内最多 6 次配对申请，避免弹窗被刷屏。</summary>
+    private bool PairRateAllowed(string ip)
+    {
+        if (string.IsNullOrEmpty(ip)) return false;
+        var now = Environment.TickCount64;
+        var entry = _pairRate.AddOrUpdate(ip,
+            _ => (1, now),
+            (_, old) => now - old.Start > 10_000 ? (1, now) : (old.Count + 1, old.Start));
+        return entry.Count <= 6;
     }
 
     // ---------------- 工具 ----------------

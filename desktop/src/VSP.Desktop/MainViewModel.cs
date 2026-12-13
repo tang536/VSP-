@@ -616,13 +616,25 @@ public sealed class MainViewModel : BindableBase
     public bool LanTransferEnabled
     {
         get => _services.Settings.LanTransferEnabled;
-        set { _services.Settings.LanTransferEnabled = value; Raise(nameof(LanTransferEnabled)); Raise(nameof(LanAnyEnabled)); }
+        set
+        {
+            _services.Settings.LanTransferEnabled = value;
+            if (_lan is not null) _lan.TransferEnabled = value;
+            Raise(nameof(LanTransferEnabled));
+            Raise(nameof(LanAnyEnabled));
+        }
     }
 
     public bool LanRemoteEnabled
     {
         get => _services.Settings.LanRemoteEnabled;
-        set { _services.Settings.LanRemoteEnabled = value; Raise(nameof(LanRemoteEnabled)); Raise(nameof(LanAnyEnabled)); }
+        set
+        {
+            _services.Settings.LanRemoteEnabled = value;
+            if (_lan is not null) _lan.RemoteEnabled = value;
+            Raise(nameof(LanRemoteEnabled));
+            Raise(nameof(LanAnyEnabled));
+        }
     }
 
     public bool LanNotifyAvailable
@@ -1984,7 +1996,11 @@ public sealed class MainViewModel : BindableBase
     {
         try
         {
-            _lan = new LanService(Environment.MachineName, DownloadDir);
+            _lan = new LanService(Environment.MachineName, DownloadDir)
+            {
+                TransferEnabled = LanTransferEnabled,
+                RemoteEnabled = LanRemoteEnabled,
+            };
             _lan.DevicesChanged += () => Dispatch(() => RefreshLanDevices());
             _lan.ConnectionChanged += () => Dispatch(OnLanConnectionChanged);
             _lan.PairRequested += req => Dispatch(() =>
