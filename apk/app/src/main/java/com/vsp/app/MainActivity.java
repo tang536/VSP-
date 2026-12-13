@@ -9,6 +9,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.animation.ValueAnimator;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
@@ -223,6 +224,8 @@ public class MainActivity extends Activity {
     private Python py;
     private volatile boolean pyReady = false;
     private volatile String lastTasksJson = "";
+    private volatile int lastRunningCount;
+    private boolean notifPermissionPrompted;
     private String lastFormatTaskSig = "";
     private volatile String downloadDir = "";
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -978,41 +981,206 @@ public class MainActivity extends Activity {
         Intent intent = pendingIntent;
         if (intent == null) return;
         pendingIntent = null;
+        // 下载完成通知点按回来：直接落到下载队列，而不是停在解析页。
+        if (intent.getBooleanExtra(DownloadService.EXTRA_OPEN_QUEUE, false)) {
+            switchPage(PAGE_QUEUE);
+            return;
+        }
         String action = intent.getAction();
-        if (Intent.ACTION_SEND.equals(action)) {
+        if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             String type = intent.getType();
-            if ("text/plain".equals(type)) {
-                String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-                if (text != null) {
-                    String url = text.trim();
-                    int i = url.indexOf("http");
-                    if (i > 0) url = url.substring(i);
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
-                        urlInput.setText(url);
-                        doParse();
-                        return;
-                    }
-                }
-            } else if (type != null && (type.startsWith("video/") || type.startsWith("audio/") || type.startsWith("image/"))) {
-                Uri uri;
-                if (Build.VERSION.SDK_INT >= 33)
-                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
-                else
-                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (uri != null) importSharedMedia(uri, type);
+            // 文本分享优先：部分应用会把链接塞进 ClipData，EXTRA_TEXT 反而是空的。
+            if (type == null || type.startsWith("text/")) {
+                if (sharedTextToParse(intent)) return;
+            }
+            List<Uri> streams = sharedStreamUris(intent);
+            if (!streams.isEmpty() && (type == null || "*/*".equals(type) || isMediaMime(type))) {
+                importSharedMedia(streams, type);
                 return;
+            }
+            if (type == null || !type.startsWith("text/")) {
+                if (sharedTextToParse(intent)) return;
             }
             Toast.makeText(this, "暂不支持的分享内容", Toast.LENGTH_SHORT).show();
         } else if (Intent.ACTION_VIEW.equals(action)) {
             Uri data = intent.getData();
             if (data != null && ("http".equals(data.getScheme()) || "https".equals(data.getScheme()))) {
+                switchPage(PAGE_HOME);
                 urlInput.setText(data.toString());
                 doParse();
             }
         }
     }
 
-    private void importSharedMedia(Uri uri, String mime) {
+    /** 从分享文本里提取一条或多条链接并进入解析页；没有链接返回 false。 */
+    private boolean sharedTextToParse(Intent intent) {
+        String text = sharedText(intent);
+        List<String> urls = collectHttpUrls(text);
+        if (urls.isEmpty()) return false;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < urls.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(urls.get(i));
+        }
+        switchPage(PAGE_HOME);
+        urlInput.setText(sb.toString());
+        doParse();
+        return true;
+    }
+
+    /**
+     * 分享的正文可能只在 EXTRA_TEXT，也可能被放进 ClipData。
+     * 这里把两处都收进来，避免「分享到 VSP」偶尔提示不支持。
+     */
+    private String sharedText(Intent intent) {
+        StringBuilder sb = new StringBuilder();
+        CharSequence direct = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (direct != null && direct.length() > 0) sb.append(direct);
+        // 有的分享面板 EXTRA_TEXT 只放标题/半段正文，真正的链接在 ClipData 里；
+        // 两处都收进来，collectHttpUrls 会去重，不会重复解析同一条链接。
+        ClipData clip = intent.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                CharSequence text;
+                try {
+                    text = clip.getItemAt(i).coerceToText(this);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (text == null || text.length() == 0) continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(text);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** ACTION_SEND 的单个附件和 ACTION_SEND_MULTIPLE 的多个附件都转成 Uri 列表。 */
+    private List<Uri> sharedStreamUris(Intent intent) {
+        List<Uri> out = new ArrayList<>();
+        boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction());
+        if (multiple) {
+            try {
+                ArrayList<Uri> list;
+                if (Build.VERSION.SDK_INT >= 33)
+                    list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+                else
+                    list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (list != null) {
+                    for (Uri uri : list) if (uri != null && !out.contains(uri)) out.add(uri);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (out.isEmpty()) {
+                // 少数第三方分享面板把附件塞成 String[] 而不是 Parcelable[]。
+                try {
+                    String[] strings = intent.getStringArrayExtra(Intent.EXTRA_STREAM);
+                    if (strings != null) {
+                        for (String s : strings) {
+                            Uri uri = s == null ? null : Uri.parse(s);
+                            if (uri != null && !out.contains(uri)) out.add(uri);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } else {
+            try {
+                Uri uri;
+                if (Build.VERSION.SDK_INT >= 33)
+                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+                else
+                    uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (uri != null) out.add(uri);
+            } catch (Throwable ignored) {
+            }
+            if (out.isEmpty()) {
+                try {
+                    String s = intent.getStringExtra(Intent.EXTRA_STREAM);
+                    if (s != null) out.add(Uri.parse(s));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        // 有的分享面板 EXTRA_STREAM 只带第一个附件，其余在 ClipData；合并去重。
+        try {
+            ClipData clip = intent.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    if (uri != null && !out.contains(uri)) out.add(uri);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private boolean isMediaMime(String mime) {
+        return mime != null && (mime.startsWith("image/")
+                || mime.startsWith("video/") || mime.startsWith("audio/"));
+    }
+
+    private int mediaTypeOf(String mime) {
+        if (mime == null) return TYPE_VIDEO;
+        if (mime.startsWith("image/")) return TYPE_IMAGE;
+        if (mime.startsWith("audio/")) return TYPE_AUDIO;
+        return TYPE_VIDEO;
+    }
+
+    /** 分享进来的媒体先落到下载目录，再交给播放器；多选同类型时可以直接左右滑。 */
+    private void importSharedMedia(List<Uri> uris, String fallbackType) {
+        if (uris == null || uris.isEmpty()) return;
+        Toast.makeText(this, uris.size() > 1 ? "正在导入 " + uris.size() + " 个文件…" : "正在导入…",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            List<SharedMedia> imported = new ArrayList<>();
+            int failed = 0;
+            for (Uri uri : uris) {
+                String mime = null;
+                try {
+                    mime = getContentResolver().getType(uri);
+                } catch (Throwable ignored) {
+                }
+                if (!isMediaMime(mime)) mime = fallbackType;
+                if (!isMediaMime(mime)) {
+                    failed++;
+                    continue;
+                }
+                File file = copySharedMedia(uri, mime);
+                if (file != null) imported.add(new SharedMedia(file, mediaTypeOf(mime)));
+                else failed++;
+            }
+            final int failedCount = failed;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (imported.isEmpty()) {
+                    Toast.makeText(this, "导入失败：无法读取分享的文件", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                SharedMedia first = imported.get(0);
+                List<MediaItem> siblings = new ArrayList<>();
+                for (SharedMedia item : imported) {
+                    if (item.type != first.type) continue;
+                    siblings.add(new MediaItem(item.file.getAbsolutePath(), item.file.getName(),
+                            item.file.length(), item.file.lastModified(), item.type, -1, 0));
+                }
+                int index = 0;
+                openPlayer(first.file.getAbsolutePath(), first.type, first.file.getName(), true,
+                        siblings.size() > 1 ? siblings : null, siblings.size() > 1 ? index : -1);
+                String msg = imported.size() == 1
+                        ? "已导入：" + first.file.getName()
+                        : "已导入 " + imported.size() + " 个文件";
+                if (failedCount > 0) msg += "，" + failedCount + " 个失败";
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            });
+        }, "vsp-share-import").start();
+    }
+
+    /** 只负责复制文件，不弹 Toast、不打开播放器，方便批量导入和后台线程调用。 */
+    private File copySharedMedia(Uri uri, String mime) {
+        File dest = null;
+        boolean copied = false;
         try {
             String name = null;
             android.database.Cursor c = getContentResolver().query(uri, null, null, null, null);
@@ -1021,20 +1189,56 @@ public class MainActivity extends Activity {
                 if (idx >= 0) name = c.getString(idx);
                 c.close();
             }
-            if (name == null || name.isEmpty()) name = "share-" + System.currentTimeMillis();
+            if (name == null || name.isEmpty()) {
+                String ext = mime.startsWith("image/") ? ".jpg"
+                        : mime.startsWith("audio/") ? ".m4a" : ".mp4";
+                name = "share-" + System.currentTimeMillis() + ext;
+            }
             File dir = mediaOutputDir();
-            File dest = new File(dir, new File(name).getName());
+            dest = uniqueMediaFile(dir, new File(name).getName());
             try (java.io.InputStream in = getContentResolver().openInputStream(uri);
                  java.io.OutputStream out = new java.io.FileOutputStream(dest)) {
+                if (in == null) return null;
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
-            int type = mime.startsWith("image/") ? TYPE_IMAGE : (mime.startsWith("audio/") ? TYPE_AUDIO : TYPE_VIDEO);
-            openPlayer(dest.getAbsolutePath(), type, dest.getName(), true);
-            Toast.makeText(this, "已导入：" + dest.getName(), Toast.LENGTH_SHORT).show();
+            copied = true;
+            return dest;
         } catch (Throwable t) {
-            Toast.makeText(this, "导入失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+            return null;
+        } finally {
+            // 复制中断（源文件被撤权 / 分享方提前退出）时别留下 0 字节的空壳文件。
+            if (!copied && dest != null) {
+                try {
+                    dest.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** 同名文件不覆盖已有下载，自动追加 (2)、(3)… */
+    private File uniqueMediaFile(File dir, String name) {
+        File dest = new File(dir, name);
+        if (!dest.exists()) return dest;
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 2; i < 1000; i++) {
+            File f = new File(dir, base + " (" + i + ")" + ext);
+            if (!f.exists()) return f;
+        }
+        return new File(dir, base + "-" + System.currentTimeMillis() + ext);
+    }
+
+    private static final class SharedMedia {
+        final File file;
+        final int type;
+
+        SharedMedia(File file, int type) {
+            this.file = file;
+            this.type = type;
         }
     }
 
@@ -2242,6 +2446,7 @@ public class MainActivity extends Activity {
             try {
                 py.getModule("vsp").callAttr("start_download", res.url, "url:" + res.url,
                         res.name, "", false, "", "", "", nameTemplate());
+                keepDownloadServiceAlive();
                 lastTasksJson = "";
                 refreshTasks();
                 ui.post(() -> Toast.makeText(this, "已加入下载队列：" + res.name, Toast.LENGTH_SHORT).show());
@@ -5472,6 +5677,7 @@ public class MainActivity extends Activity {
                 py.getModule("vsp").callAttr("start_download", pageUrl,
                         fmtId, title, thumb, merge,
                         "", "", "", nameTemplate());
+                keepDownloadServiceAlive();
                 lastTasksJson = "";
                 refreshTasks();
                 ui.post(() -> Toast.makeText(this, "已加入下载队列 · 我的 → 下载队列", Toast.LENGTH_SHORT).show());
@@ -7437,6 +7643,7 @@ public class MainActivity extends Activity {
                                 fmt.optBoolean("needsMerge", false), id, uploader, source,
                                 nameTemplate());
                         ok++;
+                        if (ok == 1) keepDownloadServiceAlive();
                     }
                 } catch (BatchCanceledException ce) {
                     break;
@@ -7687,6 +7894,14 @@ public class MainActivity extends Activity {
     }
 
     /** 真正入队的唯一入口：调用方必须在后台线程，返回 false 表示重复任务或无效格式。 */
+    /** 入队后立刻拉起前台保活服务，别等下一次 2 秒轮询才出现通知。 */
+    private void keepDownloadServiceAlive() {
+        try {
+            DownloadService.ensureStarted(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
+    }
+
     private boolean enqueueDownload(String pageUrl, String title, String thumb,
                                     JSONObject fmt, JSONObject data) {
         String formatId = fmt.optString("formatId", "");
@@ -7701,6 +7916,7 @@ public class MainActivity extends Activity {
                 data == null ? "" : data.optString("uploader", ""),
                 data == null ? "" : data.optString("source", ""),
                 nameTemplate());
+        keepDownloadServiceAlive();
         return true;
     }
 
@@ -13251,7 +13467,12 @@ public class MainActivity extends Activity {
             // 任务 JSON 没变也可能因为用户把已下载文件移走而需要重绘：
             // 文件存在性签名变化时同样走一次渲染，把对应条目置灰。
             String fileSig = taskFileSignature();
-            if (tasksJson.equals(lastTasksJson) && fileSig.equals(lastTaskFileSig)) return;
+            if (tasksJson.equals(lastTasksJson) && fileSig.equals(lastTaskFileSig)) {
+                // JSON 没变也要确认服务还活着：低内存时前台服务可能被系统收掉，
+                // 而 Python 下载线程仍在进程里跑，下一次轮询负责把它重新拉起来。
+                DownloadService.sync(getApplicationContext(), lastRunningCount);
+                return;
+            }
             lastTasksJson = tasksJson;
             lastTaskFileSig = fileSig;
             JSONArray arr = new JSONArray(tasksJson);
@@ -13276,7 +13497,13 @@ public class MainActivity extends Activity {
                 String st = o.optString("status", "");
                 if ("running".equals(st) || "paused".equals(st)) runningCount++;
             }
+            lastRunningCount = runningCount;
             DownloadService.sync(getApplicationContext(), runningCount);
+            // Android 13+ 没通知权限时前台服务通知不可见，第一次开始下载时问一次。
+            if (runningCount > 0 && !notifPermissionPrompted) {
+                notifPermissionPrompted = true;
+                ui.post(this::ensureNotificationPermission);
+            }
             ui.post(() -> renderTasks(active, finished));
         } catch (Exception ignored) {
         }

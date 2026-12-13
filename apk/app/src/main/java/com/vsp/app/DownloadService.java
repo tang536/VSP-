@@ -10,84 +10,344 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+
+import com.chaquo.python.Python;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 下载保活：只负责在前台显示一条「正在下载」通知。
- * 真正的下载线程仍在应用进程里的 Python 引擎中；前台服务的作用是让系统
- * 在用户切到后台时不要很快冻结 / 回收这个进程。
+ * 后台下载保活 + 进度通知。
+ *
+ * 真正的下载线程在应用进程的 Python 引擎里；本服务每 2 秒直接读取引擎任务表，
+ * 因此 Activity 被系统回收、用户切到后台后，通知仍会持续刷新，并在全部任务
+ * 结束后自动停止前台服务、补一条完成通知。服务不再依赖 Activity 调 sync 停止，
+ * 避免「界面没了，通知永远停在 1 个任务」的问题。
  */
 public class DownloadService extends Service {
     private static final String CHANNEL = "vsp_download_keepalive";
+    private static final String DONE_CHANNEL = "vsp_download_done";
     private static final int NOTI_ID = 0x1201;
-    private static final String EXTRA_COUNT = "count";
+    private static final int DONE_ID = 0x1202;
+    public static final String EXTRA_OPEN_QUEUE = "open_queue";
+
     private static volatile boolean running;
 
+    private ScheduledExecutorService poller;
+    private PowerManager.WakeLock wakeLock;
+    private boolean foreground;
+    private boolean sawWork;
+    private long emptySince;
+    private int lastPercent = -2;
+    private String lastText = "";
+
+    private final Map<String, String> lastStatus = new HashMap<>();
+    private int sessionDone;
+    private int sessionFailed;
+
+    /** Activity 只负责在有任务时把服务拉起来；停止由服务自己轮询任务表决定。 */
     public static void sync(Context context, int activeCount) {
-        if (context == null) return;
+        if (activeCount <= 0) return;
+        ensureStarted(context);
+    }
+
+    /** 入队后立刻拉起服务，避免等下一次 2 秒轮询才出现通知。 */
+    public static void ensureStarted(Context context) {
+        if (context == null || running) return;
         try {
             Intent i = new Intent(context, DownloadService.class);
-            if (activeCount > 0) {
-                i.putExtra(EXTRA_COUNT, activeCount);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    context.startForegroundService(i);
-                else context.startService(i);
-            } else if (running) {
-                context.stopService(i);
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                context.startForegroundService(i);
+            else context.startService(i);
         } catch (Throwable ignored) {
             // Android 12 起后台启动前台服务可能被拒；下载本身仍在继续，不要因此崩溃。
         }
+    }
+
+    public static boolean isRunning() {
+        return running;
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
         running = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null) {
-                NotificationChannel ch = new NotificationChannel(CHANNEL, "后台下载",
-                        NotificationManager.IMPORTANCE_LOW);
-                ch.setDescription("下载进行中保持任务不被系统中断");
-                ch.setShowBadge(false);
-                nm.createNotificationChannel(ch);
+        createChannels();
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VSP:download");
+                wakeLock.setReferenceCounted(false);
             }
+        } catch (Throwable ignored) {
         }
+        poller = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "vsp-download-notify");
+            t.setDaemon(true);
+            return t;
+        });
+        poller.scheduleWithFixedDelay(this::pollOnce, 0, 2, TimeUnit.SECONDS);
+    }
+
+    private void createChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel progress = new NotificationChannel(CHANNEL, "后台下载",
+                NotificationManager.IMPORTANCE_LOW);
+        progress.setDescription("下载进行中保持任务不被系统中断");
+        progress.setShowBadge(false);
+        nm.createNotificationChannel(progress);
+
+        NotificationChannel done = new NotificationChannel(DONE_CHANNEL, "下载完成",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        done.setDescription("下载结束后的完成提示");
+        done.setShowBadge(false);
+        nm.createNotificationChannel(done);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        int count = intent == null ? 1 : Math.max(1, intent.getIntExtra(EXTRA_COUNT, 1));
-        Notification n = build(count);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(NOTI_ID, n);
+        // startForeground 必须在 startForegroundService 后 5 秒内调用；
+        // 后续重复 start 只刷新通知，不重复登记前台服务。
+        if (!foreground) {
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(DONE_ID);
+                startForegroundCompat(buildProgress(1, -1, "正在准备下载…"));
+            } catch (Throwable t) {
+                // 个别系统会因省电策略拒绝 dataSync 前台服务；停止服务，
+                // Python 下载线程仍在应用进程里继续，不能让进程被异常拖垮。
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
         return START_NOT_STICKY;
     }
 
-    private Notification build(int count) {
-        Intent open = new Intent(this, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    /**
+     * 直接读 Python 的 get_tasks()。任务状态按轮询前后变化统计，
+     * 避免把服务启动前就已完成的记录算进本次下载结果。
+     */
+    private void pollOnce() {
+        if (!Python.isStarted()) {
+            idleStop();
+            return;
+        }
+        String json;
+        try {
+            json = Python.getInstance().getModule("vsp").callAttr("get_tasks").toString();
+        } catch (Throwable t) {
+            return;
+        }
+        int runningCount = 0, pausedCount = 0, failedCount = 0;
+        long total = 0, downloaded = 0;
+        String speed = "";
+        Set<String> present = new HashSet<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("taskId", "");
+                String status = o.optString("status", "running");
+                String error = o.optString("error", "");
+                if (!id.isEmpty()) {
+                    present.add(id);
+                    String prev = lastStatus.put(id, status);
+                    // 服务刚启动时已经在跑的任务也要算进本次结果；首次看到就是
+                    // done/error 的旧记录则不计，避免拉起服务就弹一条旧完成通知。
+                    boolean wasActive = prev != null
+                            ? ("running".equals(prev) || "paused".equals(prev))
+                            : ("running".equals(status) || "paused".equals(status));
+                    if (wasActive && "done".equals(status)) sessionDone++;
+                    if (wasActive && "error".equals(status) && !"已取消".equals(error)) sessionFailed++;
+                }
+                if ("running".equals(status)) {
+                    runningCount++;
+                    long t = o.optLong("total", 0);
+                    long d = o.optLong("downloaded", 0);
+                    if (t > 0) {
+                        total += t;
+                        downloaded += Math.max(0, Math.min(d, t));
+                    }
+                    if (speed.isEmpty()) speed = o.optString("speed", "");
+                } else if ("paused".equals(status)) {
+                    pausedCount++;
+                } else if ("error".equals(status) && !"已取消".equals(error)) {
+                    failedCount++;
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (!lastStatus.isEmpty()) lastStatus.keySet().retainAll(present);
+
+        int percent = total > 0 ? (int) Math.max(0, Math.min(100, downloaded * 100 / total)) : -1;
+        if (runningCount > 0 || pausedCount > 0) {
+            sawWork = true;
+            emptySince = 0;
+            if (runningCount > 0) acquireWakeLock();
+            else releaseWakeLock();
+            updateProgress(runningCount, pausedCount, failedCount, percent, speed);
+        } else if (sawWork) {
+            sawWork = false;
+            releaseWakeLock();
+            finishSession();
+        } else {
+            releaseWakeLock();
+            idleStop();
+        }
+    }
+
+    /** 服务被误拉起 / 任务在首次轮询前就被删掉：30 秒内没有工作就收尾，避免常驻。 */
+    private void idleStop() {
+        long now = System.currentTimeMillis();
+        if (emptySince == 0) emptySince = now;
+        if (now - emptySince > 30_000) stopSelf();
+    }
+
+    private void updateProgress(int runningCount, int pausedCount, int failedCount,
+                                int percent, String speed) {
+        StringBuilder text = new StringBuilder();
+        if (runningCount > 0) {
+            text.append(runningCount).append(" 个任务下载中");
+        } else {
+            text.append(pausedCount).append(" 个任务已暂停");
+        }
+        if (runningCount > 0 && pausedCount > 0) {
+            text.append(" · ").append(pausedCount).append(" 个已暂停");
+        }
+        if (failedCount > 0) {
+            text.append(" · ").append(failedCount).append(" 个失败");
+        }
+        if (runningCount > 0 && speed != null && !speed.isEmpty()) {
+            text.append(" · ").append(speed);
+        }
+        String body = text.toString();
+        if (body.equals(lastText) && percent == lastPercent) return;
+        lastText = body;
+        lastPercent = percent;
+        Notification n = buildProgress(runningCount + pausedCount, percent, body);
+        if (foreground) {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTI_ID, n);
+        }
+    }
+
+    private Notification buildProgress(int count, int percent, String text) {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_download)
                 .setContentTitle("VSP解析 · 正在下载")
-                .setContentText(count + " 个任务进行中，完成后会自动停止")
-                .setContentIntent(pi)
+                .setContentText(text)
+                .setContentIntent(openQueueIntent(0))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setProgress(0, 0, true);
+                .setShowWhen(false)
+                .setCategory(Notification.CATEGORY_PROGRESS);
+        if (percent >= 0) b.setProgress(100, percent, false);
+        else b.setProgress(0, 0, true);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) b.setPriority(Notification.PRIORITY_LOW);
         return b.build();
+    }
+
+    private void finishSession() {
+        int done = sessionDone;
+        int failed = sessionFailed;
+        sessionDone = 0;
+        sessionFailed = 0;
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {
+        }
+        foreground = false;
+        if (done > 0 || failed > 0) postDoneNotification(done, failed);
+        stopSelf();
+    }
+
+    private void postDoneNotification(int done, int failed) {
+        String title;
+        String text;
+        if (failed > 0 && done > 0) {
+            title = "下载结束";
+            text = done + " 个完成，" + failed + " 个失败，点按查看队列";
+        } else if (failed > 0) {
+            title = "下载失败";
+            text = failed + " 个任务未完成，点按查看原因";
+        } else {
+            title = "下载完成";
+            text = done + " 个文件已保存，点按查看队列";
+        }
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, DONE_CHANNEL)
+                : new Notification.Builder(this);
+        b.setSmallIcon(R.drawable.ic_download)
+                .setContentTitle("VSP解析 · " + title)
+                .setContentText(text)
+                .setContentIntent(openQueueIntent(1))
+                .setAutoCancel(true)
+                .setWhen(System.currentTimeMillis())
+                .setCategory(Notification.CATEGORY_STATUS);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) b.setPriority(Notification.PRIORITY_DEFAULT);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            try {
+                nm.notify(DONE_ID, b.build());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private PendingIntent openQueueIntent(int requestCode) {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        open.putExtra(EXTRA_OPEN_QUEUE, true);
+        int flags = Build.VERSION.SDK_INT >= 31
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getActivity(this, requestCode, open, flags);
+    }
+
+    private void startForegroundCompat(Notification n) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(NOTI_ID, n);
+        }
+        foreground = true;
+    }
+
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock != null && !wakeLock.isHeld())
+                wakeLock.acquire(6 * 60 * 60 * 1000L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     public void onDestroy() {
         running = false;
+        if (poller != null) poller.shutdownNow();
+        releaseWakeLock();
         super.onDestroy();
     }
 
