@@ -37,7 +37,7 @@ public sealed class DownloadTaskInfo : BindableBase
     /// <summary>解析引擎内部任务 ID，用于跨进程 pause / resume / cancel。</summary>
     public string EngineTaskId { get; set; } = "";
 
-    private string _status = "running";
+    private string _status = "queued";
     public string Status
     {
         get => _status;
@@ -64,6 +64,7 @@ public sealed class DownloadTaskInfo : BindableBase
 
     public string StatusText => Status switch
     {
+        "queued" => "等待中",
         "running" => "下载中",
         "done" => "已完成",
         "error" => "失败",
@@ -75,7 +76,7 @@ public sealed class DownloadTaskInfo : BindableBase
         ? $"{MediaUtil.FormatSize(DownloadedBytes)} / {MediaUtil.FormatSize(TotalBytes)}"
         : MediaUtil.FormatSize(DownloadedBytes);
 
-    public bool CanCancel => Status is "running" or "paused";
+    public bool CanCancel => Status is "queued" or "running" or "paused";
     public bool CanPause => Status == "running";
     public bool CanResume => Status == "paused";
 }
@@ -91,12 +92,11 @@ public sealed class DownloadManager
     private readonly Func<DownloadTaskInfo, Task>? _postProcess;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _cancellations = new();
     private readonly HttpClient _client;
-    private readonly object _slotLock = new();
     private readonly object _queueLock = new();
     private readonly System.Threading.Timer _saveTimer;
+    private readonly List<QueueItem> _pending = [];
+    private int _active;
     private int _savePending;
-    private SemaphoreSlim _slots;
-    private int _slotCapacity;
 
     public ObservableCollection<DownloadTaskInfo> Tasks { get; } = [];
 
@@ -111,34 +111,14 @@ public sealed class DownloadManager
         _engine = engine;
         _settings = settings;
         _postProcess = postProcess;
-        _slotCapacity = settings.MaxConcurrentDownloads;
-        _slots = new SemaphoreSlim(_slotCapacity);
         var handler = new HttpClientHandler { AllowAutoRedirect = true, AutomaticDecompression = System.Net.DecompressionMethods.None };
         _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         _saveTimer = new System.Threading.Timer(_ => SaveQueueNow(), null,
                                                 Timeout.Infinite, Timeout.Infinite);
         RestoreQueue();
-    }
-
-    private SemaphoreSlim Slots
-    {
-        get
-        {
-            var want = _settings.MaxConcurrentDownloads;
-            if (want != _slotCapacity)
-            {
-                lock (_slotLock)
-                {
-                    if (want != _slotCapacity)
-                    {
-                        _slots.Dispose();
-                        _slots = new SemaphoreSlim(want);
-                        _slotCapacity = want;
-                    }
-                }
-            }
-            return _slots;
-        }
+        // 上次退出时还没开始的排队任务继续下载；下载到一半的仍按失败处理，
+        // 因为分片状态不可靠，贸然续传可能得到损坏文件。
+        Pump();
     }
 
     public DownloadTaskInfo Start(DownloadRequest request)
@@ -148,13 +128,57 @@ public sealed class DownloadManager
             Url = request.Url, FormatId = request.FormatId, DirectUrl = request.DirectUrl,
             Title = request.Title, Kind = request.Kind, SaveDir = request.SaveDir,
             MediaId = request.MediaId, Uploader = request.Uploader, Source = request.Source,
+            Status = "queued",
         };
         Track(task);
-        lock (_queueLock) Tasks.Insert(0, task);
+        lock (_queueLock)
+        {
+            Tasks.Add(task);
+            _pending.Add(new QueueItem(task, request, new CancellationTokenSource()));
+        }
         ScheduleSave();
-        Run(task, request);
+        Pump();
         return task;
     }
+
+    private sealed class QueueItem
+    {
+        public QueueItem(DownloadTaskInfo task, DownloadRequest request, CancellationTokenSource cts)
+        {
+            Task = task;
+            Request = request;
+            Cts = cts;
+        }
+
+        public DownloadTaskInfo Task { get; }
+        public DownloadRequest Request { get; }
+        public CancellationTokenSource Cts { get; }
+    }
+
+    /// <summary>并发数允许时从等待队列头部取任务启动。</summary>
+    private void Pump()
+    {
+        List<QueueItem> starting = [];
+        lock (_queueLock)
+        {
+            var capacity = Math.Max(1, _settings.MaxConcurrentDownloads);
+            while (_active < capacity && _pending.Count > 0)
+            {
+                var item = _pending[0];
+                _pending.RemoveAt(0);
+                _cancellations[item.Task.TaskId] = item.Cts;
+                item.Task.Status = "running";
+                item.Task.Speed = "";
+                _active++;
+                starting.Add(item);
+            }
+        }
+        foreach (var item in starting)
+            _ = Task.Run(() => ExecuteAsync(item));
+    }
+
+    /// <summary>设置里的并发数改变后立即按新上限调度。</summary>
+    public void Reschedule() => Pump();
 
     private void Track(DownloadTaskInfo task)
     {
@@ -167,66 +191,64 @@ public sealed class DownloadManager
         };
     }
 
-    private void Run(DownloadTaskInfo task, DownloadRequest request)
+    private async Task ExecuteAsync(QueueItem item)
     {
-        var cts = new CancellationTokenSource();
-        _cancellations[task.TaskId] = cts;
-        _ = Task.Run(async () =>
+        var task = item.Task;
+        var request = item.Request;
+        var cts = item.Cts;
+        try
         {
-            var acquired = false;
-            try
+            var direct = !string.IsNullOrEmpty(request.DirectUrl) &&
+                         (request.FormatId.StartsWith("url:", StringComparison.Ordinal) ||
+                          request.Kind == "image" ||
+                          request.DirectUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
+            if (request.Kind == "image" && direct)
+                await DownloadImageAsync(task, request.DirectUrl, cts.Token);
+            else
+                await _engine.RunDownloadAsync(
+                    request.Url,
+                    request.FormatId.StartsWith("url:", StringComparison.Ordinal)
+                        ? request.FormatId
+                        : string.IsNullOrEmpty(request.DirectUrl) ? request.FormatId : "url:" + request.DirectUrl,
+                    request.Title, request.SaveDir, p =>
+                    {
+                        task.Status = p.Status;
+                        task.Progress = Math.Max(0, Math.Min(100, p.Progress));
+                        task.Speed = p.Speed;
+                        task.Filename = p.Filename;
+                        task.TotalBytes = p.Total;
+                        task.DownloadedBytes = p.Downloaded;
+                        if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
+                        if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
+                    }, cts.Token, _settings.SpeedLimitKbps, _settings.NameTemplate,
+                       request.MediaId, request.Uploader, request.Source,
+                       _settings.ProxyUrl, _settings.CookieFile);
+            if (task.Status == "running") { task.Status = "done"; task.Progress = 100; task.Speed = ""; }
+            if (task.Status == "done" && _postProcess is not null)
             {
-                await Slots.WaitAsync(cts.Token);
-                acquired = true;
-                var direct = !string.IsNullOrEmpty(request.DirectUrl) &&
-                             (request.FormatId.StartsWith("url:", StringComparison.Ordinal) ||
-                              request.Kind == "image" ||
-                              request.DirectUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
-                if (request.Kind == "image" && direct)
-                    await DownloadImageAsync(task, request.DirectUrl, cts.Token);
-                else
-                    await _engine.RunDownloadAsync(
-                        request.Url,
-                        request.FormatId.StartsWith("url:", StringComparison.Ordinal)
-                            ? request.FormatId
-                            : string.IsNullOrEmpty(request.DirectUrl) ? request.FormatId : "url:" + request.DirectUrl,
-                        request.Title, request.SaveDir, p =>
-                        {
-                            task.Status = p.Status;
-                            task.Progress = Math.Max(0, Math.Min(100, p.Progress));
-                            task.Speed = p.Speed;
-                            task.Filename = p.Filename;
-                            task.TotalBytes = p.Total;
-                            task.DownloadedBytes = p.Downloaded;
-                            if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
-                            if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
-                        }, cts.Token, _settings.SpeedLimitKbps, _settings.NameTemplate,
-                           request.MediaId, request.Uploader, request.Source,
-                           _settings.ProxyUrl, _settings.CookieFile);
-                if (task.Status == "running") { task.Status = "done"; task.Progress = 100; task.Speed = ""; }
-                if (task.Status == "done" && _postProcess is not null)
-                {
-                    try { await _postProcess(task); } catch { }
-                }
+                try { await _postProcess(task); } catch { }
             }
-            catch (OperationCanceledException)
-            {
-                if (task.Status != "done") { task.Status = "error"; task.Error = "已取消"; task.Speed = ""; }
-            }
-            catch (Exception ex)
-            {
-                task.Status = "error";
-                task.Error = ex.Message;
-                task.Speed = "";
-            }
-            finally
-            {
-                if (acquired) Slots.Release();
-                _cancellations.TryRemove(task.TaskId, out var old);
-                old?.Dispose();
-                ScheduleSave();
-            }
-        });
+        }
+        catch (OperationCanceledException)
+        {
+            if (task.Status != "done") { task.Status = "error"; task.Error = "已取消"; task.Speed = ""; }
+        }
+        catch (Exception ex)
+        {
+            task.Status = "error";
+            task.Error = ex.Message;
+            task.Speed = "";
+        }
+        finally
+        {
+            // 快速取消后马上重试时，旧任务可能晚于新任务收尾；只清理自己登记的那份。
+            if (_cancellations.TryGetValue(task.TaskId, out var current) && ReferenceEquals(current, cts))
+                _cancellations.TryRemove(task.TaskId, out _);
+            cts.Dispose();
+            lock (_queueLock) _active--;
+            ScheduleSave();
+            Pump();
+        }
     }
 
     private async Task DownloadImageAsync(DownloadTaskInfo task, string url, CancellationToken ct)
@@ -327,7 +349,7 @@ public sealed class DownloadManager
         catch { }
     }
 
-    /// <summary>启动时恢复上一次的队列。运行中/暂停的任务改成可重试的失败态。</summary>
+    /// <summary>启动时恢复上一次的队列。等待中的任务继续排队，运行到一半的改成可重试的失败态。</summary>
     private void RestoreQueue()
     {
         try
@@ -335,6 +357,7 @@ public sealed class DownloadManager
             if (!File.Exists(QueueFile)) return;
             var items = JsonSerializer.Deserialize<List<QueueEntry>>(File.ReadAllText(QueueFile));
             if (items is null) return;
+            var restored = new List<QueueItem>();
             foreach (var item in items)
             {
                 if (string.IsNullOrWhiteSpace(item.Url) || string.IsNullOrWhiteSpace(item.FormatId))
@@ -362,7 +385,15 @@ public sealed class DownloadManager
                 };
                 Track(task);
                 Tasks.Add(task);
+                if (status == "queued")
+                {
+                    var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl,
+                        task.Title, task.Kind, task.SaveDir, task.MediaId, task.Uploader, task.Source);
+                    restored.Add(new QueueItem(task, request, new CancellationTokenSource()));
+                }
             }
+            if (restored.Count > 0)
+                lock (_queueLock) _pending.AddRange(restored);
         }
         catch { }
     }
@@ -389,23 +420,100 @@ public sealed class DownloadManager
     public void Cancel(string taskId)
     {
         var task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
-        if (task is { } && !string.IsNullOrEmpty(task.EngineTaskId))
-            _ = _engine.ControlAsync("cancel", task.EngineTaskId, task.SaveDir);
-        if (_cancellations.TryGetValue(taskId, out var cts)) cts.Cancel();
-        if (task is { Status: "running" or "paused" }) { task.Status = "error"; task.Error = "已取消"; task.Speed = ""; }
+        if (task is null) return;
+
+        QueueItem? queued = null;
+        lock (_queueLock)
+        {
+            var index = _pending.FindIndex(p => p.Task.TaskId == taskId);
+            if (index >= 0)
+            {
+                queued = _pending[index];
+                _pending.RemoveAt(index);
+            }
+        }
+        if (queued is not null)
+        {
+            // 还没开始跑：直接移出等待队列，不占用并发名额。
+            try { queued.Cts.Cancel(); } catch { }
+            queued.Cts.Dispose();
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(task.EngineTaskId))
+                _ = _engine.ControlAsync("cancel", task.EngineTaskId, task.SaveDir);
+            if (_cancellations.TryGetValue(taskId, out var cts)) cts.Cancel();
+        }
+        if (task.Status is "queued" or "running" or "paused")
+        {
+            task.Status = "error";
+            task.Error = "已取消";
+            task.Speed = "";
+        }
+        ScheduleSave();
     }
 
     public void Retry(string taskId)
     {
         var task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
-        if (task is null) return;
+        if (task is null || task.Status is "queued" or "running" or "paused") return;
         var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl, task.Title,
                                           task.Kind, task.SaveDir, task.MediaId,
                                           task.Uploader, task.Source);
-        task.Status = "running"; task.Error = ""; task.Progress = 0; task.Speed = "";
+        task.Status = "queued"; task.Error = ""; task.Progress = 0; task.Speed = "";
         task.DownloadedBytes = 0; task.TotalBytes = 0; task.EngineTaskId = "";
-        Run(task, request);
+        lock (_queueLock)
+            _pending.Add(new QueueItem(task, request, new CancellationTokenSource()));
         ScheduleSave();
+        Pump();
+    }
+
+    /// <summary>重试所有失败任务；用户主动取消的不算失败。</summary>
+    public int RetryAllFailed()
+    {
+        var ids = Tasks.Where(t => t.Status == "error" && t.Error != "已取消")
+                       .Select(t => t.TaskId).ToList();
+        foreach (var id in ids) Retry(id);
+        return ids.Count;
+    }
+
+    /// <summary>在等待队列里上移/下移，delta 为 -1 或 +1。</summary>
+    public bool Move(string taskId, int delta)
+    {
+        lock (_queueLock)
+        {
+            var index = _pending.FindIndex(p => p.Task.TaskId == taskId);
+            var target = index + delta;
+            if (index < 0 || target < 0 || target >= _pending.Count) return false;
+            var a = _pending[index].Task;
+            var b = _pending[target].Task;
+            (_pending[index], _pending[target]) = (_pending[target], _pending[index]);
+            // 界面直接按 Tasks 的顺序渲染，队列顺序也要同步过去。
+            var ia = Tasks.IndexOf(a);
+            var ib = Tasks.IndexOf(b);
+            if (ia >= 0 && ib >= 0) Tasks.Move(ia, ib);
+            ScheduleSave();
+            return true;
+        }
+    }
+
+    public int QueuePosition(string taskId)
+    {
+        lock (_queueLock)
+        {
+            var index = _pending.FindIndex(p => p.Task.TaskId == taskId);
+            return index < 0 ? 0 : index + 1;
+        }
+    }
+
+    public bool CanMove(string taskId, int delta)
+    {
+        lock (_queueLock)
+        {
+            var index = _pending.FindIndex(p => p.Task.TaskId == taskId);
+            var target = index + delta;
+            return index >= 0 && target >= 0 && target < _pending.Count;
+        }
     }
 
     public void Remove(string taskId)

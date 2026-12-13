@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Text;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -106,15 +107,22 @@ public sealed class TaskItemViewModel : IDisposable
     public string ProgressText => $"{Task.Progress:0.0}% · {Task.SizeText}";
     public bool IsRunning => Task.Status == "running";
     public bool IsPaused => Task.Status == "paused";
+    public bool IsQueued => Task.Status == "queued";
     public bool IsDone => Task.Status == "done";
     public bool HasError => !string.IsNullOrEmpty(Task.Error) || Task.Status == "error";
     public bool HasSpeed => !string.IsNullOrWhiteSpace(Task.Speed);
+    public int QueuePosition => _owner.QueuePositionFor(Task);
+    public string QueuePositionText => IsQueued && QueuePosition > 0 ? $"第 {QueuePosition} 位" : "";
+    public bool CanMoveUp => IsQueued && _owner.CanMoveTask(Task, -1);
+    public bool CanMoveDown => IsQueued && _owner.CanMoveTask(Task, +1);
     public ICommand PauseCommand { get; }
     public ICommand ResumeCommand { get; }
     public ICommand CancelCommand { get; }
     public ICommand RetryCommand { get; }
     public ICommand RemoveCommand { get; }
     public ICommand OpenFileCommand { get; }
+    public ICommand MoveUpCommand { get; }
+    public ICommand MoveDownCommand { get; }
 
     public TaskItemViewModel(MainViewModel owner, DownloadTaskInfo task)
     {
@@ -127,6 +135,16 @@ public sealed class TaskItemViewModel : IDisposable
         RetryCommand = new RelayCommand(() => owner.RetryTask(task));
         RemoveCommand = new RelayCommand(() => owner.RemoveTask(task));
         OpenFileCommand = new RelayCommand(() => owner.OpenFile(task));
+        MoveUpCommand = new RelayCommand(() => owner.MoveTask(task, -1));
+        MoveDownCommand = new RelayCommand(() => owner.MoveTask(task, +1));
+    }
+
+    /// <summary>队列位置会随其他任务开始/结束变化，由主视图统一刷新。</summary>
+    public void RefreshQueueState()
+    {
+        foreach (var name in new[] { nameof(IsQueued), nameof(QueuePosition), nameof(QueuePositionText),
+                                     nameof(CanMoveUp), nameof(CanMoveDown) })
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     private void OnTaskChanged(object? sender, PropertyChangedEventArgs e)
@@ -135,7 +153,7 @@ public sealed class TaskItemViewModel : IDisposable
         if (e.PropertyName is nameof(DownloadTaskInfo.Status) or nameof(DownloadTaskInfo.Error))
         {
             foreach (var name in new[] { nameof(StatusText), nameof(IsRunning), nameof(IsPaused),
-                                         nameof(IsDone), nameof(HasError), nameof(Error) })
+                                         nameof(IsQueued), nameof(IsDone), nameof(HasError), nameof(Error) })
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
         if (e.PropertyName is nameof(DownloadTaskInfo.Progress) or nameof(DownloadTaskInfo.DownloadedBytes)
@@ -217,6 +235,49 @@ public sealed class RecentItemViewModel
     }
 }
 
+public sealed class HistoryItemViewModel
+{
+    private readonly MainViewModel _owner;
+    public HistoryEntry Entry { get; }
+    public string Url => Entry.Url;
+    public string Title => string.IsNullOrWhiteSpace(Entry.Title) ? Entry.Url : Entry.Title;
+    public string DetailText { get; }
+    public string TimeText => Entry.Time.ToString("yyyy-MM-dd HH:mm");
+    public string FavoriteGlyph => Entry.Favorite ? "★" : "☆";
+    public string FavoriteTip => Entry.Favorite ? "取消收藏" : "收藏";
+    public ICommand UseCommand { get; }
+    public ICommand ToggleFavoriteCommand { get; }
+    public ICommand RemoveCommand { get; }
+
+    public HistoryItemViewModel(MainViewModel owner, HistoryEntry entry)
+    {
+        _owner = owner;
+        Entry = entry;
+        DetailText = BuildDetail(entry);
+        UseCommand = new RelayCommand(() => _owner.UseRecent(entry.Url));
+        ToggleFavoriteCommand = new RelayCommand(() => _owner.ToggleHistoryFavorite(entry.Url));
+        RemoveCommand = new RelayCommand(() => _owner.RemoveHistoryItem(entry.Url));
+    }
+
+    private static string BuildDetail(HistoryEntry entry)
+    {
+        var host = "";
+        try
+        {
+            if (Uri.TryCreate(entry.Url, UriKind.Absolute, out var uri)) host = uri.Host;
+        }
+        catch { }
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(entry.Uploader)) parts.Add(entry.Uploader);
+        if (!string.IsNullOrWhiteSpace(entry.Source) &&
+            !string.Equals(entry.Source, host, StringComparison.OrdinalIgnoreCase))
+            parts.Add(entry.Source);
+        if (parts.Count == 0 && !string.IsNullOrWhiteSpace(host)) parts.Add(host);
+        if (parts.Count == 0) parts.Add(entry.Url);
+        return string.Join(" · ", parts);
+    }
+}
+
 public sealed class MainViewModel : BindableBase
 {
     private readonly AppServices _services;
@@ -229,6 +290,8 @@ public sealed class MainViewModel : BindableBase
     private bool _isBusy;
     private int _selectedTab;
     private UpdateInfo? _update;
+    private string _historyQuery = "";
+    private bool _historyFavoritesOnly;
 
     public ObservableCollection<FormatItemViewModel> CurrentFormats { get; } = [];
     /// <summary>当前分类里除推荐项之外的格式，只有展开时才显示。</summary>
@@ -237,6 +300,7 @@ public sealed class MainViewModel : BindableBase
     public ObservableCollection<LocalItemViewModel> LocalItems { get; } = [];
     public ObservableCollection<RecentPlayedItemViewModel> RecentPlayedItems { get; } = [];
     public ObservableCollection<RecentItemViewModel> RecentItems { get; } = [];
+    public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
 
     public event Action? FormatTasksChanged;
     public event Action? HistoryItemPicked;
@@ -329,7 +393,12 @@ public sealed class MainViewModel : BindableBase
     public int MaxConcurrentDownloads
     {
         get => _services.Settings.MaxConcurrentDownloads;
-        set { _services.Settings.MaxConcurrentDownloads = value; Raise(nameof(MaxConcurrentDownloads)); }
+        set
+        {
+            _services.Settings.MaxConcurrentDownloads = value;
+            _services.Downloads.Reschedule();
+            Raise(nameof(MaxConcurrentDownloads));
+        }
     }
     public int SpeedLimitKbps
     {
@@ -428,6 +497,34 @@ public sealed class MainViewModel : BindableBase
     public bool HasRecent => RecentItems.Count > 0;
     public bool HasRecentPlayed => RecentPlayedItems.Count > 0;
     public string RecentSummary => $"{RecentItems.Count} 条";
+    public bool HasHistory => HistoryItems.Count > 0;
+    public bool HasHistoryAny => _services.Settings.History.Count > 0;
+    public bool HasUnfavoritedHistory => _services.Settings.History.Any(h => !h.Favorite);
+    public string HistorySummary
+    {
+        get
+        {
+            var all = _services.Settings.History;
+            var fav = all.Count(h => h.Favorite);
+            var text = $"{all.Count} 条" + (fav > 0 ? $" · {fav} 收藏" : "");
+            return HistoryItems.Count == all.Count ? text : $"{HistoryItems.Count} / {text}";
+        }
+    }
+    public string HistoryEmptyText => !string.IsNullOrWhiteSpace(_historyQuery) || _historyFavoritesOnly
+        ? "没有匹配的记录" : "还没有解析记录";
+    public string HistoryFavoritesLabel => _historyFavoritesOnly ? "显示全部" : "只看收藏";
+    public string HistoryQuery
+    {
+        get => _historyQuery;
+        set { if (Set(ref _historyQuery, value)) RebuildHistory(); }
+    }
+    public bool HistoryFavoritesOnly
+    {
+        get => _historyFavoritesOnly;
+        set { if (Set(ref _historyFavoritesOnly, value)) RebuildHistory(); }
+    }
+    public bool HasFailedTasks => _services.Downloads.Tasks.Any(t =>
+        t.Status == "error" && t.Error != "已取消");
     public string LocalSummary => $"共 {LocalItems.Count} 个媒体文件";
     public int LocalSortIndex
     {
@@ -450,7 +547,28 @@ public sealed class MainViewModel : BindableBase
     };
     public bool HasLocalSelection => LocalItems.Any(i => i.IsSelected);
     public string LocalSelectionText => $"已选 {LocalItems.Count(i => i.IsSelected)} 项";
-    public string TaskSummary => TaskItems.Count == 0 ? "暂无任务" : $"{TaskItems.Count} 个任务";
+    public string TaskSummary
+    {
+        get
+        {
+            var tasks = _services.Downloads.Tasks;
+            if (tasks.Count == 0) return "暂无任务";
+            var running = tasks.Count(t => t.Status == "running");
+            var queued = tasks.Count(t => t.Status == "queued");
+            var paused = tasks.Count(t => t.Status == "paused");
+            var failed = tasks.Count(t => t.Status == "error" && t.Error != "已取消");
+            var canceled = tasks.Count(t => t.Status == "error" && t.Error == "已取消");
+            var done = tasks.Count(t => t.Status == "done");
+            var parts = new List<string>();
+            if (running > 0) parts.Add($"{running} 下载中");
+            if (queued > 0) parts.Add($"{queued} 等待中");
+            if (paused > 0) parts.Add($"{paused} 已暂停");
+            if (failed > 0) parts.Add($"{failed} 失败");
+            if (done > 0) parts.Add($"{done} 已完成");
+            if (canceled > 0) parts.Add($"{canceled} 已取消");
+            return parts.Count > 0 ? string.Join(" · ", parts) : $"{tasks.Count} 个任务";
+        }
+    }
 
     // 存储管理（对应 App 端存储页）
     public string StorageDiskText { get => _storageDisk; private set => Set(ref _storageDisk, value); }
@@ -475,6 +593,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand ShowStorageCommand { get; }
     public ICommand ShowHistoryCommand { get; }
     public ICommand ClearHistoryCommand { get; }
+    public ICommand ClearUnfavoritedCommand { get; }
+    public ICommand ToggleHistoryFavoritesCommand { get; }
     public ICommand ClosePreviewCommand { get; }
     public ICommand BackCommand { get; }
     public ICommand ParseCommand { get; }
@@ -488,6 +608,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand ClearLocalSelectionCommand { get; }
     public ICommand SelectAllLocalCommand { get; }
     public ICommand ClearFinishedCommand { get; }
+    public ICommand RetryFailedCommand { get; }
     public ICommand RefreshStorageCommand { get; }
     public ICommand ClearCacheCommand { get; }
     public ICommand PickFolderCommand { get; }
@@ -908,6 +1029,8 @@ public sealed class MainViewModel : BindableBase
         ShowStorageCommand = new RelayCommand(() => { Go(4); RefreshLocal(); RefreshStorage(); });
         ShowHistoryCommand = new RelayCommand(ShowHistory);
         ClearHistoryCommand = new RelayCommand(ClearHistory);
+        ClearUnfavoritedCommand = new RelayCommand(ClearUnfavoritedHistory);
+        ToggleHistoryFavoritesCommand = new RelayCommand(() => HistoryFavoritesOnly = !HistoryFavoritesOnly);
         ClosePreviewCommand = new RelayCommand(ClosePreview);
         BackCommand = new RelayCommand(() => Go(2));
         ParseCommand = new RelayCommand(() => _ = ParseAsync());
@@ -922,6 +1045,7 @@ public sealed class MainViewModel : BindableBase
         ClearLocalSelectionCommand = new RelayCommand(ClearLocalSelection);
         SelectAllLocalCommand = new RelayCommand(SelectAllLocal);
         ClearFinishedCommand = new RelayCommand(() => { _services.Downloads.ClearFinished(); RebuildTasks(); });
+        RetryFailedCommand = new RelayCommand(RetryFailedTasks);
         RefreshStorageCommand = new RelayCommand(RefreshStorage);
         ClearCacheCommand = new RelayCommand(ClearCache);
         PickFolderCommand = new RelayCommand(() => _ = PickFolderAsync());
@@ -1016,6 +1140,7 @@ public sealed class MainViewModel : BindableBase
         };
         RebuildTasks();
         RebuildRecent();
+        RebuildHistory();
         RefreshLocal();
         RefreshStorage();
         if (!_services.Engine.IsReady) Status = "失败：解析引擎缺失，请先重新安装本程序";
@@ -1196,8 +1321,9 @@ public sealed class MainViewModel : BindableBase
     {
         _result = result;
         _formatTasks.Clear();
-        _services.Settings.AddRecent(Url.Trim());
+        _services.Settings.AddRecent(Url.Trim(), result.Title, result.Uploader, result.Source);
         RebuildRecent();
+        RebuildHistory();
         Status = $"解析完成：{result.Videos.Count} 个视频 / {result.Audios.Count} 个音频 / {result.Images.Count} 张图片";
         Raise(nameof(HasResult)); Raise(nameof(ResultTitle)); Raise(nameof(ResultMeta));
         Raise(nameof(ResultUploader)); Raise(nameof(HasUploader)); Raise(nameof(ResultDurationText));
@@ -1382,7 +1508,17 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(TaskSummary));
     }
 
-    private void OnTaskProgress(object? sender, PropertyChangedEventArgs e) => FormatTasksChanged?.Invoke();
+    private void OnTaskProgress(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DownloadTaskInfo.Status))
+        {
+            // 一个任务出队后，其余等待项的“第 N 位”和上移/下移可用性都要刷新。
+            foreach (var item in TaskItems) item.RefreshQueueState();
+            Raise(nameof(TaskSummary));
+            Raise(nameof(HasFailedTasks));
+        }
+        FormatTasksChanged?.Invoke();
+    }
 
     private void RebuildRecent()
     {
@@ -1390,6 +1526,29 @@ public sealed class MainViewModel : BindableBase
         foreach (var url in _services.Settings.Recent) RecentItems.Add(new RecentItemViewModel(this, url));
         Raise(nameof(HasRecent));
         Raise(nameof(RecentSummary));
+    }
+
+    private void RebuildHistory()
+    {
+        var query = _historyQuery.Trim();
+        HistoryItems.Clear();
+        foreach (var entry in _services.Settings.History)
+        {
+            if (_historyFavoritesOnly && !entry.Favorite) continue;
+            if (query.Length > 0 &&
+                !entry.Url.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Uploader.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Source.Contains(query, StringComparison.OrdinalIgnoreCase))
+                continue;
+            HistoryItems.Add(new HistoryItemViewModel(this, entry));
+        }
+        Raise(nameof(HasHistory));
+        Raise(nameof(HasHistoryAny));
+        Raise(nameof(HasUnfavoritedHistory));
+        Raise(nameof(HistorySummary));
+        Raise(nameof(HistoryEmptyText));
+        Raise(nameof(HistoryFavoritesLabel));
     }
 
     private void ShowHistory()
@@ -1402,8 +1561,36 @@ public sealed class MainViewModel : BindableBase
 
     private void ClearHistory()
     {
-        _services.Settings.ClearRecent();
+        _services.Settings.ClearHistory();
         RebuildRecent();
+        RebuildHistory();
+    }
+
+    private void ClearUnfavoritedHistory()
+    {
+        _services.Settings.ClearUnfavoritedHistory();
+        RebuildRecent();
+        RebuildHistory();
+    }
+
+    public void ToggleHistoryFavorite(string url)
+    {
+        _services.Settings.ToggleHistoryFavorite(url);
+        RebuildHistory();
+    }
+
+    public void RemoveHistoryItem(string url)
+    {
+        _services.Settings.RemoveHistory(url);
+        RebuildRecent();
+        RebuildHistory();
+    }
+
+    /// <summary>导出完整历史（不受当前搜索/收藏筛选影响）。</summary>
+    public async Task ExportHistoryAsync(string path)
+    {
+        var csv = HistoryExport.ToCsv(_services.Settings.History);
+        await File.WriteAllTextAsync(path, csv, new UTF8Encoding(true));
     }
 
     public void UseRecent(string url)
@@ -1446,7 +1633,43 @@ public sealed class MainViewModel : BindableBase
     public void ResumeTask(DownloadTaskInfo task) => _services.Downloads.Resume(task.TaskId);
     public void CancelTask(DownloadTaskInfo task) => _services.Downloads.Cancel(task.TaskId);
     public void RetryTask(DownloadTaskInfo task) => _services.Downloads.Retry(task.TaskId);
-    public void RemoveTask(DownloadTaskInfo task) => _services.Downloads.Remove(task.TaskId);
+    public void RemoveTask(DownloadTaskInfo task)
+    {
+        _services.Downloads.Remove(task.TaskId);
+        var item = TaskItems.FirstOrDefault(i => ReferenceEquals(i.Task, task));
+        if (item is not null)
+        {
+            item.Dispose();
+            TaskItems.Remove(item);
+            foreach (var remaining in TaskItems) remaining.RefreshQueueState();
+        }
+        Raise(nameof(HasNoTasks));
+        Raise(nameof(TaskSummary));
+        Raise(nameof(HasFailedTasks));
+    }
+    public int QueuePositionFor(DownloadTaskInfo task) => _services.Downloads.QueuePosition(task.TaskId);
+    public bool CanMoveTask(DownloadTaskInfo task, int delta) => _services.Downloads.CanMove(task.TaskId, delta);
+    public void MoveTask(DownloadTaskInfo task, int delta)
+    {
+        if (!_services.Downloads.Move(task.TaskId, delta)) return;
+        // 按管理器里的真实顺序原地移动，避免点一次按钮就重建整个列表。
+        var desired = _services.Downloads.Tasks;
+        for (var target = 0; target < desired.Count; target++)
+        {
+            var item = TaskItems.FirstOrDefault(i => ReferenceEquals(i.Task, desired[target]));
+            if (item is null) continue;
+            var current = TaskItems.IndexOf(item);
+            if (current >= 0 && current != target) TaskItems.Move(current, target);
+        }
+        foreach (var item in TaskItems) item.RefreshQueueState();
+    }
+    public void RetryFailedTasks()
+    {
+        var count = _services.Downloads.RetryAllFailed();
+        if (count <= 0) return;
+        RebuildTasks();
+        Status = $"已重新排队 {count} 个失败任务";
+    }
     public void OpenFile(DownloadTaskInfo task)
     {
         var path = Path.Combine(task.SaveDir, task.Filename);

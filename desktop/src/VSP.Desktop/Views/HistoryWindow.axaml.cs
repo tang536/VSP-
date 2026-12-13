@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
+using Avalonia.Platform.Storage;
 
 namespace VSP.Desktop.Views;
 
@@ -31,4 +32,25 @@ public partial class HistoryWindow : Window
     }
 
     private void Close_Click(object? sender, RoutedEventArgs e) => Close();
+
+    private async void Export_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel owner) return;
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "导出历史记录",
+                SuggestedFileName = $"VSP历史-{DateTime.Now:yyyyMMdd}.csv",
+                DefaultExtension = "csv",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("CSV 表格") { Patterns = ["*.csv"] },
+                ],
+            });
+            if (file?.Path.LocalPath is { Length: > 0 } path)
+                await owner.ExportHistoryAsync(path);
+        }
+        catch { }
+    }
 }

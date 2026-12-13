@@ -2,6 +2,17 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
+/// <summary>一条解析历史。标题等信息在解析成功后补全，旧版本只有 URL。</summary>
+public sealed class HistoryEntry
+{
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Uploader { get; set; } = "";
+    public string Source { get; set; } = "";
+    public DateTime Time { get; set; } = DateTime.Now;
+    public bool Favorite { get; set; }
+}
+
 /// <summary>Small JSON settings file, kept next to the other VSP data (%APPDATA%\VSP解析).</summary>
 public sealed class SettingsService
 {
@@ -11,6 +22,8 @@ public sealed class SettingsService
         public string Theme { get; set; } = "Light";
         public string AccentTheme { get; set; } = "amber";
         public List<string> Recent { get; set; } = [];
+        public List<HistoryEntry> History { get; set; } = [];
+        public bool HistorySeeded { get; set; }
         public int MaxConcurrentDownloads { get; set; } = 2;
         public int SpeedLimitKbps { get; set; } = 0;
         public string NameTemplate { get; set; } = "{title} [{quality}]";
@@ -41,6 +54,7 @@ public sealed class SettingsService
         _data = Load();
         if (string.IsNullOrWhiteSpace(_data.DownloadDir))
             _data.DownloadDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "VSP解析");
+        MigrateHistory();
     }
 
     public string DownloadDir
@@ -171,16 +185,97 @@ public sealed class SettingsService
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;
-    public void AddRecent(string url)
+
+    /// <summary>完整解析历史（最多 300 条，收藏项不会被自动淘汰）。</summary>
+    public IReadOnlyList<HistoryEntry> History => _data.History;
+
+    public void AddRecent(string url) => AddRecent(url, "", "", "");
+
+    public void AddRecent(string url, string title, string uploader = "", string source = "")
     {
         if (string.IsNullOrWhiteSpace(url)) return;
+        url = url.Trim();
+        _data.HistorySeeded = true;
         _data.Recent.Remove(url);
         _data.Recent.Insert(0, url);
         if (_data.Recent.Count > 12) _data.Recent.RemoveRange(12, _data.Recent.Count - 12);
+
+        // 重新解析同一链接时只刷新时间和补全信息，保留用户手动收藏的状态。
+        var previous = _data.History.FirstOrDefault(h =>
+            string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+        var favorite = previous?.Favorite == true;
+        if (previous is not null) _data.History.Remove(previous);
+        _data.History.Insert(0, new HistoryEntry
+        {
+            Url = url,
+            Title = string.IsNullOrWhiteSpace(title) ? previous?.Title ?? "" : title.Trim(),
+            Uploader = string.IsNullOrWhiteSpace(uploader) ? previous?.Uploader ?? "" : uploader.Trim(),
+            Source = string.IsNullOrWhiteSpace(source) ? previous?.Source ?? "" : source.Trim(),
+            Time = DateTime.Now,
+            Favorite = favorite,
+        });
+        TrimHistory();
         Save();
     }
 
     public void ClearRecent() { _data.Recent.Clear(); Save(); }
+
+    /// <summary>清空历史（含收藏），同时清掉首页的最近解析。</summary>
+    public void ClearHistory()
+    {
+        _data.Recent.Clear();
+        _data.History.Clear();
+        _data.HistorySeeded = true;
+        Save();
+    }
+
+    public void ClearUnfavoritedHistory()
+    {
+        _data.History.RemoveAll(h => !h.Favorite);
+        var alive = _data.History.Select(h => h.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _data.Recent.RemoveAll(u => !alive.Contains(u));
+        Save();
+    }
+
+    public void RemoveHistory(string url)
+    {
+        _data.History.RemoveAll(h => string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+        _data.Recent.RemoveAll(u => string.Equals(u, url, StringComparison.OrdinalIgnoreCase));
+        Save();
+    }
+
+    public void ToggleHistoryFavorite(string url)
+    {
+        var entry = _data.History.FirstOrDefault(h =>
+            string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+        if (entry is null) return;
+        entry.Favorite = !entry.Favorite;
+        Save();
+    }
+
+    private void TrimHistory()
+    {
+        const int max = 300;
+        // 从最旧的开始淘汰，收藏项不受自动清理影响。
+        for (var i = _data.History.Count - 1; i >= 0 && _data.History.Count > max; i--)
+            if (!_data.History[i].Favorite) _data.History.RemoveAt(i);
+        // 极端情况下（全部是收藏）仍设一个硬上限，避免设置文件无限增长。
+        if (_data.History.Count > 500)
+            _data.History.RemoveRange(500, _data.History.Count - 500);
+    }
+
+    /// <summary>旧版本只保存了最近 12 条 URL，升级后补成一条完整历史。</summary>
+    private void MigrateHistory()
+    {
+        if (_data.HistorySeeded) return;
+        _data.HistorySeeded = true;
+        if (_data.History.Count == 0)
+        {
+            foreach (var url in _data.Recent)
+                _data.History.Add(new HistoryEntry { Url = url, Time = DateTime.Now });
+        }
+        Save();
+    }
 
     private SettingsDto Load()
     {
