@@ -426,6 +426,45 @@ public sealed class MainViewModel : BindableBase
         get => _services.Settings.ParseTtlSeconds;
         set { _services.Settings.ParseTtlSeconds = value; Raise(nameof(ParseTtlSeconds)); }
     }
+
+    /// <summary>监听系统剪贴板：复制链接后自动填进输入框，不自动解析。</summary>
+    public bool ClipboardWatch
+    {
+        get => _services.Settings.ClipboardWatch;
+        set
+        {
+            if (_services.Settings.ClipboardWatch == value) return;
+            _services.Settings.ClipboardWatch = value;
+            Raise(nameof(ClipboardWatch));
+            App.ApplyIntegrationSettings();
+        }
+    }
+
+    /// <summary>全局热键 Ctrl+Alt+V：唤起窗口并定位到链接输入框。</summary>
+    public bool GlobalHotkey
+    {
+        get => _services.Settings.GlobalHotkey;
+        set
+        {
+            if (_services.Settings.GlobalHotkey == value) return;
+            _services.Settings.GlobalHotkey = value;
+            Raise(nameof(GlobalHotkey));
+            App.ApplyIntegrationSettings();
+        }
+    }
+
+    internal void ApplyClipboardLink(string text)
+    {
+        var url = (text ?? "").Trim();
+        if (url.Length < 8 || url.Length > 2048) return;
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+        if (url.Any(char.IsWhiteSpace)) return;
+        if (string.Equals(Url, url, StringComparison.OrdinalIgnoreCase)) return;
+        Url = url;
+        Status = "已从剪贴板识别链接，点「解析」开始";
+        App.SetTrayHint("已识别剪贴板链接");
+    }
     public string EngineStatus => _services.Engine.IsReady
         ? "解析引擎已就绪（内嵌 Python 3.13 + yt-dlp，与 App / Web 同源）"
         : "解析引擎缺失：请重新安装本程序";
@@ -623,6 +662,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand SetGraphiteIconCommand { get; }
     public ICommand PickCustomIconCommand { get; }
     public ICommand ToggleClassifyCommand { get; }
+    public ICommand ToggleClipboardWatchCommand { get; }
+    public ICommand ToggleGlobalHotkeyCommand { get; }
     public ICommand ScanDuplicatesCommand { get; }
     public ICommand ShowRulesCommand { get; }
     public ICommand CheckUpdateCommand { get; }
@@ -1075,6 +1116,8 @@ public sealed class MainViewModel : BindableBase
         SetGraphiteIconCommand = new RelayCommand(() => SetAppIcon("graphite"));
         PickCustomIconCommand = new RelayCommand(() => _ = PickCustomIconAsync());
         ToggleClassifyCommand = new RelayCommand(() => ClassifyAfterDownload = !ClassifyAfterDownload);
+        ToggleClipboardWatchCommand = new RelayCommand(() => ClipboardWatch = !ClipboardWatch);
+        ToggleGlobalHotkeyCommand = new RelayCommand(() => GlobalHotkey = !GlobalHotkey);
         ScanDuplicatesCommand = new RelayCommand(() => _ = ScanDuplicatesAsync());
         ShowRulesCommand = new RelayCommand(() => _ = ShowRulesAsync());
         CheckUpdateCommand = new RelayCommand(() => _ = CheckUpdateAsync());

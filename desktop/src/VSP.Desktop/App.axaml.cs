@@ -1,11 +1,15 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LibVLCSharp.Shared;
+using System.Runtime.InteropServices;
 using VSP.Core;
 
 namespace VSP.Desktop;
@@ -17,6 +21,50 @@ public partial class App : Application
     private static TrayIcons? _trayIcons;
     private static bool _exitRequested;
     internal static bool IsTrayHidden { get; private set; }
+
+    // 桌面端增强：剪贴板链接监听 + 全局热键。都只在主窗创建后启动，
+    // 关闭对应开关立即停止，不需要重启。
+    private static MainWindow? _mainWindow;
+    private static MainViewModel? _mainViewModel;
+    private static DispatcherTimer? _clipboardTimer;
+    private static bool _clipboardBusy;
+    private static string _lastClipboardText = "";
+    private static Thread? _hotkeyThread;
+    private static volatile bool _hotkeyRunning;
+    private static uint _hotkeyThreadId;
+    private const int HotkeyId = 0x5653; // "VS"
+    private const uint MOD_ALT = 0x0001;
+    private const uint MOD_CONTROL = 0x0002;
+    private const uint VK_V = 0x56;
+    private const uint WM_HOTKEY = 0x0312;
+    private const uint WM_APP_STOP = 0x8001;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public UIntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public int ptX;
+        public int ptY;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostThreadMessage(uint idThread, uint msg, UIntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     /// <summary>窗口收进托盘时，接收通知至少能通过托盘提示文本让用户看见。</summary>
     public static void SetTrayHint(string message)
@@ -106,6 +154,7 @@ public partial class App : Application
             };
 
             SetupTray(desktop, window);
+            SetupIntegration(window, vm);
             // 冷启动进场动画：先显示 Splash，播完后再显示主窗口。
             var splash = new SplashWindow();
             splash.Show();
@@ -201,6 +250,139 @@ public partial class App : Application
             _trayIcons = null;
             tray.IsVisible = false;
         };
+    }
+
+    /// <summary>主窗就绪后挂上剪贴板监听和全局热键；两者都由设置页即时开关。</summary>
+    private static void SetupIntegration(MainWindow window, MainViewModel vm)
+    {
+        _mainWindow = window;
+        _mainViewModel = vm;
+        ApplyIntegrationSettings();
+    }
+
+    internal static void ApplyIntegrationSettings()
+    {
+        if (Services?.Settings is not { } settings) return;
+        ApplyClipboardWatch(settings.ClipboardWatch);
+        ApplyGlobalHotkey(settings.GlobalHotkey);
+    }
+
+    private static void ApplyClipboardWatch(bool enabled)
+    {
+        if (!enabled)
+        {
+            if (_clipboardTimer is not null)
+            {
+                _clipboardTimer.Stop();
+                _clipboardTimer.Tick -= OnClipboardTick;
+                _clipboardTimer = null;
+            }
+            return;
+        }
+        if (_clipboardTimer is not null) return;
+        _clipboardSeeded = false;
+        _clipboardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _clipboardTimer.Tick += OnClipboardTick;
+        _clipboardTimer.Start();
+    }
+
+    private static bool _clipboardSeeded;
+
+    private static async void OnClipboardTick(object? sender, EventArgs e)
+    {
+        if (_clipboardBusy || _mainWindow is null) return;
+        _clipboardBusy = true;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(_mainWindow)?.Clipboard;
+            if (clipboard is null) return;
+            var text = (await clipboard.TryGetTextAsync())?.Trim() ?? "";
+            // 启动后的第一次读取只作为基线，不把旧剪贴板内容硬塞给用户。
+            if (!_clipboardSeeded)
+            {
+                _clipboardSeeded = true;
+                _lastClipboardText = text;
+                return;
+            }
+            if (text.Length == 0 || string.Equals(text, _lastClipboardText, StringComparison.Ordinal))
+                return;
+            _lastClipboardText = text;
+            if (text.Contains('\n') || text.Contains('\r') || text.Contains(' ')) return;
+            if (!text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+            _mainViewModel?.ApplyClipboardLink(text);
+        }
+        catch
+        {
+            // 剪贴板被其他程序占用时忽略这一轮，下一轮继续。
+        }
+        finally
+        {
+            _clipboardBusy = false;
+        }
+    }
+
+    private static void ApplyGlobalHotkey(bool enabled)
+    {
+        if (enabled)
+        {
+            if (_hotkeyRunning) return;
+            _hotkeyRunning = true;
+            _hotkeyThread = new Thread(HotkeyLoop)
+            {
+                IsBackground = true,
+                Name = "vsp-global-hotkey",
+            };
+            _hotkeyThread.Start();
+            return;
+        }
+
+        if (!_hotkeyRunning) return;
+        _hotkeyRunning = false;
+        if (_hotkeyThreadId != 0)
+            PostThreadMessage(_hotkeyThreadId, WM_APP_STOP, UIntPtr.Zero, IntPtr.Zero);
+        try { _hotkeyThread?.Join(800); } catch { }
+        _hotkeyThread = null;
+    }
+
+    private static void HotkeyLoop()
+    {
+        _hotkeyThreadId = GetCurrentThreadId();
+        // 注册到线程消息队列，不依赖窗口句柄；托盘隐藏时热键仍然有效。
+        if (!RegisterHotKey(IntPtr.Zero, HotkeyId, MOD_CONTROL | MOD_ALT, VK_V))
+        {
+            _hotkeyRunning = false;
+            return;
+        }
+        try
+        {
+            while (_hotkeyRunning && GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                if (msg.message == WM_APP_STOP) break;
+                if (msg.message != WM_HOTKEY || msg.wParam != (UIntPtr)HotkeyId) continue;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_mainWindow is null) return;
+                    RestoreFromTray(_mainWindow);
+                    FocusUrlBox(_mainWindow);
+                });
+            }
+        }
+        finally
+        {
+            UnregisterHotKey(IntPtr.Zero, HotkeyId);
+        }
+    }
+
+    private static void FocusUrlBox(Window window)
+    {
+        try
+        {
+            var box = window.GetVisualDescendants().OfType<TextBox>()
+                .FirstOrDefault(t => t.Name == "UrlBox");
+            box?.Focus();
+        }
+        catch { }
     }
 
     private static async System.Threading.Tasks.Task ShowMainWindowAsync(

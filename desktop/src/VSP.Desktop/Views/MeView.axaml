@@ -227,6 +227,67 @@
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 
+                        <Border Padding="16,0" MinHeight="50">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconLink}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="监听剪贴板链接（复制后自动填入）" Classes="rowLabel" />
+                                <Button Grid.Column="2" Command="{Binding ToggleClipboardWatchCommand}"
+                                        Background="Transparent" BorderThickness="0" Padding="0"
+                                        VerticalAlignment="Center" Cursor="Hand">
+                                    <Panel>
+                                        <Border Width="40" Height="22" CornerRadius="11"
+                                                Background="{DynamicResource Accent}"
+                                                IsVisible="{Binding ClipboardWatch}">
+                                            <Ellipse Width="16" Height="16" Fill="{DynamicResource OnAccent}"
+                                                     HorizontalAlignment="Right" Margin="0,0,3,0" />
+                                        </Border>
+                                        <Border Width="40" Height="22" CornerRadius="11"
+                                                Background="{DynamicResource Surface2}"
+                                                BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                                IsVisible="{Binding !ClipboardWatch}">
+                                            <Ellipse Width="14" Height="14" Fill="{DynamicResource InkDim}"
+                                                     HorizontalAlignment="Left" Margin="4,0,0,0" />
+                                        </Border>
+                                    </Panel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
+                        <Border Padding="16,0" MinHeight="50">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconMonitor}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="全局热键 Ctrl+Alt+V" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="托盘隐藏时也能唤起窗口并定位到链接框" Classes="sub" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Command="{Binding ToggleGlobalHotkeyCommand}"
+                                        Background="Transparent" BorderThickness="0" Padding="0"
+                                        VerticalAlignment="Center" Cursor="Hand">
+                                    <Panel>
+                                        <Border Width="40" Height="22" CornerRadius="11"
+                                                Background="{DynamicResource Accent}"
+                                                IsVisible="{Binding GlobalHotkey}">
+                                            <Ellipse Width="16" Height="16" Fill="{DynamicResource OnAccent}"
+                                                     HorizontalAlignment="Right" Margin="0,0,3,0" />
+                                        </Border>
+                                        <Border Width="40" Height="22" CornerRadius="11"
+                                                Background="{DynamicResource Surface2}"
+                                                BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                                IsVisible="{Binding !GlobalHotkey}">
+                                            <Ellipse Width="14" Height="14" Fill="{DynamicResource InkDim}"
+                                                     HorizontalAlignment="Left" Margin="4,0,0,0" />
+                                        </Border>
+                                    </Panel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
                         <Button Classes="row" Command="{Binding ScanDuplicatesCommand}">
                             <Grid ColumnDefinitions="Auto,*,Auto">
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconSearch}"

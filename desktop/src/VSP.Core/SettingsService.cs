@@ -40,6 +40,8 @@ public sealed class SettingsService
         public string AppIconTheme { get; set; } = "amber";
         public string AppIconCustomPath { get; set; } = "";
         public bool LaunchAtStartup { get; set; }
+        public bool ClipboardWatch { get; set; }
+        public bool GlobalHotkey { get; set; } = true;
 
     }
 
@@ -182,6 +184,20 @@ public sealed class SettingsService
     {
         get => _data.LaunchAtStartup;
         set { _data.LaunchAtStartup = value; Save(); }
+    }
+
+    /// <summary>复制链接后自动填进解析框（只在真正像 URL 时触发）。</summary>
+    public bool ClipboardWatch
+    {
+        get => _data.ClipboardWatch;
+        set { _data.ClipboardWatch = value; Save(); }
+    }
+
+    /// <summary>全局热键 Ctrl+Alt+V：从托盘唤起主窗并定位到链接输入框。</summary>
+    public bool GlobalHotkey
+    {
+        get => _data.GlobalHotkey;
+        set { _data.GlobalHotkey = value; Save(); }
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;
