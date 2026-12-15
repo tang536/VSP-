@@ -1,11 +1,13 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -672,9 +674,8 @@ public sealed class MainViewModel : BindableBase
     public bool HasSelectedLanDevice => _selectedLan is not null;
     /// <summary>当前选中的设备是否真的已连接；未连接时不能显示远控/传文件入口。</summary>
     public bool IsSelectedLanConnected => _selectedLan?.IsConnected == true;
-    /// <summary>只有目标也是电脑时才显示远程控制：电脑→电脑、手机→电脑；电脑→手机/手机→手机不提供。</summary>
-    public bool CanRemoteControl => IsSelectedLanConnected
-        && string.Equals(_selectedLan?.Kind, "pc", StringComparison.OrdinalIgnoreCase);
+    /// <summary>已连接的设备都可以远控：电脑走 PC 端 MJPEG，手机走硬件 H.264（失败自动退回 MJPEG）。</summary>
+    public bool CanRemoteControl => IsSelectedLanConnected;
     /// <summary>设备页与附近设备列表是两页：连接成功自动进入设备页，返回/断开回到列表。</summary>
     public bool LanDevicePageVisible
     {
@@ -927,6 +928,22 @@ public sealed class MainViewModel : BindableBase
     private readonly object _lanFrameLock = new();
     private Bitmap? _lanPendingFrame;
     private bool _lanFrameUiScheduled;
+    // H.264 由独立线程按顺序解码，不能像 JPEG 那样任意丢帧；界面忙时只跳过像素转换。
+    private sealed class LanH264Unit(byte[] data, int length, bool keyframe)
+    {
+        public byte[] Data { get; } = data;
+        public int Length { get; } = length;
+        public bool Keyframe { get; } = keyframe;
+    }
+    private readonly object _lanH264Lock = new();
+    private readonly Queue<LanH264Unit> _lanH264Queue = new();
+    private Thread? _lanH264Thread;
+    private bool _lanH264Running;
+    private bool _lanH264NeedKey;
+    private volatile bool _lanH264Fatal;
+    private volatile bool _lanH264EverDecoded;
+    private int _lanH264Units;
+    private int _lanH264Generation;
     public bool IsRemoteControlling { get => _remoteCtl; private set { if (Set(ref _remoteCtl, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _remoteCtl;
     /// <summary>正在等待对方同意远控申请（尚未开始拉画面）。</summary>
@@ -2722,12 +2739,6 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null || SelectedLanDevice is null) return;
         if (IsRemoteControlling || LanControlPending) return;
         var dev = SelectedLanDevice;
-        // 产品规则：电脑只能远控电脑；手机作为被控端时不提供入口。
-        if (!string.Equals(dev.Kind, "pc", StringComparison.OrdinalIgnoreCase))
-        {
-            LanStatus = "不能远程控制手机，请用手机控制电脑";
-            return;
-        }
         // 未配对的设备只允许发连接申请，不能直接拉画面或传文件。
         if (!_lan.IsConnectedTo(dev.Id))
         {
@@ -2780,7 +2791,9 @@ public sealed class MainViewModel : BindableBase
             if (cts.IsCancellationRequested) return;
             IsRemoteControlling = true;
             LanStatus = "远控中 · 实时画面";
-            // 优先走长连接推帧：省掉每帧一次 HTTP 往返，延迟从数百毫秒降到几十毫秒。
+            // 优先 H.264 硬件编码：先试 /screen-h264，接口不存在或解不出画面再退回 MJPEG。
+            var useH264 = true;
+            var h264Worked = false;
             var usedStream = false;
             var reconnectFailures = 0;
             while (IsRemoteControlling && !cts.IsCancellationRequested)
@@ -2789,25 +2802,82 @@ public sealed class MainViewModel : BindableBase
                 _lanStreamCts = streamCts;
                 try
                 {
-                    var gotFrame = await _lan.StreamScreenAsync(dev, (bytes, length) =>
+                    bool gotFrame;
+                    if (useH264)
                     {
-                        if (IsRemoteControlling && !cts.IsCancellationRequested)
-                            ShowLanScreenFrame(bytes, length, pooled: true);
-                        else
-                            System.Buffers.ArrayPool<byte>.Shared.Return(bytes);
-                        return Task.CompletedTask;
-                    }, LanQuality, LanFps, streamCts.Token);
-                    if (cts.IsCancellationRequested || !IsRemoteControlling) return;
-                    // 画质切换只取消当前拉流，保留授权会话，立即用新档位重连。
-                    if (streamCts.IsCancellationRequested)
-                    {
-                        reconnectFailures = 0;
-                        continue;
+                        StartLanH264Pipeline();
+                        // 首次连接 4 秒还解不出一帧，说明系统解码器不认这路码流，立刻回退。
+                        if (!h264Worked)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    await Task.Delay(4000, streamCts.Token);
+                                    if (!_lanH264EverDecoded) streamCts.Cancel();
+                                }
+                                catch { }
+                            });
+                        }
+                        var h264 = await _lan.StreamScreenH264Async(dev, (bytes, length, keyframe) =>
+                        {
+                            if (IsRemoteControlling && !cts.IsCancellationRequested)
+                                SubmitLanH264(bytes, length, keyframe);
+                            return Task.CompletedTask;
+                        }, LanQuality, LanFps, streamCts.Token);
+                        gotFrame = h264.GotFrame;
+                        if (cts.IsCancellationRequested || !IsRemoteControlling) return;
+                        // 画质切换保留 H.264；解码失败或首帧超时才回退 MJPEG。
+                        if (streamCts.IsCancellationRequested)
+                        {
+                            if (_lanH264Fatal || (!h264Worked && !_lanH264EverDecoded))
+                                useH264 = false;
+                            reconnectFailures = 0;
+                            continue;
+                        }
+                        if (!h264.Supported)
+                        {
+                            // 旧版被控端没有 /screen-h264，直接换 MJPEG 长连接。
+                            useH264 = false;
+                            reconnectFailures = 0;
+                            continue;
+                        }
+                        if (gotFrame)
+                        {
+                            h264Worked = true;
+                            usedStream = true;
+                            reconnectFailures = 0;
+                        }
+                        else if (!h264Worked)
+                        {
+                            // 接口在却没有出包，不必空等，直接换 MJPEG。
+                            useH264 = false;
+                            reconnectFailures = 0;
+                            continue;
+                        }
                     }
-                    if (gotFrame)
+                    else
                     {
-                        usedStream = true;
-                        reconnectFailures = 0;
+                        gotFrame = await _lan.StreamScreenAsync(dev, (bytes, length) =>
+                        {
+                            if (IsRemoteControlling && !cts.IsCancellationRequested)
+                                ShowLanScreenFrame(bytes, length, pooled: true);
+                            else
+                                System.Buffers.ArrayPool<byte>.Shared.Return(bytes);
+                            return Task.CompletedTask;
+                        }, LanQuality, LanFps, streamCts.Token);
+                        if (cts.IsCancellationRequested || !IsRemoteControlling) return;
+                        // 画质切换只取消当前拉流，保留授权会话，立即用新档位重连。
+                        if (streamCts.IsCancellationRequested)
+                        {
+                            reconnectFailures = 0;
+                            continue;
+                        }
+                        if (gotFrame)
+                        {
+                            usedStream = true;
+                            reconnectFailures = 0;
+                        }
                     }
 
                     // 流断开后先确认会话：对方主动停止就立刻收尾，网络抖动则短暂重连。
@@ -2816,13 +2886,14 @@ public sealed class MainViewModel : BindableBase
                     if (state == "no") { LanStatus = "对方已停止屏幕共享"; return; }
                     if (state == "busy") { LanStatus = "对方正在被其他设备控制"; return; }
 
-                    if (!usedStream) break; // 旧版被控端没有 /screen-stream，退回单帧轮询
+                    if (!usedStream) break; // 旧版被控端没有长连接接口，退回单帧轮询
                     if (++reconnectFailures >= 5) { LanStatus = "远控画面连接中断"; return; }
                     try { await Task.Delay(400, cts.Token); }
                     catch (OperationCanceledException) { return; }
                 }
                 finally
                 {
+                    StopLanH264Pipeline();
                     if (ReferenceEquals(_lanStreamCts, streamCts)) _lanStreamCts = null;
                     streamCts.Dispose();
                 }
@@ -2948,6 +3019,183 @@ public sealed class MainViewModel : BindableBase
         try { return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s)); } catch { return null; }
     }
 
+    private void StartLanH264Pipeline()
+    {
+        lock (_lanH264Lock)
+        {
+            if (_lanH264Running) return;
+            _lanH264Queue.Clear();
+            _lanH264NeedKey = false;
+            _lanH264Fatal = false;
+            _lanH264EverDecoded = false;
+            _lanH264Units = 0;
+            _lanH264Running = true;
+            var generation = ++_lanH264Generation;
+            _lanH264Thread = new Thread(() => LanH264Loop(generation))
+            {
+                IsBackground = true,
+                Name = "vsp-h264-decode"
+            };
+            _lanH264Thread.Start();
+        }
+    }
+
+    private void StopLanH264Pipeline()
+    {
+        Thread? thread;
+        lock (_lanH264Lock)
+        {
+            if (!_lanH264Running && _lanH264Thread is null) return;
+            _lanH264Running = false;
+            _lanH264Generation++;
+            _lanH264Queue.Clear();
+            Monitor.PulseAll(_lanH264Lock);
+            thread = _lanH264Thread;
+            _lanH264Thread = null;
+        }
+        if (thread is not null && thread != Thread.CurrentThread)
+        {
+            try { thread.Join(800); } catch { }
+        }
+    }
+
+    /// <summary>网络线程把访问单元复制进解码队列；队列失控时清空并等下一个关键帧重新同步。</summary>
+    private void SubmitLanH264(byte[] data, int length, bool keyframe)
+    {
+        if (length <= 0) return;
+        var copy = new byte[length];
+        Buffer.BlockCopy(data, 0, copy, 0, length);
+        lock (_lanH264Lock)
+        {
+            if (!_lanH264Running) return;
+            if (_lanH264Queue.Count > 90)
+            {
+                _lanH264Queue.Clear();
+                _lanH264NeedKey = true;
+            }
+            if (_lanH264NeedKey)
+            {
+                if (!keyframe) return;
+                _lanH264NeedKey = false;
+            }
+            _lanH264Queue.Enqueue(new LanH264Unit(copy, length, keyframe));
+            Monitor.PulseAll(_lanH264Lock);
+        }
+    }
+
+    private void LanH264Loop(int generation)
+    {
+        H264MfDecoder? decoder = null;
+        try
+        {
+            while (true)
+            {
+                LanH264Unit? unit;
+                lock (_lanH264Lock)
+                {
+                    while (_lanH264Running && _lanH264Queue.Count == 0)
+                        Monitor.Wait(_lanH264Lock, 50);
+                    if (!_lanH264Running || generation != _lanH264Generation) break;
+                    unit = _lanH264Queue.Dequeue();
+                }
+                if (!IsRemoteControlling) break;
+                if (decoder is null)
+                {
+                    try { decoder = new H264MfDecoder(720, 1280, Math.Clamp(LanFps, 30, 120)); }
+                    catch { continue; }
+                }
+                var ok = false;
+                try
+                {
+                    ok = decoder.Decode(unit.Data, unit.Length, unit.Keyframe,
+                        IsLanH264FrameWanted, (bgra, width, height, stride) =>
+                            ShowLanH264Frame(generation, bgra, width, height, stride));
+                }
+                catch { ok = false; }
+                if (decoder.OutputCount > 0) _lanH264EverDecoded = true;
+                _lanH264Units++;
+                if (ok && !_lanH264EverDecoded && _lanH264Units >= 120)
+                {
+                    // 连续 2 秒（60fps）都没有解出一帧，说明系统解码器不认这路码流，回退 MJPEG。
+                    ok = false;
+                }
+                if (ok) continue;
+                if (generation != Volatile.Read(ref _lanH264Generation)) break;
+                _lanH264Fatal = true;
+                try { _lanStreamCts?.Cancel(); } catch { }
+                try { decoder.Dispose(); } catch { }
+                decoder = null;
+                lock (_lanH264Lock)
+                {
+                    _lanH264NeedKey = true;
+                    _lanH264Queue.Clear();
+                }
+                // 交给上层重建解码器，这里直接退出，避免继续吃队列里的旧参考帧。
+                break;
+            }
+        }
+        finally
+        {
+            try { decoder?.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>界面还没取走上一帧时只解码不转换，既保持参考帧又避免白做 NV12→BGRA。</summary>
+    private bool IsLanH264FrameWanted()
+    {
+        lock (_lanFrameLock)
+        {
+            return _lanPendingFrame is null && !_lanFrameUiScheduled;
+        }
+    }
+
+    private void ShowLanH264Frame(int generation, byte[] bgra, int width, int height, int sourceStride)
+    {
+        if (!IsRemoteControlling || width <= 0 || height <= 0) return;
+        lock (_lanH264Lock)
+        {
+            // 上一路 H.264 的残留回调不能覆盖已经切换过去的 MJPEG 画面。
+            if (generation != _lanH264Generation) return;
+        }
+        WriteableBitmap? bitmap = null;
+        try
+        {
+            bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96),
+                PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            using (var frame = bitmap.Lock())
+            {
+                var rowBytes = width * 4;
+                for (var y = 0; y < height; y++)
+                {
+                    Marshal.Copy(bgra, y * sourceStride,
+                        IntPtr.Add(frame.Address, y * frame.RowBytes), rowBytes);
+                }
+            }
+        }
+        catch
+        {
+            bitmap?.Dispose();
+            return;
+        }
+
+        lock (_lanFrameLock)
+        {
+            if (!IsRemoteControlling)
+            {
+                bitmap.Dispose();
+                return;
+            }
+            var old = _lanPendingFrame;
+            _lanPendingFrame = bitmap;
+            if (old is not null && !ReferenceEquals(old, bitmap)) old.Dispose();
+            if (!_lanFrameUiScheduled)
+            {
+                _lanFrameUiScheduled = true;
+                Dispatcher.UIThread.Post(ApplyPendingLanFrame, DispatcherPriority.Render);
+            }
+        }
+    }
+
     /// <summary>
     /// 网络线程只保存最新一帧并唤醒解码任务；解码跟不上时旧帧直接覆盖丢弃，
     /// 避免 TCP 缓冲区堆积让画面越看越滞后。
@@ -3064,6 +3312,7 @@ public sealed class MainViewModel : BindableBase
 
     private void ClearLanScreenFrame()
     {
+        StopLanH264Pipeline();
         var latest = Interlocked.Exchange(ref _lanLatestFrame, null);
         if (latest is not null) ReturnLanFrame(latest);
         Bitmap? pending;

@@ -62,7 +62,12 @@ public final class LanScreenService extends Service {
     }
 
     private static final Object frameLock = new Object();
+    private static final Object encoderLock = new Object();
+    /** 串行化 H.264 启停：画质/帧率切换会先断旧流再连新流，避免旧 stop 把新 encoder 的 surface 换掉。 */
+    private static final Object surfaceSwitchLock = new Object();
     private static volatile LanScreenService instance;
+    /** 当前正在推 H.264 的编码器；同一时间只允许一个主控端远控。 */
+    private static volatile LanH264Encoder activeEncoder;
     private static Frame latestFrame;
     /** 主控端正在写 socket 时置位，编码线程直接丢帧，避免堆出越来越多的旧画面。 */
     private static boolean frameInUse;
@@ -329,30 +334,8 @@ public final class LanScreenService extends Service {
         }
     }
 
-    /** 应用当前画质档位；首次建立虚拟屏，之后只调整尺寸并切换采集 surface。 */
-    private void createDisplay(boolean reuseDisplay) {
-        MediaProjection active = projection;
-        if (active == null) throw new IllegalStateException("屏幕共享授权已失效，请重新授权");
-
-        DisplayMetrics dm = new DisplayMetrics();
-        LanCore.fillRealDisplayMetrics(this, dm);
-        int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
-        int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
-        int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
-
-        // 输入坐标始终是 0~1 归一化值，按真实屏幕尺寸换算，不受这里缩放影响。
-        // 90fps 以上强制 720p 档，保证编码和 Wi-Fi 都有余量。
-        final int maxSide = effectiveMaxSide(quality, targetFps);
-        float scale = Math.min(1f, maxSide / (float) Math.max(realW, realH));
-        int w = Math.max(2, Math.round(realW * scale));
-        int h = Math.max(2, Math.round(realH * scale));
-        dpi = Math.max(120, Math.round(dpi * scale));
-
-        final int frameW = w;
-        final int frameH = h;
-        // 不能用 ImageFormat.JPEG 采集：MediaProjection 的虚拟屏以 RGBA 输出，
-        // JPEG 路径会被系统按“静态拍照”处理，实测只有 3fps 左右。
-        final ImageReader reader = ImageReader.newInstance(frameW, frameH, PixelFormat.RGBA_8888, 2);
+    /** 给 ImageReader 挂上 MJPEG 采集回调。H.264 推流结束恢复 MJPEG 时也要重新挂一次。 */
+    private void attachReader(ImageReader reader, int frameW, int frameH) {
         reader.setOnImageAvailableListener(r -> {
             // 切换画质期间旧 reader 可能还会回调一次，只接收当前 reader 的帧。
             if (r != imageReader) return;
@@ -423,6 +406,142 @@ public final class LanScreenService extends Service {
                 lastFrameAt = now;
             } catch (Throwable ignored) { }
         }, captureHandler());
+    }
+
+    /**
+     * H.264 推流开始：编码器直接接收虚拟屏画面，不再走 RGBA→JPEG 的软件编码。
+     * 编码器创建失败时返回 null，主控端继续使用 MJPEG。
+     */
+    public static LanH264Encoder startH264(String q, int fps) {
+        synchronized (surfaceSwitchLock) {
+            return startH264Locked(q, fps);
+        }
+    }
+
+    private static LanH264Encoder startH264Locked(String q, int fps) {
+        LanScreenService s = instance;
+        if (s == null) return null;
+        // 不调用 setProfile：它会异步 post applyQuality，可能在本方法切到编码器 surface
+        // 之后又把虚拟屏切回 ImageReader。这里直接更新档位，并在同一个主线程任务里完成重建和切换。
+        String normalizedQuality = LanCore.normalizeQuality(q);
+        int normalizedFps = LanCore.normalizeFps(fps);
+        quality = normalizedQuality;
+        targetFps = normalizedFps;
+        int side = effectiveMaxSide(normalizedQuality, normalizedFps);
+        DisplayMetrics dm = new DisplayMetrics();
+        LanCore.fillRealDisplayMetrics(s, dm);
+        int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
+        int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
+        float scale = Math.min(1f, side / (float) Math.max(realW, realH));
+        final int w = Math.max(2, Math.round(realW * scale));
+        final int h = Math.max(2, Math.round(realH * scale));
+        final int streamFps = targetFps;
+
+        LanH264Encoder encoder;
+        try {
+            encoder = new LanH264Encoder(w, h, streamFps, bitrateFor(w, h, streamFps));
+        } catch (Throwable t) {
+            Log.w(TAG, "H.264 encoder unavailable", t);
+            return null;
+        }
+
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final boolean[] switched = {false};
+        s.main.post(() -> {
+            try {
+                if (s.projection == null) return;
+                // 画质档位变化时先按新尺寸重建虚拟屏，再把它的 surface 换成编码器输入。
+                if (s.displayMaxSide != side) s.createDisplay(true);
+                if (s.virtualDisplay == null) return;
+                ImageReader reader = s.imageReader;
+                if (reader != null) reader.setOnImageAvailableListener(null, null);
+                s.virtualDisplay.setSurface(encoder.surface());
+                synchronized (encoderLock) { activeEncoder = encoder; }
+                switched[0] = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "H.264 surface switch failed", t);
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(3, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        if (!switched[0] || encoder.awaitConfig(2000) == null) {
+            stopH264(encoder);
+            return null;
+        }
+        return encoder;
+    }
+
+    /** H.264 推流结束：切回 ImageReader，旧版主控端仍可继续用 MJPEG。 */
+    public static void stopH264(LanH264Encoder encoder) {
+        if (encoder == null) return;
+        synchronized (surfaceSwitchLock) {
+            stopH264Locked(encoder);
+        }
+    }
+
+    private static void stopH264Locked(LanH264Encoder encoder) {
+        synchronized (encoderLock) {
+            if (activeEncoder == encoder) activeEncoder = null;
+        }
+        LanScreenService s = instance;
+        if (s == null) {
+            encoder.release();
+            return;
+        }
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        s.main.post(() -> {
+            try {
+                VirtualDisplay display = s.virtualDisplay;
+                ImageReader reader = s.imageReader;
+                if (display != null && reader != null) {
+                    display.setSurface(reader.getSurface());
+                    s.attachReader(reader, reader.getWidth(), reader.getHeight());
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "H.264 surface restore failed", t);
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(1, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        encoder.release();
+    }
+
+    /** 初始码率按像素量和帧率估算，之后由编码器根据 socket 写阻塞时间自适应升降。 */
+    private static int bitrateFor(int w, int h, int fps) {
+        long px = (long) w * h;
+        long rate = px * Math.max(30, fps) * 3 / 50; // 约 0.06 bit/像素/帧
+        return (int) Math.max(1_500_000, Math.min(16_000_000, rate));
+    }
+
+    /** 应用当前画质档位；首次建立虚拟屏，之后只调整尺寸并切换采集 surface。 */
+    private void createDisplay(boolean reuseDisplay) {
+        MediaProjection active = projection;
+        if (active == null) throw new IllegalStateException("屏幕共享授权已失效，请重新授权");
+
+        DisplayMetrics dm = new DisplayMetrics();
+        LanCore.fillRealDisplayMetrics(this, dm);
+        int realW = dm.widthPixels > 0 ? dm.widthPixels : 1080;
+        int realH = dm.heightPixels > 0 ? dm.heightPixels : 1920;
+        int dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
+
+        // 输入坐标始终是 0~1 归一化值，按真实屏幕尺寸换算，不受这里缩放影响。
+        // 90fps 以上强制 720p 档，保证编码和 Wi-Fi 都有余量。
+        final int maxSide = effectiveMaxSide(quality, targetFps);
+        float scale = Math.min(1f, maxSide / (float) Math.max(realW, realH));
+        int w = Math.max(2, Math.round(realW * scale));
+        int h = Math.max(2, Math.round(realH * scale));
+        dpi = Math.max(120, Math.round(dpi * scale));
+
+        final int frameW = w;
+        final int frameH = h;
+        // 不能用 ImageFormat.JPEG 采集：MediaProjection 的虚拟屏以 RGBA 输出，
+        // JPEG 路径会被系统按“静态拍照”处理，实测只有 3fps 左右。
+        final ImageReader reader = ImageReader.newInstance(frameW, frameH, PixelFormat.RGBA_8888, 2);
+        attachReader(reader, frameW, frameH);
 
         VirtualDisplay display = virtualDisplay;
         if (display == null || !reuseDisplay) {
@@ -485,6 +604,14 @@ public final class LanScreenService extends Service {
 
     private void release() {
         // 先让所有旧回调失效，再释放捕获和投影，避免 onStop 重入当前会话。
+        LanH264Encoder encoder;
+        synchronized (encoderLock) {
+            encoder = activeEncoder;
+            activeEncoder = null;
+        }
+        if (encoder != null) {
+            try { encoder.release(); } catch (Throwable ignored) { }
+        }
         sessionGen++;
         projectionReady = false;
         releaseDisplay();

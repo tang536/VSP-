@@ -735,6 +735,17 @@ public final class LanCore {
                 }
                 serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
                         uri.getQueryParameter("fps"));
+            } else if ("/screen-h264".equals(path)) {
+                // 硬件编码长连接：主控端优先请求这个接口，失败再退回 /screen-stream 的 MJPEG。
+                if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "control not allowed".getBytes());
+                    return;
+                }
+                if (!serveScreenH264(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
+                        uri.getQueryParameter("fps"))) {
+                    // 编码器不可用（老设备/软件编码被占用）时明确告诉主控端换 MJPEG。
+                    respond(out, 503, "text/plain", "h264 unavailable".getBytes());
+                }
             } else if ("/pair".equals(path)) {
                 // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
                 // 对方自报 0.0.0.0 / VPN 地址时仍要从 socket 拿到可达地址。
@@ -1193,6 +1204,68 @@ public final class LanCore {
         } finally {
             LanScreenService.endStream();
         }
+    }
+
+    /**
+     * H.264 长连接：先发 5 字节头（4 字节大端长度 + 1 字节标志），再发 Annex-B 访问单元。
+     * 标志位 1=关键帧，2=SPS/PPS 配置包。关键帧本身也带 SPS/PPS，Windows 解码器依赖这个。
+     */
+    private boolean serveScreenH264(OutputStream out, String controllerId, String quality, String fpsParam) {
+        LanScreenService.beginStream();
+        LanH264Encoder encoder = null;
+        boolean started = false;
+        try {
+            int fps = LanCore.normalizeFps(parseInt(fpsParam, LanCore.FPS_60));
+            encoder = LanScreenService.startH264(quality, fps);
+            if (encoder == null) return false;
+            byte[] cfg = encoder.awaitConfig(100);
+            int w = encoder.width();
+            int h = encoder.height();
+            String head = "HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: application/octet-stream\r\n"
+                    + "X-VSP-Codec: h264\r\n"
+                    + "X-VSP-Width: " + w + "\r\n"
+                    + "X-VSP-Height: " + h + "\r\n"
+                    + "Cache-Control: no-store\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+            started = true;
+
+            byte[] lenBuf = new byte[4];
+            if (cfg != null && cfg.length > 0)
+                writeH264Packet(out, lenBuf, 2, cfg, cfg.length);
+
+            while (running && remoteEnabled && isControlActiveFor(controllerId)) {
+                notePeerAlive(controllerId);
+                LanH264Encoder.Frame frame = encoder.poll(8);
+                if (frame == null) continue;
+                int flags = frame.keyframe ? 1 : 0;
+                long before = System.nanoTime();
+                writeH264Packet(out, lenBuf, flags, frame.data, frame.length);
+                long elapsed = System.nanoTime() - before;
+                encoder.noteWrite(frame.length, elapsed);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (encoder != null) {
+                try { LanScreenService.stopH264(encoder); } catch (Throwable ignored) { }
+            }
+            LanScreenService.endStream();
+        }
+        return started;
+    }
+
+    private static void writeH264Packet(OutputStream out, byte[] lenBuf, int flags, byte[] data, int length)
+            throws java.io.IOException {
+        lenBuf[0] = (byte) (length >>> 24);
+        lenBuf[1] = (byte) (length >>> 16);
+        lenBuf[2] = (byte) (length >>> 8);
+        lenBuf[3] = (byte) length;
+        out.write(lenBuf);
+        out.write(flags);
+        out.write(data, 0, length);
+        out.flush();
     }
 
     // 被控端记录按下位置，主控端用 down/move/up 手势时在抬手时合成点击或滑动。

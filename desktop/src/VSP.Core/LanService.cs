@@ -1895,6 +1895,64 @@ public sealed class LanService : IDisposable
         return gotFrame;
     }
 
+    /// <summary>
+    /// 主控端读取被控端硬件编码的 H.264 长连接。包格式：4 字节大端长度 + 1 字节标志 + Annex-B 数据。
+    /// Supported=true 表示对方接受该接口；GotFrame=true 表示至少收到过一个访问单元。
+    /// 接口不存在（旧版被控端）时 Supported=false，调用方直接退回 MJPEG。
+    /// </summary>
+    public async Task<(bool Supported, bool GotFrame)> StreamScreenH264Async(LanDevice dev,
+        Func<byte[], int, bool, Task> onAccessUnit, string? quality, int fps, CancellationToken ct)
+    {
+        var supported = false;
+        var gotFrame = false;
+        try
+        {
+            var query = new Dictionary<string, string> { ["fps"] = fps.ToString() };
+            if (!string.IsNullOrEmpty(quality)) query["q"] = quality;
+            using var request = new HttpRequestMessage(HttpMethod.Get, SignedUrl(dev, "/screen-h264", query));
+            using var response = await _streamClient.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode) return (false, false);
+            supported = true;
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var header = new byte[5];
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var watchdog = new StreamWatchdog(readCts);
+            while (!ct.IsCancellationRequested)
+            {
+                if (!await ReadExactAsync(stream, header, 4, readCts.Token)) break;
+                watchdog.Beat();
+                var len = BinaryPrimitives.ReadInt32BigEndian(header);
+                if (len <= 0 || len > 8 * 1024 * 1024) break;
+                if (!await ReadExactAsync(stream, header, 1, readCts.Token)) break;
+                watchdog.Beat();
+                var flags = header[0];
+                var packet = System.Buffers.ArrayPool<byte>.Shared.Rent(len);
+                try
+                {
+                    if (!await ReadExactAsync(stream, packet, len, readCts.Token)) break;
+                    watchdog.Beat();
+                    // 配置包也要交给解码器提前建好 MFT；只有真正的访问单元才算「收到画面」。
+                    if ((flags & 2) == 0)
+                    {
+                        gotFrame = true;
+                        if (IsConnectedTo(dev.Id))
+                            Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
+                    }
+                    await onAccessUnit(packet, len, (flags & 1) != 0);
+                }
+                finally
+                {
+                    // 回调只在本轮内有效；上方会复制进解码队列，不能把池化缓冲带出作用域。
+                    System.Buffers.ArrayPool<byte>.Shared.Return(packet);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+        return (supported, gotFrame);
+    }
+
     /// <summary>连接级读超时：持续有数据就刷新，10 秒没有任何字节才取消。</summary>
     private sealed class StreamWatchdog : IDisposable
     {
