@@ -166,6 +166,8 @@ public sealed class LanService : IDisposable
     private readonly object _screenPublishLock = new();
     private string? _screenQuality;
     private int _screenStreamClients;
+    private int _screenH264Clients;
+    private readonly SemaphoreSlim _screenH264Gate = new(1, 1);
     private int _screenFps = 120;
     private int _screenMonitorIndex;
     private volatile bool _screenCaptureRestart;
@@ -753,6 +755,12 @@ public sealed class LanService : IDisposable
                     await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "",
                         qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
                     break;
+                case "/screen-h264":
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    { Respond(stream, 403, "control not allowed"); break; }
+                    await ServeScreenH264Async(stream, qs.GetValueOrDefault("id") ?? "",
+                        qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
+                    break;
                 case "/input":
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
@@ -1205,6 +1213,10 @@ public sealed class LanService : IDisposable
     {
         lock (_screenCaptureLock)
         {
+            // H.264 连接自己持有 DXGI 采集，此时不要再起 MJPEG 采集循环抢屏幕复制。
+            // 客户端计数也必须在同一把锁内复查：否则刚好有新 H.264 连接进来时，
+            // 这里可能补起一个 MJPEG 循环和它抢屏幕复制。
+            if (Volatile.Read(ref _screenH264Clients) > 0) return;
             if (_screenCaptureCts is not null) return;
             var cts = new CancellationTokenSource();
             _screenCaptureCts = cts;
@@ -1224,7 +1236,7 @@ public sealed class LanService : IDisposable
                 _sendFps,
                 _bytesPerSecond,
                 _dxgiCaptureActive,
-                Volatile.Read(ref _screenStreamClients),
+                Volatile.Read(ref _screenStreamClients) + Volatile.Read(ref _screenH264Clients),
                 Volatile.Read(ref _screenFps));
         }
     }
@@ -1253,7 +1265,8 @@ public sealed class LanService : IDisposable
         var lastDxgiAttempt = 0L;
         try
         {
-            while (!ct.IsCancellationRequested && _activeControlCid is not null)
+            while (!ct.IsCancellationRequested && _activeControlCid is not null
+                   && Volatile.Read(ref _screenH264Clients) == 0)
             {
                 var loopStarted = Stopwatch.GetTimestamp();
                 var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
@@ -1316,6 +1329,7 @@ public sealed class LanService : IDisposable
             lock (_screenCaptureLock)
             {
                 restart = _activeControlCid is not null &&
+                          Volatile.Read(ref _screenH264Clients) == 0 &&
                           (ReferenceEquals(_screenCaptureCts, cts) || _screenCaptureRestart);
                 _screenCaptureRestart = false;
                 if (ReferenceEquals(_screenCaptureCts, cts)) _screenCaptureCts = null;
@@ -1451,6 +1465,243 @@ public sealed class LanService : IDisposable
             Interlocked.Decrement(ref _screenStreamClients);
         }
     }
+
+    /// <summary>
+    /// H.264 屏幕流：与安卓端 /screen-h264 相同的包格式（4 字节大端长度 + 1 字节标志 + Annex-B 访问单元）。
+    /// 标志位 1=关键帧、2=SPS/PPS 配置包；关键帧前已由编码器补好 SPS/PPS，配置包先发一次帮助主控端立刻初始化解码器。
+    /// </summary>
+#pragma warning disable CA1416 // 远程采集只在 Windows 桌面端运行
+    private async Task ServeScreenH264Async(NetworkStream stream, string controllerId,
+        string? quality, string? fps)
+    {
+        Interlocked.Increment(ref _screenH264Clients);
+        Interlocked.Exchange(ref _lastScreenStreamTicks, DateTime.UtcNow.Ticks);
+        var gateHeld = false;
+        H264MfEncoder? encoder = null;
+        try
+        {
+            ApplyScreenQuality(quality);
+            ApplyScreenFps(int.TryParse(fps, out var requestedFps) ? requestedFps : null);
+
+            // 同一时刻只允许一个 H.264 采集/编码器，避免旧连接还没断开时新连接抢 DXGI。
+            if (!await _screenH264Gate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false))
+            {
+                Respond(stream, 503, "h264 busy");
+                return;
+            }
+            gateHeld = true;
+
+            // 每个拿到闸门的连接都确认一遍 MJPEG 循环已退出并释放 DXGI 屏幕复制。
+            // 等待闸门的第二个连接可能在它拿到闸门时 MJPEG 循环还在收尾，不能因为
+            // “不是第一个连接”就跳过暂停，否则会和 H.264 采集同时抢屏幕复制。
+            lock (_screenCaptureLock)
+            {
+                try { _screenCaptureCts?.Cancel(); } catch { }
+            }
+            for (var i = 0; i < 150; i++)
+            {
+                bool running;
+                lock (_screenCaptureLock) running = _screenCaptureCts is not null;
+                if (!running) break;
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            // 等待期间可能有别的连接改了这些参数，以当前值为准并固定在本连接生命周期内。
+            ApplyScreenQuality(quality);
+            ApplyScreenFps(int.TryParse(fps, out var requestedFps2) ? requestedFps2 : null);
+            var monitor = Volatile.Read(ref _screenMonitorIndex);
+            var fixedQuality = Volatile.Read(ref _screenQuality);
+            var targetFps = Volatile.Read(ref _screenFps);
+
+            using var capture = new ScreenH264Capture();
+            if (!capture.Prepare(monitor) || capture.SourceWidth <= 0 || capture.SourceHeight <= 0)
+            {
+                Respond(stream, 503, "no screen");
+                return;
+            }
+            var sourceW = capture.SourceWidth;
+            var sourceH = capture.SourceHeight;
+            var (width, height) = H264OutputSize(sourceW, sourceH, fixedQuality, targetFps);
+            try
+            {
+                encoder = new H264MfEncoder(width, height, targetFps, H264BitrateFor(width, height, targetFps));
+            }
+            catch
+            {
+                Respond(stream, 503, "h264 unavailable");
+                return;
+            }
+
+            var w = encoder.Width;
+            var h = encoder.Height;
+            var head = Encoding.ASCII.GetBytes(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
+                $"X-VSP-Codec: h264\r\nX-VSP-Width: {w}\r\nX-VSP-Height: {h}\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(head.AsMemory()).ConfigureAwait(false);
+            await stream.FlushAsync().ConfigureAwait(false);
+
+            var packet = new byte[Math.Max(128 * 1024, w * h / 2 + 64 * 1024)];
+            var au = new byte[Math.Max(64 * 1024, w * h / 2 + 16 * 1024)];
+            var configSent = false;
+            if (encoder.Config is { Length: > 0 } initialCfg && initialCfg.Length + 5 <= packet.Length)
+            {
+                await WriteH264PacketAsync(stream, packet, 2, initialCfg, initialCfg.Length).ConfigureAwait(false);
+                configSent = true;
+            }
+
+            var hasFrame = false;
+            var lastSendAt = 0L;
+            var intervalMs = Math.Max(1, 1000 / Math.Max(1, targetFps));
+            _dxgiCaptureActive = capture.UsesDxgi;
+            while (IsControlActiveFor(controllerId) && _activeControlCid is not null)
+            {
+                if (Volatile.Read(ref _screenMonitorIndex) != monitor) break;
+                if (!string.Equals(Volatile.Read(ref _screenQuality), fixedQuality, StringComparison.Ordinal)) break;
+                if (Volatile.Read(ref _screenFps) != targetFps) break;
+
+                var captured = false;
+                try { captured = capture.TryCapture(w, h, targetFps); }
+                catch { captured = false; }
+                if (capture.SourceWidth != sourceW || capture.SourceHeight != sourceH) break;
+
+                if (captured)
+                {
+                    hasFrame = true;
+                    Interlocked.Increment(ref _statCapture);
+                }
+                var now = Stopwatch.GetTimestamp();
+                var keepAlive = hasFrame && now - lastSendAt >= Stopwatch.Frequency;
+                if (!hasFrame || (!captured && !keepAlive))
+                {
+                    if (!capture.UsesDxgi)
+                    {
+                        // GDI 兜底没有阻塞取帧，主动按帧间隔让出线程，避免空转占满 CPU。
+                        try { await Task.Delay(intervalMs).ConfigureAwait(false); }
+                        catch { break; }
+                    }
+                    continue;
+                }
+
+                var auLength = 0;
+                var auKey = false;
+                var encoded = false;
+                try
+                {
+                    encoded = encoder.Encode(capture.Nv12, (data, length, keyframe) =>
+                    {
+                        if (length <= 0) return;
+                        if (au.Length < length)
+                        {
+                            var grown = new byte[length + 16 * 1024];
+                            au = grown;
+                        }
+                        Buffer.BlockCopy(data, 0, au, 0, length);
+                        auLength = length;
+                        auKey = keyframe;
+                    });
+                }
+                catch { break; }
+                if (!encoded) break;
+
+                if (auLength > 0)
+                {
+                    Interlocked.Increment(ref _statEncode);
+                    var cfg = encoder.Config;
+                    if (!configSent && cfg is { Length: > 0 })
+                    {
+                        await WriteH264PacketAsync(stream, packet, 2, cfg, cfg.Length).ConfigureAwait(false);
+                        configSent = true;
+                    }
+                    var needed = 5 + auLength;
+                    if (packet.Length < needed) packet = new byte[needed + 64 * 1024];
+                    BinaryPrimitives.WriteInt32BigEndian(packet, auLength);
+                    packet[4] = (byte)(auKey ? 1 : 0);
+                    Buffer.BlockCopy(au, 0, packet, 5, auLength);
+                    await stream.WriteAsync(packet.AsMemory(0, needed)).ConfigureAwait(false);
+                    await stream.FlushAsync().ConfigureAwait(false);
+                    if (controllerId == ConnectedPeerId)
+                        Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
+                    Interlocked.Increment(ref _statSend);
+                    Interlocked.Add(ref _statBytes, needed);
+                    Interlocked.Exchange(ref _lastScreenStreamTicks, DateTime.UtcNow.Ticks);
+                    lastSendAt = Stopwatch.GetTimestamp();
+                }
+
+                if (!captured)
+                {
+                    // 静态画面每秒补一帧后短暂让出，避免和下一次采集探测空转。
+                    try { await Task.Delay(Math.Min(15, intervalMs)).ConfigureAwait(false); }
+                    catch { break; }
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            try { encoder?.Dispose(); } catch { }
+            Interlocked.Decrement(ref _screenH264Clients);
+            if (gateHeld)
+            {
+                try { _screenH264Gate.Release(); } catch { }
+            }
+            if (Volatile.Read(ref _screenH264Clients) == 0)
+            {
+                _dxgiCaptureActive = false;
+                if (_activeControlCid is not null)
+                {
+                    lock (_screenCaptureLock)
+                    {
+                        if (Volatile.Read(ref _screenH264Clients) == 0 && _screenCaptureCts is null)
+                            _screenCaptureRestart = false;
+                    }
+                    // EnsureScreenCapture 会在同一把锁内复查 H.264 客户端计数：
+                    // 若此时刚好有新连接进来，让新连接自己暂停/持有采集，不在这里补起 MJPEG 循环。
+                    EnsureScreenCapture();
+                }
+            }
+        }
+    }
+
+    private static async Task WriteH264PacketAsync(NetworkStream stream, byte[] packet,
+        int flags, byte[] data, int length)
+    {
+        var needed = 5 + length;
+        if (needed > packet.Length)
+            throw new InvalidOperationException("h264 packet buffer too small");
+        BinaryPrimitives.WriteInt32BigEndian(packet, length);
+        packet[4] = (byte)flags;
+        Buffer.BlockCopy(data, 0, packet, 5, length);
+        await stream.WriteAsync(packet.AsMemory(0, needed)).ConfigureAwait(false);
+        await stream.FlushAsync().ConfigureAwait(false);
+    }
+
+    private static (int Width, int Height) H264OutputSize(int sourceWidth, int sourceHeight,
+        string? quality, int fps)
+    {
+        var side = quality switch
+        {
+            "480p" or "low" => 854,
+            "1080p" or "high" => 1920,
+            "2k" => 2560,
+            _ => 1280,
+        };
+        if (fps >= 90) side = Math.Min(side, 1280);
+        var sw = Math.Max(2, sourceWidth);
+        var sh = Math.Max(2, sourceHeight);
+        var scale = Math.Min(1f, side / (float)Math.Max(sw, sh));
+        var w = Math.Max(16, ((int)Math.Round(sw * scale)) & ~1);
+        var h = Math.Max(16, ((int)Math.Round(sh * scale)) & ~1);
+        return (w, h);
+    }
+
+    private static int H264BitrateFor(int width, int height, int fps)
+    {
+        var px = (long)width * height;
+        var rate = px * Math.Max(30, fps) * 3 / 50;
+        return (int)Math.Max(1_500_000, Math.Min(16_000_000, rate));
+    }
+#pragma warning restore CA1416
 
     /// <summary>
     /// 取当前帧和时间戳。采集线程先写帧再写时间戳，这里前后各读一次时间戳，
@@ -1801,7 +2052,7 @@ public sealed class LanService : IDisposable
         var now = DateTime.UtcNow.Ticks;
         var authorized = Interlocked.Read(ref _controlAuthorizedTicks);
         var lastStream = Interlocked.Read(ref _lastScreenStreamTicks);
-        var clients = Volatile.Read(ref _screenStreamClients);
+        var clients = Volatile.Read(ref _screenStreamClients) + Volatile.Read(ref _screenH264Clients);
         if (authorized > 0 && now - authorized < TimeSpan.FromSeconds(5).Ticks) return true;
         return clients > 0 && lastStream > 0 &&
                now - lastStream < TimeSpan.FromSeconds(3).Ticks;

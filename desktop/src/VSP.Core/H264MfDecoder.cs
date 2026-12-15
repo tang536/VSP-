@@ -119,6 +119,7 @@ public sealed class H264MfDecoder : IDisposable
                 }
                 if (transform is null) return false;
 
+                MfTransformLowLatency.Enable(transform);
                 transform.SetInputType(0, input, 0);
                 var output = PickOutputType(transform);
                 if (output is null)

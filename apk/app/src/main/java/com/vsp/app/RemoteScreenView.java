@@ -40,6 +40,9 @@ public final class RemoteScreenView extends View {
 
         /** 双指双击：1x/2x 快速缩放，不占用浮层按钮。 */
         default void onZoomToggleRequest() { }
+
+        /** 画面缩放变化（捏合/按钮/同步），供外置纹理画面同步变换矩阵。 */
+        default void onZoomChanged() { }
     }
 
     private final Paint framePaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
@@ -56,6 +59,9 @@ public final class RemoteScreenView extends View {
     private float downX, downY;
     private boolean moved;
     private int surfaceColor = Color.BLACK;
+    /** 外置 TextureView 硬件解码画面模式：本视图透明，不再绘制底色/位图，只负责手势坐标和指针。 */
+    private boolean externalVideo;
+    private int externalWidth, externalHeight;
 
     private final Handler longPressHandler = new Handler(Looper.getMainLooper());
     private boolean pressed, longPressFired, scrolling;
@@ -118,6 +124,7 @@ public final class RemoteScreenView extends View {
                     if (Math.abs(target - scaleStart) > 0.04f) pinching = true;
                     viewScale = target;
                     invalidate();
+                    notifyZoomChanged();
                 }
                 return true;
             }
@@ -126,7 +133,19 @@ public final class RemoteScreenView extends View {
 
     public float getZoomLevel() { return viewScale; }
 
+    public float getZoomFocusX() { return zoomFocusX; }
+
+    public float getZoomFocusY() { return zoomFocusY; }
+
+    private void notifyZoomChanged() {
+        Listener l = listener;
+        if (l != null) {
+            try { l.onZoomChanged(); } catch (Throwable ignored) { }
+        }
+    }
+
     public void setZoomLevel(float scale) {
+        if (drawRect.isEmpty()) updateDrawRect();
         setZoomLevel(scale, drawRect.centerX(), drawRect.centerY());
     }
 
@@ -142,6 +161,7 @@ public final class RemoteScreenView extends View {
             }
         }
         invalidate();
+        notifyZoomChanged();
     }
 
     /** 鼠标箭头按屏幕密度缩放，形状固定，避免每次绘制重新计算路径。 */
@@ -201,6 +221,27 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
+    /** 切换到外置硬件解码画面：底色和位图都交给下层的 TextureView，本视图保持透明只画鼠标指针。 */
+    public void setExternalVideo(boolean enabled) {
+        if (externalVideo == enabled) {
+            if (enabled) invalidate();
+            return;
+        }
+        externalVideo = enabled;
+        if (!enabled) {
+            externalWidth = 0;
+            externalHeight = 0;
+        }
+        invalidate();
+    }
+
+    /** 外置画面的原始视频尺寸（不是视图尺寸），用于按原始比例计算黑边和触摸归一化坐标。 */
+    public void setVideoSize(int width, int height) {
+        externalWidth = Math.max(0, width);
+        externalHeight = Math.max(0, height);
+        invalidate();
+    }
+
     public void setTouchpadMode(boolean enabled) {
         touchpadMode = enabled;
     }
@@ -221,30 +262,58 @@ public final class RemoteScreenView extends View {
     }
 
     private void updateDrawRect() {
-        if (frame == null || frame.isRecycled() || getWidth() <= 0 || getHeight() <= 0) {
+        if (getWidth() <= 0 || getHeight() <= 0) {
+            drawRect.setEmpty();
+            return;
+        }
+        int srcW, srcH;
+        if (externalVideo) {
+            srcW = externalWidth;
+            srcH = externalHeight;
+        } else {
+            if (frame == null || frame.isRecycled()) {
+                drawRect.setEmpty();
+                return;
+            }
+            srcW = frame.getWidth();
+            srcH = frame.getHeight();
+        }
+        if (srcW <= 0 || srcH <= 0) {
             drawRect.setEmpty();
             return;
         }
         float vw = getWidth(), vh = getHeight();
-        float scale = Math.min(vw / frame.getWidth(), vh / frame.getHeight());
-        float w = frame.getWidth() * scale, h = frame.getHeight() * scale;
+        float scale = Math.min(vw / srcW, vh / srcH);
+        float w = srcW * scale, h = srcH * scale;
         drawRect.set((vw - w) / 2f, (vh - h) / 2f, (vw + w) / 2f, (vh + h) / 2f);
-        // 1:1 显示时不启用双线性过滤：少一次采样，文字边缘也更锐利。
-        framePaint.setFilterBitmap(Math.abs(scale - 1f) > 0.001f);
+        if (!externalVideo) {
+            // 1:1 显示时不启用双线性过滤：少一次采样，文字边缘也更锐利。
+            framePaint.setFilterBitmap(Math.abs(scale - 1f) > 0.001f);
+        }
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        canvas.drawColor(surfaceColor);
-        if (frame == null || frame.isRecycled()) return;
+        if (!externalVideo) {
+            canvas.drawColor(surfaceColor);
+            if (frame == null || frame.isRecycled()) return;
+        }
         updateDrawRect();
-        canvas.save();
-        canvas.clipRect(drawRect);
-        if (viewScale > 1.001f) canvas.scale(viewScale, viewScale, zoomFocusX, zoomFocusY);
-        canvas.drawBitmap(frame, null, drawRect, framePaint);
-        if (!cursorVisible) {
-            canvas.restore();
-            return;
+        if (drawRect.isEmpty()) return;
+        if (!externalVideo) {
+            canvas.save();
+            canvas.clipRect(drawRect);
+            if (viewScale > 1.001f) canvas.scale(viewScale, viewScale, zoomFocusX, zoomFocusY);
+            canvas.drawBitmap(frame, null, drawRect, framePaint);
+            if (!cursorVisible) {
+                canvas.restore();
+                return;
+            }
+        } else {
+            if (!cursorVisible) return;
+            canvas.save();
+            canvas.clipRect(drawRect);
+            if (viewScale > 1.001f) canvas.scale(viewScale, viewScale, zoomFocusX, zoomFocusY);
         }
 
         float cx = drawRect.left + cursorX * drawRect.width();
@@ -274,7 +343,8 @@ public final class RemoteScreenView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (listener == null || frame == null) return false;
+        if (listener == null) return false;
+        if (!externalVideo && frame == null) return false;
         if (drawRect.isEmpty()) updateDrawRect();
         if (drawRect.isEmpty()) return false;
 

@@ -156,11 +156,25 @@
                 android:visibility="gone"
                 tools:visibility="visible">
 
+                <!-- 硬件 H.264 解码层：位于透明手势层下方，按原始比例居中裁出黑边 -->
+                <FrameLayout
+                    android:id="@+id/lan_video_host"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="#141412"
+                    android:visibility="gone">
+
+                    <TextureView
+                        android:id="@+id/lan_video"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="#141412" />
+                </FrameLayout>
+
                 <com.vsp.app.RemoteScreenView
                     android:id="@+id/lan_screen"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="#141412"
                     android:contentDescription="对方屏幕" />
 
                 <TextView
@@ -395,11 +409,24 @@
         android:layout_height="match_parent"
         android:background="#000000"
         android:visibility="gone">
+        <FrameLayout
+            android:id="@+id/lan_video_host_full"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:visibility="gone">
+
+            <TextureView
+                android:id="@+id/lan_video_full"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#000000" />
+        </FrameLayout>
+
         <com.vsp.app.RemoteScreenView
             android:id="@+id/lan_screen_full"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#000000"
             android:contentDescription="对方屏幕（横屏全屏）" />
 
         <FrameLayout

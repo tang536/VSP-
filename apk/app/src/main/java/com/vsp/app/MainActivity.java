@@ -29,6 +29,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.RectF;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -58,6 +59,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.VelocityTracker;
 import android.view.ViewConfiguration;
@@ -330,7 +333,7 @@ public class MainActivity extends Activity {
     // 非全屏时画面只有几百像素宽，按视图尺寸抽点解码；全屏再回到原始 1080p。
     private int lanDecodeSample = 1;
     private byte[] lanLastFrameBytes;
-    private boolean lanFullscreen = false;
+    private volatile boolean lanFullscreen = false;
     private volatile LanCore.Device lanSelected;
     private final java.util.Stack<String> lanDirStack = new java.util.Stack<>();
     private volatile boolean lanControlling = false;
@@ -343,6 +346,18 @@ public class MainActivity extends Activity {
     private AlertDialog lanControlDialog;
     private boolean lanAwaitingAccessibility;
     private volatile LanCore.ScreenStream lanScreenStream;
+    private volatile LanCore.ScreenH264Stream lanH264Stream;
+    private volatile LanH264Player lanH264Player;
+    private volatile boolean lanH264Mode;
+    private volatile boolean lanReceivedFrame;
+    private FrameLayout lanVideoHost, lanVideoHostFull;
+    private TextureView lanVideo, lanVideoFull;
+    private volatile Surface lanVideoSurface, lanVideoSurfaceFull;
+    private int lanH264VideoWidth, lanH264VideoHeight;
+    private final Object lanH264StatsLock = new Object();
+    private long lanH264StatsStart;
+    private int lanH264StatsFrames;
+    private long lanH264StatsBytes;
     private Thread lanScreenThread;
     // 上一帧还在等 UI 绘制时丢掉新帧，防止解码/位图在消息队列里堆积。
     private volatile boolean lanFramePostPending;
@@ -2734,6 +2749,21 @@ public class MainActivity extends Activity {
         lanScreen = pageLanDevice.findViewById(R.id.lan_screen);
         lanScreenFull = pageLanDevice.findViewById(R.id.lan_screen_full);
         lanFullscreenHost = pageLanDevice.findViewById(R.id.lan_fullscreen_host);
+        lanVideoHost = pageLanDevice.findViewById(R.id.lan_video_host);
+        lanVideoHostFull = pageLanDevice.findViewById(R.id.lan_video_host_full);
+        lanVideo = pageLanDevice.findViewById(R.id.lan_video);
+        lanVideoFull = pageLanDevice.findViewById(R.id.lan_video_full);
+        if (lanVideo != null) lanVideo.setSurfaceTextureListener(createLanVideoSurfaceListener(false));
+        if (lanVideoFull != null) lanVideoFull.setSurfaceTextureListener(createLanVideoSurfaceListener(true));
+        View.OnLayoutChangeListener lanH264LayoutListener =
+                (v, l, t, r, b, ol, ot, or, ob) -> {
+                    if (lanH264Mode) {
+                        layoutLanH264Hosts();
+                        updateLanH264Transforms();
+                    }
+                };
+        if (lanScreen != null) lanScreen.addOnLayoutChangeListener(lanH264LayoutListener);
+        if (lanScreenFull != null) lanScreenFull.addOnLayoutChangeListener(lanH264LayoutListener);
         // 竖屏内嵌画面四周不要纯黑：跟设备页底板 #141412 同色，只留黄色描边分隔。
         if (lanScreen != null) lanScreen.setSurfaceColor(0xFF141412);
         lanDeviceRoot = pageLanDevice.findViewById(R.id.lan_device_root);
@@ -2868,6 +2898,9 @@ public class MainActivity extends Activity {
             @Override public void onZoomToggleRequest() {
                 toggleLanQuickZoom();
             }
+            @Override public void onZoomChanged() {
+                if (lanH264Mode) updateLanH264Transforms();
+            }
         };
         lanScreen.setListener(lanTouch);
         lanScreenFull.setListener(lanTouch);
@@ -2936,6 +2969,8 @@ public class MainActivity extends Activity {
         // 关闭当前长连接，拉流线程会用新画质自动重连；轮询回退则下一帧就生效。
         LanCore.ScreenStream stream = lanScreenStream;
         if (stream != null) stream.close();
+        LanCore.ScreenH264Stream h264Stream = lanH264Stream;
+        if (h264Stream != null) h264Stream.close();
     }
 
     private void refreshLanQualityUi() {
@@ -3088,6 +3123,8 @@ public class MainActivity extends Activity {
         applyLanWindowFrameRate(lanFps);
         LanCore.ScreenStream stream = lanScreenStream;
         if (stream != null) stream.close();
+        LanCore.ScreenH264Stream h264Stream = lanH264Stream;
+        if (h264Stream != null) h264Stream.close();
     }
 
     private void refreshLanFpsUi() {
@@ -4290,18 +4327,39 @@ public class MainActivity extends Activity {
 
     /** 把当前远控帧保存到系统相册，方便留证或分享。 */
     private void saveLanScreenshot() {
-        android.graphics.Bitmap src = lanScreenBitmap;
-        if (src == null || src.isRecycled()) {
-            Toast.makeText(this, "还没有收到对方画面", Toast.LENGTH_SHORT).show();
-            return;
+        android.graphics.Bitmap captured = null;
+        if (lanH264Mode) {
+            // H.264 直接解到 Surface，没有可供保存的 JPEG 位图，改从当前可见的 TextureView 取帧。
+            TextureView tv = lanFullscreen ? lanVideoFull : lanVideo;
+            if (tv != null) {
+                try {
+                    int w = lanH264VideoWidth > 0 ? lanH264VideoWidth : tv.getWidth();
+                    int h = lanH264VideoHeight > 0 ? lanH264VideoHeight : tv.getHeight();
+                    if (w > 0 && h > 0) captured = tv.getBitmap(w, h);
+                } catch (Throwable ignored) { }
+            }
+            if (captured == null) {
+                Toast.makeText(this, "还没有收到对方画面", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else {
+            android.graphics.Bitmap src = lanScreenBitmap;
+            if (src == null || src.isRecycled()) {
+                Toast.makeText(this, "还没有收到对方画面", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                captured = src.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+            } catch (Throwable t) {
+                Toast.makeText(this, "截图失败：画面正在刷新", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (captured == null) {
+                Toast.makeText(this, "截图失败：画面正在刷新", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
-        final android.graphics.Bitmap copy;
-        try {
-            copy = src.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
-        } catch (Throwable t) {
-            Toast.makeText(this, "截图失败：画面正在刷新", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        final android.graphics.Bitmap copy = captured;
         new Thread(() -> {
             String name = "VSP_remote_" + new java.text.SimpleDateFormat(
                     "yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".png";
@@ -4442,9 +4500,13 @@ public class MainActivity extends Activity {
         stopLanScreenStream();
         stopLanInputLoop();
         lanLastFrameBytes = null;
+        lanReceivedFrame = false;
         lanFramePostPending = false;
         resetLanDecodePool();
         resetLanFps();
+        if (lanVideoHost != null) lanVideoHost.setVisibility(View.VISIBLE);
+        if (lanVideoHostFull != null) lanVideoHostFull.setVisibility(View.VISIBLE);
+        resetLanH264Ui(false);
         if (lanScreen != null) { lanScreen.setCursorVisible(true); lanScreen.resetCursor(); }
         if (lanScreenFull != null) { lanScreenFull.setCursorVisible(true); lanScreenFull.resetCursor(); }
         lanZoomLevel = 1f;
@@ -4456,7 +4518,7 @@ public class MainActivity extends Activity {
         // “正在连接对方屏幕…”的黑页里；首帧 8 秒没到就退回设备页并说明原因。
         ui.postDelayed(() -> {
             if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
-            if (lanLastFrameBytes == null) finishLanStream(token, "电脑端未响应，已退出远控");
+            if (!lanReceivedFrame) finishLanStream(token, "电脑端未响应，已退出远控");
         }, 8000);
     }
 
@@ -4472,12 +4534,135 @@ public class MainActivity extends Activity {
             LanFrameDecoder decoder = new LanFrameDecoder(dev, token);
             try {
                 boolean usedStream = false;
+                boolean h264Allowed = true;
                 int failures = 0;
                 while (lanControlling && token == lanControlToken && lanSelected == dev) {
                     final int qGen = lanQualityGeneration;
+                    // 优先硬件 H.264（解码直接上屏，零 JPEG 拷贝）；旧版被控端或
+                    // 解码/显示层不可用时自动回退下面的 MJPEG 长连接与单帧轮询。
+                    if (h264Allowed) {
+                        LanCore.ScreenH264Stream h264 =
+                                core.openScreenH264Stream(dev, lanQuality, lanFps);
+                        if (h264 == null) {
+                            if (qGen != lanQualityGeneration) continue;
+                            if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+                            h264Allowed = false;
+                            failures = 0;
+                        } else {
+                            if (!lanControlling || token != lanControlToken || lanSelected != dev) {
+                                h264.close();
+                                return;
+                            }
+                            if (qGen != lanQualityGeneration) {
+                                h264.close();
+                                failures = 0;
+                                continue;
+                            }
+                            lanH264Stream = h264;
+                            lanLegacyPeer = false;
+                            usedStream = true;
+                            final int vw = Math.max(2, h264.width());
+                            final int vh = Math.max(2, h264.height());
+                            final java.util.concurrent.atomic.AtomicBoolean firstH264Frame =
+                                    new java.util.concurrent.atomic.AtomicBoolean();
+                            final LanH264Player[] playerHolder = new LanH264Player[1];
+                            final LanH264Player player = new LanH264Player(vw, vh, lanFps,
+                                    new LanH264Player.Listener() {
+                                @Override public void onFrame(int width, int height, int bytes) {
+                                    lanReceivedFrame = true;
+                                    recordLanH264Frame(bytes);
+                                    if (firstH264Frame.compareAndSet(false, true)) {
+                                        ui.post(() -> {
+                                            if (!lanControlling || token != lanControlToken
+                                                    || lanSelected != dev
+                                                    || lanH264Player != playerHolder[0]) return;
+                                            if (lanControlLoading != null
+                                                    && lanControlLoading.getVisibility() == View.VISIBLE)
+                                                lanControlLoading.setVisibility(View.GONE);
+                                            if (lanStatusText != null)
+                                                lanStatusText.setText("远控中 · 手指移动即可移动对方鼠标");
+                                        });
+                                    }
+                                }
+
+                                @Override public void onFormatChanged(final int width, final int height) {
+                                    if (width <= 0 || height <= 0) return;
+                                    ui.post(() -> {
+                                        if (!lanControlling || token != lanControlToken
+                                                || lanSelected != dev
+                                                || lanH264Player != playerHolder[0]) return;
+                                        applyLanH264VideoSize(width, height);
+                                    });
+                                }
+                            });
+                            playerHolder[0] = player;
+                            lanH264Player = player;
+                            // 内嵌 TextureView 在进入远控前就已创建 Surface：网络线程立刻绑定，
+                            // 避免主线程还没处理 beginLanH264Ui 时丢掉第一个关键帧。
+                            syncLanH264Surface();
+                            ui.post(() -> beginLanH264Ui(token, dev, player, vw, vh));
+                            boolean decodeFailed = false;
+                            boolean gotFrame = false;
+                            try {
+                                while (lanControlling && token == lanControlToken && lanSelected == dev) {
+                                    if (qGen != lanQualityGeneration) break;
+                                    LanCore.H264Packet packet = h264.readPacket();
+                                    if (packet == null) break;
+                                    if (packet.config) {
+                                        player.setConfig(packet.data, packet.length);
+                                        continue;
+                                    }
+                                    if (packet.length <= 0) continue;
+                                    boolean ok = player.feed(packet.data, packet.length, packet.keyframe);
+                                    if (player.hasDecodedFrame()) gotFrame = true;
+                                    if (!ok) {
+                                        decodeFailed = true;
+                                        break;
+                                    }
+                                }
+                            } catch (Throwable e) {
+                                decodeFailed = true;
+                            }
+                            h264.close();
+                            if (lanH264Stream == h264) lanH264Stream = null;
+                            if (lanH264Player == player) lanH264Player = null;
+                            player.release();
+                            ui.post(() -> endLanH264Ui(token, dev, player));
+                            if (!lanControlling || token != lanControlToken
+                                    || lanSelected == null || lanSelected != dev) return;
+                            if (qGen != lanQualityGeneration) {
+                                failures = 0;
+                                h264Allowed = true;
+                                continue;
+                            }
+                            String cid = lanControlCid;
+                            String state = cid == null ? "no" : core.pollControl(dev, cid);
+                            if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+                            if ("no".equals(state) || "busy".equals(state)) {
+                                finishLanStream(token);
+                                return;
+                            }
+                            if (decodeFailed || !gotFrame) {
+                                // 还没出帧就断开或解码失败：本会话回退 MJPEG，避免反复重试黑屏；
+                                // 切画质/帧率后仍会重新尝试 H.264。
+                                h264Allowed = false;
+                                failures = 0;
+                                continue;
+                            }
+                            if (++failures >= 5) {
+                                finishLanStream(token);
+                                return;
+                            }
+                            try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+                            continue;
+                        }
+                    }
                     LanCore.ScreenStream stream = core.openScreenStream(dev, lanQuality, lanFps);
                     if (stream == null) {
-                        if (qGen != lanQualityGeneration) continue;
+                        if (qGen != lanQualityGeneration) {
+                            h264Allowed = true;
+                            continue;
+                        }
                         if (!usedStream) {
                             // 旧版被控端没有 /screen-stream，只认 tap/swipe：切换输入方式。
                             lanLegacyPeer = true;
@@ -4509,6 +4694,7 @@ public class MainActivity extends Activity {
                         stream.close();
                         if (lanScreenStream == stream) lanScreenStream = null;
                         failures = 0;
+                        h264Allowed = true;
                         continue;
                     }
                     boolean gotFrame = false;
@@ -4524,6 +4710,7 @@ public class MainActivity extends Activity {
                     // 画质切换导致主动断流：立即用新档位重连，不判成旧版被控端。
                     if (qGen != lanQualityGeneration) {
                         failures = 0;
+                        h264Allowed = true;
                         continue;
                     }
                     if (gotFrame) { usedStream = true; failures = 0; }
@@ -4827,9 +5014,258 @@ public class MainActivity extends Activity {
         LanCore.ScreenStream stream = lanScreenStream;
         lanScreenStream = null;
         if (stream != null) stream.close();
+        LanCore.ScreenH264Stream h264 = lanH264Stream;
+        lanH264Stream = null;
+        if (h264 != null) h264.close();
+        LanH264Player player = lanH264Player;
+        lanH264Player = null;
+        if (player != null) player.release();
         Thread t = lanScreenThread;
         lanScreenThread = null;
         if (t != null) t.interrupt();
+    }
+
+    // ---------------- 硬件 H.264 远控画面（TextureView + MediaCodec） ----------------
+
+    private TextureView.SurfaceTextureListener createLanVideoSurfaceListener(final boolean full) {
+        return new TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+                if (st == null) return;
+                Surface created = new Surface(st);
+                Surface old = full ? lanVideoSurfaceFull : lanVideoSurface;
+                if (full) lanVideoSurfaceFull = created;
+                else lanVideoSurface = created;
+                if (old != null && old != created) {
+                    LanH264Player p = lanH264Player;
+                    if (p != null) p.clearSurface(old);
+                    try { old.release(); } catch (Throwable ignored) { }
+                }
+                if (lanH264Mode) {
+                    layoutLanH264Hosts();
+                    updateLanH264Transforms();
+                    syncLanH264Surface();
+                }
+            }
+
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
+                if (lanH264Mode) {
+                    layoutLanH264Hosts();
+                    updateLanH264Transforms();
+                }
+            }
+
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                Surface old = full ? lanVideoSurfaceFull : lanVideoSurface;
+                if (full) lanVideoSurfaceFull = null;
+                else lanVideoSurface = null;
+                if (old != null) {
+                    LanH264Player p = lanH264Player;
+                    if (p != null) p.clearSurface(old);
+                    try { old.release(); } catch (Throwable ignored) { }
+                }
+                return true;
+            }
+
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture st) { }
+        };
+    }
+
+    /** 网络线程打开 H.264 流后切到外置纹理画面：手势层透明，只负责触摸和鼠标指针。 */
+    private void beginLanH264Ui(final int token, final LanCore.Device dev,
+            final LanH264Player player, int width, int height) {
+        if (!lanControlling || token != lanControlToken || lanSelected != dev
+                || lanH264Player != player) return;
+        lanH264Mode = true;
+        lanH264VideoWidth = Math.max(2, width);
+        lanH264VideoHeight = Math.max(2, height);
+        resetLanH264Stats();
+        if (lanVideoHost != null) lanVideoHost.setVisibility(View.VISIBLE);
+        if (lanVideoHostFull != null) lanVideoHostFull.setVisibility(View.VISIBLE);
+        if (lanScreen != null) {
+            lanScreen.setVideoSize(lanH264VideoWidth, lanH264VideoHeight);
+            lanScreen.setExternalVideo(true);
+        }
+        if (lanScreenFull != null) {
+            lanScreenFull.setVideoSize(lanH264VideoWidth, lanH264VideoHeight);
+            lanScreenFull.setExternalVideo(true);
+        }
+        layoutLanH264Hosts();
+        updateLanH264Transforms();
+        syncLanH264Surface();
+    }
+
+    /** H.264 流结束（切档重连/解码失败回退）：恢复手势层的位图绘制模式。 */
+    private void endLanH264Ui(final int token, final LanCore.Device dev, final LanH264Player player) {
+        if (token != lanControlToken || lanSelected != dev) return;
+        if (lanH264Player != null && lanH264Player != player) return;
+        if (!lanH264Mode) return;
+        lanH264Mode = false;
+        resetLanH264Stats();
+        resetLanH264HostLayout();
+        if (lanScreen != null) lanScreen.setExternalVideo(false);
+        if (lanScreenFull != null) lanScreenFull.setExternalVideo(false);
+    }
+
+    /** 退出远控/开始新远控时重置 H.264 显示状态；退出时同时隐藏纹理层，避免继续合成。 */
+    private void resetLanH264Ui(boolean hideHosts) {
+        lanH264Mode = false;
+        lanH264VideoWidth = 0;
+        lanH264VideoHeight = 0;
+        resetLanH264Stats();
+        resetLanH264HostLayout();
+        if (lanScreen != null) {
+            lanScreen.setExternalVideo(false);
+            lanScreen.setVideoSize(0, 0);
+        }
+        if (lanScreenFull != null) {
+            lanScreenFull.setExternalVideo(false);
+            lanScreenFull.setVideoSize(0, 0);
+        }
+        if (hideHosts) {
+            if (lanVideoHost != null) lanVideoHost.setVisibility(View.GONE);
+            if (lanVideoHostFull != null) lanVideoHostFull.setVisibility(View.GONE);
+        }
+    }
+
+    private void resetLanH264HostLayout() {
+        resetLanH264HostLayout(lanVideoHost);
+        resetLanH264HostLayout(lanVideoHostFull);
+    }
+
+    private void resetLanH264HostLayout(FrameLayout host) {
+        if (host == null) return;
+        ViewGroup.LayoutParams raw = host.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        int gravity = Gravity.TOP | Gravity.START;
+        if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT
+                || lp.height != ViewGroup.LayoutParams.MATCH_PARENT
+                || lp.leftMargin != 0 || lp.topMargin != 0 || lp.gravity != gravity) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.leftMargin = 0;
+            lp.topMargin = 0;
+            lp.gravity = gravity;
+            host.setLayoutParams(lp);
+        }
+    }
+
+    private void applyLanH264VideoSize(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        if (width == lanH264VideoWidth && height == lanH264VideoHeight) return;
+        lanH264VideoWidth = width;
+        lanH264VideoHeight = height;
+        if (lanScreen != null) lanScreen.setVideoSize(width, height);
+        if (lanScreenFull != null) lanScreenFull.setVideoSize(width, height);
+        layoutLanH264Hosts();
+        updateLanH264Transforms();
+    }
+
+    private void layoutLanH264Hosts() {
+        layoutLanH264Host(lanScreen, lanVideoHost);
+        layoutLanH264Host(lanScreenFull, lanVideoHostFull);
+    }
+
+    private void layoutLanH264Host(RemoteScreenView screen, FrameLayout host) {
+        if (screen == null || host == null) return;
+        int videoW = lanH264VideoWidth, videoH = lanH264VideoHeight;
+        int viewW = screen.getWidth(), viewH = screen.getHeight();
+        if (videoW <= 0 || videoH <= 0 || viewW <= 0 || viewH <= 0) return;
+        float scale = Math.min(viewW / (float) videoW, viewH / (float) videoH);
+        int w = Math.max(1, Math.round(videoW * scale));
+        int h = Math.max(1, Math.round(videoH * scale));
+        int left = Math.round((viewW - w) / 2f);
+        int top = Math.round((viewH - h) / 2f);
+        ViewGroup.LayoutParams raw = host.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        int gravity = Gravity.TOP | Gravity.START;
+        if (lp.width != w || lp.height != h || lp.leftMargin != left || lp.topMargin != top
+                || lp.gravity != gravity) {
+            lp.width = w;
+            lp.height = h;
+            lp.leftMargin = left;
+            lp.topMargin = top;
+            lp.gravity = gravity;
+            host.setLayoutParams(lp);
+        }
+    }
+
+    private void updateLanH264Transforms() {
+        updateLanH264Transform(lanScreen, lanVideo);
+        updateLanH264Transform(lanScreenFull, lanVideoFull);
+    }
+
+    /** TextureView 本身铺满按原始比例算出的画面框，这里只补手势层当前的缩放矩阵。 */
+    private void updateLanH264Transform(RemoteScreenView screen, TextureView tv) {
+        if (tv == null) return;
+        Matrix matrix = new Matrix();
+        if (screen != null) {
+            int videoW = lanH264VideoWidth, videoH = lanH264VideoHeight;
+            int viewW = screen.getWidth(), viewH = screen.getHeight();
+            if (videoW > 0 && videoH > 0 && viewW > 0 && viewH > 0) {
+                float scale = Math.min(viewW / (float) videoW, viewH / (float) videoH);
+                float w = videoW * scale, h = videoH * scale;
+                float left = (viewW - w) / 2f;
+                float top = (viewH - h) / 2f;
+                float zoom = screen.getZoomLevel();
+                if (zoom > 1.001f) {
+                    float px = screen.getZoomFocusX() - left;
+                    float py = screen.getZoomFocusY() - top;
+                    if (px < 0f || px > w) px = w / 2f;
+                    if (py < 0f || py > h) py = h / 2f;
+                    matrix.setScale(zoom, zoom, px, py);
+                }
+            }
+        }
+        tv.setTransform(matrix);
+    }
+
+    private void syncLanH264Surface() {
+        LanH264Player player = lanH264Player;
+        if (player == null) return;
+        Surface target = null;
+        if (lanFullscreen) {
+            if (lanVideoSurfaceFull != null && lanVideoSurfaceFull.isValid()) target = lanVideoSurfaceFull;
+            else if (lanVideoSurface != null && lanVideoSurface.isValid()) target = lanVideoSurface;
+        } else if (lanVideoSurface != null && lanVideoSurface.isValid()) {
+            target = lanVideoSurface;
+        }
+        if (target != null) player.setSurface(target);
+    }
+
+    private void resetLanH264Stats() {
+        synchronized (lanH264StatsLock) {
+            lanH264StatsStart = 0;
+            lanH264StatsFrames = 0;
+            lanH264StatsBytes = 0;
+        }
+    }
+
+    /** 硬件解码回调在网络线程，逐帧计数并每秒回到主线程刷新一次 FPS/Mbps。 */
+    private void recordLanH264Frame(int bytes) {
+        final int fps;
+        final double mbps;
+        synchronized (lanH264StatsLock) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (lanH264StatsStart == 0) lanH264StatsStart = now;
+            lanH264StatsFrames++;
+            if (bytes > 0) lanH264StatsBytes += bytes;
+            long elapsed = now - lanH264StatsStart;
+            if (elapsed < 1000) return;
+            fps = (int) Math.round(lanH264StatsFrames * 1000.0 / elapsed);
+            mbps = lanH264StatsBytes * 8.0 / elapsed / 1000.0;
+            lanH264StatsStart = now;
+            lanH264StatsFrames = 0;
+            lanH264StatsBytes = 0;
+        }
+        ui.post(() -> {
+            if (!lanControlling) return;
+            String text = fps + " FPS · "
+                    + String.format(java.util.Locale.US, "%.1f", mbps) + "Mbps";
+            if (lanStreamFpsText != null) lanStreamFpsText.setText(text);
+            if (lanStreamFpsFullText != null) lanStreamFpsFullText.setText(text);
+        });
     }
 
     private void stopLanControlLoop() {
@@ -4837,6 +5273,7 @@ public class MainActivity extends Activity {
         applyLanWindowFrameRate(60);
         stopLanScreenStream();
         stopLanInputLoop();
+        resetLanH264Ui(true);
         setLanFullscreen(false);
         setLanControlPendingUi(false);
         if (lanScreen != null) lanScreen.setCursorVisible(false);
@@ -5157,6 +5594,7 @@ public class MainActivity extends Activity {
         lanFpsWindowStart = 0;
         lanFpsFrames = 0;
         lanFpsBytes = 0;
+        resetLanH264Stats();
         if (lanStreamFpsText != null) lanStreamFpsText.setText("0 FPS");
         if (lanStreamFpsFullText != null) lanStreamFpsFullText.setText("0 FPS");
     }
@@ -5178,6 +5616,7 @@ public class MainActivity extends Activity {
      * Bitmap 的 native 内存由 GC 管理，旧的位图在视图和渲染管线都释放后自然回收。
      */
     private void setLanScreenBitmap(android.graphics.Bitmap bmp) {
+        lanReceivedFrame = true;
         if (bmp != lanScreenBitmap) lanPreviousScreenBitmap = lanScreenBitmap;
         lanScreenBitmap = bmp;
         if (lanControlLoading != null && lanControlLoading.getVisibility() == View.VISIBLE)
@@ -5234,6 +5673,11 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable ignored) { }
+        if (lanH264Mode) {
+            layoutLanH264Hosts();
+            updateLanH264Transforms();
+            syncLanH264Surface();
+        }
         if (on) {
             showLanControls(true);
             redecodeLanFullFrame();
@@ -5249,6 +5693,7 @@ public class MainActivity extends Activity {
 
     /** 进入横屏时立刻用更高分辨率重解码最近一帧，不用等下一帧到达。 */
     private void redecodeLanFullFrame() {
+        if (lanH264Mode) return;
         final byte[] shot = lanLastFrameBytes;
         if (shot == null) return;
         new Thread(() -> {

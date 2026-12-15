@@ -1655,6 +1655,124 @@ public final class LanCore {
         }
     }
 
+    /** 主控端读取被控端硬件编码的 H.264 长连接。接口不存在/编码器不可用时返回 null，由调用方退回 MJPEG。 */
+    public static final class ScreenH264Stream {
+        private final Socket socket;
+        private final InputStream in;
+        private final int width;
+        private final int height;
+        private final Runnable onAlive;
+        private final H264Packet packet = new H264Packet();
+        private final byte[] head = new byte[5];
+        private byte[] payload = new byte[128 * 1024];
+
+        ScreenH264Stream(Socket socket, InputStream in, int width, int height, Runnable onAlive) {
+            this.socket = socket;
+            this.in = in;
+            this.width = width;
+            this.height = height;
+            this.onAlive = onAlive;
+        }
+
+        public int width() { return width; }
+
+        public int height() { return height; }
+
+        /**
+         * 读取下一个访问单元：4 字节大端长度 + 1 字节标志 + Annex-B 数据。
+         * 返回的对象和内部数据缓冲会被下一次读取复用，调用方必须当场消费。
+         * flags: 1=关键帧，2=SPS/PPS 配置包。连接断开或数据异常时返回 null。
+         */
+        public H264Packet readPacket() {
+            try {
+                if (!readFully(in, head, 5)) return null;
+                int n = ((head[0] & 0xff) << 24) | ((head[1] & 0xff) << 16)
+                        | ((head[2] & 0xff) << 8) | (head[3] & 0xff);
+                if (n <= 0 || n > 16 * 1024 * 1024) return null;
+                if (payload.length < n) {
+                    payload = new byte[Math.max(n, Math.min(16 * 1024 * 1024, payload.length * 2))];
+                }
+                if (!readFully(in, payload, n)) return null;
+                Runnable cb = onAlive;
+                if (cb != null) { try { cb.run(); } catch (Throwable ignored) { } }
+                packet.data = payload;
+                packet.length = n;
+                packet.flags = head[4] & 0xff;
+                packet.keyframe = (packet.flags & 1) != 0;
+                packet.config = (packet.flags & 2) != 0;
+                return packet;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        public void close() {
+            try { socket.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    public static final class H264Packet {
+        public byte[] data;
+        public int length;
+        public int flags;
+        public boolean keyframe;
+        public boolean config;
+    }
+
+    public ScreenH264Stream openScreenH264Stream(Device d) {
+        return openScreenH264Stream(d, QUALITY_MEDIUM, FPS_60);
+    }
+
+    public ScreenH264Stream openScreenH264Stream(Device d, String quality, int fps) {
+        Socket s = null;
+        try {
+            Map<String, String> p = new HashMap<>();
+            p.put("q", normalizeQuality(quality));
+            p.put("fps", String.valueOf(normalizeFps(fps)));
+            java.net.URL u = new java.net.URL(signedUrl(d, "/screen-h264", p, "GET", null));
+            int port = u.getPort() > 0 ? u.getPort() : 80;
+            s = new Socket();
+            s.setTcpNoDelay(true);
+            // 1080p 单个关键帧可达数百 KB，和 MJPEG 一样加大接收缓冲，避免 TCP 窗口卡顿。
+            try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
+            s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
+            s.setSoTimeout(15000);
+            String req = "GET " + u.getFile() + " HTTP/1.1\r\nHost: " + u.getHost()
+                    + "\r\nConnection: close\r\n\r\n";
+            OutputStream os = s.getOutputStream();
+            os.write(req.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            InputStream in = s.getInputStream();
+            String status = readLine(in);
+            if (status == null || !status.contains(" 200")) {
+                try { s.close(); } catch (Throwable ignored) { }
+                return null;
+            }
+            int w = 0, h = 0;
+            boolean codecH264 = false;
+            while (true) {
+                String line = readLine(in);
+                if (line == null || line.isEmpty()) break;
+                int colon = line.indexOf(':');
+                if (colon <= 0) continue;
+                String key = line.substring(0, colon).trim();
+                String val = line.substring(colon + 1).trim();
+                if ("X-VSP-Width".equalsIgnoreCase(key)) w = parseInt(val, 0);
+                else if ("X-VSP-Height".equalsIgnoreCase(key)) h = parseInt(val, 0);
+                else if ("X-VSP-Codec".equalsIgnoreCase(key))
+                    codecH264 = "h264".equalsIgnoreCase(val);
+            }
+            if (!codecH264 || w <= 0 || h <= 0) {
+                try { s.close(); } catch (Throwable ignored) { }
+                return null;
+            }
+            return new ScreenH264Stream(s, in, w, h, () -> notePeerAlive(d.id));
+        } catch (Throwable t) {
+            try { if (s != null) s.close(); } catch (Throwable ignored) { }
+            return null;
+        }
+    }
+
     public ScreenStream openScreenStream(Device d) {
         return openScreenStream(d, QUALITY_MEDIUM, FPS_60);
     }
@@ -1701,9 +1819,13 @@ public final class LanCore {
     }
 
     private static boolean readFully(InputStream in, byte[] buf) throws java.io.IOException {
+        return readFully(in, buf, buf.length);
+    }
+
+    private static boolean readFully(InputStream in, byte[] buf, int length) throws java.io.IOException {
         int off = 0;
-        while (off < buf.length) {
-            int n = in.read(buf, off, buf.length - off);
+        while (off < length) {
+            int n = in.read(buf, off, length - off);
             if (n <= 0) return false;
             off += n;
         }
