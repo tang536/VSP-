@@ -8,6 +8,7 @@ import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
 import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ComponentName;
@@ -20,6 +21,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -43,11 +45,13 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.util.Log;
 import android.util.Size;
 import android.view.Gravity;
@@ -479,6 +483,19 @@ public class MainActivity extends Activity {
     private View playerImgBar, playerSeekWrap, playerImgActions;
     private View playerCtrlRow, playerBottom;
     private ImageView playerOrient, playerDownload;
+    private ImageView playerPip;
+    /** 手势提示：亮度 / 音量 / 快进快退 */
+    private TextView playerGestureHint;
+    private static final int GESTURE_NONE = 0;
+    private static final int GESTURE_SEEK = 1;
+    private static final int GESTURE_BRIGHTNESS = 2;
+    private static final int GESTURE_VOLUME = 3;
+    private int stageGesture = GESTURE_NONE;
+    private float stageGestureStartValue;
+    private long stageGestureStartPosition;
+    private long stageGestureLastSeekAt;
+    private Runnable stageSingleTap;
+    private long lastStageTapAt;
     /** 当前观看的是网络直链（浏览器 / 解析预览），可显示下载按钮 */
     private boolean watchCanDownload = false;
     // 视频预览态：时长 / 分辨率 + 全屏播放按钮；音量浮层（竖排）
@@ -5454,6 +5471,7 @@ public class MainActivity extends Activity {
         playerHeader = playerPanel.findViewById(R.id.player_header);
         playerStage = playerPanel.findViewById(R.id.player_stage);
         playerOverlay = playerPanel.findViewById(R.id.player_overlay);
+        playerGestureHint = playerPanel.findViewById(R.id.player_gesture_hint);
         playerBottom = playerPanel.findViewById(R.id.player_bottom);
         playerCtrlRow = playerPanel.findViewById(R.id.player_ctrl_row);
         playerOrient = playerPanel.findViewById(R.id.player_orient);
@@ -5486,6 +5504,8 @@ public class MainActivity extends Activity {
             toggleOrientation();
             showPlayerOverlay();
         });
+        playerPip = playerPanel.findViewById(R.id.player_pip);
+        if (playerPip != null) playerPip.setOnClickListener(v -> enterWatchPip());
 
         // 点击画面唤出 / 收起浮层控制条
         View.OnClickListener toggle = v -> toggleWatchChrome();
@@ -8356,6 +8376,9 @@ public class MainActivity extends Activity {
         if (playerSubtitleBtn != null) {
             playerSubtitleBtn.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
         }
+        if (playerPip != null) {
+            playerPip.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
+        }
         // 本地视频自动找同名字幕；用户手动关过字幕的，本次不再自动加载。
         if (type == TYPE_VIDEO && local && source != null
                 && !source.startsWith("content://") && !source.equals(autoSubtitleOffFor)) {
@@ -9296,50 +9319,70 @@ public class MainActivity extends Activity {
     private void setupStageSwipe(final View.OnClickListener tapToggle) {
         if (playerStage == null) return;
         View.OnTouchListener listener = (v, ev) -> {
-            // 图片交给 playerImage 的缩放 + 跟手翻页；非相册（网络视频单条）不做翻页
+            // 图片交给 playerImage 的缩放 + 跟手翻页；视频/音频统一在这里处理。
             if (playerType == TYPE_IMAGE) return false;
-            if (watchSiblings == null || watchSiblings.size() < 2) return false;
+            final boolean canSwipe = watchSiblings != null && watchSiblings.size() >= 2;
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (swipePending != 0) settleSwipeNow();
+                    if (canSwipe && swipePending != 0) settleSwipeNow();
                     stageDownX = ev.getX();
                     stageDownY = ev.getY();
                     stageDownTime = System.currentTimeMillis();
                     stageSwiping = false;
                     stageCancel = false;
                     stageDir = 0;
+                    stageGesture = GESTURE_NONE;
                     return true;
                 case MotionEvent.ACTION_MOVE: {
-                    if (stageCancel) return true;
+                    if (stageCancel && stageGesture == GESTURE_NONE) return true;
                     float dx = ev.getX() - stageDownX;
                     float dy = ev.getY() - stageDownY;
-                    if (!stageSwiping) {
+                    if (stageGesture == GESTURE_NONE && !stageSwiping) {
                         float slop = swipeSlopPx();
-                        if (Math.abs(dx) < slop) {
-                            // 竖向已经明显越线：本次手势不再可能是翻页
-                            if (Math.abs(dy) > slop * 1.2f) stageCancel = true;
-                            return true;
+                        if (Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
+                        if (Math.abs(dy) > Math.abs(dx) * 1.15f) {
+                            // 左半屏调亮度，右半屏调音量；和主流播放器一致。
+                            beginStageVerticalGesture(ev.getX());
+                        } else if (canSwipe) {
+                            stageDir = dx < 0 ? 1 : -1;
+                            stageSwiping = true;
+                        } else {
+                            // 单条视频没有「上一条 / 下一条」可翻，横滑改成快进快退。
+                            beginStageSeek();
                         }
-                        if (Math.abs(dx) < Math.abs(dy) * 1.6f) {
-                            stageCancel = true;
-                            return true;
-                        }
-                        stageDir = dx < 0 ? 1 : -1;
-                        stageSwiping = true;
                     }
-                    float w = Math.max(1f, playerStage.getWidth());
-                    float move = canStep(stageDir) ? dx : dx * 0.3f;
-                    playerStage.setTranslationX(move * 0.72f);
+                    if (stageGesture == GESTURE_BRIGHTNESS) {
+                        updateStageBrightness(dy);
+                        return true;
+                    }
+                    if (stageGesture == GESTURE_VOLUME) {
+                        updateStageVolume(dy);
+                        return true;
+                    }
+                    if (stageGesture == GESTURE_SEEK) {
+                        updateStageSeek(dx);
+                        return true;
+                    }
+                    if (stageSwiping) {
+                        float move = canStep(stageDir) ? dx : dx * 0.3f;
+                        playerStage.setTranslationX(move * 0.72f);
+                        return true;
+                    }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
                     long dt = System.currentTimeMillis() - stageDownTime;
+                    final boolean up = ev.getActionMasked() == MotionEvent.ACTION_UP;
+                    if (stageGesture != GESTURE_NONE) {
+                        finishStageGesture(up);
+                        return true;
+                    }
                     if (!stageSwiping) {
                         // 没滑成：手动补一次点击 / 长按，否则控制条唤出会失灵
-                        if (!stageCancel && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        if (!stageCancel && up) {
                             if (dt >= 600) v.performLongClick();
-                            else if (dt < 320) tapToggle.onClick(v);
+                            else handleStageTap(tapToggle);
                         }
                         playerStage.animate().cancel();
                         playerStage.setTranslationX(0f);
@@ -9361,12 +9404,146 @@ public class MainActivity extends Activity {
                     return false;
             }
         };
-        // VideoView / 音频层自己带着点击监听，会先把事件吃掉，
-        // 所以同一套手势要挂到这两层上，否则只有黑边能滑、画面本身滑不动。
+        // VideoView / ExoPlayer / 音频层自己带着点击监听，会先把事件吃掉，
+        // 所以同一套手势要挂到所有播放层上，否则只有黑边能滑、画面本身滑不动。
         playerStage.setOnTouchListener(listener);
         if (playerVideo != null) playerVideo.setOnTouchListener(listener);
+        if (playerExo != null) playerExo.setOnTouchListener(listener);
         playerAudio.setOnTouchListener(listener);
     }
+
+    /** 短按延迟 280ms 执行：给双击留判定窗口，双击切播放 / 暂停。 */
+    private void handleStageTap(final View.OnClickListener tapToggle) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastStageTapAt < 300) {
+            ui.removeCallbacks(stageSingleTap);
+            lastStageTapAt = 0;
+            togglePlay();
+            showPlayerOverlay();
+            return;
+        }
+        lastStageTapAt = now;
+        if (stageSingleTap == null) {
+            stageSingleTap = () -> {
+                if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+                    toggleWatchChrome();
+                }
+            };
+        }
+        ui.removeCallbacks(stageSingleTap);
+        if (tapToggle != null) ui.postDelayed(stageSingleTap, 280);
+    }
+
+    private void beginStageVerticalGesture(float x) {
+        stageCancel = true;
+        if (x < playerStage.getWidth() / 2f) {
+            stageGesture = GESTURE_BRIGHTNESS;
+            float sysValue = 0.5f;
+            try {
+                int sys = android.provider.Settings.System.getInt(getContentResolver(),
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+                sysValue = Math.max(0.05f, Math.min(1f, sys / 255f));
+            } catch (Throwable ignored) { }
+            float current = -1f;
+            try { current = getWindow().getAttributes().screenBrightness; } catch (Throwable ignored) { }
+            stageGestureStartValue = current >= 0f ? current : sysValue;
+        } else {
+            stageGesture = GESTURE_VOLUME;
+            stageGestureStartValue = playVolume;
+        }
+    }
+
+    private void updateStageBrightness(float dy) {
+        float v = Math.max(0.05f, Math.min(1f,
+                stageGestureStartValue - dy / Math.max(1f, playerStage.getHeight())));
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = v;
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) { }
+        showGestureHint("亮度 " + Math.round(v * 100) + "%");
+    }
+
+    private void updateStageVolume(float dy) {
+        if (silentMode) {
+            showGestureHint("已开启一键静音");
+            return;
+        }
+        float v = Math.max(0f, Math.min(1f,
+                stageGestureStartValue - dy / Math.max(1f, playerStage.getHeight())));
+        playVolume = v;
+        try {
+            if (exoActive && exoPlayer != null) exoPlayer.setVolume(effectiveVolume());
+            else if (currentMp != null) currentMp.setVolume(effectiveVolume(), effectiveVolume());
+        } catch (Throwable ignored) { }
+        int pct = Math.round(v * 100);
+        if (playerVolume != null) playerVolume.setProgress(pct);
+        if (playerVolumeVal != null) playerVolumeVal.setText(pct + "%");
+        showGestureHint("音量 " + pct + "%");
+    }
+
+    private void beginStageSeek() {
+        int duration = currentPlaybackDuration();
+        if (duration <= 0) return;
+        stageCancel = true;
+        stageGesture = GESTURE_SEEK;
+        stageGestureStartPosition = currentPlaybackPosition();
+        stageGestureStartValue = duration;
+        stageGestureLastSeekAt = 0;
+    }
+
+    private void updateStageSeek(float dx) {
+        int duration = (int) stageGestureStartValue;
+        if (duration <= 0) return;
+        // 一条屏幕宽度最多对应 2 分钟：长视频不会轻轻一划就跳到结尾。
+        long span = Math.min(duration, 120000);
+        long delta = (long) (dx / Math.max(1f, playerStage.getWidth()) * span);
+        long target = Math.max(0, Math.min(duration, stageGestureStartPosition + delta));
+        long now = SystemClock.uptimeMillis();
+        if (now - stageGestureLastSeekAt >= 90) {
+            stageGestureLastSeekAt = now;
+            seekWatchTo((int) target);
+        }
+        String sign = delta >= 0 ? "+" : "-";
+        showGestureHint(fmtTime((int) target) + " / " + fmtTime(duration)
+                + "  " + sign + fmtTime((int) Math.abs(delta)));
+    }
+
+    private void finishStageGesture(boolean commit) {
+        if (stageGesture == GESTURE_SEEK && !commit) {
+            // 手势被取消：回到按下时的位置，不能把画面留在半路。
+            seekWatchTo((int) stageGestureStartPosition);
+        }
+        stageGesture = GESTURE_NONE;
+        stageCancel = false;
+        hideGestureHintDelayed();
+    }
+
+    private void seekWatchTo(int ms) {
+        try {
+            if (exoActive && exoPlayer != null) exoPlayer.seekTo(ms);
+            else if (playerVideo != null && playerVideo.getVisibility() == View.VISIBLE) playerVideo.seekTo(ms);
+            else if (currentMp != null) currentMp.seekTo(ms);
+        } catch (Throwable ignored) { }
+    }
+
+    private void showGestureHint(String text) {
+        if (playerGestureHint == null) return;
+        playerGestureHint.setText(text);
+        playerGestureHint.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideGestureHint);
+        ui.postDelayed(hideGestureHint, 900);
+    }
+
+    private void hideGestureHintDelayed() {
+        if (playerGestureHint == null) return;
+        ui.removeCallbacks(hideGestureHint);
+        ui.postDelayed(hideGestureHint, 600);
+    }
+
+    private final Runnable hideGestureHint = () -> {
+        if (playerGestureHint != null) playerGestureHint.setVisibility(View.GONE);
+    };
 
     /** 视频 / 音频落定：整层滑出去 → 在反方向就位 → 换内容 → 滑回来 */
     private void commitStageSwipe(int dir) {
@@ -14396,6 +14573,93 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    /** 画中画：系统小窗继续播放，离开应用也不打断。 */
+    private void enterWatchPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Toast.makeText(this, "当前系统不支持画中画", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isFinishing() || isDestroyed() || isInPictureInPictureMode()) return;
+        if (playerType != TYPE_VIDEO) {
+            Toast.makeText(this, "只有视频可以进入画中画", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) return;
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this, "当前设备不支持画中画", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(watchPipRatio());
+            enterPictureInPictureMode(builder.build());
+        } catch (Throwable t) {
+            Toast.makeText(this, "进入画中画失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 小窗比例跟随视频本身；系统限制在 0.42 ~ 2.39 之间。 */
+    private Rational watchPipRatio() {
+        int w = 0, h = 0;
+        try {
+            if (exoActive && exoPlayer != null) {
+                VideoSize vs = exoPlayer.getVideoSize();
+                w = vs.width;
+                h = vs.height;
+                if (w > 0 && h > 0 && vs.pixelWidthHeightRatio > 0f)
+                    w = Math.round(w * vs.pixelWidthHeightRatio);
+            }
+            if ((w <= 0 || h <= 0) && playerVideo != null) {
+                // VideoView 只在 prepared 之后才有宽高，这里仅作兜底。
+                w = playerVideo.getWidth();
+                h = playerVideo.getHeight();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (w <= 0 || h <= 0) return new Rational(16, 9);
+        double r = (double) w / h;
+        if (r < 0.42) return new Rational(42, 100);
+        if (r > 2.39) return new Rational(239, 100);
+        return new Rational(w, h);
+    }
+
+    private boolean isWatchPlaying() {
+        try {
+            if (exoActive && exoPlayer != null) return exoPlayer.isPlaying();
+            if (currentMp != null) return currentMp.isPlaying();
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 按 Home 时自动缩进画中画；只是切到应用内其他页面不会走这里。 */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) return;
+        if (playerType != TYPE_VIDEO || !isWatchPlaying()) return;
+        enterWatchPip();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPip, Configuration config) {
+        super.onPictureInPictureModeChanged(isInPip, config);
+        if (isInPip) {
+            // 小窗里只留画面：控制条、标题栏和手势提示全部收起。
+            ui.removeCallbacks(hideOverlay);
+            if (playerOverlay != null) playerOverlay.setVisibility(View.GONE);
+            if (playerVolumePop != null) playerVolumePop.setVisibility(View.GONE);
+            if (playerInlineBar != null) playerInlineBar.setVisibility(View.GONE);
+            if (playerGestureHint != null) playerGestureHint.setVisibility(View.GONE);
+            setHeaderVisible(false);
+            return;
+        }
+        if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+            setHeaderVisible(true);
+            showPlayerOverlay();
+        }
     }
 
     @Override

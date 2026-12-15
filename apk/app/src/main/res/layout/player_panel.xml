@@ -107,6 +107,24 @@
         android:ellipsize="end"
         android:visibility="gone" />
 
+    <!-- 手势提示：亮度 / 音量 / 快进快退时短暂出现 -->
+    <TextView
+        android:id="@+id/player_gesture_hint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/btn_pill"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:gravity="center"
+        android:visibility="gone"
+        android:clickable="false"
+        android:focusable="false" />
+
     <!-- 视频预览态：画面照常播放，下方给一行「时长 · 分辨率」和一个全屏播放按钮。
          全屏播放、或点画面唤出控制条时这一行自动让位。 -->
     <LinearLayout
@@ -346,6 +364,18 @@
                     android:padding="11dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:contentDescription="横屏播放" />
+
+                <!-- 画中画：把正在播放的视频缩成系统小窗 -->
+                <ImageView
+                    android:id="@+id/player_pip"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:src="@drawable/ic_pip"
+                    android:tag="overlay_icon"
+                    android:scaleType="fitCenter"
+                    android:padding="11dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="画中画" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
