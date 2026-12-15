@@ -23,30 +23,45 @@ type ParseResult = {
   thumbnail: string
   description: string
   webpageUrl: string
+  source?: string
   videos: Format[]
   audios: Format[]
   images: Format[]
 }
+
+type TaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'error'
 
 type Task = {
   taskId: string
   url: string
   title: string
   savePath: string
-  status: 'running' | 'done' | 'error'
+  status: TaskStatus
   progress: number
   speed: string
   eta: string
   filename: string
   error: string
+  queuePosition?: number
+  canPause?: boolean
+  canResume?: boolean
+  canMoveUp?: boolean
+  canMoveDown?: boolean
+  ephemeral?: boolean
+}
+
+type HistoryEntry = {
+  url: string
+  title: string
+  uploader: string
+  source: string
+  time: string
+  favorite: boolean
 }
 
 const API = ''
-const VERSION = 'v1.1.9'
-const APP_VERSION_CODE = '11009'
 const GH_RELEASES = 'https://github.com/tang536/VSP-/releases'
 const GITEE_RELEASES = 'https://gitee.com/tang-rongqiang/VSP/releases'
-const APK_URL = `https://github.com/tang536/VSP-/releases/download/v${VERSION.replace(/^v/, '')}/VSP-Parse-v${VERSION.replace(/^v/, '')}.apk`
 
 // 判断是否为直链媒体（可走 Range 代理秒开），HLS 走流式管道
 function isDirectMedia(u: string): boolean {
@@ -98,6 +113,14 @@ function fmtDuration(s: number): string {
     : `${m}:${String(sec).padStart(2, '0')}`
 }
 
+function fmtHistoryTime(s: string): string {
+  if (!s) return ''
+  const d = new Date(s)
+  if (isNaN(d.getTime())) return s
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 function proxyUrl(url: string, referer: string): string {
   return `/api/proxy?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
 }
@@ -116,6 +139,11 @@ const Icon = {
   folder: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" />
+    </svg>
+  ),
+  concurrent: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 7h16M4 12h10M4 17h13" />
     </svg>
   ),
   moon: (
@@ -138,11 +166,6 @@ const Icon = {
       <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
     </svg>
   ),
-  cancel: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" />
-    </svg>
-  ),
 }
 
 function App() {
@@ -158,6 +181,18 @@ function App() {
   const [saveDir, setSaveDir] = useState('')
   // 每一行格式对应的下载任务，点「下载」立刻能看到进度，不用切到「我的」
   const [rowTasks, setRowTasks] = useState<Record<string, string>>({})
+  const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [favoriteOnly, setFavoriteOnly] = useState(false)
+  const [androidVersion, setAndroidVersion] = useState('')
+  const [androidVersionCode, setAndroidVersionCode] = useState(0)
+  const [maxConcurrent, setMaxConcurrent] = useState(2)
+  const [toast, setToast] = useState('')
+
+  const androidTag = androidVersion ? `v${androidVersion.replace(/^v/, '')}` : ''
+  const apkUrl = androidTag
+    ? `https://github.com/tang536/VSP-/releases/download/${androidTag}/VSP-Parse-${androidTag}.apk`
+    : ''
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
@@ -165,41 +200,72 @@ function App() {
   }, [dark])
 
   useEffect(() => {
-    fetch(`${API}/api/config`).then(r => r.json()).then(d => setSaveDir(d.saveDir || '')).catch(() => {})
+    if (!toast) return
+    const t = setTimeout(() => setToast(''), 2500)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  useEffect(() => {
+    fetch(`${API}/api/config`)
+      .then(r => r.json())
+      .then(d => {
+        setSaveDir(d.saveDir || '')
+        if (typeof d.maxConcurrentDownloads === 'number') {
+          setMaxConcurrent(Math.min(6, Math.max(1, d.maxConcurrentDownloads)))
+        }
+        setAndroidVersion(typeof d.androidVersion === 'string' ? d.androidVersion : '')
+        setAndroidVersionCode(typeof d.androidVersionCode === 'number' ? d.androidVersionCode : 0)
+      })
+      .catch(() => {})
   }, [])
 
   const refreshTasks = () => {
-    fetch(`${API}/api/tasks`).then(r => r.json()).then(setTasks).catch(() => {})
+    fetch(`${API}/api/tasks`)
+      .then(r => r.json())
+      .then((d: Task[]) => setTasks(Array.isArray(d) ? d : []))
+      .catch(() => {})
+  }
+
+  const refreshHistory = () => {
+    fetch(`${API}/api/history`)
+      .then(r => r.json())
+      .then((d: HistoryEntry[]) => setHistory(Array.isArray(d) ? d : []))
+      .catch(() => {})
   }
 
   useEffect(() => {
     refreshTasks()
+    refreshHistory()
     const t = setInterval(refreshTasks, 1000)
     return () => clearInterval(t)
   }, [])
 
-  async function onParse() {
+  async function parseTarget(target: string) {
+    const link = target.trim()
+    if (!link || parsing) return
     setError('')
     setResult(null)
+    setTab('videos')
     setParsing(true)
     const ask = () =>
       fetch(`${API}/api/parse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url: link }),
       })
     try {
       let r = await ask()
       let data: any
       try {
         data = await readJson(r)
-      } catch (first: any) {
+      } catch {
         // 空响应/被截断：多半是那一刻引擎没吐出结果或服务刚重启，自动重发一次
         r = await ask()
         data = await readJson(r)
       }
       if (!r.ok) throw new Error(data?.detail || '解析失败')
       setResult(data)
+      refreshHistory()
     } catch (e: any) {
       setError(e?.message || '解析失败')
     } finally {
@@ -207,12 +273,16 @@ function App() {
     }
   }
 
-  const [toast, setToast] = useState('')
-  useEffect(() => {
-    if (!toast) return
-    const t = setTimeout(() => setToast(''), 2500)
-    return () => clearTimeout(t)
-  }, [toast])
+  function onParse() {
+    if (url.trim()) parseTarget(url)
+  }
+
+  function onUseHistory(entry: HistoryEntry) {
+    setUrl(entry.url)
+    setPage('home')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    parseTarget(entry.url)
+  }
 
   async function onDownload(fmt: Format, kind: 'video' | 'audio' | 'image') {
     if (!result) return
@@ -228,12 +298,15 @@ function App() {
           directUrl: fmt.url,
           title: result.title,
           saveDir,
+          mediaId: result.id || '',
+          uploader: result.uploader || '',
+          source: result.source || '',
         }),
       })
       const data = await readJson(r)
       if (!r.ok) throw new Error(data?.detail || '下载启动失败')
       setRowTasks(m => ({ ...m, [key]: data.taskId }))
-      setToast('已开始下载，进度就在这一行')
+      setToast('已加入下载队列，进度就在这一行')
       refreshTasks()
     } catch (e: any) {
       setToast(`下载失败：${e.message}`)
@@ -263,13 +336,78 @@ function App() {
     setPreview({ kind, url: `${API}/api/download-stream?${params.toString()}`, title: result.title })
   }
 
-  async function onCancelTask(taskId: string) {
-    setTasks(prev => prev.map(t => (t.taskId === taskId ? { ...t, status: 'error', error: '已取消' } : t)))
+  async function postTask(path: string): Promise<any | null> {
     try {
-      await fetch(`${API}/api/cancel?taskId=${encodeURIComponent(taskId)}`, { method: 'POST' })
-      setToast('已取消下载')
-    } catch {
-      setToast('取消失败')
+      const r = await fetch(`${API}${path}`, { method: 'POST' })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '操作失败')
+      return data
+    } catch (e: any) {
+      setToast(`操作失败：${e?.message || '请重试'}`)
+      return null
+    } finally {
+      refreshTasks()
+    }
+  }
+
+  async function onCancelTask(taskId: string) {
+    setTasks(prev => prev.map(t => (t.taskId === taskId ? { ...t, status: 'error' as TaskStatus, error: '已取消', speed: '' } : t)))
+    const data = await postTask(`/api/cancel?taskId=${encodeURIComponent(taskId)}`)
+    if (data) setToast('已取消下载')
+  }
+
+  async function onPauseTask(taskId: string) {
+    setTasks(prev =>
+      prev.map(t => (t.taskId === taskId ? { ...t, status: 'paused' as TaskStatus, speed: '', canPause: false, canResume: true } : t)),
+    )
+    const data = await postTask(`/api/pause?taskId=${encodeURIComponent(taskId)}`)
+    if (data) setToast('已暂停下载')
+  }
+
+  async function onResumeTask(taskId: string) {
+    setTasks(prev =>
+      prev.map(t => (t.taskId === taskId ? { ...t, status: 'running' as TaskStatus, error: '', canPause: true, canResume: false } : t)),
+    )
+    const data = await postTask(`/api/resume?taskId=${encodeURIComponent(taskId)}`)
+    if (data) setToast('继续下载')
+  }
+
+  async function onRetryTask(taskId: string) {
+    setTasks(prev =>
+      prev.map(t =>
+        t.taskId === taskId
+          ? { ...t, status: 'queued' as TaskStatus, error: '', progress: 0, speed: '', canPause: false, canResume: false }
+          : t,
+      ),
+    )
+    const data = await postTask(`/api/retry?taskId=${encodeURIComponent(taskId)}`)
+    if (data) setToast('已重新加入下载队列')
+  }
+
+  async function onMoveTask(taskId: string, delta: number) {
+    await postTask(`/api/move?taskId=${encodeURIComponent(taskId)}&delta=${delta}`)
+  }
+
+  async function onRetryFailed() {
+    try {
+      const r = await fetch(`${API}/api/tasks/retry-failed`, { method: 'POST' })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '操作失败')
+      setToast(data.count > 0 ? `已重试 ${data.count} 个失败任务` : '没有可重试的失败任务')
+    } catch (e: any) {
+      setToast(`操作失败：${e?.message || '请重试'}`)
+    }
+    refreshTasks()
+  }
+
+  async function onClearFinished() {
+    try {
+      const r = await fetch(`${API}/api/tasks/clear-finished`, { method: 'POST' })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '操作失败')
+      setToast('已清理结束的任务')
+    } catch (e: any) {
+      setToast(`操作失败：${e?.message || '请重试'}`)
     }
     refreshTasks()
   }
@@ -282,7 +420,8 @@ function App() {
       return next
     })
     try {
-      await fetch(`${API}/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+      const r = await fetch(`${API}/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+      if (!r.ok) throw new Error('删除失败')
       setToast('已删除任务及文件')
     } catch {
       setToast('删除失败')
@@ -290,9 +429,129 @@ function App() {
     refreshTasks()
   }
 
+  async function onConcurrencyChange(value: string) {
+    const next = Number(value)
+    if (!Number.isFinite(next)) return
+    setMaxConcurrent(next)
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxConcurrentDownloads: next }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      if (typeof data.maxConcurrentDownloads === 'number') setMaxConcurrent(data.maxConcurrentDownloads)
+      setToast(`同时下载数已调整为 ${data.maxConcurrentDownloads ?? next}`)
+      refreshTasks()
+    } catch (e: any) {
+      setToast(`保存失败：${e?.message || '请重试'}`)
+    }
+  }
+
+  async function onToggleFavorite(entry: HistoryEntry) {
+    setHistory(prev => prev.map(h => (h.url === entry.url ? { ...h, favorite: !h.favorite } : h)))
+    try {
+      const r = await fetch(`${API}/api/history/favorite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: entry.url }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '操作失败')
+      if (typeof data.favorite === 'boolean') {
+        setHistory(prev => prev.map(h => (h.url === entry.url ? { ...h, favorite: data.favorite } : h)))
+      }
+    } catch (e: any) {
+      setToast(`操作失败：${e?.message || '请重试'}`)
+      refreshHistory()
+    }
+  }
+
+  async function onRemoveHistory(entry: HistoryEntry) {
+    setHistory(prev => prev.filter(h => h.url !== entry.url))
+    try {
+      const r = await fetch(`${API}/api/history/remove`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: entry.url }),
+      })
+      if (!r.ok) throw new Error('删除失败')
+    } catch (e: any) {
+      setToast(`删除失败：${e?.message || '请重试'}`)
+      refreshHistory()
+    }
+  }
+
+  async function onClearHistory() {
+    if (!history.length) return
+    if (!window.confirm('确定清空全部解析历史吗？')) return
+    try {
+      const r = await fetch(`${API}/api/history/clear`, { method: 'POST' })
+      if (!r.ok) throw new Error('清空失败')
+      setHistory([])
+      setToast('已清空解析历史')
+    } catch (e: any) {
+      setToast(`清空失败：${e?.message || '请重试'}`)
+      refreshHistory()
+    }
+  }
+
+  async function onClearUnfavorited() {
+    if (!history.some(h => !h.favorite)) {
+      setToast('没有未收藏的历史记录')
+      return
+    }
+    if (!window.confirm('确定清除所有未收藏的历史记录吗？')) return
+    try {
+      const r = await fetch(`${API}/api/history/clear-unfavorited`, { method: 'POST' })
+      if (!r.ok) throw new Error('操作失败')
+      setToast('已清除未收藏的历史记录')
+    } catch (e: any) {
+      setToast(`操作失败：${e?.message || '请重试'}`)
+    }
+    refreshHistory()
+  }
+
+  function onExportHistory() {
+    if (!history.length) {
+      setToast('暂无可导出的历史记录')
+      return
+    }
+    const a = document.createElement('a')
+    a.href = `${API}/api/history/export`
+    a.download = ''
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setToast('正在导出 CSV…')
+  }
+
+  function openLink(target: string) {
+    if (target) window.open(target, '_blank', 'noopener,noreferrer')
+  }
+
   function rowKey(f: Format) {
     return `${tab}|${f.formatId}|${f.quality}`
   }
+
+  function taskStatusText(t: Task): string {
+    if (t.status === 'queued') return t.queuePosition ? `排队中 · 第 ${t.queuePosition} 位` : '排队中'
+    if (t.status === 'running') {
+      const sp = fmtSpeed(t.speed)
+      return `${t.progress.toFixed(0)}%${sp ? ` · ${sp}` : ''}${t.eta ? ` · 剩余 ${t.eta}` : ''}`
+    }
+    if (t.status === 'paused') return `已暂停 · ${t.progress.toFixed(0)}%`
+    if (t.status === 'done') return '已完成'
+    return t.error || '失败'
+  }
+
+  const filteredHistory = history.filter(h => {
+    if (favoriteOnly && !h.favorite) return false
+    const q = historyQuery.trim().toLowerCase()
+    if (!q) return true
+    return [h.title, h.url, h.uploader, h.source].some(v => (v || '').toLowerCase().includes(q))
+  })
 
   const lists: { key: typeof tab; label: string; data: Format[] }[] = [
     { key: 'videos', label: `视频 ${result?.videos.length ? `(${result.videos.length})` : ''}`, data: result?.videos || [] },
@@ -362,6 +621,7 @@ function App() {
                 {lists.find(l => l.key === tab)!.data.map((f, i) => {
                   const taskId = rowTasks[rowKey(f)]
                   const rowTask = taskId ? tasks.find(t => t.taskId === taskId) : undefined
+                  const activeRowTask = !!rowTask && (rowTask.status === 'running' || rowTask.status === 'queued' || rowTask.status === 'paused')
                   return (
                     <div className="format-row" key={f.formatId + i}>
                       <div className="f-quality">{f.quality}</div>
@@ -374,6 +634,8 @@ function App() {
                           <span className={`row-state ${rowTask.status}`}>
                             {rowTask.status === 'running' &&
                               `${rowTask.progress.toFixed(0)}%${fmtSpeed(rowTask.speed) ? ' · ' + fmtSpeed(rowTask.speed) : ''}`}
+                            {rowTask.status === 'queued' && '排队中'}
+                            {rowTask.status === 'paused' && '已暂停'}
                             {rowTask.status === 'done' && '已存入下载目录'}
                             {rowTask.status === 'error' && (rowTask.error || '失败')}
                           </span>
@@ -381,26 +643,32 @@ function App() {
                       </div>
                       <div className="f-size">{f.size}</div>
                       <div className="f-actions">
-                        {rowTask && rowTask.status === 'running' ? (
+                        {rowTask && activeRowTask ? (
                           <button className="ghost-btn" onClick={() => onCancelTask(rowTask.taskId)}>取消</button>
                         ) : (
                           <button className="ghost-btn" onClick={() => onPreview(f, tab)}>预览</button>
                         )}
                         {rowTask && (rowTask.status === 'done' || rowTask.status === 'error') ? (
                           <button className="ghost-btn" onClick={() => onDeleteTask(rowTask.taskId)}>删除</button>
+                        ) : rowTask && activeRowTask ? (
+                          <button className="primary-btn small" disabled>
+                            {rowTask.status === 'queued' ? '排队中' : rowTask.status === 'paused' ? '已暂停' : '下载中'}
+                          </button>
                         ) : (
                           <button
                             className="primary-btn small"
-                            disabled={rowTask?.status === 'running'}
                             onClick={() => onDownload(f, tab === 'videos' ? 'video' : tab === 'audios' ? 'audio' : 'image')}
                           >
-                            {rowTask?.status === 'running' ? '下载中' : '下载'}
+                            下载
                           </button>
                         )}
                       </div>
-                      {rowTask && rowTask.status === 'running' && (
+                      {rowTask && activeRowTask && (
                         <div className="row-bar">
-                          <div className="row-bar-fill" style={{ width: `${Math.max(1, rowTask.progress)}%` }} />
+                          <div
+                            className="row-bar-fill"
+                            style={{ width: `${rowTask.status === 'queued' ? 0 : Math.max(1, rowTask.progress)}%` }}
+                          />
                         </div>
                       )}
                     </div>
@@ -409,6 +677,78 @@ function App() {
               </div>
             </section>
           )}
+
+          <section className="history-section">
+            <div className="section-head">
+              <h2 className="me-title">解析历史 <span className="me-count">{history.length}</span></h2>
+              <div className="toolbar">
+                <button
+                  className={`ghost-btn small ${favoriteOnly ? 'active' : ''}`}
+                  onClick={() => setFavoriteOnly(v => !v)}
+                  aria-pressed={favoriteOnly}
+                >
+                  仅看收藏
+                </button>
+                <button className="ghost-btn small" onClick={onExportHistory} disabled={!history.length}>
+                  导出 CSV
+                </button>
+                <button
+                  className="ghost-btn small"
+                  onClick={onClearUnfavorited}
+                  disabled={!history.some(h => !h.favorite)}
+                >
+                  清空未收藏
+                </button>
+                <button className="ghost-btn small" onClick={onClearHistory} disabled={!history.length}>
+                  清空全部
+                </button>
+              </div>
+            </div>
+            {history.length > 0 && (
+              <div className="history-tools">
+                <input
+                  className="url-input slim"
+                  placeholder="搜索标题、链接、作者或站点"
+                  value={historyQuery}
+                  onChange={e => setHistoryQuery(e.target.value)}
+                />
+              </div>
+            )}
+            {history.length === 0 && (
+              <div className="empty history-empty">暂无解析历史，解析过的链接会自动记录在这里</div>
+            )}
+            {history.length > 0 && filteredHistory.length === 0 && (
+              <div className="empty history-empty">没有匹配的历史记录</div>
+            )}
+            {filteredHistory.length > 0 && (
+              <div className="history-list">
+                {filteredHistory.map(h => (
+                  <div className="history-row" key={h.url}>
+                    <button className="history-main" onClick={() => onUseHistory(h)} title="重新解析">
+                      <span className="history-title">{h.title || h.url}</span>
+                      <span className="history-meta">
+                        {h.uploader && <span>{h.uploader}</span>}
+                        {h.source && <span>{h.source}</span>}
+                        <span>{fmtHistoryTime(h.time)}</span>
+                      </span>
+                    </button>
+                    <div className="history-actions">
+                      <button
+                        className={`star-btn ${h.favorite ? 'on' : ''}`}
+                        onClick={() => onToggleFavorite(h)}
+                        title={h.favorite ? '取消收藏' : '收藏'}
+                      >
+                        {h.favorite ? '★' : '☆'}
+                      </button>
+                      <button className="task-action" onClick={() => onRemoveHistory(h)} title="删除记录">
+                        {Icon.trash}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </main>
       )}
 
@@ -418,37 +758,80 @@ function App() {
             <div className="me-avatar">{Icon.user}</div>
             <div>
               <div className="me-name">本地用户</div>
-              <div className="me-subtitle">VSP 解析 {VERSION}</div>
+              <div className="me-subtitle">VSP 解析 {androidTag || '加载中…'}</div>
             </div>
           </section>
 
           <section className="me-section">
-            <h2 className="me-title">下载队列 <span className="me-count">{tasks.length}</span></h2>
+            <div className="section-head">
+              <h2 className="me-title">下载队列 <span className="me-count">{tasks.length}</span></h2>
+              <div className="toolbar">
+                <button
+                  className="ghost-btn small"
+                  disabled={!tasks.some(t => !t.ephemeral && t.status === 'error' && t.error !== '已取消')}
+                  onClick={onRetryFailed}
+                >
+                  重试失败
+                </button>
+                <button
+                  className="ghost-btn small"
+                  disabled={!tasks.some(t => t.status === 'done' || t.status === 'error')}
+                  onClick={onClearFinished}
+                >
+                  清理已结束
+                </button>
+              </div>
+            </div>
             {tasks.length === 0 && <div className="empty">暂无下载任务</div>}
             {tasks.map(t => (
               <div className="task" key={t.taskId}>
                 <div className="task-info">
-                  <span className="task-title" title={t.title}>{t.title}</span>
-                  <span className="task-status">
-                    {t.status === 'running' && `${t.progress.toFixed(0)}% ${fmtSpeed(t.speed)}`}
-                    {t.status === 'done' && '完成'}
-                    {t.status === 'error' && (t.error || '失败')}
-                  </span>
+                  <span className="task-title" title={t.title}>{t.title || t.url}</span>
+                  <span className={`task-status ${t.status}`}>{taskStatusText(t)}</span>
                 </div>
                 <div className="task-bar-row">
                   <div className="bar">
-                    <div className={`bar-fill ${t.status}`} style={{ width: `${t.status === 'done' ? 100 : t.progress}%` }} />
+                    <div
+                      className={`bar-fill ${t.status}`}
+                      style={{
+                        width: `${t.status === 'done' ? 100 : t.status === 'queued' ? 0 : Math.max(0, Math.min(100, t.progress))}%`,
+                      }}
+                    />
                   </div>
-                  {t.status === 'running' && (
-                    <button className="task-action" onClick={() => onCancelTask(t.taskId)} title="取消">
-                      {Icon.cancel}
-                    </button>
-                  )}
-                  {(t.status === 'done' || t.status === 'error') && (
-                    <button className="task-action" onClick={() => onDeleteTask(t.taskId)} title="删除">
-                      {Icon.trash}
-                    </button>
-                  )}
+                  <div className="task-actions">
+                    {t.status === 'queued' && (
+                      <>
+                        <button className="tiny-btn" disabled={!t.canMoveUp} onClick={() => onMoveTask(t.taskId, -1)} title="上移">↑</button>
+                        <button className="tiny-btn" disabled={!t.canMoveDown} onClick={() => onMoveTask(t.taskId, 1)} title="下移">↓</button>
+                        <button className="tiny-btn" onClick={() => onCancelTask(t.taskId)}>取消</button>
+                      </>
+                    )}
+                    {t.status === 'running' && (
+                      <>
+                        {t.canPause !== false && <button className="tiny-btn" onClick={() => onPauseTask(t.taskId)}>暂停</button>}
+                        <button className="tiny-btn" onClick={() => onCancelTask(t.taskId)}>取消</button>
+                      </>
+                    )}
+                    {t.status === 'paused' && (
+                      <>
+                        <button className="tiny-btn" onClick={() => onResumeTask(t.taskId)}>继续</button>
+                        <button className="tiny-btn" onClick={() => onCancelTask(t.taskId)}>取消</button>
+                      </>
+                    )}
+                    {t.status === 'error' && (
+                      <>
+                        {!t.ephemeral && <button className="tiny-btn" onClick={() => onRetryTask(t.taskId)}>重试</button>}
+                        <button className="task-action" onClick={() => onDeleteTask(t.taskId)} title="删除任务及文件">
+                          {Icon.trash}
+                        </button>
+                      </>
+                    )}
+                    {t.status === 'done' && (
+                      <button className="task-action" onClick={() => onDeleteTask(t.taskId)} title="删除任务及文件">
+                        {Icon.trash}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -466,33 +849,49 @@ function App() {
               <span className="setting-label">下载目录</span>
               <span className="setting-value path">{saveDir || '打开'}</span>
             </div>
+            <div className="setting-row static">
+              <span className="setting-icon">{Icon.concurrent}</span>
+              <span className="setting-label">同时下载数</span>
+              <select
+                className="setting-select"
+                value={maxConcurrent}
+                onChange={e => onConcurrencyChange(e.target.value)}
+                aria-label="同时下载数"
+              >
+                {[1, 2, 3, 4, 5, 6].map(n => (
+                  <option key={n} value={n}>{n} 个</option>
+                ))}
+              </select>
+            </div>
           </section>
 
           <section className="me-section">
             <h2 className="me-title">关于</h2>
             <div className="setting-row">
               <span className="setting-label">当前版本</span>
-              <span className="setting-value">{VERSION} · build {APP_VERSION_CODE}</span>
+              <span className="setting-value">
+                {androidTag || '—'}{androidVersionCode > 0 ? ` · build ${androidVersionCode}` : ''}
+              </span>
             </div>
-            <div className="setting-row" onClick={() => window.open(APK_URL, '_blank')}>
+            <div className="setting-row" onClick={() => openLink(apkUrl)}>
               <span className="setting-label">下载最新 APK</span>
               <span className="setting-value">GitHub Release</span>
             </div>
-            <div className="setting-row" onClick={() => window.open(GITEE_RELEASES, '_blank')}>
+            <div className="setting-row" onClick={() => openLink(GITEE_RELEASES)}>
               <span className="setting-label">Gitee 发布页</span>
               <span className="setting-value">备用下载</span>
             </div>
-            <div className="setting-row" onClick={() => window.open(`${GH_RELEASES}/tag/v${VERSION.replace(/^v/, '')}`, '_blank')}>
+            <div className="setting-row" onClick={() => openLink(androidTag ? `${GH_RELEASES}/tag/${androidTag}` : '')}>
               <span className="setting-label">更新说明</span>
-              <span className="setting-value">{VERSION}</span>
+              <span className="setting-value">{androidTag || '—'}</span>
             </div>
             <div className="about-note">
-              本版与 App 同步：相册左右滑不再抖动、图片与视频可双向滑动切换、
-              预览可拖进度、下载即时可见、取消与删除真实生效。
+              解析历史与下载队列自动保存在本机，支持收藏、搜索、CSV 导出、并发与暂停/继续；
+              与 App 共用解析和下载引擎，版本号取自 version.json。
             </div>
           </section>
 
-          <div className="me-footer">VSP 解析 {VERSION} · 基于 yt-dlp</div>
+          <div className="me-footer">VSP 解析 {androidTag || '—'} · 基于 yt-dlp</div>
         </main>
       )}
 

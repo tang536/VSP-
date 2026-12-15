@@ -70,7 +70,27 @@ static int FirstFreePort(int start)
     return start;
 }
 
-builder.Services.AddSingleton(new DownloadTaskManager());
+static string ResolveDataDir()
+{
+    var env = Environment.GetEnvironmentVariable("VSP_DATA_DIR");
+    var dir = !string.IsNullOrWhiteSpace(env)
+        ? env!
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析");
+    try { Directory.CreateDirectory(dir); return dir; }
+    catch
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "VSP解析");
+        try { Directory.CreateDirectory(tmp); } catch { }
+        return tmp;
+    }
+}
+
+var dataDir = ResolveDataDir();
+var store = new WebStore(dataDir);
+var versions = VersionInfo.Load(contentRoot);
+var manager = new DownloadTaskManager(saveDir, store);
+builder.Services.AddSingleton(store);
+builder.Services.AddSingleton(manager);
 builder.Services.AddSingleton(new YtDlpRunner());
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
@@ -79,7 +99,24 @@ app.UseCors();
 
 // ---------------- API ----------------
 
-app.MapGet("/api/config", () => Results.Ok(new { saveDir }));
+app.MapGet("/api/config", (WebStore webStore) => Results.Ok(new
+{
+    saveDir,
+    maxConcurrentDownloads = webStore.MaxConcurrentDownloads,
+    androidVersion = versions.Android,
+    androidVersionCode = versions.AndroidCode,
+    desktopVersion = versions.Desktop,
+}));
+
+app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTaskManager mgr) =>
+{
+    if (req.MaxConcurrentDownloads is int n)
+    {
+        webStore.MaxConcurrentDownloads = n;
+        mgr.Reschedule();
+    }
+    return Results.Ok(new { ok = true, maxConcurrentDownloads = webStore.MaxConcurrentDownloads });
+});
 
 // 打开浏览器默认下载目录（~/Downloads）
 app.MapGet("/api/open-folder", () =>
@@ -94,14 +131,15 @@ app.MapGet("/api/open-folder", () =>
     return Results.Ok(new { dir });
 });
 
-app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, ILoggerFactory logger) =>
+app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, WebStore webStore, ILoggerFactory logger) =>
 {
     if (string.IsNullOrWhiteSpace(req.Url))
         return Results.BadRequest(new { detail = "URL 不能为空" });
     try
     {
-        var result = await yt.ParseAsync(req.Url);
-        return Results.Ok(result);
+        var outcome = await yt.ParseAsync(req.Url);
+        webStore.AddHistory(req.Url, outcome.Title, outcome.Uploader, outcome.Source);
+        return Results.Ok(outcome.Result);
     }
     catch (Exception ex)
     {
@@ -114,6 +152,8 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, ILoggerFactory lo
             // 直接 200 + 空响应体，前端 r.json() 会抛「Unexpected end of JSON input」。
             if (string.IsNullOrWhiteSpace(json) || !json.TrimStart().StartsWith("{"))
                 throw new Exception("解析引擎没有返回结果，请重试");
+            var meta = ParseMeta.FromJson(json);
+            webStore.AddHistory(req.Url, meta.Title, meta.Uploader, meta.Source);
             return Results.Text(json, "application/json");
         }
         catch (Exception ex2)
@@ -124,58 +164,96 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, ILoggerFactory lo
     }
 });
 
-app.MapPost("/api/download", async (DownloadReq req, DownloadTaskManager mgr, YtDlpRunner yt) =>
-{
-    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir;
-    Directory.CreateDirectory(dir);
-    var task = mgr.Create(req.Url, req.Title ?? "video", dir);
-    var direct = req.DirectUrl ?? "";
-    var isHls = direct.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
-    var isDirect = !string.IsNullOrEmpty(direct)
-                   && ((req.FormatId ?? "").StartsWith("url:") || isHls);
+// ---------------- 解析历史 ----------------
 
-    if (req.Kind == "image" && !string.IsNullOrEmpty(direct))
-    {
-        _ = yt.DownloadImageAsync(task, direct, req.Title ?? "image", dir);
-    }
-    else if (isDirect)
-    {
-        // 直链 / m3u8：交给 app 引擎。它自己下分片、失败刷新播放列表重新拿签名，
-        // 不会像 yt-dlp 的 HLS 下载器那样卡在 2~3MB 还留着假速度。
-        var formatId = (req.FormatId ?? "").StartsWith("url:") ? req.FormatId! : "url:" + direct;
-        _ = VspBridge.DownloadAsync(task, req.Url, formatId, req.Title ?? "video", dir);
-    }
-    else
-    {
-        _ = yt.DownloadWithYtDlpAsync(task, req.Url, req.FormatId, dir);
-    }
-    return Results.Ok(new { taskId = task.TaskId });
+app.MapGet("/api/history", (WebStore webStore) => Results.Ok(webStore.GetHistory()));
+
+app.MapPost("/api/history/favorite", (HistoryUrlReq req, WebStore webStore) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url)) return Results.BadRequest(new { detail = "URL 不能为空" });
+    var favorite = webStore.ToggleFavorite(req.Url);
+    return Results.Ok(new { ok = true, favorite });
 });
 
-app.MapGet("/api/tasks", (DownloadTaskManager mgr) =>
-    Results.Ok(mgr.All().OrderByDescending(t => t.TaskId).Select(t => t.ToDto())));
-
-app.MapGet("/api/tasks/{id}", (string id, DownloadTaskManager mgr) =>
-    mgr.Get(id) is { } t ? Results.Ok(t.ToDto()) : Results.NotFound());
-
-app.MapDelete("/api/tasks/{id}", (string id, DownloadTaskManager mgr) =>
+app.MapPost("/api/history/remove", (HistoryUrlReq req, WebStore webStore) =>
 {
-    var t = mgr.Get(id);
-    if (t == null) return Results.NotFound();
-    t.Cancel();
-    // 删除已下载的文件
-    if (!string.IsNullOrEmpty(t.Filename) && t.SavePath != "（浏览器下载）")
-    {
-        try { var fp = Path.Combine(t.SavePath, t.Filename); if (File.Exists(fp)) File.Delete(fp); } catch { }
-    }
-    mgr.Remove(id);
+    if (!string.IsNullOrWhiteSpace(req.Url)) webStore.RemoveHistory(req.Url);
     return Results.Ok(new { ok = true });
 });
 
+app.MapPost("/api/history/clear", (WebStore webStore) =>
+{
+    webStore.ClearHistory();
+    return Results.Ok(new { ok = true });
+});
+
+app.MapPost("/api/history/clear-unfavorited", (WebStore webStore) =>
+{
+    webStore.ClearUnfavorited();
+    return Results.Ok(new { ok = true });
+});
+
+app.MapGet("/api/history/export", (WebStore webStore) =>
+{
+    var csv = webStore.ToCsv();
+    var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
+    return Results.File(bytes, "text/csv; charset=utf-8", $"VSP历史-{DateTime.Now:yyyyMMdd}.csv");
+});
+
+// ---------------- 下载队列 ----------------
+
+app.MapPost("/api/download", (DownloadReq req, DownloadTaskManager mgr) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
+    try { Directory.CreateDirectory(dir); }
+    catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
+    var task = mgr.Enqueue(req, dir);
+    return Results.Ok(new { taskId = task.TaskId });
+});
+
+app.MapGet("/api/tasks", (DownloadTaskManager mgr) => Results.Ok(mgr.Snapshot()));
+
+app.MapGet("/api/tasks/{id}", (string id, DownloadTaskManager mgr) =>
+    mgr.GetDto(id) is { } dto ? Results.Ok(dto) : Results.NotFound());
+
+app.MapPost("/api/pause", (string taskId, DownloadTaskManager mgr) =>
+{
+    mgr.Pause(taskId);
+    return Results.Ok(new { ok = true });
+});
+
+app.MapPost("/api/resume", (string taskId, DownloadTaskManager mgr) =>
+{
+    mgr.Resume(taskId);
+    return Results.Ok(new { ok = true });
+});
+
+app.MapPost("/api/retry", (string taskId, DownloadTaskManager mgr) =>
+{
+    mgr.Retry(taskId);
+    return Results.Ok(new { ok = true });
+});
+
+app.MapPost("/api/move", (string taskId, int delta, DownloadTaskManager mgr) =>
+    Results.Ok(new { ok = mgr.Move(taskId, delta) }));
+
+app.MapPost("/api/tasks/retry-failed", (DownloadTaskManager mgr) =>
+    Results.Ok(new { count = mgr.RetryAllFailed() }));
+
+app.MapPost("/api/tasks/clear-finished", (DownloadTaskManager mgr) =>
+{
+    mgr.ClearFinished();
+    return Results.Ok(new { ok = true });
+});
+
+app.MapDelete("/api/tasks/{id}", (string id, DownloadTaskManager mgr) =>
+    mgr.Remove(id) ? Results.Ok(new { ok = true }) : Results.NotFound());
+
 app.MapPost("/api/cancel", (string taskId, DownloadTaskManager mgr) =>
 {
-    var t = mgr.Get(taskId);
-    if (t != null) t.Cancel();
+    mgr.Cancel(taskId);
     return Results.Ok(new { ok = true });
 });
 
@@ -191,7 +269,7 @@ app.MapGet("/api/download-stream", async (HttpRequest request, HttpResponse resp
     var safeTitle = string.Join("_", title.Split(Path.GetInvalidFileNameChars()));
     if (safeTitle.Length > 80) safeTitle = safeTitle[..80];
 
-    var task = mgr.Create(pageUrl, safeTitle, "（浏览器下载）");
+    var task = mgr.CreateEphemeral(pageUrl, safeTitle, "（浏览器下载）");
     task.Status = "running";
 
     try
@@ -405,29 +483,327 @@ app.Lifetime.ApplicationStarted.Register(() =>
     Console.WriteLine($"\n  VSP 解析已启动 → {shown}\n");
 });
 
+app.Lifetime.ApplicationStopping.Register(() => manager.FlushQueue());
+
 app.Run();
 
 // ---------------- 请求模型 ----------------
 record ParseReq(string Url);
-record DownloadReq(string Url, string? FormatId, string Kind, string? DirectUrl, string? Title, string? SaveDir);
 
-// ---------------- 下载任务 ----------------
+class DownloadReq
+{
+    public string Url { get; set; } = "";
+    public string? FormatId { get; set; }
+    public string Kind { get; set; } = "video";
+    public string? DirectUrl { get; set; }
+    public string? Title { get; set; }
+    public string? SaveDir { get; set; }
+    public string? MediaId { get; set; }
+    public string? Uploader { get; set; }
+    public string? Source { get; set; }
+}
+
+class HistoryUrlReq
+{
+    public string Url { get; set; } = "";
+}
+
+class ConfigUpdateReq
+{
+    public int? MaxConcurrentDownloads { get; set; }
+}
+
+// ---------------- 历史与设置 ----------------
+class HistoryEntry
+{
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Uploader { get; set; } = "";
+    public string Source { get; set; } = "";
+    public DateTime Time { get; set; } = DateTime.Now;
+    public bool Favorite { get; set; }
+}
+
+class WebStore
+{
+    private sealed class StoreDto
+    {
+        public List<HistoryEntry> History { get; set; } = new();
+        public int MaxConcurrentDownloads { get; set; } = 2;
+    }
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly object _gate = new();
+    private readonly string _dir;
+    private readonly string _file;
+    private StoreDto _data;
+
+    public string DataDir => _dir;
+
+    public WebStore(string dir)
+    {
+        _dir = dir;
+        _file = Path.Combine(dir, "web-settings.json");
+        _data = Load();
+        _data.History ??= new List<HistoryEntry>();
+        _data.MaxConcurrentDownloads = Math.Clamp(_data.MaxConcurrentDownloads, 1, 6);
+    }
+
+    private StoreDto Load()
+    {
+        try
+        {
+            if (File.Exists(_file))
+                return JsonSerializer.Deserialize<StoreDto>(File.ReadAllText(_file), JsonOpts) ?? new StoreDto();
+        }
+        catch { }
+        return new StoreDto();
+    }
+
+    private void SaveLocked()
+    {
+        try
+        {
+            Directory.CreateDirectory(_dir);
+            var tmp = _file + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_data, JsonOpts));
+            File.Move(tmp, _file, true);
+        }
+        catch { }
+    }
+
+    public int MaxConcurrentDownloads
+    {
+        get { lock (_gate) return Math.Clamp(_data.MaxConcurrentDownloads, 1, 6); }
+        set
+        {
+            lock (_gate)
+            {
+                _data.MaxConcurrentDownloads = Math.Clamp(value, 1, 6);
+                SaveLocked();
+            }
+        }
+    }
+
+    public List<HistoryEntry> GetHistory()
+    {
+        lock (_gate)
+        {
+            return _data.History.Select(h => new HistoryEntry
+            {
+                Url = h.Url, Title = h.Title, Uploader = h.Uploader,
+                Source = h.Source, Time = h.Time, Favorite = h.Favorite,
+            }).ToList();
+        }
+    }
+
+    public void AddHistory(string url, string title, string uploader, string source)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        url = url.Trim();
+        lock (_gate)
+        {
+            var previous = _data.History.FirstOrDefault(h =>
+                string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+            var favorite = previous?.Favorite == true;
+            if (previous is not null) _data.History.Remove(previous);
+            _data.History.Insert(0, new HistoryEntry
+            {
+                Url = url,
+                Title = string.IsNullOrWhiteSpace(title) ? previous?.Title ?? "" : title.Trim(),
+                Uploader = string.IsNullOrWhiteSpace(uploader) ? previous?.Uploader ?? "" : uploader.Trim(),
+                Source = string.IsNullOrWhiteSpace(source) ? previous?.Source ?? "" : source.Trim(),
+                Time = DateTime.Now,
+                Favorite = favorite,
+            });
+            TrimHistoryLocked();
+            SaveLocked();
+        }
+    }
+
+    private void TrimHistoryLocked()
+    {
+        const int max = 300;
+        for (var i = _data.History.Count - 1; i >= 0 && _data.History.Count > max; i--)
+            if (!_data.History[i].Favorite) _data.History.RemoveAt(i);
+        if (_data.History.Count > 500)
+            _data.History.RemoveRange(500, _data.History.Count - 500);
+    }
+
+    public bool ToggleFavorite(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        lock (_gate)
+        {
+            var entry = _data.History.FirstOrDefault(h =>
+                string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+            if (entry is null) return false;
+            entry.Favorite = !entry.Favorite;
+            SaveLocked();
+            return entry.Favorite;
+        }
+    }
+
+    public void RemoveHistory(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        lock (_gate)
+        {
+            _data.History.RemoveAll(h => string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
+            SaveLocked();
+        }
+    }
+
+    public void ClearHistory()
+    {
+        lock (_gate)
+        {
+            _data.History.Clear();
+            SaveLocked();
+        }
+    }
+
+    public void ClearUnfavorited()
+    {
+        lock (_gate)
+        {
+            _data.History.RemoveAll(h => !h.Favorite);
+            SaveLocked();
+        }
+    }
+
+    public string ToCsv()
+    {
+        var entries = GetHistory();
+        var sb = new StringBuilder();
+        sb.AppendLine("标题,链接,作者,站点,解析时间,收藏");
+        foreach (var entry in entries)
+        {
+            var fields = new[]
+            {
+                entry.Title, entry.Url, entry.Uploader, entry.Source,
+                entry.Time.ToString("yyyy-MM-dd HH:mm:ss"), entry.Favorite ? "是" : "否",
+            };
+            sb.AppendLine(string.Join(',', fields.Select(Field)));
+        }
+        return sb.ToString();
+    }
+
+    private static string Field(string? value)
+    {
+        value ??= "";
+        return value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
+            ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+    }
+}
+
+record VersionInfo(string Android, int AndroidCode, string Desktop)
+{
+    public static VersionInfo Load(string contentRoot)
+    {
+        var starts = new List<string?> { contentRoot, AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
+        foreach (var start in starts)
+        {
+            if (string.IsNullOrWhiteSpace(start)) continue;
+            var dir = new DirectoryInfo(start!);
+            for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+            {
+                var file = Path.Combine(dir.FullName, "version.json");
+                if (!File.Exists(file)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("android", out var android) &&
+                        !root.TryGetProperty("desktop", out var _)) continue;
+                    var av = android.ValueKind == JsonValueKind.Object &&
+                             android.TryGetProperty("version", out var avp) &&
+                             avp.ValueKind == JsonValueKind.String ? avp.GetString() ?? "" : "";
+                    var ac = android.ValueKind == JsonValueKind.Object &&
+                             android.TryGetProperty("versionCode", out var avc) &&
+                             avc.ValueKind == JsonValueKind.Number && avc.TryGetInt32(out var code) ? code : 0;
+                    var dv = root.TryGetProperty("desktop", out var desktop) &&
+                             desktop.ValueKind == JsonValueKind.Object &&
+                             desktop.TryGetProperty("version", out var dvp) &&
+                             dvp.ValueKind == JsonValueKind.String ? dvp.GetString() ?? "" : "";
+                    return new VersionInfo(av, ac, dv);
+                }
+                catch { }
+            }
+        }
+        return new VersionInfo("", 0, "");
+    }
+}
+
+record ParseOutcome(object Result, string Title, string Uploader, string Source);
+
+class ParseMeta
+{
+    public string Title { get; init; } = "";
+    public string Uploader { get; init; } = "";
+    public string Source { get; init; } = "";
+
+    public static ParseMeta FromJson(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            return new ParseMeta { Title = S("title"), Uploader = S("uploader"), Source = S("source") };
+        }
+        catch
+        {
+            return new ParseMeta();
+        }
+    }
+}
+
+// ---------------- 下载任务与持久化队列 ----------------
 class DownloadTask
 {
-    public string TaskId { get; } = Guid.NewGuid().ToString("N")[..12];
-    public string Url { get; init; } = "";
+    public string TaskId { get; set; } = Guid.NewGuid().ToString("N")[..12];
+    public string Url { get; set; } = "";
+    public string FormatId { get; set; } = "";
+    public string DirectUrl { get; set; } = "";
+    public string Kind { get; set; } = "video";
     public string Title { get; set; } = "";
-    public string SavePath { get; init; } = "";
-    public string Status { get; set; } = "running";
+    public string SavePath { get; set; } = "";
+    public string MediaId { get; set; } = "";
+    public string Uploader { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Status { get; set; } = "queued";
     public double Progress { get; set; }
     public string Speed { get; set; } = "";
     public string Eta { get; set; } = "";
     public string Filename { get; set; } = "";
     public string Error { get; set; } = "";
-    public Process? Proc { get; set; }
-    public CancellationTokenSource Cts { get; } = new();
+    public long Total { get; set; }
+    public long Downloaded { get; set; }
+    public string EngineTaskId { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public bool Ephemeral { get; set; }
 
-    public object ToDto() => new
+    // 运行时字段（不随队列落盘）
+    public Process? Proc { get; set; }
+    public CancellationTokenSource Cts { get; set; } = new();
+    public string PauseSentFor { get; set; } = "";
+    public string CancelSentFor { get; set; } = "";
+    public Task ControlTail { get; set; } = Task.CompletedTask;
+
+    public void CancelLocal()
+    {
+        try { Proc?.Kill(true); } catch { }
+        try { Cts.Cancel(); } catch { }
+    }
+
+    public object ToDto(int queuePosition = 0, bool canMoveUp = false, bool canMoveDown = false) => new
     {
         taskId = TaskId,
         url = Url,
@@ -439,29 +815,675 @@ class DownloadTask
         eta = Eta,
         filename = Filename,
         error = Error,
+        formatId = FormatId,
+        kind = Kind,
+        directUrl = DirectUrl,
+        mediaId = MediaId,
+        uploader = Uploader,
+        source = Source,
+        total = Total,
+        downloaded = Downloaded,
+        ephemeral = Ephemeral,
+        queuePosition,
+        canPause = !Ephemeral && Status == "running",
+        canResume = !Ephemeral && Status == "paused",
+        canMoveUp,
+        canMoveDown,
+        createdAt = CreatedAt,
     };
-
-    public void Cancel()
-    {
-        try { Proc?.Kill(true); } catch { }
-        Cts.Cancel();
-        Status = "error";
-        Error = "已取消";
-    }
 }
 
 class DownloadTaskManager
 {
-    private readonly ConcurrentDictionary<string, DownloadTask> _tasks = new();
-    public DownloadTask Create(string url, string title, string saveDir)
+    private sealed class QueueEntry
     {
-        var t = new DownloadTask { Url = url, Title = title, SavePath = saveDir };
-        _tasks[t.TaskId] = t;
-        return t;
+        public string TaskId { get; set; } = "";
+        public string Url { get; set; } = "";
+        public string FormatId { get; set; } = "";
+        public string DirectUrl { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string SavePath { get; set; } = "";
+        public string MediaId { get; set; } = "";
+        public string Uploader { get; set; } = "";
+        public string Source { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string Filename { get; set; } = "";
+        public string Error { get; set; } = "";
+        public double Progress { get; set; }
+        public long Total { get; set; }
+        public long Downloaded { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
-    public DownloadTask? Get(string id) => _tasks.TryGetValue(id, out var t) ? t : null;
-    public bool Remove(string id) => _tasks.TryRemove(id, out _);
-    public IEnumerable<DownloadTask> All() => _tasks.Values;
+
+    private readonly object _gate = new();
+    private readonly WebStore _store;
+    private readonly string _defaultSaveDir;
+    private readonly string _queueFile;
+    private readonly Timer _saveTimer;
+    private readonly List<DownloadTask> _tasks = new();
+    private readonly List<string> _pending = new();
+    private int _active;
+    private int _savePending;
+
+    public DownloadTaskManager(string defaultSaveDir, WebStore store)
+    {
+        _store = store;
+        _defaultSaveDir = defaultSaveDir;
+        _queueFile = Path.Combine(store.DataDir, "web-queue.json");
+        _saveTimer = new Timer(_ => SaveQueueNow(), null, Timeout.Infinite, Timeout.Infinite);
+        RestoreQueue();
+        Pump();
+    }
+
+    public DownloadTask Enqueue(DownloadReq req, string dir)
+    {
+        var task = new DownloadTask
+        {
+            Url = (req.Url ?? "").Trim(),
+            FormatId = req.FormatId ?? "",
+            DirectUrl = req.DirectUrl ?? "",
+            Kind = string.IsNullOrWhiteSpace(req.Kind) ? "video" : req.Kind!,
+            Title = string.IsNullOrWhiteSpace(req.Title) ? "video" : req.Title!.Trim(),
+            SavePath = dir,
+            MediaId = req.MediaId ?? "",
+            Uploader = req.Uploader ?? "",
+            Source = req.Source ?? "",
+            Status = "queued",
+        };
+        lock (_gate)
+        {
+            _tasks.Add(task);
+            _pending.Add(task.TaskId);
+        }
+        ScheduleSave();
+        Pump();
+        return task;
+    }
+
+    public DownloadTask CreateEphemeral(string url, string title, string saveDir)
+    {
+        var task = new DownloadTask
+        {
+            Url = url,
+            Title = title,
+            SavePath = saveDir,
+            Status = "running",
+            Ephemeral = true,
+            Kind = "stream",
+        };
+        lock (_gate) _tasks.Add(task);
+        return task;
+    }
+
+    private void Pump()
+    {
+        var starting = new List<DownloadTask>();
+        lock (_gate)
+        {
+            var capacity = Math.Max(1, _store.MaxConcurrentDownloads);
+            while (_active < capacity && _pending.Count > 0)
+            {
+                var id = _pending[0];
+                _pending.RemoveAt(0);
+                var task = _tasks.FirstOrDefault(t => t.TaskId == id);
+                if (task is null || task.Status != "queued") continue;
+                task.Status = "running";
+                task.Speed = "";
+                task.Error = "";
+                _active++;
+                starting.Add(task);
+            }
+        }
+        if (starting.Count > 0) ScheduleSave();
+        foreach (var task in starting)
+            _ = Task.Run(() => ExecuteAsync(task));
+    }
+
+    public void Reschedule() => Pump();
+
+    private void OnEngineEvent(DownloadTask task, CancellationTokenSource runCts, EngineEvent ev)
+    {
+        string? controlAction = null;
+        string? controlEngineId = null;
+        string? controlDir = null;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(task.Cts, runCts)) return;
+            if (!string.IsNullOrEmpty(ev.TaskId))
+            {
+                if (task.EngineTaskId != ev.TaskId)
+                {
+                    task.EngineTaskId = ev.TaskId;
+                    task.PauseSentFor = "";
+                    task.CancelSentFor = "";
+                }
+                if (task.Status == "paused" && task.PauseSentFor != ev.TaskId)
+                {
+                    task.PauseSentFor = ev.TaskId;
+                    controlAction = "pause";
+                    controlEngineId = ev.TaskId;
+                    controlDir = task.SavePath;
+                }
+                else if (task.Status == "error" && task.Error == "已取消" && task.CancelSentFor != ev.TaskId)
+                {
+                    task.CancelSentFor = ev.TaskId;
+                    controlAction = "cancel";
+                    controlEngineId = ev.TaskId;
+                    controlDir = task.SavePath;
+                }
+            }
+            if (ev.HasProgress) task.Progress = ev.Progress;
+            if (ev.HasSpeed) task.Speed = ev.Speed;
+            if (ev.HasFilename && !string.IsNullOrEmpty(ev.Filename)) task.Filename = ev.Filename;
+            if (ev.Total > 0) task.Total = ev.Total;
+            if (ev.Downloaded > 0) task.Downloaded = ev.Downloaded;
+            if (ev.Status == "done")
+            {
+                task.Status = "done";
+                task.Progress = 100;
+                task.Speed = "";
+                task.Error = "";
+            }
+            else if (ev.Status == "error")
+            {
+                var cancelled = task.Status == "error" && task.Error == "已取消";
+                if (!cancelled && task.Status != "done")
+                {
+                    task.Status = "error";
+                    task.Speed = "";
+                    task.Error = ev.HasError && !string.IsNullOrWhiteSpace(ev.Error) ? ev.Error : "下载失败";
+                }
+            }
+        }
+        if (controlAction is not null && controlEngineId is not null && controlDir is not null)
+        {
+            var a = controlAction; var id = controlEngineId; var d = controlDir;
+            QueueControl(task, () => VspBridge.ControlAsync(a, id, d));
+        }
+        ScheduleSave();
+    }
+
+    private static void QueueControl(DownloadTask task, Func<Task> work)
+    {
+        lock (task)
+        {
+            task.ControlTail = task.ControlTail.ContinueWith(async _ =>
+            {
+                try { await work(); } catch { }
+            }, TaskScheduler.Default).Unwrap();
+        }
+    }
+
+    private async Task ExecuteAsync(DownloadTask task)
+    {
+        var runCts = task.Cts;
+        try
+        {
+            if (runCts.IsCancellationRequested) return;
+            if (task.Kind == "image" && !string.IsNullOrWhiteSpace(task.DirectUrl))
+            {
+                var dir = string.IsNullOrWhiteSpace(task.SavePath) ? _defaultSaveDir : task.SavePath;
+                Directory.CreateDirectory(dir);
+                await DownloadImageAsync(task, runCts.Token);
+            }
+            else
+            {
+                var direct = task.DirectUrl ?? "";
+                var formatId = task.FormatId ?? "";
+                if (!string.IsNullOrEmpty(direct) &&
+                    !formatId.StartsWith("url:", StringComparison.Ordinal) &&
+                    !formatId.StartsWith("img:", StringComparison.Ordinal))
+                    formatId = "url:" + direct;
+                if (string.IsNullOrWhiteSpace(formatId)) formatId = "best";
+                var dir = string.IsNullOrWhiteSpace(task.SavePath) ? _defaultSaveDir : task.SavePath;
+                Directory.CreateDirectory(dir);
+                var (exitCode, err) = await VspBridge.DownloadAsync(task, task.Url, formatId, task.Title, dir,
+                    ev => OnEngineEvent(task, runCts, ev));
+                lock (_gate)
+                {
+                    if (ReferenceEquals(task.Cts, runCts) && task.Status == "running")
+                    {
+                        if (exitCode == 0)
+                        {
+                            task.Status = "done";
+                            task.Progress = 100;
+                            task.Speed = "";
+                            task.Error = "";
+                        }
+                        else
+                        {
+                            task.Status = "error";
+                            task.Speed = "";
+                            task.Error = string.IsNullOrWhiteSpace(err) ? "下载失败" : Truncate(err, 300);
+                        }
+                    }
+                    else if (ReferenceEquals(task.Cts, runCts) && task.Status == "paused")
+                    {
+                        task.Status = "error";
+                        task.Speed = "";
+                        task.Error = "下载进程已退出，请重试";
+                    }
+                }
+            }
+            lock (_gate)
+            {
+                if (ReferenceEquals(task.Cts, runCts) && task.Status == "running")
+                {
+                    task.Status = "done";
+                    task.Progress = 100;
+                    task.Speed = "";
+                    task.Error = "";
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(task.Cts, runCts) && task.Status != "done")
+                {
+                    task.Status = "error";
+                    task.Error = "已取消";
+                    task.Speed = "";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(task.Cts, runCts) && task.Status is not "done" and not "error")
+                {
+                    task.Status = "error";
+                    task.Error = ex.Message;
+                    task.Speed = "";
+                }
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(task.Cts, runCts)) task.Proc = null;
+                _active = Math.Max(0, _active - 1);
+            }
+            ScheduleSave();
+            Pump();
+        }
+    }
+
+    private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
+
+    private async Task DownloadImageAsync(DownloadTask task, CancellationToken ct)
+    {
+        var ext = ".jpg";
+        var m = Regex.Match(task.DirectUrl, @"\.(jpg|jpeg|png|webp|gif|bmp)(\?|$)", RegexOptions.IgnoreCase);
+        if (m.Success) ext = "." + m.Groups[1].Value.ToLower();
+        var safe = Regex.Replace(task.Title, @"[\\/:*?""<>|]", "_").Trim();
+        if (safe.Length > 80) safe = safe[..80];
+        if (string.IsNullOrEmpty(safe)) safe = "image";
+        Directory.CreateDirectory(task.SavePath);
+        var name = safe + ext;
+        var path = Path.Combine(task.SavePath, name);
+        if (File.Exists(path))
+        {
+            var index = 2;
+            while (File.Exists(Path.Combine(task.SavePath, $"{safe} ({index}){ext}"))) index++;
+            name = $"{safe} ({index}){ext}";
+            path = Path.Combine(task.SavePath, name);
+        }
+
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true });
+        using var req = new HttpRequestMessage(HttpMethod.Get, task.DirectUrl);
+        if (!string.IsNullOrEmpty(task.Url) && Uri.TryCreate(task.Url, UriKind.Absolute, out var referer))
+            req.Headers.Referrer = referer;
+        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+        var total = resp.Content.Headers.ContentLength ?? 0;
+        task.Total = total;
+        try
+        {
+            await using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            await using var src = await resp.Content.ReadAsStreamAsync(ct);
+            var buf = new byte[81920];
+            long downloaded = 0;
+            int read;
+            while ((read = await src.ReadAsync(buf, ct)) > 0)
+            {
+                await WaitWhilePausedAsync(task, ct);
+                await fs.WriteAsync(buf.AsMemory(0, read), ct);
+                downloaded += read;
+                task.Downloaded = downloaded;
+                if (total > 0) task.Progress = downloaded * 100.0 / total;
+            }
+            task.Filename = name;
+            task.Progress = 100;
+            task.Status = "done";
+        }
+        catch
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            throw;
+        }
+    }
+
+    private static async Task WaitWhilePausedAsync(DownloadTask task, CancellationToken ct)
+    {
+        while (task.Status == "paused" && !ct.IsCancellationRequested)
+            await Task.Delay(200, ct);
+    }
+
+    public List<object> Snapshot()
+    {
+        lock (_gate)
+        {
+            var pendingPos = new Dictionary<string, int>();
+            for (var i = 0; i < _pending.Count; i++) pendingPos[_pending[i]] = i + 1;
+            return _tasks.Select(t =>
+            {
+                var pos = pendingPos.TryGetValue(t.TaskId, out var p) ? p : 0;
+                var idx = _pending.IndexOf(t.TaskId);
+                var canUp = idx > 0;
+                var canDown = idx >= 0 && idx < _pending.Count - 1;
+                return t.ToDto(pos, canUp, canDown);
+            }).ToList();
+        }
+    }
+
+    public object? GetDto(string id)
+    {
+        lock (_gate)
+        {
+            var task = _tasks.FirstOrDefault(t => t.TaskId == id);
+            if (task is null) return null;
+            var pendingPos = new Dictionary<string, int>();
+            for (var i = 0; i < _pending.Count; i++) pendingPos[_pending[i]] = i + 1;
+            var pos = pendingPos.TryGetValue(task.TaskId, out var p) ? p : 0;
+            var idx = _pending.IndexOf(task.TaskId);
+            return task.ToDto(pos, idx > 0, idx >= 0 && idx < _pending.Count - 1);
+        }
+    }
+
+    public void Pause(string taskId)
+    {
+        DownloadTask? task;
+        string engineId = "", dir = "";
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null || task.Ephemeral || task.Status != "running") return;
+            task.Status = "paused";
+            task.Speed = "";
+            engineId = task.EngineTaskId;
+            dir = task.SavePath;
+            task.PauseSentFor = "";
+            if (!string.IsNullOrEmpty(engineId)) task.PauseSentFor = engineId;
+        }
+        ScheduleSave();
+        if (!string.IsNullOrEmpty(engineId))
+            QueueControl(task, () => VspBridge.ControlAsync("pause", engineId, dir));
+    }
+
+    public void Resume(string taskId)
+    {
+        DownloadTask? task;
+        string engineId = "", dir = "";
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null || task.Ephemeral || task.Status != "paused") return;
+            task.Status = "running";
+            task.Speed = "";
+            task.Error = "";
+            engineId = task.EngineTaskId;
+            dir = task.SavePath;
+            task.PauseSentFor = "";
+        }
+        ScheduleSave();
+        if (!string.IsNullOrEmpty(engineId))
+            QueueControl(task, () => VspBridge.ControlAsync("resume", engineId, dir));
+    }
+
+    private static void CancelProcess(DownloadTask task)
+    {
+        string engineId = "";
+        lock (task) engineId = task.EngineTaskId;
+        if (!string.IsNullOrEmpty(engineId))
+        {
+            var id = engineId;
+            var dir = task.SavePath;
+            var procAtCancel = task.Proc;
+            QueueControl(task, async () =>
+            {
+                await VspBridge.ControlAsync("cancel", id, dir);
+                await Task.Delay(4000);
+                try { if (procAtCancel is { HasExited: false }) procAtCancel.Kill(true); } catch { }
+            });
+        }
+        else
+        {
+            task.CancelLocal();
+        }
+    }
+
+    public void Cancel(string taskId)
+    {
+        DownloadTask? task;
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null) return;
+            if (task.Status is not ("queued" or "running" or "paused")) return;
+            if (task.Status == "queued") _pending.Remove(taskId);
+            task.Status = "error";
+            task.Error = "已取消";
+            task.Speed = "";
+            if (!string.IsNullOrEmpty(task.EngineTaskId)) task.CancelSentFor = task.EngineTaskId;
+        }
+        CancelProcess(task);
+        ScheduleSave();
+    }
+
+    public void Retry(string taskId)
+    {
+        DownloadTask? task;
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null || task.Ephemeral) return;
+            if (task.Status is "queued" or "running" or "paused") return;
+            var oldCts = task.Cts;
+            task.Cts = new CancellationTokenSource();
+            try { oldCts.Cancel(); } catch { }
+            task.Status = "queued";
+            task.Error = "";
+            task.Progress = 0;
+            task.Speed = "";
+            task.Eta = "";
+            task.Filename = "";
+            task.Total = 0;
+            task.Downloaded = 0;
+            task.EngineTaskId = "";
+            task.PauseSentFor = "";
+            task.CancelSentFor = "";
+            if (!_pending.Contains(task.TaskId)) _pending.Add(task.TaskId);
+        }
+        ScheduleSave();
+        Pump();
+    }
+
+    public int RetryAllFailed()
+    {
+        List<string> ids;
+        lock (_gate)
+        {
+            ids = _tasks.Where(t => !t.Ephemeral && t.Status == "error" && t.Error != "已取消")
+                        .Select(t => t.TaskId).ToList();
+        }
+        foreach (var id in ids) Retry(id);
+        return ids.Count;
+    }
+
+    public bool Move(string taskId, int delta)
+    {
+        lock (_gate)
+        {
+            var index = _pending.IndexOf(taskId);
+            var target = index + delta;
+            if (index < 0 || target < 0 || target >= _pending.Count) return false;
+            var otherId = _pending[target];
+            (_pending[index], _pending[target]) = (_pending[target], _pending[index]);
+            var ia = _tasks.FindIndex(t => t.TaskId == taskId);
+            var ib = _tasks.FindIndex(t => t.TaskId == otherId);
+            if (ia >= 0 && ib >= 0) (_tasks[ia], _tasks[ib]) = (_tasks[ib], _tasks[ia]);
+        }
+        ScheduleSave();
+        return true;
+    }
+
+    public bool Remove(string taskId)
+    {
+        DownloadTask? task;
+        bool active = false;
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null) return false;
+            if (task.Status == "queued") _pending.Remove(taskId);
+            if (task.Status is "queued" or "running" or "paused")
+            {
+                task.Status = "error";
+                task.Error = "已取消";
+                task.Speed = "";
+                if (!string.IsNullOrEmpty(task.EngineTaskId)) task.CancelSentFor = task.EngineTaskId;
+                active = true;
+            }
+            _tasks.RemoveAll(t => t.TaskId == taskId);
+        }
+        if (active) CancelProcess(task);
+        if (!task.Ephemeral && !string.IsNullOrEmpty(task.Filename) && task.SavePath != "（浏览器下载）")
+        {
+            try
+            {
+                var fp = Path.Combine(task.SavePath, task.Filename);
+                if (File.Exists(fp)) File.Delete(fp);
+            }
+            catch { }
+        }
+        ScheduleSave();
+        return true;
+    }
+
+    public void ClearFinished()
+    {
+        lock (_gate)
+        {
+            _tasks.RemoveAll(t => t.Status is "done" or "error");
+        }
+        ScheduleSave();
+    }
+
+    private void ScheduleSave()
+    {
+        if (Interlocked.Exchange(ref _savePending, 1) == 0)
+        {
+            try { _saveTimer.Change(800, Timeout.Infinite); } catch { }
+        }
+    }
+
+    public void FlushQueue()
+    {
+        try { _saveTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+        SaveQueueNow();
+    }
+
+    private void SaveQueueNow()
+    {
+        Interlocked.Exchange(ref _savePending, 0);
+        List<QueueEntry> snapshot;
+        lock (_gate)
+        {
+            snapshot = _tasks.Where(t => !t.Ephemeral).Select(t => new QueueEntry
+            {
+                TaskId = t.TaskId, Url = t.Url, FormatId = t.FormatId, DirectUrl = t.DirectUrl,
+                Kind = t.Kind, Title = t.Title, SavePath = t.SavePath, MediaId = t.MediaId,
+                Uploader = t.Uploader, Source = t.Source, Status = t.Status,
+                Filename = t.Filename, Error = t.Error, Progress = t.Progress,
+                Total = t.Total, Downloaded = t.Downloaded, CreatedAt = t.CreatedAt,
+            }).ToList();
+        }
+        try
+        {
+            var dir = Path.GetDirectoryName(_queueFile);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = _queueFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                PropertyNameCaseInsensitive = true,
+            }));
+            File.Move(tmp, _queueFile, true);
+        }
+        catch { }
+    }
+
+    private void RestoreQueue()
+    {
+        try
+        {
+            if (!File.Exists(_queueFile)) return;
+            var items = JsonSerializer.Deserialize<List<QueueEntry>>(File.ReadAllText(_queueFile),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (items is null) return;
+            lock (_gate)
+            {
+                foreach (var item in items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Url)) continue;
+                    if (string.IsNullOrWhiteSpace(item.FormatId) &&
+                        string.IsNullOrWhiteSpace(item.DirectUrl) &&
+                        !string.Equals(item.Kind, "image", StringComparison.OrdinalIgnoreCase)) continue;
+                    var status = item.Status;
+                    var error = item.Error;
+                    if (status is "running" or "paused")
+                    {
+                        status = "error";
+                        error = "服务已重启，下载未完成，请重试";
+                    }
+                    if (status is not ("queued" or "done" or "error"))
+                    {
+                        status = "error";
+                        error = "任务状态异常，请重试";
+                    }
+                    var task = new DownloadTask
+                    {
+                        TaskId = string.IsNullOrWhiteSpace(item.TaskId)
+                            ? Guid.NewGuid().ToString("N")[..12] : item.TaskId,
+                        Url = item.Url,
+                        FormatId = item.FormatId ?? "",
+                        DirectUrl = item.DirectUrl ?? "",
+                        Kind = string.IsNullOrWhiteSpace(item.Kind) ? "video" : item.Kind,
+                        Title = string.IsNullOrWhiteSpace(item.Title) ? "video" : item.Title,
+                        SavePath = string.IsNullOrWhiteSpace(item.SavePath) ? _defaultSaveDir : item.SavePath,
+                        MediaId = item.MediaId ?? "",
+                        Uploader = item.Uploader ?? "",
+                        Source = item.Source ?? "",
+                        Status = status,
+                        Filename = item.Filename ?? "",
+                        Error = error ?? "",
+                        Progress = item.Progress,
+                        Total = item.Total,
+                        Downloaded = item.Downloaded,
+                        CreatedAt = item.CreatedAt == default ? DateTime.Now : item.CreatedAt,
+                    };
+                    _tasks.Add(task);
+                    if (status == "queued") _pending.Add(task.TaskId);
+                }
+            }
+        }
+        catch { }
+    }
 }
 
 // ---------------- App 引擎（vsp.py）桥接 ----------------
@@ -601,8 +1623,9 @@ class VspBridge
         return stdout;
     }
 
-    public static async Task DownloadAsync(DownloadTask task, string pageUrl, string formatId,
-                                          string title, string dir)
+    public static async Task<(int ExitCode, string Error)> DownloadAsync(
+        DownloadTask task, string pageUrl, string formatId, string title, string dir,
+        Action<EngineEvent>? onEvent = null)
     {
         try
         {
@@ -613,12 +1636,19 @@ class VspBridge
             psi.ArgumentList.Add(formatId);
             psi.ArgumentList.Add(title);
             psi.ArgumentList.Add(dir);
+            psi.ArgumentList.Add("0"); // 限速
+            psi.ArgumentList.Add(""); // 命名模板
+            psi.ArgumentList.Add(task.MediaId ?? "");
+            psi.ArgumentList.Add(task.Uploader ?? "");
+            psi.ArgumentList.Add(task.Source ?? "");
+            psi.ArgumentList.Add(""); // 代理
+            psi.ArgumentList.Add(""); // cookie 文件
 
             var proc = new Process { StartInfo = psi };
             task.Proc = proc;
             proc.Start();
+            var errTask = proc.StandardError.ReadToEndAsync();
 
-            var tail = new Queue<string>();
             string? line;
             while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
             {
@@ -627,45 +1657,86 @@ class VspBridge
                 try
                 {
                     using var doc = JsonDocument.Parse(s);
-                    var st = doc.RootElement.TryGetProperty("status", out var se) ? se.GetString() ?? "running" : "running";
-                    if (doc.RootElement.TryGetProperty("progress", out var pr) && pr.ValueKind == JsonValueKind.Number)
-                        task.Progress = pr.GetDouble();
-                    if (doc.RootElement.TryGetProperty("speed", out var sp) && sp.ValueKind == JsonValueKind.String)
-                        task.Speed = sp.GetString() ?? "";
-                    if (doc.RootElement.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String)
+                    var root = doc.RootElement;
+                    var ev = new EngineEvent();
+                    if (root.TryGetProperty("taskId", out var tid) && tid.ValueKind == JsonValueKind.String)
+                        ev.TaskId = tid.GetString() ?? "";
+                    if (root.TryGetProperty("status", out var se) && se.ValueKind == JsonValueKind.String)
+                        ev.Status = se.GetString() ?? "";
+                    if (root.TryGetProperty("progress", out var pr) && pr.ValueKind == JsonValueKind.Number)
                     {
-                        var v = fn.GetString() ?? "";
-                        if (!string.IsNullOrEmpty(v)) task.Filename = v;
+                        ev.Progress = pr.GetDouble();
+                        ev.HasProgress = true;
                     }
-                    if (st == "done") { task.Progress = 100; task.Status = "done"; task.Speed = ""; }
-                    else if (st == "error")
+                    if (root.TryGetProperty("speed", out var sp) && sp.ValueKind == JsonValueKind.String)
                     {
-                        task.Status = "error";
-                        task.Speed = "";
-                        task.Error = doc.RootElement.TryGetProperty("error", out var er) ? er.GetString() ?? "下载失败" : "下载失败";
-                        tail.Enqueue(task.Error);
+                        ev.Speed = sp.GetString() ?? "";
+                        ev.HasSpeed = true;
                     }
+                    if (root.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String)
+                    {
+                        ev.Filename = fn.GetString() ?? "";
+                        ev.HasFilename = true;
+                    }
+                    if (root.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String)
+                    {
+                        ev.Error = er.GetString() ?? "";
+                        ev.HasError = true;
+                    }
+                    if (root.TryGetProperty("total", out var tt) && tt.ValueKind == JsonValueKind.Number)
+                        ev.Total = (long)tt.GetDouble();
+                    if (root.TryGetProperty("downloaded", out var dd) && dd.ValueKind == JsonValueKind.Number)
+                        ev.Downloaded = (long)dd.GetDouble();
+                    onEvent?.Invoke(ev);
                 }
                 catch { }
             }
             await proc.WaitForExitAsync();
-
-            if (task.Status == "done") return;
-            if (proc.ExitCode == 0) { task.Progress = 100; task.Status = "done"; return; }
-            if (task.Status != "error")
-            {
-                task.Status = "error";
-                task.Speed = "";
-                task.Error = tail.Count > 0 ? tail.Last() : "下载失败";
-            }
+            var stderr = "";
+            try { stderr = (await errTask).Trim(); } catch { }
+            return (proc.ExitCode, stderr);
         }
         catch (Exception ex)
         {
-            task.Status = "error";
-            task.Speed = "";
-            task.Error = ex.Message;
+            return (-1, ex.Message);
         }
     }
+
+    public static async Task ControlAsync(string action, string engineTaskId, string dir)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(engineTaskId) || string.IsNullOrWhiteSpace(dir)) return;
+            var psi = MakePsi();
+            psi.ArgumentList.Add(ScriptPath);
+            psi.ArgumentList.Add(action);
+            psi.ArgumentList.Add(engineTaskId);
+            psi.ArgumentList.Add(dir);
+            using var proc = new Process { StartInfo = psi };
+            proc.Start();
+            _ = proc.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(10000);
+            try { await proc.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { try { proc.Kill(true); } catch { } }
+        }
+        catch { }
+    }
+}
+
+class EngineEvent
+{
+    public string TaskId { get; set; } = "";
+    public string Status { get; set; } = "";
+    public double Progress { get; set; }
+    public bool HasProgress { get; set; }
+    public string Speed { get; set; } = "";
+    public bool HasSpeed { get; set; }
+    public string Filename { get; set; } = "";
+    public bool HasFilename { get; set; }
+    public string Error { get; set; } = "";
+    public bool HasError { get; set; }
+    public long Total { get; set; }
+    public long Downloaded { get; set; }
 }
 
 // ---------------- yt-dlp 调用 ----------------
@@ -681,7 +1752,7 @@ class YtDlpRunner
         "--no-playlist", "--no-warnings", "--ignore-errors", "--no-check-certificates",
     };
 
-    public async Task<object> ParseAsync(string url)
+    public async Task<ParseOutcome> ParseAsync(string url)
     {
         var psi = new ProcessStartInfo
         {
@@ -715,7 +1786,12 @@ class YtDlpRunner
 
         var firstLine = stdout.Split('\n', 2)[0];
         using var doc = JsonDocument.Parse(firstLine);
-        return Normalize(doc.RootElement);
+        var root = doc.RootElement;
+        string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        var source = S("extractor_key");
+        if (string.IsNullOrWhiteSpace(source)) source = S("extractor");
+        if (string.IsNullOrWhiteSpace(source)) source = S("webpage_url_domain");
+        return new ParseOutcome(Normalize(root), S("title"), S("uploader"), source);
     }
 
     private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];

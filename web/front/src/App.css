@@ -124,7 +124,10 @@ button { font-family: inherit; }
   font-size: 13px;
   cursor: pointer;
 }
-.ghost-btn:hover { border-color: var(--ink-dim); }
+.ghost-btn:hover:not(:disabled) { border-color: var(--ink-dim); }
+.ghost-btn.small { padding: 6px 12px; font-size: 12px; }
+.ghost-btn.active { border-color: var(--accent); color: var(--accent); }
+.ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .error {
   background: rgba(239, 68, 68, 0.1);
@@ -226,6 +229,7 @@ button { font-family: inherit; }
   font-variant-numeric: tabular-nums;
 }
 .row-state.running { color: var(--accent); }
+.row-state.queued, .row-state.paused { color: var(--ink-dim); }
 .row-state.done { color: var(--ok); }
 .row-state.error { color: var(--danger); }
 .row-bar {
@@ -268,11 +272,15 @@ button { font-family: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   max-width: 50%;
 }
-.task-status { color: var(--ink-dim); font-size: 12px; }
+.task-status { color: var(--ink-dim); font-size: 12px; text-align: right; }
+.task-status.running { color: var(--accent); }
+.task-status.done { color: var(--ok); }
+.task-status.error { color: var(--danger); }
 .bar { height: 4px; background: var(--surface-2); overflow: hidden; flex: 1; }
 .bar-fill { height: 100%; background: var(--accent); transition: width 0.2s; }
 .bar-fill.done { background: var(--ok); }
 .bar-fill.error { background: var(--danger); }
+.bar-fill.paused, .bar-fill.queued { background: var(--ink-dim); }
 .task-bar-row { display: flex; align-items: center; gap: 8px; }
 .task-action {
   background: transparent; border: none; color: var(--ink-dim);
@@ -386,6 +394,111 @@ button { font-family: inherit; }
   color: var(--ink-dim);
   padding: 24px 0;
 }
+
+/* ---------- 历史与队列工具栏 ---------- */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.section-head .me-title { margin: 0; }
+.toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.history-section { margin-top: 36px; }
+.history-tools { margin-bottom: 10px; }
+.url-input.slim { width: 100%; padding: 10px 12px; font-size: 13px; }
+.history-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.history-row:hover { background: var(--surface-2); }
+.history-main {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history-title {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.star-btn {
+  background: transparent;
+  border: none;
+  color: var(--ink-dim);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.star-btn:hover, .star-btn.on { color: var(--accent); }
+.history-empty { padding: 30px; background: var(--surface); }
+
+.task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tiny-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-dim);
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.tiny-btn:hover:not(:disabled) { color: var(--ink); border-color: var(--ink-dim); }
+.tiny-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.setting-row.static { cursor: default; }
+.setting-row.static:hover { background: var(--surface); }
+.setting-select {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+.setting-select:focus { border-color: var(--accent); }
 
 /* ---------- 移动端底部 tab ---------- */
 .mobile-tabbar { display: none; }
