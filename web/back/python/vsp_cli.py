@@ -144,6 +144,98 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
         time.sleep(0.25)
 
 
+def cmd_record(page_url, title, out_dir, proxy="", cookie_file=""):
+    """录制 HLS 直播。进程持续输出任务状态，父进程取消时由控制文件让引擎收尾。"""
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        vsp.set_private_dir(out_dir)
+    vsp.set_network_options(proxy, cookie_file)
+    install_patient_watchdog()
+    tid = vsp.start_record(page_url, title or "直播录制")
+    last_state = None
+    started = time.time()
+    while True:
+        try:
+            tasks = json.loads(vsp.get_tasks())
+        except Exception:
+            tasks = []
+        me = next((t for t in tasks if str(t.get("taskId")) == str(tid)), None)
+        if me is None:
+            emit({"taskId": str(tid), "status": "error", "progress": 0,
+                  "speed": "", "error": "录制任务已结束", "filename": "",
+                  "total": 0, "downloaded": 0})
+            return 2
+        downloaded = int(me.get("downloaded") or 0)
+        state = (me.get("status"), downloaded, me.get("speed") or "",
+                 me.get("error") or "", me.get("filename") or "")
+        if state != last_state:
+            last_state = state
+            emit({
+                "taskId": str(tid),
+                "status": me.get("status") or "running",
+                "progress": float(me.get("progress") or 0),
+                "speed": me.get("speed") or "",
+                "error": me.get("error") or "",
+                "filename": me.get("filename") or "",
+                "total": int(me.get("total") or downloaded),
+                "downloaded": downloaded,
+            })
+        if me.get("status") in ("done", "error"):
+            return 0 if me.get("status") == "done" else 2
+        # 直播可能开很久，但进程不能永远不退；12 小时足够，避免忘记停止。
+        if time.time() - started > 12 * 3600:
+            vsp.cancel_task(tid)
+            emit({"taskId": str(tid), "status": "error", "progress": 0,
+                  "speed": "", "error": "录制超过 12 小时，已停止并保存", "filename": "",
+                  "total": downloaded, "downloaded": downloaded})
+            return 2
+        time.sleep(0.5)
+
+
+def cmd_playlist(url, limit=200, proxy="", cookie_file=""):
+    """只列条目不下载：桌面端据此把合集逐条加入自己的队列。"""
+    vsp.set_network_options(proxy, cookie_file)
+    try:
+        items = vsp.playlist_entries(url, limit)
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200], "items": []})
+        return 2
+    emit({"status": "ok", "items": items, "count": len(items)})
+    return 0
+
+
+def cmd_danmaku(url, title, out_dir, name_template="", quality="", uploader="",
+                media_id="", source="bilibili"):
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        vsp.set_private_dir(out_dir)
+    try:
+        data = json.loads(vsp.download_danmaku(url, title, "", name_template, quality,
+                                               uploader, media_id, source))
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200]})
+        return 2
+    data["status"] = "ok"
+    emit(data)
+    return 0
+
+
+def cmd_subtitles(url, title, lang, out_dir, name_template="", quality="", uploader="",
+                  media_id="", source=""):
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        vsp.set_private_dir(out_dir)
+    try:
+        data = json.loads(vsp.download_subtitles(url, title, lang, "", name_template,
+                                                 quality, uploader, media_id, source))
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200]})
+        return 2
+    data["status"] = "ok"
+    emit(data)
+    return 0
+
+
 def cmd_control(action, out_dir, value=None):
     """暂停/继续/取消/限速：写控制文件，由正在下载的子进程轮询生效。"""
     target_dir = out_dir or vsp.get_download_dir()
@@ -194,6 +286,10 @@ def main(argv):
         sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
                          "download <pageUrl> <formatId> <title> <outDir> "
                          "[limitKBps] [nameTemplate] [id] [uploader] [source] [proxy] [cookieFile] | "
+                         "playlist <url> [limit] [proxy] [cookieFile] | "
+                         "record <pageUrl> <title> <outDir> [proxy] [cookieFile] | "
+                         "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
+                         "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
@@ -212,10 +308,35 @@ def main(argv):
         return cmd_download(argv[2], argv[3], argv[4], argv[5],
                             extra[0], extra[1], extra[2], extra[3], extra[4],
                             extra[5], extra[6])
-    if cmd in ("pause", "resume", "cancel"):
+    if cmd == "playlist":
+        if len(argv) < 3:
+            return 64
+        limit = int(argv[3]) if len(argv) > 3 else 200
+        proxy = argv[4] if len(argv) > 4 else ""
+        cookie_file = argv[5] if len(argv) > 5 else ""
+        return cmd_playlist(argv[2], limit, proxy, cookie_file)
+    if cmd == "record":
         if len(argv) < 5:
             return 64
-        return cmd_control(cmd, argv[4], argv[3])
+        proxy = argv[5] if len(argv) > 5 else ""
+        cookie_file = argv[6] if len(argv) > 6 else ""
+        return cmd_record(argv[2], argv[3], argv[4], proxy, cookie_file)
+    if cmd == "danmaku":
+        if len(argv) < 5:
+            return 64
+        extra = argv[5:] + [""] * (5 - min(5, len(argv[5:])))
+        return cmd_danmaku(argv[2], argv[3], argv[4],
+                           extra[0], extra[1], extra[2], extra[3], extra[4] or "bilibili")
+    if cmd == "subtitles":
+        if len(argv) < 6:
+            return 64
+        extra = argv[6:] + [""] * (5 - min(5, len(argv[6:])))
+        return cmd_subtitles(argv[2], argv[3], argv[4], argv[5],
+                             extra[0], extra[1], extra[2], extra[3], extra[4])
+    if cmd in ("pause", "resume", "cancel"):
+        if len(argv) < 4:
+            return 64
+        return cmd_control(cmd, argv[3], argv[2])
     if cmd == "speed":
         if len(argv) < 4:
             return 64

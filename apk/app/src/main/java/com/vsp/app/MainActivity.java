@@ -362,6 +362,8 @@ public class MainActivity extends Activity {
     private TextView errorText, resultTitle, resultUploader, clipboardHint, parseBatchStatus;
     private TextView tabVideos, tabAudios, tabImages;
     private View resultMeta, tabs, formatHeader;
+    private View actionRow;
+    private TextView actionAudio, actionPlaylist, actionRecord, actionDanmaku, actionSubtitles;
     private TextView formatHint, formatMore, saveAllImages;
     private ImageView resultThumb;
     private RecyclerView formatList;
@@ -1344,6 +1346,12 @@ public class MainActivity extends Activity {
         resultUploader = pageHome.findViewById(R.id.result_uploader);
         resultMeta = pageHome.findViewById(R.id.result_meta);
         resultThumb = pageHome.findViewById(R.id.result_thumb);
+        actionRow = pageHome.findViewById(R.id.action_row);
+        actionAudio = pageHome.findViewById(R.id.action_audio);
+        actionPlaylist = pageHome.findViewById(R.id.action_playlist);
+        actionRecord = pageHome.findViewById(R.id.action_record);
+        actionDanmaku = pageHome.findViewById(R.id.action_danmaku);
+        actionSubtitles = pageHome.findViewById(R.id.action_subtitles);
         clipboardHint = pageHome.findViewById(R.id.clipboard_hint);
         parseBatchStatus = pageHome.findViewById(R.id.parse_batch_status);
         tabVideos = pageHome.findViewById(R.id.tab_videos);
@@ -1355,6 +1363,11 @@ public class MainActivity extends Activity {
         formatMore = pageHome.findViewById(R.id.format_more);
         saveAllImages = pageHome.findViewById(R.id.save_all_images);
         saveAllImages.setOnClickListener(v -> downloadAllImages());
+        actionAudio.setOnClickListener(v -> enqueueAudioOnly());
+        actionPlaylist.setOnClickListener(v -> confirmPlaylistDownload());
+        actionRecord.setOnClickListener(v -> startLiveRecord());
+        actionDanmaku.setOnClickListener(v -> downloadDanmaku());
+        actionSubtitles.setOnClickListener(v -> downloadSubtitles());
         formatList = pageHome.findViewById(R.id.format_list);
         formatList.setLayoutManager(new LinearLayoutManager(this));
         formatAdapter = new FormatAdapter(new ArrayList<>());
@@ -7382,6 +7395,7 @@ public class MainActivity extends Activity {
         resultMeta.setVisibility(View.GONE);
         formatHeader.setVisibility(View.GONE);
         tabs.setVisibility(View.GONE);
+        refreshParseActions(null);
         formatHint.setVisibility(View.GONE);
         formatMore.setVisibility(View.GONE);
         if (formatAdapter != null && !formatAdapter.data.isEmpty()) {
@@ -7475,6 +7489,7 @@ public class MainActivity extends Activity {
                     resultMeta.setVisibility(View.VISIBLE);
                     formatHeader.setVisibility(View.VISIBLE);
                     tabs.setVisibility(View.VISIBLE);
+                    refreshParseActions(data);
                     formatExpanded = false;
                     resultTitle.setText(data.optString("title", ""));
                     resultUploader.setText(data.optString("uploader", ""));
@@ -7837,6 +7852,287 @@ public class MainActivity extends Activity {
             lp.height = fullHeight;
             formatList.setLayoutParams(lp);
         }
+    }
+
+    /** 仅音频：不下载画面，交给引擎的 audio: 前缀走 bestaudio。 */
+    private void enqueueAudioOnly() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        final String baseTitle = resultTitle.getText().toString();
+        final String thumb = currentThumb;
+        final JSONObject data = parsedData;
+        new Thread(() -> {
+            boolean added = false;
+            String why = "";
+            try {
+                JSONObject fmt = new JSONObject();
+                fmt.put("formatId", "audio:best");
+                String title = (baseTitle == null || baseTitle.trim().isEmpty() ? "音频" : baseTitle) + " 音频";
+                added = enqueueDownload(pageUrl, title, thumb, fmt, data);
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final boolean ok = added;
+            final String error = why;
+            ui.post(() -> {
+                lastTasksJson = "";
+                refreshTasks();
+                if (ok) {
+                    Toast.makeText(this, "已加入音频下载 · 我的 → 下载队列", Toast.LENGTH_SHORT).show();
+                } else if (!error.isEmpty()) {
+                    Toast.makeText(this, "加入失败：" + error, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "这条音频已在下载队列中", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "vsp-audio-dl").start();
+    }
+
+    /** 合集：先列出条目让用户确认，再逐条加入现有队列。 */
+    private void confirmPlaylistDownload() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        Toast.makeText(this, "正在读取合集…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            JSONArray items = null;
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("playlist_entries_json", pageUrl, 100).toString();
+                items = new JSONArray(raw);
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final JSONArray list = items;
+            final String error = why;
+            ui.post(() -> {
+                if (list == null) {
+                    Toast.makeText(this, "合集读取失败：" + error, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (list.length() <= 1) {
+                    Toast.makeText(this, "这条链接没有合集，直接下载当前视频即可", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                StringBuilder preview = new StringBuilder();
+                int shown = Math.min(8, list.length());
+                for (int i = 0; i < shown; i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) continue;
+                    String t = item.optString("title", "").trim();
+                    preview.append("· ").append(t.isEmpty() ? item.optString("url", "") : t).append('\n');
+                }
+                if (list.length() > shown) preview.append("… 以及另外 ").append(list.length() - shown).append(" 个条目");
+                dialogBuilder()
+                        .setTitle("下载合集")
+                        .setMessage("发现 " + list.length() + " 个条目，将按最佳画质逐个加入下载队列：\n\n" + preview)
+                        .setPositiveButton("全部加入", (d, w) -> startPlaylistDownload(pageUrl))
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }, "vsp-playlist-list").start();
+    }
+
+    private void startPlaylistDownload(final String pageUrl) {
+        final String title = resultTitle.getText().toString();
+        new Thread(() -> {
+            int added = 0, total = 0, skipped = 0, failed = 0;
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("start_playlist_download", pageUrl, "", 100, false).toString();
+                JSONObject o = new JSONObject(raw);
+                added = o.optInt("count", 0);
+                total = o.optInt("total", 0);
+                skipped = o.optInt("skipped", 0);
+                failed = o.optInt("failed", 0);
+                why = o.optString("error", "");
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final int n = added, all = total, skip = skipped, bad = failed;
+            final String error = why;
+            ui.post(() -> {
+                lastTasksJson = "";
+                refreshTasks();
+                if (n == 0 && all > 0) {
+                    Toast.makeText(this, "没有加入新条目" + (skip > 0 ? "（" + skip + " 个已在队列）" : "")
+                            + (bad > 0 ? "，失败 " + bad : ""), Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "已加入 " + n + "/" + all + " 个合集条目"
+                            + (skip > 0 ? "，" + skip + " 个已在队列" : "")
+                            + (bad > 0 ? "，" + bad + " 个失败" : "")
+                            + " · 我的 → 下载队列", Toast.LENGTH_LONG).show();
+                }
+                if (!error.isEmpty()) {
+                    errorText.setText("部分合集条目加入失败：" + error);
+                    errorText.setVisibility(View.VISIBLE);
+                }
+            });
+        }, "vsp-playlist-dl").start();
+    }
+
+    /** HLS 直播录制：任务进入下载队列，取消时引擎会收尾保存已录内容。 */
+    private void startLiveRecord() {
+        if (!pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        final String title = resultTitle.getText().toString();
+        if (pageUrl == null || pageUrl.trim().isEmpty()) {
+            Toast.makeText(this, "请先解析直播链接", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "正在连接直播…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String why = "";
+            try {
+                py.getModule("vsp").callAttr("start_record", pageUrl, title, "", 0);
+                keepDownloadServiceAlive();
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final String error = why;
+            ui.post(() -> {
+                lastTasksJson = "";
+                refreshTasks();
+                if (error.isEmpty()) {
+                    Toast.makeText(this, "正在录制 · 我的 → 下载队列可停止", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "录制失败：" + error, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "vsp-record").start();
+    }
+
+    /** B 站弹幕转 ASS：与下载目录里的视频同名，播放时自动作为字幕加载。 */
+    private void downloadDanmaku() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        final String title = resultTitle.getText().toString();
+        final String tpl = nameTemplate();
+        final String quality = primaryQuality();
+        final String uploader = parsedData.optString("uploader", "");
+        final String mediaId = parsedData.optString("id", "");
+        final String source = parsedData.optString("source", "bilibili");
+        Toast.makeText(this, "正在下载弹幕…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String name = "";
+            int count = 0;
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("download_danmaku", pageUrl, title, "", tpl, quality,
+                                uploader, mediaId, source).toString();
+                JSONObject o = new JSONObject(raw);
+                name = o.optString("name", "");
+                count = o.optInt("count", 0);
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final String file = name;
+            final int n = count;
+            final String error = why;
+            ui.post(() -> {
+                if (!file.isEmpty()) {
+                    Toast.makeText(this, "弹幕已保存：" + file + "（" + n + " 条）", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "弹幕下载失败：" + error, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "vsp-danmaku").start();
+    }
+
+    /** 在线字幕：B 站走官方接口，其它站点用 yt-dlp 的字幕列表。 */
+    private void downloadSubtitles() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        final String title = resultTitle.getText().toString();
+        final String tpl = nameTemplate();
+        final String quality = primaryQuality();
+        final String uploader = parsedData.optString("uploader", "");
+        final String mediaId = parsedData.optString("id", "");
+        final String source = parsedData.optString("source", "");
+        Toast.makeText(this, "正在下载在线字幕…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String name = "";
+            String lang = "";
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("download_subtitles", pageUrl, title, "", "", tpl, quality,
+                                uploader, mediaId, source).toString();
+                JSONObject o = new JSONObject(raw);
+                name = o.optString("name", "");
+                lang = o.optString("label", "");
+                if (lang.isEmpty()) lang = o.optString("lang", "");
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final String file = name;
+            final String label = lang;
+            final String error = why;
+            ui.post(() -> {
+                if (!file.isEmpty()) {
+                    Toast.makeText(this, "字幕已保存：" + file + (label.isEmpty() ? "" : "（" + label + "）"),
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "字幕下载失败：" + error, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "vsp-subtitles").start();
+    }
+
+    /** 推荐下载格式的 quality 标签；弹幕 / 字幕要与视频任务套同一份命名模板。 */
+    private String primaryQuality() {
+        if (parsedData == null) return "";
+        JSONArray videos = parsedData.optJSONArray("videos");
+        if (videos != null && videos.length() > 0) {
+            JSONObject o = videos.optJSONObject(0);
+            if (o != null) return o.optString("quality", "");
+        }
+        JSONArray audios = parsedData.optJSONArray("audios");
+        if (audios != null && audios.length() > 0) {
+            JSONObject o = audios.optJSONObject(0);
+            if (o != null) return o.optString("quality", "");
+        }
+        return "";
+    }
+
+    /** 解析结果变化时刷新「仅音频 / 合集 / 弹幕 / 字幕」按钮，不显示无效入口。 */
+    private void refreshParseActions(JSONObject data) {
+        if (actionRow == null) return;
+        if (data == null) {
+            actionRow.setVisibility(View.GONE);
+            return;
+        }
+        int videos = data.optJSONArray("videos") == null ? 0 : data.optJSONArray("videos").length();
+        int audios = data.optJSONArray("audios") == null ? 0 : data.optJSONArray("audios").length();
+        int playlist = Math.max(data.optInt("playlistCount", 0), data.optInt("pageCount", 0));
+        JSONArray subs = data.optJSONArray("subtitles");
+        boolean bilibili = "bilibili".equalsIgnoreCase(data.optString("source", ""));
+        boolean hasSubs = bilibili || (subs != null && subs.length() > 0);
+        boolean live = data.optBoolean("isLive", false) || currentUrl.contains(".m3u8");
+        actionAudio.setVisibility(videos > 0 || audios > 0 ? View.VISIBLE : View.GONE);
+        actionPlaylist.setVisibility(playlist > 1 ? View.VISIBLE : View.GONE);
+        actionRecord.setVisibility(live ? View.VISIBLE : View.GONE);
+        actionDanmaku.setVisibility(bilibili ? View.VISIBLE : View.GONE);
+        actionSubtitles.setVisibility(hasSubs ? View.VISIBLE : View.GONE);
+        actionRow.setVisibility(videos > 0 || audios > 0 || playlist > 1 || hasSubs || live
+                ? View.VISIBLE : View.GONE);
     }
 
     /** 图集一键保存：跳过与第一张重复的封面，只下真正的图集图片。 */
@@ -11574,6 +11870,7 @@ public class MainActivity extends Activity {
             resultMeta.setVisibility(View.VISIBLE);
             formatHeader.setVisibility(View.VISIBLE);
             tabs.setVisibility(View.VISIBLE);
+            refreshParseActions(data);
             formatExpanded = false;
             resultTitle.setText(data.optString("title", ""));
             resultUploader.setText(data.optString("uploader", ""));

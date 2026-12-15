@@ -65,8 +65,8 @@ public sealed class DownloadTaskInfo : BindableBase
     public string StatusText => Status switch
     {
         "queued" => "等待中",
-        "running" => "下载中",
-        "done" => "已完成",
+        "running" => Kind == "record" ? "录制中" : "下载中",
+        "done" => Kind == "record" ? "录制完成" : "已完成",
         "error" => "失败",
         "paused" => "已暂停",
         _ => Status,
@@ -204,6 +204,19 @@ public sealed class DownloadManager
                           request.DirectUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
             if (request.Kind == "image" && direct)
                 await DownloadImageAsync(task, request.DirectUrl, cts.Token);
+            else if (request.Kind == "record")
+                await _engine.RunRecordAsync(
+                    request.Url, request.Title, request.SaveDir, p =>
+                    {
+                        task.Status = p.Status;
+                        task.Progress = Math.Max(0, Math.Min(100, p.Progress));
+                        task.Speed = p.Speed;
+                        task.Filename = p.Filename;
+                        task.TotalBytes = p.Total;
+                        task.DownloadedBytes = p.Downloaded;
+                        if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
+                        if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
+                    }, cts.Token, _settings.ProxyUrl, _settings.CookieFile);
             else
                 await _engine.RunDownloadAsync(
                     request.Url,
@@ -442,6 +455,17 @@ public sealed class DownloadManager
         {
             if (!string.IsNullOrEmpty(task.EngineTaskId))
                 _ = _engine.ControlAsync("cancel", task.EngineTaskId, task.SaveDir);
+            if (task.Kind == "record")
+            {
+                // 录制不能直接杀掉进程，否则已录内容来不及落盘；引擎收到
+                // cancel 后会收尾并输出 done，界面状态由 ExecuteAsync 更新。
+                if (task.Status is "running" or "paused")
+                {
+                    task.Speed = "正在保存录制…";
+                    ScheduleSave();
+                }
+                return;
+            }
             if (_cancellations.TryGetValue(taskId, out var cts)) cts.Cancel();
         }
         if (task.Status is "queued" or "running" or "paused")

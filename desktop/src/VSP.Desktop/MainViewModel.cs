@@ -368,7 +368,26 @@ public sealed class MainViewModel : BindableBase
     /// <summary>图集有多张图时显示「保存全部图片」。</summary>
     public bool CanSaveAllImages => IsImageTab && (_result?.Images.Count(i =>
         i.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ?? 0) > 1;
+    /// <summary>只有视频 / 音频页面才提供「仅音频」，纯图集没有音轨。</summary>
+    public bool CanDownloadAudio => _result is { } r && (r.Videos.Count > 0 || r.Audios.Count > 0);
+    /// <summary>合集 / 多 P 视频：提供「下载合集」。</summary>
+    public bool HasPlaylist => _result?.HasPlaylist == true;
+    public bool CanFetchSubtitles => _result?.CanFetchSubtitles == true;
+    public bool CanFetchDanmaku =>
+        _result?.Source.Equals("bilibili", StringComparison.OrdinalIgnoreCase) == true;
+    public bool CanRecordLive => !string.IsNullOrWhiteSpace(Url) &&
+        (_result?.IsLive == true || Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
+    public bool HasParseActions =>
+        CanDownloadAudio || HasPlaylist || CanFetchSubtitles || CanFetchDanmaku || CanRecordLive;
+    /// <summary>推荐下载用的 quality 标签；字幕 / 弹幕要跟视频任务的命名模板对上。</summary>
+    private string PrimaryQuality =>
+        _result?.Videos.FirstOrDefault()?.Quality ?? _result?.Audios.FirstOrDefault()?.Quality ?? "";
     public ICommand SaveAllImagesCommand { get; private set; } = null!;
+    public ICommand DownloadAudioCommand { get; private set; } = null!;
+    public ICommand DownloadPlaylistCommand { get; private set; } = null!;
+    public ICommand DownloadDanmakuCommand { get; private set; } = null!;
+    public ICommand DownloadSubtitlesCommand { get; private set; } = null!;
+    public ICommand DownloadRecordCommand { get; private set; } = null!;
     public string FormatCountText => $"共 {CurrentFormats.Count} 项";
 
     private FormatItemViewModel? _recommendedFormat;
@@ -1096,6 +1115,11 @@ public sealed class MainViewModel : BindableBase
         SelectTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out var tab)) SelectedTab = tab; });
         ToggleFormatsCommand = new RelayCommand(() => IsFormatExpanded = !IsFormatExpanded);
         SaveAllImagesCommand = new RelayCommand(DownloadAllImages);
+        DownloadAudioCommand = new RelayCommand(DownloadAudio);
+        DownloadPlaylistCommand = new RelayCommand(() => _ = DownloadPlaylistAsync());
+        DownloadDanmakuCommand = new RelayCommand(() => _ = DownloadDanmakuAsync());
+        DownloadSubtitlesCommand = new RelayCommand(() => _ = DownloadSubtitlesAsync());
+        DownloadRecordCommand = new RelayCommand(DownloadRecord);
         OpenDownloadDirCommand = new RelayCommand(() => LocalLibrary.OpenFolder(DownloadDir));
         RefreshLocalCommand = new RelayCommand(RefreshLocal);
         RenameSelectedLocalCommand = new RelayCommand(() => _ = BatchRenameLocalAsync());
@@ -1216,6 +1240,8 @@ public sealed class MainViewModel : BindableBase
         _formatExpanded = false;
         Raise(nameof(HasResult)); RaiseTabs(); Raise(nameof(FormatCountText));
         Raise(nameof(HasMoreFormats)); Raise(nameof(FormatMoreText)); Raise(nameof(IsFormatExpanded));
+        Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
+        Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
     }
 
     private void Go(int page)
@@ -1388,6 +1414,8 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(HasResult)); Raise(nameof(ResultTitle)); Raise(nameof(ResultMeta));
         Raise(nameof(ResultUploader)); Raise(nameof(HasUploader)); Raise(nameof(ResultDurationText));
         Raise(nameof(HasDuration)); Raise(nameof(ResultDescription)); Raise(nameof(HasDescription));
+        Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
+        Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
         // SelectedTab 首次解析时仍是默认值 0，setter 里的 Set 不会触发刷新，
         // 必须显式重建列表，否则第一次解析看不到任何格式项。
         _selectedTab = result.Videos.Count > 0 ? 0 : result.Audios.Count > 0 ? 1 : 2;
@@ -1481,6 +1509,149 @@ public sealed class MainViewModel : BindableBase
             ? $"已加入 {added} 张图片 · 可在下载队列查看"
             : $"已加入 {added} 张图片" + (duplicate > 0 ? $"，{duplicate} 张已在队列" : "");
         Raise(nameof(CanSaveAllImages));
+    }
+
+    private bool HasActiveTask(string url, string formatId) =>
+        _services.Downloads.Tasks.Any(t =>
+            (t.Status is "queued" or "running" or "paused") &&
+            string.Equals(t.Url, url, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(t.FormatId, formatId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>只下音轨：交给引擎的 audio: 前缀，不下载画面。</summary>
+    public void DownloadAudio()
+    {
+        if (_result is null) return;
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        if (HasActiveTask(pageUrl, "audio:best")) { Status = "这条音频已在下载队列"; return; }
+        var baseTitle = string.IsNullOrWhiteSpace(_result.Title) ? "音频" : _result.Title;
+        var title = MediaUtil.SafeFileName(baseTitle + " 音频");
+        _services.Downloads.Start(new DownloadRequest(
+            pageUrl, "audio:best", "", title, "audio", DownloadDir,
+            _result.Id, _result.Uploader, _result.Source));
+        Status = "已加入音频下载：" + title;
+        RebuildTasks();
+    }
+
+    /// <summary>HLS 直播录制：加入队列后持续录制，取消时由引擎收尾保存已录内容。</summary>
+    public void DownloadRecord()
+    {
+        if (!CanRecordLive) return;
+        var pageUrl = _result is not null && !string.IsNullOrWhiteSpace(_result.WebpageUrl)
+            ? _result.WebpageUrl : Url;
+        if (HasActiveTask(pageUrl, "record")) { Status = "这条直播已在录制队列"; return; }
+        var baseTitle = _result is not null && !string.IsNullOrWhiteSpace(_result.Title)
+            ? _result.Title : "直播";
+        var title = MediaUtil.SafeFileName(baseTitle + " 直播录制");
+        _services.Downloads.Start(new DownloadRequest(
+            pageUrl, "record", "", title, "record", DownloadDir,
+            _result?.Id ?? "", _result?.Uploader ?? "", _result?.Source ?? "live"));
+        Status = "已开始录制直播：" + title;
+        RebuildTasks();
+    }
+
+    /// <summary>合集 / 多 P：先列条目，确认后逐条加入现有下载队列。</summary>
+    private async Task DownloadPlaylistAsync()
+    {
+        if (_result is null) return;
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        Status = "正在读取合集…";
+        List<(string Url, string Title)> items;
+        try
+        {
+            var json = await _services.Engine.PlaylistAsync(
+                pageUrl, CancellationToken.None, 200,
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("status", out var state) && state.GetString() == "error")
+                throw new Exception(root.TryGetProperty("error", out var err) ? err.GetString() : "读取失败");
+            items = [];
+            if (root.TryGetProperty("items", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var u = item.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
+                    var t = item.TryGetProperty("title", out var tv) ? tv.GetString() ?? "" : "";
+                    if (!string.IsNullOrWhiteSpace(u)) items.Add((u, t));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Status = "合集读取失败：" + ex.Message;
+            return;
+        }
+        if (items.Count <= 1)
+        {
+            Status = "这条链接没有合集，直接下载当前视频即可";
+            return;
+        }
+        if (MainWindowOrNull() is not { } owner) return;
+        var preview = string.Join("\n", items.Take(8).Select(i => "· " + (string.IsNullOrWhiteSpace(i.Title) ? i.Url : i.Title)));
+        if (items.Count > 8) preview += $"\n… 以及另外 {items.Count - 8} 个条目";
+        var confirm = new ConfirmWindow(
+            "下载合集",
+            $"发现 {items.Count} 个条目，将按最佳画质逐个加入下载队列：\n\n{preview}",
+            "全部加入");
+        if (await confirm.ShowDialog<bool>(owner) != true) { Status = "已取消"; return; }
+
+        int added = 0, duplicate = 0;
+        foreach (var (u, t) in items.Take(100))
+        {
+            if (HasActiveTask(u, "best")) { duplicate++; continue; }
+            var title = MediaUtil.SafeFileName(string.IsNullOrWhiteSpace(t) ? "合集条目" : t);
+            _services.Downloads.Start(new DownloadRequest(
+                u, "best", "", title, "video", DownloadDir, "", "", "playlist"));
+            added++;
+        }
+        Status = $"已加入 {added} 个合集条目" + (duplicate > 0 ? $"，{duplicate} 个已在队列" : "");
+        RebuildTasks();
+    }
+
+    private async Task DownloadDanmakuAsync()
+    {
+        if (_result is null) return;
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        Status = "正在下载弹幕…";
+        try
+        {
+            var json = await _services.Engine.DanmakuAsync(
+                pageUrl, _result.Title, DownloadDir, _services.Settings.NameTemplate,
+                PrimaryQuality, _result.Uploader, _result.Id, _result.Source,
+                CancellationToken.None);
+            var (name, _) = ParseFileResult(json);
+            Status = $"弹幕已保存：{name}";
+        }
+        catch (Exception ex) { Status = "弹幕下载失败：" + ex.Message; }
+    }
+
+    private async Task DownloadSubtitlesAsync()
+    {
+        if (_result is null) return;
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        Status = "正在下载在线字幕…";
+        try
+        {
+            var json = await _services.Engine.SubtitlesAsync(
+                pageUrl, _result.Title, "", DownloadDir, _services.Settings.NameTemplate,
+                PrimaryQuality, _result.Uploader, _result.Id, _result.Source,
+                CancellationToken.None);
+            var (name, _) = ParseFileResult(json);
+            Status = $"字幕已保存：{name}";
+        }
+        catch (Exception ex) { Status = "字幕下载失败：" + ex.Message; }
+    }
+
+    private static (string Name, string Path) ParseFileResult(string json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("status", out var state) && state.GetString() == "error")
+            throw new Exception(root.TryGetProperty("error", out var err) ? err.GetString() : "引擎返回失败");
+        var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+        var path = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileName(path);
+        return (name, path);
     }
 
     public async Task PreviewAsync(MediaFormat format)

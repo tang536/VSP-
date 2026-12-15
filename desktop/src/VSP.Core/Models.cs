@@ -52,10 +52,18 @@ public sealed class ParseResult
     public string WebpageUrl { get; set; } = "";
     public string Source { get; set; } = "";
     public string Error { get; set; } = "";
+    public bool IsLive { get; set; }
+    public int PlaylistCount { get; set; }
+    public int PageCount { get; set; }
+    public int SubtitleCount { get; set; }
     public List<MediaFormat> Videos { get; } = [];
     public List<MediaFormat> Audios { get; } = [];
     public List<MediaFormat> Images { get; } = [];
     public bool IsEmpty => Videos.Count == 0 && Audios.Count == 0 && Images.Count == 0;
+    /// <summary>合集 / 多 P 视频：解析只展示第一条，下载按钮可以展开全部。</summary>
+    public bool HasPlaylist => Math.Max(PlaylistCount, PageCount) > 1;
+    public bool CanFetchSubtitles =>
+        Source.Equals("bilibili", StringComparison.OrdinalIgnoreCase) || SubtitleCount > 0;
 
     public static ParseResult Parse(string json)
     {
@@ -72,6 +80,12 @@ public sealed class ParseResult
         result.WebpageUrl = Json.Str(root, "webpageUrl");
         result.Source = Json.Str(root, "source");
         result.Error = Json.Str(root, "error");
+        result.IsLive = Json.Bool(root, "isLive");
+        result.PlaylistCount = (int)Json.Num(root, "playlistCount");
+        result.PageCount = (int)Json.Num(root, "pageCount");
+        if (root.TryGetProperty("subtitles", out var subtitles) &&
+            subtitles.ValueKind == JsonValueKind.Array)
+            result.SubtitleCount = subtitles.GetArrayLength();
 
         foreach (var name in new[] { "videos", "audios", "images" })
         {

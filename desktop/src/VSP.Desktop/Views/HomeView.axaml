@@ -81,6 +81,29 @@
                     </StackPanel>
                 </Border>
 
+                <!-- 快捷操作：仅音频 / 合集 / 弹幕 / 在线字幕 -->
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0"
+                            IsVisible="{Binding HasParseActions}">
+                    <Button Classes="ghost small" Content="仅下载音频"
+                            Command="{Binding DownloadAudioCommand}"
+                            IsVisible="{Binding CanDownloadAudio}" />
+                    <Button Classes="ghost small" Content="下载合集"
+                            Command="{Binding DownloadPlaylistCommand}"
+                            IsVisible="{Binding HasPlaylist}" />
+                    <Button Classes="ghost small" Content="下载弹幕"
+                            Command="{Binding DownloadDanmakuCommand}"
+                            IsVisible="{Binding CanFetchDanmaku}"
+                            ToolTip.Tip="B 站弹幕将转换为 ASS 字幕" />
+                    <Button Classes="ghost small" Content="录制直播"
+                            Command="{Binding DownloadRecordCommand}"
+                            IsVisible="{Binding CanRecordLive}"
+                            ToolTip.Tip="录制 HLS 直播，取消时保存已录内容" />
+                    <Button Classes="ghost small" Content="下载字幕"
+                            Command="{Binding DownloadSubtitlesCommand}"
+                            IsVisible="{Binding CanFetchSubtitles}"
+                            ToolTip.Tip="优先选择中文字幕" />
+                </StackPanel>
+
                 <!-- 推荐下载：首条格式单独一张卡片，其余收进展开列表 -->
                 <TextBlock Text="推荐下载" Classes="dim" Margin="2,20,0,8"
                            IsVisible="{Binding HasRecommendedFormat}" />

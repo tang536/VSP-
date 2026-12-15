@@ -1,4 +1,5 @@
 import json, os, random, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib
+import html as _html
 import urllib.request, urllib.parse, urllib.error, http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -137,6 +138,48 @@ def set_network_options(proxy="", cookie_file=""):
         pass
 
 
+def _cookie_header_for(target):
+    """从导入的 cookies.txt 里取匹配域名的 Cookie，自实现请求也要带上登录态。"""
+    path = _net_cookie_file[0]
+    if not path or not os.path.isfile(path):
+        return ""
+    host = (target or "").strip()
+    if "://" in host:
+        host = urllib.parse.urlparse(host).hostname or ""
+    host = host.lower().lstrip(".")
+    if not host:
+        return ""
+    pairs = []
+    now = time.time()
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.rstrip("\r\n")
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                elif not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 7:
+                    continue
+                domain = (parts[0] or "").strip().lower().lstrip(".")
+                if not domain:
+                    continue
+                if host != domain and not host.endswith("." + domain):
+                    continue
+                try:
+                    expires = int(parts[4] or 0)
+                except Exception:
+                    expires = 0
+                if expires and expires < now:
+                    continue
+                if parts[5]:
+                    pairs.append(parts[5] + "=" + (parts[6] or ""))
+    except Exception:
+        return ""
+    return "; ".join(pairs)
+
+
 def set_speed_limit(kbps):
     try:
         _speed_limit_kbps[0] = max(0, int(kbps or 0))
@@ -219,6 +262,8 @@ DIRECT_PREFIX = "url:"
 # 图片 formatId 前缀。图集里每张图都必须有独立的 formatId：
 # 以前统一叫 "thumb"，下载和预览只能拿到封面，点第几张都是第一张。
 IMG_PREFIX = "img:"
+# 仅下载音频：不带直链，worker 会用 yt-dlp 的 bestaudio 重新解析页面。
+AUDIO_PREFIX = "audio:"
 
 
 def _image_format(url, quality="图片", index=0):
@@ -1172,7 +1217,11 @@ def _bili_decompress(r):
         if "gzip" in enc:
             raw = gzip.decompress(raw)
         elif "deflate" in enc:
-            raw = zlib.decompress(raw)
+            try:
+                raw = zlib.decompress(raw)
+            except Exception:
+                # B 站部分节点返回的是不带 zlib 头的 raw deflate
+                raw = zlib.decompress(raw, -zlib.MAX_WBITS)
     except Exception:
         pass
     return raw.decode("utf-8", "replace")
@@ -1193,12 +1242,16 @@ def _bili_api(path, **params):
     for attempt in range(3):
         for ua in uas:
             try:
-                req = urllib.request.Request(api, headers={
+                hdrs = {
                     "User-Agent": ua,
                     "Referer": "https://www.bilibili.com/",
                     "Accept": "application/json, text/plain, */*",
                     "Accept-Language": "zh-CN,zh;q=0.9",
-                })
+                }
+                cookie = _cookie_header_for("https://api.bilibili.com/")
+                if cookie:
+                    hdrs["Cookie"] = cookie
+                req = urllib.request.Request(api, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     text = _bili_decompress(r)
                 try:
@@ -1231,8 +1284,20 @@ def _bilibili_parse(url):
     bvid = vd.get("bvid") or bvid
     title = vd.get("title") or "B 站视频"
     pages = vd.get("pages") or [{}]
-    cid = pages[0].get("cid")
-    duration = vd.get("duration") or pages[0].get("duration") or 0
+    page_no = 1
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(real).query)
+        page_no = max(1, int((q.get("p") or q.get("page") or ["1"])[0]))
+    except Exception:
+        page_no = 1
+    page_no = min(page_no, len(pages))
+    page = pages[page_no - 1] or {}
+    cid = page.get("cid") or pages[0].get("cid")
+    duration = page.get("duration") or vd.get("duration") or 0
+    # 多 P 下载时每一条都用 ?p=N，标题也必须带上 P 号，否则队列里全是同名。
+    part = (page.get("part") or "").strip()
+    if len(pages) > 1 and page_no > 1:
+        title = title + " P%d" % page_no + (" " + part if part else "")
     owner = (vd.get("owner") or {}).get("name") or "B 站"
     pic = vd.get("pic") or ""
     if not cid:
@@ -1280,7 +1345,8 @@ def _bilibili_parse(url):
         "title": title, "id": bvid, "uploader": owner,
         "duration": duration, "thumbnail": pic, "description": vd.get("desc") or "",
         "webpageUrl": real, "videos": videos, "audios": [], "images": images,
-        "source": "bilibili",
+        "source": "bilibili", "cid": cid, "bvid": bvid,
+        "pageCount": len(pages), "isLive": False,
     }
 
 
@@ -1293,6 +1359,290 @@ _parse_ttl = [600]          # 解析结果 TTL（秒），直链过期时播放�
 
 def register_site(name, hosts, parser):
     _SITE_RULES.append({"name": name, "hosts": tuple(hosts), "parser": parser})
+
+
+def _bili_cid_for(url):
+    """从 B 站链接取 bvid + 当前分 P 的 cid，供弹幕 / 字幕接口使用。"""
+    bvid, aid = _bili_ids(url)
+    if not bvid and not aid:
+        real = _resolve_short(url) or url
+        bvid, aid = _bili_ids(real)
+    if not bvid and not aid:
+        raise Exception("没从链接里认出 BV 号")
+    view = _bili_api("/x/web-interface/view", **({"bvid": bvid} if bvid else {"aid": aid}))
+    if view.get("code") not in (0, None):
+        raise Exception("B 站接口返回：" + str(view.get("message") or view.get("code")))
+    vd = view.get("data") or {}
+    bvid = vd.get("bvid") or bvid
+    pages = vd.get("pages") or []
+    if not pages:
+        raise Exception("没取到视频分 P 信息")
+    page_no = 1
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        page_no = max(1, int((q.get("p") or q.get("page") or ["1"])[0]))
+    except Exception:
+        page_no = 1
+    page_no = min(page_no, len(pages))
+    cid = pages[page_no - 1].get("cid")
+    if not cid:
+        raise Exception("没取到视频 cid")
+    return bvid, int(cid), vd.get("title") or "B 站视频", pages, page_no
+
+
+_DM_LINE_RE = re.compile(r'<d\s+p="([^"]*)"[^>]*>(.*?)</d>', re.S)
+
+
+def _bili_danmaku_xml(cid):
+    api = "https://api.bilibili.com/x/v1/dm/list.so?oid=%d" % int(cid)
+    hdrs = {
+        "User-Agent": UA,
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "application/xml,text/xml,*/*",
+    }
+    cookie = _cookie_header_for("https://api.bilibili.com/")
+    if cookie:
+        hdrs["Cookie"] = cookie
+    req = urllib.request.Request(api, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return _bili_decompress(r)
+
+
+def _ass_timestamp(seconds):
+    seconds = max(0.0, float(seconds))
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = seconds % 60
+    return "%d:%02d:%05.2f" % (h, m, s)
+
+
+def _danmaku_ass(xml_text, max_items=20000):
+    events = []
+    for m in _DM_LINE_RE.finditer(xml_text or ""):
+        p = (m.group(1) or "").split(",")
+        if len(p) < 4:
+            continue
+        try:
+            start = float(p[0])
+        except Exception:
+            continue
+        text = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2) or "")).strip()
+        text = text.replace("\r", " ").replace("\n", " ")
+        # 花括号在 ASS 里是样式标签，用户弹幕里的 {} 必须转义。
+        text = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+        if not text:
+            continue
+        events.append((start, text))
+    events.sort(key=lambda e: e[0])
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "PlayResX: 1280",
+        "PlayResY: 720",
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Default,Microsoft YaHei,34,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
+        "0,0,0,0,100,100,0,0,1,2,1,2,20,20,24,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for start, text in events[:max_items]:
+        lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
+            _ass_timestamp(start), _ass_timestamp(start + 4.0), text))
+    return "\n".join(lines) + "\n", len(events)
+
+
+def _sidecar_base(title, name_template="", quality="", source="", uploader="", media_id=""):
+    """让弹幕 / 字幕与视频文件同名：下载器套命名模板，sidecar 也必须套同一份。"""
+    title = (title or "视频").strip() or "视频"
+    if not (name_template or "").strip():
+        return _safe_name(title, "")
+    task = {"title": title, "nameTemplate": name_template, "quality": quality or "",
+            "source": source or "", "uploader": uploader or "", "id": media_id or "",
+            "formatId": quality or ""}
+    return _target_name(task, "media.ass")[:-4]
+
+
+def download_danmaku(url, title="", out_dir="", name_template="", quality="",
+                     uploader="", media_id="", source="bilibili"):
+    """下载 B 站弹幕并转成播放器可加载的 ASS 字幕。"""
+    bvid, cid, real_title, _pages, page_no = _bili_cid_for(url)
+    xml = _bili_danmaku_xml(cid)
+    if "<d " not in xml:
+        raise Exception("该视频没有可下载的弹幕")
+    content, count = _danmaku_ass(xml)
+    target_dir = out_dir or get_download_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    base = _sidecar_base(title or real_title, name_template, quality, source,
+                         uploader, media_id)
+    name = (base or "B站视频") + ".danmaku.ass"
+    path = os.path.join(target_dir, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return json.dumps({"path": path, "name": name, "count": count,
+                       "title": real_title, "cid": cid, "page": page_no},
+                      ensure_ascii=False)
+
+
+def _srt_timestamp(seconds):
+    ms = int(round(max(0.0, float(seconds)) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def _pick_lang(codes, want=""):
+    codes = [c for c in (codes or []) if c]
+    if not codes:
+        return ""
+    want = (want or "").strip().lower()
+    if want:
+        for c in codes:
+            if c.lower() == want:
+                return c
+        for c in codes:
+            if c.lower().startswith(want.split("-")[0]):
+                return c
+    for pref in ("zh-hans", "zh-cn", "zh", "ai-zh", "zh-hant", "en", "en-us", "en-gb"):
+        for c in codes:
+            if c.lower() == pref:
+                return c
+    return codes[0]
+
+
+def _bili_subtitle_file(url, title, lang, out_dir, name_template="", quality="",
+                        uploader="", media_id="", source="bilibili"):
+    bvid, cid, real_title, _pages, _page_no = _bili_cid_for(url)
+    data = _bili_api("/x/player/v2", bvid=bvid, cid=cid)
+    if data.get("code") not in (0, None):
+        raise Exception("B 站字幕接口返回：" + str(data.get("message") or data.get("code")))
+    subs = (((data.get("data") or {}).get("subtitle") or {}).get("subtitles") or [])
+    subs = [s for s in subs if s.get("subtitle_url")]
+    if not subs:
+        raise Exception("该视频没有在线字幕")
+    picked = None
+    want = (lang or "").strip().lower()
+    if want:
+        for s in subs:
+            if (s.get("lan") or "").lower() == want:
+                picked = s
+                break
+            if want.startswith((s.get("lan") or "").lower()):
+                picked = s
+                break
+    if picked is None:
+        key = _pick_lang([s.get("lan") or "" for s in subs], lang)
+        picked = next((s for s in subs if (s.get("lan") or "") == key), subs[0])
+    u = picked.get("subtitle_url") or ""
+    if u.startswith("//"):
+        u = "https:" + u
+    req = urllib.request.Request(u, headers={
+        "User-Agent": UA,
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "application/json,text/plain,*/*",
+    })
+    cookie = _cookie_header_for(u)
+    if cookie:
+        req.add_header("Cookie", cookie)
+    with urllib.request.urlopen(req, timeout=25) as r:
+        payload = json.loads(r.read().decode("utf-8", "replace"))
+    body = payload.get("body") or []
+    if not body:
+        raise Exception("字幕内容为空")
+    lines = []
+    for i, item in enumerate(body, 1):
+        start = item.get("from") or 0
+        end = item.get("to") or (float(start) + 2.0)
+        content = (item.get("content") or "").strip()
+        if not content:
+            continue
+        lines.extend([str(i), "%s --> %s" % (_srt_timestamp(start), _srt_timestamp(end)),
+                      content, ""])
+    target_dir = out_dir or get_download_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    base = _sidecar_base(title or real_title, name_template, quality, source,
+                         uploader, media_id)
+    lan = re.sub(r"[^0-9A-Za-z_-]", "", picked.get("lan") or "zh") or "zh"
+    name = (base or "B站视频") + "." + lan + ".srt"
+    path = os.path.join(target_dir, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return json.dumps({"path": path, "name": name, "lang": picked.get("lan") or "",
+                       "label": picked.get("lan_doc") or "", "count": len(body),
+                       "title": real_title}, ensure_ascii=False)
+
+
+def _ytdlp_subtitle_file(url, title, lang, out_dir, name_template="", quality="",
+                         uploader="", media_id="", source=""):
+    with yt_dlp.YoutubeDL(_ydl_opts(url, noplaylist=True)) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info:
+        raise Exception("解析页面失败，拿不到字幕列表")
+    groups = info.get("subtitles") or {}
+    if not groups:
+        groups = info.get("automatic_captions") or {}
+    if not groups:
+        raise Exception("该视频没有在线字幕")
+    code = _pick_lang(list(groups.keys()), lang)
+    formats = groups.get(code) or []
+    picked = None
+    for want_ext in ("srt", "vtt", "ass", "ssa"):
+        for f in formats:
+            if (f.get("ext") or "").lower() == want_ext and f.get("url"):
+                picked = f
+                break
+        if picked:
+            break
+    if not picked:
+        raise Exception("字幕格式不可用（需要 srt / vtt / ass）")
+    u = picked.get("url") or ""
+    req = urllib.request.Request(u, headers=_play_headers(url))
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = r.read()
+    if not data:
+        raise Exception("字幕内容为空")
+    ext = (picked.get("ext") or "srt").lower()
+    target_dir = out_dir or get_download_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    base = _sidecar_base(title or info.get("title") or "视频", name_template, quality,
+                         source, uploader, media_id)
+    safe_code = re.sub(r"[^0-9A-Za-z_-]", "", code) or "und"
+    name = (base or "video") + "." + safe_code + "." + ext
+    path = os.path.join(target_dir, name)
+    with open(path, "wb") as f:
+        f.write(data)
+    return json.dumps({"path": path, "name": name, "lang": code, "label": code,
+                       "count": 0, "title": info.get("title") or title},
+                      ensure_ascii=False)
+
+
+def download_subtitles(url, title="", lang="", out_dir="", name_template="",
+                       quality="", uploader="", media_id="", source=""):
+    """在线字幕：B 站走官方字幕接口，其它站点用 yt-dlp 的字幕列表。"""
+    url = _first_url(url)
+    if not url.lower().startswith(("http://", "https://")):
+        raise Exception("请输入完整的 http(s) 链接")
+    real = _resolve_short(url) or url
+    errors = []
+    if _host_is(real, "bilibili.com", "b23.tv"):
+        try:
+            return _bili_subtitle_file(real, title, lang, out_dir, name_template,
+                                       quality, uploader, media_id, source or "bilibili")
+        except Exception as e:
+            errors.append("B 站：" + str(e))
+    try:
+        return _ytdlp_subtitle_file(real, title, lang, out_dir, name_template,
+                                    quality, uploader, media_id, source)
+    except Exception as e:
+        errors.append(str(e))
+    raise Exception("没有找到在线字幕（" + "；".join(errors)[:180] + "）")
 
 
 register_site("bilibili", ("bilibili.com", "b23.tv"),
@@ -1340,6 +1690,12 @@ def describe_rules():
     return rules
 
 
+def _looks_playlist_url(url):
+    low = (url or "").lower()
+    return ("list=" in low or "/playlist" in low or "/collection" in low
+            or "medialist" in low or "/series" in low)
+
+
 def parse(url):
     """解析入口：注册表顺序 -> yt-dlp -> HTML 通用兜底，并带 TTL 缓存。"""
     url = _first_url(url)
@@ -1350,7 +1706,41 @@ def parse(url):
     if cached and time.time() - cached[0] < _parse_ttl[0]:
         return cached[1]
 
+    # 直接贴 m3u8：没有网页可解析，但播放器 / 直播录制都能直接用这条流。
+    parsed_path = (urllib.parse.urlparse(url).path or "").lower()
+    if parsed_path.endswith(".m3u8"):
+        name = os.path.splitext(os.path.basename(parsed_path))[0] or "HLS 直播流"
+        text = json.dumps({
+            "title": name, "id": "", "uploader": "", "duration": 0,
+            "thumbnail": "", "description": "", "webpageUrl": url,
+            "videos": [{
+                "formatId": DIRECT_PREFIX + url, "ext": "m3u8", "container": "hls",
+                "quality": "HLS 直播流", "width": None, "height": None, "bitrate": 0,
+                "size": "-", "url": url, "protocol": "m3u8_native",
+                "vcodec": None, "acodec": None, "needsMerge": False,
+            }],
+            "audios": [], "images": [], "subtitles": [], "source": "hls",
+            "isLive": True, "playlistCount": 0, "pageCount": 0,
+        }, ensure_ascii=False)
+        if _parse_ttl[0] > 0:
+            _parse_cache[url] = (time.time(), text)
+        return text
+
     def finish(text):
+        # 通用站点带 list= 的合集：单条解析只拿第一集，补一次扁平列表，
+        # 让界面知道这是合集而不是默默吞掉后面的条目。
+        try:
+            data = json.loads(text)
+            if (max(int(data.get("playlistCount") or 0),
+                    int(data.get("pageCount") or 0)) <= 1
+                    and _looks_playlist_url(url)):
+                items = playlist_entries(url, 200)
+                if len(items) > 1:
+                    data["playlistCount"] = len(items)
+                    data["webpageUrl"] = url
+                    text = json.dumps(data, ensure_ascii=False)
+        except Exception:
+            pass
         if _parse_ttl[0] > 0:
             _parse_cache[url] = (time.time(), text)
         return text
@@ -1386,11 +1776,17 @@ def parse(url):
             info = ydl.extract_info(real, download=False)
         if info:
             entries = info.get("entries")
+            playlist_count = sum(1 for e in entries if e) if entries else 0
             if entries:
                 info = next((e for e in entries if e), info)
             if info.get("formats") or info.get("url"):
                 _remember_formats(real, info)
                 data = normalize(info)
+                if playlist_count > 1:
+                    # 解析只取第一条做预览，但把合集规模带出去，
+                    # 界面据此显示「下载合集」而不是默默只下第一 P。
+                    data["playlistCount"] = playlist_count
+                    data["webpageUrl"] = real
                 if data["videos"] or data["audios"] or data["images"]:
                     return finish(json.dumps(data, ensure_ascii=False))
     except Exception as e:
@@ -1404,6 +1800,98 @@ def parse(url):
             raise Exception(errors["douyin"])
         raise Exception("该页面找不到可下载的音视频直链（可能需要登录或由脚本动态加载）")
     return finish(json.dumps(data, ensure_ascii=False))
+
+
+def playlist_entries(url, limit=200):
+    """列出播放列表 / 合集 / B 站多 P 的条目；单条视频返回自身。
+
+    只做扁平提取（extract_flat），不解析每个条目的清晰度，几十条也能很快返回。
+    """
+    url = _first_url(url)
+    if not url.lower().startswith(("http://", "https://")):
+        raise Exception("请输入完整的 http(s) 链接")
+    real = _resolve_short(url) or url
+    limit = max(1, min(int(limit or 200), 500))
+    out = []
+    seen = set()
+
+    def add(u, title, source):
+        u = (u or "").strip()
+        if not u or u in seen:
+            return
+        seen.add(u)
+        out.append({"url": u, "title": (title or "").strip(), "source": source})
+
+    # B 站多 P 视频：yt-dlp 有时会当成单条视频，这里直接按 pages 展开。
+    if _host_is(real, "bilibili.com", "b23.tv"):
+        bvid, aid = _bili_ids(real)
+        try:
+            if bvid or aid:
+                view = _bili_api("/x/web-interface/view",
+                                 **({"bvid": bvid} if bvid else {"aid": aid}))
+                vd = view.get("data") or {}
+                bvid = vd.get("bvid") or bvid
+                pages = vd.get("pages") or []
+                if len(pages) > 1:
+                    base_title = vd.get("title") or "B 站视频"
+                    for p in pages[:limit]:
+                        page_no = p.get("page") or (len(out) + 1)
+                        part = (p.get("part") or "").strip()
+                        add("https://www.bilibili.com/video/%s?p=%d" % (bvid, page_no),
+                            (base_title + " P%d" % page_no + (" " + part if part else "")),
+                            "bilibili")
+                    return out
+        except Exception:
+            pass
+
+    info = None
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(real, noplaylist=False, extract_flat=True)) as ydl:
+            info = ydl.extract_info(real, download=False)
+    except Exception:
+        info = None
+    for e in (info or {}).get("entries") or []:
+        if not e:
+            continue
+        add(e.get("webpage_url") or e.get("url") or "",
+            e.get("title") or "", "playlist")
+        if len(out) >= limit:
+            break
+    if not out:
+        add((info or {}).get("webpage_url") or real,
+            (info or {}).get("title") or "", "single")
+    return out
+
+
+def playlist_entries_json(url, limit=200):
+    """给 Java / CLI 用的 JSON 包装：Python list 直接 toString 出来的不是 JSON。"""
+    return json.dumps(playlist_entries(url, limit), ensure_ascii=False)
+
+
+def start_playlist_download(url, title_prefix="", limit=100, audio_only=False):
+    """把播放列表里的条目逐条加入现有队列，返回实际加入数量。"""
+    items = playlist_entries(url, limit)
+    added = skipped = failed = 0
+    first_error = ""
+    fmt = AUDIO_PREFIX + "best" if audio_only else "best"
+    for item in items:
+        page = item.get("url") or ""
+        title = ((title_prefix or "").strip() + " " + (item.get("title") or "")).strip()
+        if not title:
+            title = "播放列表条目"
+        if str(has_active_download(page, fmt)) == "1":
+            skipped += 1
+            continue
+        try:
+            start_download(page, fmt, title, source=item.get("source") or "playlist",
+                           audio_only=audio_only)
+            added += 1
+        except Exception as e:
+            failed += 1
+            if not first_error:
+                first_error = str(e)[:80]
+    return json.dumps({"count": added, "total": len(items), "skipped": skipped,
+                       "failed": failed, "error": first_error}, ensure_ascii=False)
 
 
 def normalize(info):
@@ -1447,6 +1935,22 @@ def normalize(info):
         images.append(_image_format(info["thumbnail"], "封面"))
     videos.sort(key=lambda x: x.get("height") or 0, reverse=True)
     audios.sort(key=lambda x: x.get("bitrate") or 0, reverse=True)
+    subtitles = []
+    seen_sub = set()
+    for auto, group in ((False, info.get("subtitles") or {}),
+                        (True, info.get("automatic_captions") or {})):
+        for code, items in (group or {}).items():
+            if not items or code in seen_sub:
+                continue
+            seen_sub.add(code)
+            name = ""
+            for it in items:
+                if isinstance(it, dict) and it.get("name"):
+                    name = it.get("name")
+                    break
+            subtitles.append({"code": code, "name": name or code, "auto": auto})
+        if len(subtitles) >= 40:
+            break
     return {
         "title": info.get("title", ""),
         "id": info.get("id", ""),
@@ -1458,7 +1962,9 @@ def normalize(info):
         "videos": videos,
         "audios": audios,
         "images": images,
+        "subtitles": subtitles,
         "source": "ytdlp",
+        "isLive": bool(info.get("is_live")),
     }
 
 
@@ -1489,7 +1995,7 @@ def _download_thumb(url, title, tmpdir):
 TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
-                 "id", "uploader", "source", "nameTemplate", "quality")
+                 "id", "uploader", "source", "nameTemplate", "quality", "audioOnly")
 _last_save = [0.0]
 
 tasks = {}
@@ -1624,8 +2130,8 @@ def restore_tasks():
             t = dict(item)
             for k in _PERSIST_KEYS:
                 if k not in t:
-                    t[k] = False if k == "needsMerge" else (0 if k in
-                           ("progress", "total", "downloaded") else "")
+                    t[k] = False if k in ("needsMerge", "audioOnly") else (
+                        0 if k in ("progress", "total", "downloaded") else "")
             t["taskId"] = tid_str
             t.pop("_worker", None)
             # 旧版本把临时文件名写进队列，实际落盘名却套了命名模板；
@@ -1645,7 +2151,8 @@ def restore_tasks():
                 pass
             if t.get("status") in ("running", "paused"):
                 t["status"] = "error"
-                t["error"] = "应用已退出，下载未完成，请重试"
+                t["error"] = ("应用已退出，录制已中断" if t.get("source") == "record"
+                              else "应用已退出，下载未完成，请重试")
                 t["speed"] = ""
             tasks[tid] = t
             task_counter[0] = max(task_counter[0], tid)
@@ -1781,7 +2288,8 @@ def _merge_av(video_path, audio_path, out_path):
 
 
 def start_download(url, format_id, title, thumb="", needs_merge=False,
-                   media_id="", uploader="", source="", name_template=""):
+                   media_id="", uploader="", source="", name_template="",
+                   audio_only=False):
     with task_lock:
         task_counter[0] += 1
         tid = task_counter[0]
@@ -1792,6 +2300,10 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
             quality = "封面"
         elif format_id.startswith(DIRECT_PREFIX):
             quality = "直链"
+        elif format_id.startswith(AUDIO_PREFIX):
+            quality = "音频"
+        elif format_id in ("best", "auto"):
+            quality = "最佳画质"
         else:
             quality = format_id
         tasks[tid] = {"taskId": str(tid), "title": title, "status": "running",
@@ -1802,6 +2314,7 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
                       "id": media_id or "", "uploader": uploader or "",
                       "source": source or "", "nameTemplate": name_template or "",
                       "needsMerge": bool(needs_merge),
+                      "audioOnly": bool(audio_only or format_id.startswith(AUDIO_PREFIX)),
                       # 旧线程收尾时用它判断自己是否已被新一轮重试取代
                       "_worker": worker_token}
         cancel_flags[tid] = False
@@ -2194,6 +2707,302 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                                 (time.time() - start_time, human_size(done), str(e)[:40]))
             if got == 0:
                 time.sleep(min(0.5 * attempts, 3))
+
+
+# 直链多连接下载：只对支持 Range 的大文件启用，遇到任何异常都退回单连接续传。
+# 8 MB 以下开多连接反而多花三次握手，收益不明显。
+_MULTI_MIN_BYTES = 8 * 1024 * 1024
+_MULTI_CONNECTIONS = 4
+
+
+def _probe_ranges(url, headers, timeout=15):
+    """探测文件大小与服务器是否支持 Range。返回 (total, supports_range)。"""
+    hdrs = {"User-Agent": UA, "Accept": "*/*"}
+    if headers:
+        hdrs.update(headers)
+    hdrs["Range"] = "bytes=0-0"
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        status = getattr(r, "status", 200) or 200
+        if status == 206:
+            cr = r.headers.get("Content-Range") or ""
+            m = re.search(r"bytes\s+\d+-\d+/(\d+)", cr)
+            if m:
+                return int(m.group(1)), True
+            return 0, True
+        return int(r.headers.get("Content-Length") or 0), False
+
+
+def _fatal_transfer_error(exc):
+    text = str(exc)
+    return text == "已取消" or text.startswith("网络长时间无响应")
+
+
+def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
+                       connections=_MULTI_CONNECTIONS):
+    """多连接分段下载；返回 True 表示完成，False 表示应退回单连接。
+
+    只在服务端明确支持 Range（206）时启动。任何一个分段失败都会停掉其余
+    连接并返回 False，由调用方用 `_http_stream` 从头续传，避免下出残缺文件。
+    """
+    try:
+        total, ranges = _probe_ranges(url, headers)
+    except Exception:
+        return False
+    if not ranges or total < _MULTI_MIN_BYTES:
+        return False
+    count = max(2, min(int(connections or 4), 8))
+    part_paths = [dest + ".part%d" % i for i in range(count)]
+    for p in part_paths:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+    chunk = total // count
+    spans = []
+    for i in range(count):
+        start = i * chunk
+        end = total - 1 if i == count - 1 else (start + chunk - 1)
+        if start <= end:
+            spans.append((i, start, end))
+
+    stop = threading.Event()
+    errors = []
+    done_lock = threading.Lock()
+    done_total = [0]
+    fatal = [False]
+    pace_lock = threading.Lock()
+    pace_start = time.time()
+    pace_bytes = [0]
+
+    def report(n):
+        with done_lock:
+            done_total[0] += n
+            done = done_total[0]
+        # 多连接时限速必须按「所有连接的总字节」算；每条连接各 pace 一次
+        # 会让实际速度变成上限的 N 倍。
+        limit = _speed_limit_kbps[0]
+        if limit:
+            with pace_lock:
+                pace_bytes[0] += n
+                ahead = pace_bytes[0] / (limit * 1024.0) - (time.time() - pace_start)
+            if ahead > 0:
+                time.sleep(min(ahead, 5.0))
+        _touch(tid)
+        if on_progress:
+            on_progress(done, total)
+
+    def worker(index, start, end):
+        path = dest + ".part%d" % index
+        hdrs = {"User-Agent": UA, "Accept": "*/*"}
+        if headers:
+            hdrs.update(headers)
+        hdrs["Range"] = "bytes=%d-%d" % (start, end)
+        try:
+            _wait_if_paused(tid)
+            _check_abort(tid)
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if getattr(r, "status", 200) != 206:
+                    raise Exception("服务器未返回分段数据")
+                cr = r.headers.get("Content-Range") or ""
+                m = re.match(r"bytes\s+(\d+)-", cr)
+                if m and int(m.group(1)) != start:
+                    raise Exception("分段范围不匹配")
+                with open(path, "wb") as f:
+                    while start <= end:
+                        _wait_if_paused(tid)
+                        _check_abort(tid)
+                        piece = r.read(min(256 * 1024, end - start + 1))
+                        if not piece:
+                            break
+                        f.write(piece)
+                        start += len(piece)
+                        report(len(piece))
+                    f.flush()
+            if start <= end:
+                raise Exception("分段未接收完整")
+        except Exception as e:
+            if stop.is_set():
+                return
+            if _fatal_transfer_error(e):
+                fatal[0] = True
+            stop.set()
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=span, daemon=True) for span in spans]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    try:
+        if stop.is_set() or errors:
+            if fatal[0]:
+                raise errors[0]
+            return False
+        with open(dest, "wb") as out:
+            for p in part_paths:
+                with open(p, "rb") as src:
+                    shutil.copyfileobj(src, out, 1024 * 1024)
+        if os.path.getsize(dest) != total:
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+            return False
+        return True
+    finally:
+        for p in part_paths:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+def _unique_file(path):
+    if not os.path.exists(path):
+        return path
+    stem, suffix = os.path.splitext(path)
+    index = 2
+    while os.path.exists("%s (%d)%s" % (stem, index, suffix)):
+        index += 1
+    return "%s (%d)%s" % (stem, index, suffix)
+
+
+def start_record(url, title="直播录制", format_id="", seconds=0):
+    """录制 HLS 直播：轮询播放列表，把新分片按顺序写成 .ts / .mp4。
+
+    seconds=0 表示一直录到用户在下载队列里取消；取消时会保留已录内容。
+    """
+    url = _first_url(url)
+    if not url.lower().startswith(("http://", "https://")):
+        raise Exception("请输入完整的 http(s) 链接")
+    with task_lock:
+        task_counter[0] += 1
+        tid = task_counter[0]
+        token = object()
+        tasks[tid] = {"taskId": str(tid), "title": title or "直播录制",
+                      "status": "running", "progress": 0, "speed": "连接直播…",
+                      "filename": "", "error": "", "total": 0, "downloaded": 0,
+                      "thumb": "", "url": url, "formatId": format_id or "",
+                      "quality": "直播录制", "id": "", "uploader": "",
+                      "source": "record", "nameTemplate": "",
+                      "needsMerge": False, "audioOnly": False,
+                      "recordSeconds": max(0, int(seconds or 0)),
+                      "_worker": token}
+        cancel_flags[tid] = False
+        pause_flags[tid] = False
+        pause_conds[tid] = threading.Condition()
+        _write_tasks(_task_snapshot_locked(), True)
+    threading.Thread(target=_record_worker,
+                     args=(tid, url, format_id or "", title, max(0, int(seconds or 0)), token),
+                     daemon=True).start()
+    return str(tid)
+
+
+def _record_resolve(url, format_id):
+    if format_id.startswith(DIRECT_PREFIX):
+        return format_id[len(DIRECT_PREFIX):], url
+    if ".m3u8" in url.lower():
+        return url, url
+    data = json.loads(parse(url))
+    for f in (data.get("videos") or []) + (data.get("audios") or []):
+        u = (f.get("url") or "").strip()
+        if ".m3u8" in u.lower():
+            return u, url
+    raise Exception("这个链接不是 HLS 直播（只支持 m3u8 流）")
+
+
+def _record_worker(tid, url, format_id, title, seconds, worker_token):
+    tmpdir = tempfile.mkdtemp()
+    out = None
+    out_path = ""
+    written = 0
+    started = time.time()
+    try:
+        target, referer = _record_resolve(url, format_id)
+        _set_task(tid, speed="已连接，等待分片…")
+        seen = set()
+        while True:
+            _wait_if_paused(tid)
+            _check_abort(tid)
+            _touch(tid)
+            text, _ = _hls_playlist(target, tid, referer=referer, refresh=bool(seen))
+            segs, init, variant = _hls_parse(text, target)
+            if variant:
+                target = variant
+                continue
+            if out is None:
+                ext = ".mp4" if init else ".ts"
+                out_path = os.path.join(tmpdir, _safe_name(title or "直播录制", ext))
+                out = open(out_path, "wb")
+                if init:
+                    blk = _hls_decrypt(_hls_fetch_segment(init, tid, referer=referer),
+                                       init, tid, referer)
+                    out.write(blk)
+                    written += len(blk)
+            new = [s for s in segs if s.get("url") not in seen]
+            for seg in new:
+                _wait_if_paused(tid)
+                _check_abort(tid)
+                blk = _hls_decrypt(_hls_fetch_segment(seg, tid, referer=referer),
+                                   seg, tid, referer)
+                out.write(blk)
+                out.flush()
+                written += len(blk)
+                seen.add(seg.get("url"))
+                _touch(tid)
+                elapsed = max(1.0, time.time() - started)
+                _set_task(tid, downloaded=written, total=written,
+                          speed="录制中 " + human_size(written / elapsed) + "/s")
+            if not new:
+                if "#EXT-X-ENDLIST" in text:
+                    break
+                if seconds and time.time() - started >= seconds:
+                    break
+                time.sleep(1.5)
+            elif seconds and time.time() - started >= seconds:
+                break
+        if out is not None:
+            out.flush()
+    except Exception as e:
+        if written <= 0:
+            _set_task(tid, status="error", error=str(e)[:200], speed="")
+            return
+    finally:
+        if out is not None:
+            try:
+                out.close()
+            except Exception:
+                pass
+        dest = ""
+        try:
+            if written > 0 and out_path and os.path.exists(out_path):
+                target_dir = get_download_dir()
+                os.makedirs(target_dir, exist_ok=True)
+                base = _target_name(tasks.get(tid, {}), out_path)
+                dest = _unique_file(os.path.join(target_dir, base))
+                if os.path.abspath(dest) != os.path.abspath(out_path):
+                    shutil.copy2(out_path, dest)
+                _set_task(tid, status="done", progress=100,
+                          total=os.path.getsize(dest), downloaded=os.path.getsize(dest),
+                          speed="录制已停止", filename=os.path.basename(dest), error="")
+                _save_tasks(True)
+        except Exception as e:
+            _set_task(tid, status="error", error="保存录制失败: " + str(e)[:120], speed="")
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            with task_lock:
+                t = tasks.get(tid)
+                cleanup = t is None or t.get("_worker") is worker_token
+                if cleanup:
+                    pause_flags.pop(tid, None)
+                    pause_conds.pop(tid, None)
+                    cancel_flags.pop(tid, None)
+                    abort_flags.pop(tid, None)
+                    last_activity.pop(tid, None)
 
 
 def _hls_fetch_segment(seg, tid, referer="", on_bytes=None):
@@ -2689,6 +3498,18 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
 
 
 def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
+    audio_only = format_id.startswith(AUDIO_PREFIX)
+    # 播放列表 / 合集条目没有预先解析清晰度，用 best 占位：
+    # 这里按页面结果挑第一条视频（没有就取音频），再走正常的下载 / 合并流程。
+    if format_id in ("best", "auto"):
+        try:
+            data = json.loads(parse(url))
+            picked = (data.get("videos") or data.get("audios") or [None])[0]
+            if picked:
+                format_id = picked.get("formatId") or format_id
+                needs_merge = bool(picked.get("needsMerge"))
+        except Exception:
+            pass
     direct = format_id[len(DIRECT_PREFIX):] if format_id.startswith(DIRECT_PREFIX) else ""
     target_url = direct or url
     merge = bool(needs_merge) and not direct
@@ -2720,42 +3541,51 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
 
     def ydl_download(target, fmt, outtmpl, base_from, base_to):
         # Referer 取「原页面」的站点，而不是直链所在的 CDN 域名：
-        # B 站 / 抖音只认自己站点主页，给成 CDN 域名反而 403
-        opts = {
-            'quiet': True, 'no_warnings': True, 'noplaylist': True,
-            'format': fmt, 'outtmpl': outtmpl,
+        # B 站 / 抖音只认自己站点主页，给成 CDN 域名反而 403。
+        # 直接复用 _ydl_opts，保证代理 / Cookie / 限速在下载时也生效。
+        opts = _ydl_opts(url, noplaylist=True)
+        opts.update({
+            'skip_download': False,
+            'format': fmt,
+            'outtmpl': outtmpl,
             'progress_hooks': [make_hook(base_from, base_to)],
-            'http_headers': _play_headers(url),
-            'nocheckcertificate': True,
             'retries': 3,
-            'cachedir': False,
-        }
+        })
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl_instances[tid] = ydl
             ydl.download([target])
 
-    def raw_download(target, dest, base_from, base_to):
-        """直链（mp4/m4a）流式落盘：被源站掐断后按字节断点续传，不再整段重来。"""
+    def raw_download(target, dest, base_from, base_to, multi=True):
+        """直链（mp4/m4a）流式落盘：支持 Range 时先试多连接，失败再单连接续传。"""
         headers = _play_headers(url)
         total = [0]
         last = [0.0, 0.0, ""]   # time, bytes, speed text
+        progress_lock = threading.Lock()
 
         def on_progress(done, tot):
-            if tot and not total[0]:
-                total[0] = tot
-            now = time.time()
-            speed = ""
-            if now - last[0] >= 0.5:
-                spd = (done - last[1]) / max(now - last[0], 0.001)
-                speed = human_size(spd) + "/s" if spd > 0 else ""
-                last[0], last[1], last[2] = now, done, speed
-            else:
-                speed = last[2]
-            tot2 = total[0] or tot or 0
-            pct = (done / tot2) if tot2 else 0
-            _set_task(tid, progress=base_from + pct * (base_to - base_from),
-                      total=tot2, downloaded=done, speed=speed)
+            with progress_lock:
+                if tot and not total[0]:
+                    total[0] = tot
+                now = time.time()
+                speed = ""
+                if now - last[0] >= 0.5:
+                    spd = (done - last[1]) / max(now - last[0], 0.001)
+                    speed = human_size(spd) + "/s" if spd > 0 else ""
+                    last[0], last[1], last[2] = now, done, speed
+                else:
+                    speed = last[2]
+                tot2 = total[0] or tot or 0
+                pct = (done / tot2) if tot2 else 0
+                _set_task(tid, progress=base_from + pct * (base_to - base_from),
+                          total=tot2, downloaded=done, speed=speed)
 
+        if multi and (not os.path.exists(dest) or os.path.getsize(dest) == 0):
+            if _http_stream_multi(target, dest, tid, headers, on_progress):
+                return dest
+            # 多连接失败：清掉界面上的半截进度，单连接从头/断点继续。
+            total[0] = 0
+            last[0], last[1], last[2] = 0.0, 0.0, ""
+            on_progress(0, 0)
         _http_stream(target, dest, tid, headers, on_progress)
         return dest
 
@@ -2784,11 +3614,25 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 if ext not in IMAGE_EXTS:
                     ext = ".jpg"
                 fpath = os.path.join(tmpdir, _safe_name(title, ext))
-                raw_download(img_url, fpath, 0, 92)
+                raw_download(img_url, fpath, 0, 92, multi=False)
                 _set_task(tid, progress=92)
             elif format_id == "thumb":
                 fpath = _download_thumb(url, title, tmpdir)
                 _set_task(tid, progress=90)
+            elif audio_only:
+                # 只取音轨：视频站点走 yt-dlp 的 bestaudio，不下载画面。
+                outtmpl = os.path.join(tmpdir, "%(title)s.%(ext)s")
+                ydl_download(target_url, "bestaudio[ext=m4a]/bestaudio/best",
+                             outtmpl, 0, 92)
+                files = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir)]
+                fpath = pick_media(files)
+                if fpath and os.path.splitext(fpath)[1].lower() not in (
+                        ".m4a", ".mp3", ".aac", ".opus", ".flac", ".wav", ".ogg", ".webm"):
+                    # 选到的仍是带画面的文件：宁可报错，也不要骗用户「这是音频」。
+                    fpath = None
+                if not fpath:
+                    _set_task(tid, status="error", error="该链接没有可提取的音频轨")
+                    return
             elif direct:
                 # 通用兜底拿到的直链：mp4 直接流式下载，m3u8 分片交给 yt-dlp
                 low = target_url.lower()
@@ -2986,7 +3830,16 @@ def cancel_task(task_id):
         tid = int(task_id)
         cancel_flags[tid] = True
         _wake(tid)
-        _set_task(tid, status="error", error="已取消")
+        with task_lock:
+            t = tasks.get(tid) or {}
+            recording = t.get("source") == "record"
+            active = t.get("status") in ("running", "paused", "queued")
+        if recording and active:
+            # 录制取消后还要把已录分片组装落盘；先别把状态打成「已取消」，
+            # 否则队列会闪一下失败再跳成已完成。
+            _set_task(tid, speed="正在保存录制…")
+        else:
+            _set_task(tid, status="error", error="已取消")
     except Exception:
         pass
     return "ok"

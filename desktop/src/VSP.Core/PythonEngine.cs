@@ -126,6 +126,105 @@ public sealed class PythonEngine
         }
     }
 
+    /// <summary>读取播放列表 / 合集条目，不解析每个条目的清晰度。</summary>
+    public Task<string> PlaylistAsync(string url, CancellationToken ct, int limit = 200,
+                                      string proxy = "", string cookieFile = "") =>
+        RunJsonCommandAsync(["playlist", url, limit.ToString(), proxy, cookieFile], ct, 120);
+
+    /// <summary>下载 B 站弹幕并转成 ASS 字幕，返回落盘路径的 JSON。</summary>
+    public Task<string> DanmakuAsync(string url, string title, string dir, string nameTemplate,
+                                     string quality, string uploader, string mediaId,
+                                     string source, CancellationToken ct) =>
+        RunJsonCommandAsync(["danmaku", url, title, dir, nameTemplate, quality,
+                             uploader, mediaId, source], ct, 90);
+
+    /// <summary>下载在线字幕（B 站官方接口 / yt-dlp 字幕列表），返回落盘路径的 JSON。</summary>
+    public Task<string> SubtitlesAsync(string url, string title, string lang, string dir,
+                                       string nameTemplate, string quality, string uploader,
+                                       string mediaId, string source, CancellationToken ct) =>
+        RunJsonCommandAsync(["subtitles", url, title, lang, dir, nameTemplate, quality,
+                             uploader, mediaId, source], ct, 90);
+
+    private async Task<string> RunJsonCommandAsync(string[] args, CancellationToken ct, int timeoutSeconds)
+    {
+        var psi = CreatePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var proc = new Process { StartInfo = psi };
+        using var registration = ct.Register(() => Kill(proc));
+        try
+        {
+            proc.Start();
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            var timeout = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds), ct);
+            var finished = await Task.WhenAny(Task.WhenAll(stdout, stderr, proc.WaitForExitAsync()), timeout);
+            if (finished == timeout)
+            {
+                Kill(proc);
+                throw new Exception("操作超时，请检查网络后重试");
+            }
+            var text = (await stdout).Trim();
+            var err = (await stderr).Trim();
+            if (!text.StartsWith('{') && !text.StartsWith('['))
+                throw new Exception(string.IsNullOrWhiteSpace(err) ? "引擎没有返回结果" : err.Split('\n')[0].Trim());
+            return text;
+        }
+        catch (OperationCanceledException)
+        {
+            Kill(proc);
+            throw;
+        }
+    }
+
+    /// <summary>录制 HLS 直播：进程一直输出状态，直到用户停止或流结束。</summary>
+    public async Task RunRecordAsync(string pageUrl, string title, string dir,
+                                     Action<DownloadProgress> report, CancellationToken ct,
+                                     string proxy = "", string cookieFile = "")
+    {
+        Directory.CreateDirectory(dir);
+        var psi = CreatePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("record");
+        psi.ArgumentList.Add(pageUrl);
+        psi.ArgumentList.Add(title);
+        psi.ArgumentList.Add(dir);
+        psi.ArgumentList.Add(proxy);
+        psi.ArgumentList.Add(cookieFile);
+
+        using var proc = new Process { StartInfo = psi };
+        using var registration = ct.Register(() => Kill(proc));
+        try
+        {
+            proc.Start();
+            string? line;
+            while ((line = await proc.StandardOutput.ReadLineAsync()) is not null)
+            {
+                var s = line.Trim();
+                if (!s.StartsWith('{')) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(s);
+                    var root = doc.RootElement;
+                    report(new DownloadProgress(
+                        Json.Str(root, "status"), Json.Num(root, "progress"), Json.Str(root, "speed"),
+                        Json.Str(root, "error"), Json.Str(root, "filename"),
+                        (long)Json.Num(root, "total"), (long)Json.Num(root, "downloaded"),
+                        Json.Str(root, "taskId")));
+                }
+                catch { }
+            }
+            await proc.WaitForExitAsync();
+            if (proc.ExitCode != 0 && !ct.IsCancellationRequested)
+                report(new DownloadProgress("error", 0, "", "录制进程异常退出", "", 0, 0));
+        }
+        catch (OperationCanceledException)
+        {
+            Kill(proc);
+            throw;
+        }
+    }
+
     public async Task RunDownloadAsync(string pageUrl, string formatId, string title, string dir,
                                        Action<DownloadProgress> report, CancellationToken ct,
                                         int speedLimitKbps = 0, string nameTemplate = "",
