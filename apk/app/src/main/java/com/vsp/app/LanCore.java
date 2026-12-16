@@ -1631,12 +1631,58 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
+    /** 远程系统声音：4 字节大端长度 + Opus 包。失败返回 null，远控画面仍照常工作。 */
+    public static final class AudioStream {
+        private final Socket socket;
+        private final InputStream in;
+        private final int rate;
+        private final int channels;
+        private final int frameSamples;
+        private final Runnable onPacket;
+
+        AudioStream(Socket socket, InputStream in, int rate, int channels, int frameSamples,
+                    Runnable onPacket) {
+            this.socket = socket;
+            this.in = in;
+            this.rate = rate;
+            this.channels = channels;
+            this.frameSamples = frameSamples;
+            this.onPacket = onPacket;
+        }
+
+        public int sampleRate() { return rate; }
+
+        public int channels() { return channels; }
+
+        public int frameSamples() { return frameSamples; }
+
+        public byte[] readFrame() {
+            try {
+                byte[] len = new byte[4];
+                if (!readFully(in, len)) return null;
+                int n = ((len[0] & 0xff) << 24) | ((len[1] & 0xff) << 16)
+                        | ((len[2] & 0xff) << 8) | (len[3] & 0xff);
+                if (n <= 0 || n > 8192) return null;
+                byte[] frame = new byte[n];
+                if (!readFully(in, frame)) return null;
+                Runnable cb = onPacket;
+                if (cb != null) { try { cb.run(); } catch (Throwable ignored) { } }
+                return frame;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        public void close() {
+            try { socket.close(); } catch (Throwable ignored) { }
+        }
+    }
+
     /** 主控端的长连接推流；失败返回 null，由调用方退回 /screen 轮询。 */
     public static final class ScreenStream {
         private final Socket socket;
         private final InputStream in;
         private final Runnable onFrame;
-
         ScreenStream(Socket socket, InputStream in, Runnable onFrame) {
             this.socket = socket;
             this.in = in;
@@ -1823,6 +1869,53 @@ public final class LanCore {
                 if (line == null || line.isEmpty()) break;
             }
             return new ScreenStream(s, in, () -> notePeerAlive(d.id));
+        } catch (Throwable t) {
+            try { if (s != null) s.close(); } catch (Throwable ignored) { }
+            return null;
+        }
+    }
+
+    public AudioStream openAudioStream(Device d) {
+        Socket s = null;
+        try {
+            java.net.URL u = new java.net.URL(signedUrl(d, "/audio-stream", null, "GET", null));
+            int port = u.getPort() > 0 ? u.getPort() : 80;
+            s = new Socket();
+            s.setTcpNoDelay(true);
+            try { s.setReceiveBufferSize(256 * 1024); } catch (Throwable ignored) { }
+            s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
+            s.setSoTimeout(8000);
+            String req = "GET " + u.getFile() + " HTTP/1.1\r\nHost: " + u.getHost()
+                    + "\r\nConnection: close\r\n\r\n";
+            OutputStream os = s.getOutputStream();
+            os.write(req.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            InputStream in = s.getInputStream();
+            String status = readLine(in);
+            if (status == null || !status.contains(" 200")) {
+                try { s.close(); } catch (Throwable ignored) { }
+                return null;
+            }
+            String codec = "";
+            int rate = 48000, channels = 2, frame = 960;
+            while (true) {
+                String line = readLine(in);
+                if (line == null || line.isEmpty()) break;
+                int colon = line.indexOf(':');
+                if (colon <= 0) continue;
+                String key = line.substring(0, colon).trim();
+                String val = line.substring(colon + 1).trim();
+                if ("X-VSP-Audio-Codec".equalsIgnoreCase(key)) codec = val;
+                else if ("X-VSP-Audio-Rate".equalsIgnoreCase(key)) rate = parseInt(val, 48000);
+                else if ("X-VSP-Audio-Channels".equalsIgnoreCase(key)) channels = parseInt(val, 2);
+                else if ("X-VSP-Audio-Frame".equalsIgnoreCase(key)) frame = parseInt(val, 960);
+            }
+            if (!"opus".equalsIgnoreCase(codec) || rate <= 0 || channels <= 0 || frame <= 0) {
+                try { s.close(); } catch (Throwable ignored) { }
+                return null;
+            }
+            s.setSoTimeout(15000);
+            return new AudioStream(s, in, rate, channels, frame, () -> notePeerAlive(d.id));
         } catch (Throwable t) {
             try { if (s != null) s.close(); } catch (Throwable ignored) { }
             return null;

@@ -17,6 +17,9 @@
     <PackageReference Include="Vortice.DXGI" Version="3.8.2" />
     <!-- 远控 H.264：Windows 自带解码器 MFT，低延迟直接解 Annex-B，不走 LibVLC 的缓存管线。 -->
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.2" />
+    <!-- 远程音频：WASAPI loopback 采集 + Opus 低延迟编码 -->
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
   </ItemGroup>
 
   <ItemGroup>

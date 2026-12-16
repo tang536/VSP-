@@ -761,6 +761,12 @@ public sealed class LanService : IDisposable
                     await ServeScreenH264Async(stream, qs.GetValueOrDefault("id") ?? "",
                         qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
                     break;
+                case "/audio-stream":
+                    // 系统声音与屏幕流共用一次远控授权；音频单独开关 / 静音在主控端完成。
+                    if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
+                    { Respond(stream, 403, "control not allowed"); break; }
+                    await ServeAudioStreamAsync(stream, qs.GetValueOrDefault("id") ?? "");
+                    break;
                 case "/input":
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
@@ -1411,6 +1417,48 @@ public sealed class LanService : IDisposable
 #pragma warning restore CA1416
 
     /// <summary>持续推送最新帧；画面没变化时每秒重发一次，客户端可据此判断连接仍然有效。</summary>
+    /// <summary>
+    /// 远程系统声音：4 字节大端长度 + 一个 Opus 包（20ms / 48kHz / 立体声）。
+    /// 音频和屏幕独立连接，视频断开或质量切换不会影响正在播放的声音。
+    /// </summary>
+    private async Task ServeAudioStreamAsync(NetworkStream stream, string controllerId)
+    {
+        using var capture = new AudioOpusCapture();
+        if (!capture.Start())
+        {
+            Respond(stream, 503, "audio unavailable: " + (capture.Error ?? "no loopback device"));
+            return;
+        }
+        try
+        {
+            var head = Encoding.ASCII.GetBytes(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
+                "X-VSP-Audio-Codec: opus\r\nX-VSP-Audio-Rate: 48000\r\n" +
+                "X-VSP-Audio-Channels: 2\r\nX-VSP-Audio-Frame: 960\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(head.AsMemory());
+            await stream.FlushAsync();
+
+            var packet = new byte[2048];
+            while (IsControlActiveFor(controllerId))
+            {
+                var frame = capture.ReadFrame(200, CancellationToken.None);
+                if (frame is null)
+                {
+                    if (!capture.IsRunning) break;
+                    continue;
+                }
+                var needed = 4 + frame.Length;
+                if (packet.Length < needed) packet = new byte[needed + 512];
+                BinaryPrimitives.WriteInt32BigEndian(packet, frame.Length);
+                Buffer.BlockCopy(frame, 0, packet, 4, frame.Length);
+                await stream.WriteAsync(packet.AsMemory(0, needed));
+                await stream.FlushAsync();
+            }
+        }
+        catch { }
+    }
+
     private async Task ServeScreenStreamAsync(NetworkStream stream, string controllerId,
         string? quality, string? fps)
     {

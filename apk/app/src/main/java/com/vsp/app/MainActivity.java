@@ -180,6 +180,8 @@ public class MainActivity extends Activity {
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
     private static final String RECENT_KEY = "vsp_recent";
+    /** 远程声音独立静音，不跟本机「一键静音」联动 */
+    private static final String KEY_LAN_AUDIO_MUTED = "lan_audio_muted";
     /** 下载完成后把文件复制进系统媒体库（相册 / 视频 / 音乐 App 可见） */
     private static final String KEY_GALLERY_EXPORT = "gallery_export";
     /** 已成功同步过的任务指纹：taskId|文件名|大小，避免每次轮询重复复制 */
@@ -329,6 +331,10 @@ public class MainActivity extends Activity {
     private View lanTextBar, lanTextBarFull;
     private EditText lanTextInput, lanTextInputFull;
     private ImageButton lanKeyboardQuick, lanKeyboardFull;
+    /** 远程桌面声音：与视频分开的连接，静音也只作用于这一路 */
+    private LanAudioPlayer lanAudioPlayer;
+    private boolean lanAudioMuted;
+    private ImageButton lanAudioQuick, lanAudioFull;
     private int lanRootPadL, lanRootPadT, lanRootPadR, lanRootPadB;
     private boolean lanRootPaddingSaved;
     private boolean lanRootFitsSaved;
@@ -372,6 +378,9 @@ public class MainActivity extends Activity {
     private int lanH264StatsFrames;
     private long lanH264StatsBytes;
     private Thread lanScreenThread;
+    /** 远程声音独立线程与连接：视频流断线/切档不影响声音，声音失败也不影响画面 */
+    private Thread lanAudioThread;
+    private volatile LanCore.AudioStream lanAudioStream;
     // 上一帧还在等 UI 绘制时丢掉新帧，防止解码/位图在消息队列里堆积。
     private volatile boolean lanFramePostPending;
     // 手势事件单独排队：移动只保留最新坐标，点击/抬起按顺序发送，避免请求堆积。
@@ -2881,6 +2890,13 @@ public class MainActivity extends Activity {
         lanKeyboardFull = pageLanDevice.findViewById(R.id.lan_keyboard_full);
         if (lanKeyboardQuick != null) lanKeyboardQuick.setOnClickListener(v -> toggleLanTextBar());
         if (lanKeyboardFull != null) lanKeyboardFull.setOnClickListener(v -> toggleLanTextBar());
+        // 远程声音：只静音电脑传过来的这一路，不影响本机媒体和系统音量
+        lanAudioQuick = pageLanDevice.findViewById(R.id.lan_audio_quick);
+        lanAudioFull = pageLanDevice.findViewById(R.id.lan_audio_full);
+        lanAudioMuted = prefs != null && prefs.getBoolean(KEY_LAN_AUDIO_MUTED, false);
+        if (lanAudioQuick != null) lanAudioQuick.setOnClickListener(v -> toggleLanAudioMute());
+        if (lanAudioFull != null) lanAudioFull.setOnClickListener(v -> toggleLanAudioMute());
+        refreshLanAudioMuteUi();
         bindLanTextBar(lanTextBar, lanTextInput,
                 R.id.lan_text_send, R.id.lan_text_back, R.id.lan_text_enter);
         bindLanTextBar(lanTextBarFull, lanTextInputFull,
@@ -4587,6 +4603,7 @@ public class MainActivity extends Activity {
         applyLanZoom();
         startLanInputLoop();
         startLanScreenStream(dev, token);
+        startLanAudio(dev, token);
         loadLanMonitors(dev);
         // 电脑端可能已经回了 ok，但采集/推流没有真正起来。不能把用户永久扔在
         // “正在连接对方屏幕…”的黑页里；首帧 8 秒没到就退回设备页并说明原因。
@@ -5099,6 +5116,82 @@ public class MainActivity extends Activity {
         if (t != null) t.interrupt();
     }
 
+    /** 远程声音：独立连接播放；对方不支持时静默放弃，不影响画面远控。 */
+    private void startLanAudio(final LanCore.Device dev, final int token) {
+        final LanCore core = lan;
+        if (core == null) return;
+        Thread t = new Thread(() -> {
+            int failures = 0;
+            while (lanControlling && token == lanControlToken && lanSelected == dev) {
+                LanCore.AudioStream stream = core.openAudioStream(dev);
+                if (stream == null) {
+                    if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+                    // 旧版被控端没有 /audio-stream：重试三次无果就停止尝试。
+                    if (++failures >= 3) return;
+                    try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+                    continue;
+                }
+                failures = 0;
+                final LanAudioPlayer player = new LanAudioPlayer(stream, lanAudioMuted, null);
+                lanAudioStream = stream;
+                lanAudioPlayer = player;
+                if (!player.start()) {
+                    if (lanAudioStream == stream) lanAudioStream = null;
+                    if (lanAudioPlayer == player) lanAudioPlayer = null;
+                    stream.close();
+                    return;
+                }
+                while (lanControlling && token == lanControlToken && lanSelected == dev
+                        && lanAudioPlayer == player && !player.isEnded()) {
+                    try { Thread.sleep(150); } catch (InterruptedException e) { return; }
+                }
+                if (lanAudioPlayer == player) lanAudioPlayer = null;
+                if (lanAudioStream == stream) lanAudioStream = null;
+                player.stop();
+                if (!lanControlling || token != lanControlToken || lanSelected != dev) return;
+                // 短断流自动重连，静音状态保持不变。
+                try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+            }
+        }, "lan-audio-stream");
+        lanAudioThread = t;
+        t.start();
+    }
+
+    private void stopLanAudio() {
+        LanAudioPlayer player = lanAudioPlayer;
+        lanAudioPlayer = null;
+        if (player != null) player.stop();
+        LanCore.AudioStream stream = lanAudioStream;
+        lanAudioStream = null;
+        if (stream != null) stream.close();
+        Thread t = lanAudioThread;
+        lanAudioThread = null;
+        if (t != null && t != Thread.currentThread()) t.interrupt();
+    }
+
+    private void toggleLanAudioMute() {
+        lanAudioMuted = !lanAudioMuted;
+        if (prefs != null) prefs.edit().putBoolean(KEY_LAN_AUDIO_MUTED, lanAudioMuted).apply();
+        LanAudioPlayer player = lanAudioPlayer;
+        if (player != null) player.setMuted(lanAudioMuted);
+        refreshLanAudioMuteUi();
+        Toast.makeText(this, lanAudioMuted ? "远程声音已静音" : "远程声音已开启",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshLanAudioMuteUi() {
+        int icon = lanAudioMuted ? R.drawable.ic_volume_off : R.drawable.ic_volume;
+        String desc = lanAudioMuted ? "远程声音：静音" : "远程声音：开启";
+        if (lanAudioQuick != null) {
+            lanAudioQuick.setImageResource(icon);
+            lanAudioQuick.setContentDescription(desc);
+        }
+        if (lanAudioFull != null) {
+            lanAudioFull.setImageResource(icon);
+            lanAudioFull.setContentDescription(desc);
+        }
+    }
+
     // ---------------- 硬件 H.264 远控画面（TextureView + MediaCodec） ----------------
 
     private TextureView.SurfaceTextureListener createLanVideoSurfaceListener(final boolean full) {
@@ -5346,6 +5439,7 @@ public class MainActivity extends Activity {
         lanControlling = false;
         applyLanWindowFrameRate(60);
         stopLanScreenStream();
+        stopLanAudio();
         stopLanInputLoop();
         resetLanH264Ui(true);
         setLanFullscreen(false);

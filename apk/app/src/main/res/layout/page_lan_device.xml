@@ -299,6 +299,18 @@
                             android:padding="7dp"
                             android:scaleType="centerInside"
                             android:src="@drawable/ic_keyboard" />
+
+                        <!-- 远程声音独立静音：不影响本机媒体和系统音量 -->
+                        <ImageButton
+                            android:id="@+id/lan_audio_quick"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/lan_orb"
+                            android:contentDescription="远程声音"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_volume" />
                     </LinearLayout>
 
                     <ImageButton
@@ -621,6 +633,17 @@
                     android:padding="7dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_keyboard" />
+
+                <ImageButton
+                    android:id="@+id/lan_audio_full"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/lan_orb"
+                    android:contentDescription="远程声音"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_volume" />
             </LinearLayout>
 
             <ImageButton
