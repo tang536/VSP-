@@ -56,6 +56,14 @@ android {
             shrinkResources false
         }
     }
+
+    packagingOptions {
+        // 原生库压缩存储：APK 下载体积约小 9 MB，安装时再解压。
+        // 发布走 GitHub / Gitee 直链下载，用户感知的主要是下载体积。
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
 }
 
 chaquopy {
@@ -66,6 +74,12 @@ chaquopy {
         if (vspPy) buildPython(vspPy)
         pip {
             install "yt-dlp"
+        }
+        // 不预编译 .pyc：Chaquopy 默认把 yt-dlp 和标准库各打一份字节码，
+        // 实测多占约 4 MB APK；首次导入时现编译即可。
+        pyc {
+            pip = false
+            stdlib = false
         }
     }
 }
