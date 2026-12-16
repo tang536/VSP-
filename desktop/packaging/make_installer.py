@@ -37,6 +37,35 @@ ET.register_namespace("ui", UI_NS)
 EXCLUDED_SUFFIXES = (".pdb",)
 EXCLUDED_PARTS = ("\\__pycache__", "\\.git")
 
+# LibVLC ships every optional module. The desktop app only plays local/HTTP
+# media and exports a clip (std -> file -> mp4), so the protocols and outputs
+# below are never exposed. Keeping them out saves ~34 MB before cab compression.
+EXCLUDED_FILES = {
+    "\\libvlc\\win-x64\\libvlc.lib",
+    "\\libvlc\\win-x64\\libvlccore.lib",
+    "\\libvlc\\win-x64\\plugins\\access\\libaccess_srt_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access\\librist_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access\\libdcp_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access\\liblibbluray_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access\\libbluray-awt-j2se-1.4.1.jar",
+    "\\libvlc\\win-x64\\plugins\\access\\libbluray-j2se-1.4.1.jar",
+    "\\libvlc\\win-x64\\plugins\\access\\libcdda_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access\\libdtv_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access_output\\libaccess_output_srt_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\access_output\\libaccess_output_rist_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\stream_out\\libstream_out_chromecast_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\stream_out\\libstream_out_chromaprint_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\video_output\\libcaca_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\codec\\libzvbi_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\codec\\libaom_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\codec\\libx26410b_plugin.dll",
+    "\\libvlc\\win-x64\\plugins\\demux\\libgme_plugin.dll",
+}
+EXCLUDED_DIRS = (
+    "\\libvlc\\win-x64\\plugins\\visualization",
+    "\\libvlc\\win-x64\\plugins\\services_discovery",
+)
+
 
 def q(tag: str) -> str:
     return f"{{{NS}}}{tag}"
@@ -70,6 +99,11 @@ def collect_files() -> list[Path]:
         if path.suffix.lower() in EXCLUDED_SUFFIXES:
             continue
         if any(part in rel for part in EXCLUDED_PARTS):
+            continue
+        rel_lower = rel.lower()
+        if rel_lower in EXCLUDED_FILES:
+            continue
+        if any(rel_lower.startswith(prefix) for prefix in EXCLUDED_DIRS):
             continue
         files.append(path)
     return sorted(files, key=lambda p: str(p.relative_to(PUBLISH)).lower())
