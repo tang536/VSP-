@@ -1,0 +1,33 @@
+name: Version check
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "version.json"
+      - ".github/scripts/release.py"
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "version.json"
+      - ".github/scripts/release.py"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate version.json
+        run: python .github/scripts/release.py check

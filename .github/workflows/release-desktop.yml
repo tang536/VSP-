@@ -1,0 +1,147 @@
+name: Release Desktop
+
+on:
+  push:
+    tags:
+      - "desktop-v[0-9]*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-desktop-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate tag
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          META="$(python .github/scripts/release.py validate --tag "$TAG")"
+          printf '%s\n' "$META" | tee -a "$GITHUB_OUTPUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Published tags must not be moved or reused."
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          TAG_COMMIT="$(git rev-parse "${TAG}^{commit}")"
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" FETCH_HEAD; then
+            echo "::error::Tag $TAG must point to a commit that is already on main."
+            exit 1
+          fi
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install WiX UI extension
+        shell: cmd
+        run: desktop\tools\wix.exe extension add -g WixToolset.UI.wixext/5.0.2
+
+      - name: Build MSI
+        shell: cmd
+        working-directory: desktop
+        run: build.cmd
+
+      - name: Sign MSI
+        if: env.WINDOWS_CERTIFICATE_BASE64 != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          $msi = "desktop\dist\Toolbox-Setup-v${{ steps.meta.outputs.version }}.msi"
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD `
+            /tr http://timestamp.digicert.com /td SHA256 $msi
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed: $LASTEXITCODE" }
+          Get-AuthenticodeSignature $msi | Format-List Status,SignerCertificate
+
+      - name: Prepare release asset
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          MSI="desktop/dist/Toolbox-Setup-v${VERSION}.msi"
+          python .github/scripts/release.py notes --kind desktop --tag "$TAG" \
+            > "$RUNNER_TEMP/release/notes.md"
+          python .github/scripts/release.py desktop-index \
+            --index desktop/dist/latest.json \
+            --msi "$MSI" \
+            --notes "$RUNNER_TEMP/release/notes.md"
+          cp "$MSI" "$RUNNER_TEMP/release/"
+          cp desktop/dist/latest.json "$RUNNER_TEMP/release/latest.json"
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/release/Toolbox-Setup-v${VERSION}.msi" \
+            --title "全能工具箱桌面端 v${VERSION}" \
+            --notes-file "$RUNNER_TEMP/release/notes.md"
+
+      - name: Publish update index
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # make_installer.py rewrote the tracked index in place; the prepared copy
+          # is already in RUNNER_TEMP, so restore the tag version before switching.
+          git restore desktop/dist/latest.json
+          git fetch origin main
+          git checkout -B main origin/main
+          cp "$RUNNER_TEMP/release/latest.json" desktop/dist/latest.json
+          git add desktop/dist/latest.json
+          if git diff --cached --quiet; then
+            echo "update index already current"
+            exit 0
+          fi
+          git commit -m "chore(release): publish desktop v${VERSION} index"
+          for attempt in 1 2 3 4 5; do
+            if git push origin main; then
+              exit 0
+            fi
+            git pull --rebase origin main
+          done
+          echo "::error::Failed to push desktop/dist/latest.json to main"
+          exit 1
+
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/codesign.pfx"

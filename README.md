@@ -116,6 +116,29 @@ cd web/front && npm install && npm run dev     # 前端开发
 cd web/back  && dotnet run                     # 后端
 ```
 
+## 发布
+
+版本号只在 `version.json` 里改，Gradle、MSBuild、安装包和更新索引都从这里取值。发布由 tag 触发：
+
+1. 更新 `version.json`。只发一端时改对应版本；两端一起发时把两个版本放在同一个提交里，Android 同时递增 `versionCode`。
+2. 打附注 tag。tag 正文会作为 Release 说明；正文为空时自动取上一个同平台 tag 到当前 tag 之间的提交标题：
+
+   ```bash
+   git tag -a v1.8.0 -F android-notes.md
+   git tag -a desktop-v1.7.0 -F desktop-notes.md
+   git push origin main v1.8.0 desktop-v1.7.0
+   ```
+
+3. GitHub Actions 会：
+   - 校验 tag 与 `version.json` 完全一致；已存在 Release 的 tag 直接失败，已发布的 tag 不允许移动或复用；
+   - 构建 Android 签名包 `VSP-Parse-v<版本>.apk` 与 `Toolbox-Setup-v<版本>.msi`；
+   - 创建 GitHub Release；
+   - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引。
+
+Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp-release.keystore` 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。桌面端 MSI 默认不签 Authenticode；配置 `WINDOWS_CERTIFICATE_BASE64`（PFX 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 后会在打包后自动签名并重新计算索引哈希。
+
+索引提交需要 Actions 对 `main` 有推送权限；如果分支保护禁止机器人推送，需要放行 GitHub Actions，或手动把构建产物对应的 `latest.json` 提交到 `main`。GitHub Actions 只更新 GitHub 仓库；Gitee 镜像的 Release 与 `latest.json` 仍需手动同步，客户端会在 Gitee 不可用时回退到 GitHub 源。
+
 ## 版本
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
