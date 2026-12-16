@@ -340,6 +340,17 @@ public final class LanCore {
         }
     }
 
+    /** 被控端当前焦点是否在可编辑输入框里；用于远程键盘提示。 */
+    public boolean isRemoteTextFocused(Device d) {
+        if (d == null) return false;
+        try {
+            String r = nullToEmpty(httpGetRaw(signedUrl(d, "/text-focus", null, "GET", null)));
+            return "1".equals(r.trim());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public void start() {
         if (running) return;
         running = true;

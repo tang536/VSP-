@@ -287,6 +287,18 @@
                             android:padding="7dp"
                             android:scaleType="centerInside"
                             android:src="@drawable/ic_screenshot" />
+
+                        <!-- 手机输入法桥接：把文字 / 回车 / 退格发到电脑焦点 -->
+                        <ImageButton
+                            android:id="@+id/lan_keyboard_quick"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/lan_orb"
+                            android:contentDescription="远程键盘"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_keyboard" />
                     </LinearLayout>
 
                     <ImageButton
@@ -318,6 +330,81 @@
                     android:src="@drawable/ic_tune" />
             </com.vsp.app.SixteenNineFrameLayout>
         </com.vsp.app.SixteenNineFrameLayout>
+
+        <!-- 远程键盘：中文 / emoji 走 Unicode 注入到电脑当前焦点，回车 / 退格单独发 -->
+        <LinearLayout
+            android:id="@+id/lan_text_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="#ffffff"
+            android:tag="card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/lan_text_input"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="#f2f2ed"
+                android:hint="输入文字，发送到电脑焦点框"
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:tag="input"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/lan_text_back"
+                android:layout_width="38dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f2f2ed"
+                android:contentDescription="退格"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:tag="soft_btn"
+                android:text="⌫"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/lan_text_enter"
+                android:layout_width="38dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f2f2ed"
+                android:contentDescription="回车"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:tag="soft_btn"
+                android:text="↵"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/lan_text_send"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f5c518"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="52dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:tag="accent_bg"
+                android:text="发送"
+                android:textColor="#1d1b13"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <!-- 文件浏览：与预览区上下分栏，不再覆盖预览 -->
         <ScrollView
@@ -523,6 +610,17 @@
                     android:padding="7dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_screenshot" />
+
+                <ImageButton
+                    android:id="@+id/lan_keyboard_full"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/lan_orb"
+                    android:contentDescription="远程键盘"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_keyboard" />
             </LinearLayout>
 
             <ImageButton
@@ -538,6 +636,85 @@
                 android:src="@drawable/ic_fullscreen_exit" />
 
         </FrameLayout>
+
+        <!-- 全屏远程键盘：浮在画面底部，不随控件自动隐藏一起消失 -->
+        <LinearLayout
+            android:id="@+id/lan_text_bar_full"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="10dp"
+            android:background="#ffffff"
+            android:elevation="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:tag="panel"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/lan_text_input_full"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="#f2f2ed"
+                android:hint="输入文字，发送到电脑焦点框"
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:tag="input"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/lan_text_back_full"
+                android:layout_width="38dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f2f2ed"
+                android:contentDescription="退格"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:tag="soft_btn"
+                android:text="⌫"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/lan_text_enter_full"
+                android:layout_width="38dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f2f2ed"
+                android:contentDescription="回车"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:tag="soft_btn"
+                android:text="↵"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/lan_text_send_full"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="#f5c518"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="52dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:tag="accent_bg"
+                android:text="发送"
+                android:textColor="#1d1b13"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <!-- 全屏常驻手柄：同样放在浮层外，控件自动隐藏后仍可唤出。 -->
         <ImageButton

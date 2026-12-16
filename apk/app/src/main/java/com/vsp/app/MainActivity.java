@@ -325,6 +325,10 @@ public class MainActivity extends Activity {
     private FrameLayout lanFullscreenHost;
     private View lanDeviceRoot, lanDeviceHeader, lanControlOverlay, lanFullscreenOverlay;
     private TextView lanControlLoading;
+    /** 手机输入法 → 电脑焦点框的桥接条（竖屏 / 全屏各一条） */
+    private View lanTextBar, lanTextBarFull;
+    private EditText lanTextInput, lanTextInputFull;
+    private ImageButton lanKeyboardQuick, lanKeyboardFull;
     private int lanRootPadL, lanRootPadT, lanRootPadR, lanRootPadB;
     private boolean lanRootPaddingSaved;
     private boolean lanRootFitsSaved;
@@ -2868,6 +2872,33 @@ public class MainActivity extends Activity {
         lanFullscreenExitButton.setOnClickListener(v -> setLanFullscreen(false));
         if (lanScreenshotButton != null) lanScreenshotButton.setOnClickListener(v -> saveLanScreenshot());
         if (lanScreenshotButtonFull != null) lanScreenshotButtonFull.setOnClickListener(v -> saveLanScreenshot());
+        // 远程键盘：中文 / emoji 由输入法组词后整段注入电脑焦点，回车、退格单独发送
+        lanTextBar = pageLanDevice.findViewById(R.id.lan_text_bar);
+        lanTextInput = pageLanDevice.findViewById(R.id.lan_text_input);
+        lanTextBarFull = pageLanDevice.findViewById(R.id.lan_text_bar_full);
+        lanTextInputFull = pageLanDevice.findViewById(R.id.lan_text_input_full);
+        lanKeyboardQuick = pageLanDevice.findViewById(R.id.lan_keyboard_quick);
+        lanKeyboardFull = pageLanDevice.findViewById(R.id.lan_keyboard_full);
+        if (lanKeyboardQuick != null) lanKeyboardQuick.setOnClickListener(v -> toggleLanTextBar());
+        if (lanKeyboardFull != null) lanKeyboardFull.setOnClickListener(v -> toggleLanTextBar());
+        bindLanTextBar(lanTextBar, lanTextInput,
+                R.id.lan_text_send, R.id.lan_text_back, R.id.lan_text_enter);
+        bindLanTextBar(lanTextBarFull, lanTextInputFull,
+                R.id.lan_text_send_full, R.id.lan_text_back_full, R.id.lan_text_enter_full);
+        if (lanTextBarFull != null) {
+            // 全屏是 edge-to-edge，adjustResize 不生效；把输入条顶到输入法上方。
+            final int textBarBaseMargin = dp(10);
+            ViewCompat.setOnApplyWindowInsetsListener(lanTextBarFull, (v, insets) -> {
+                int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
+                int want = Math.max(textBarBaseMargin, ime + dp(6));
+                if (lp.bottomMargin != want) {
+                    lp.bottomMargin = want;
+                    v.setLayoutParams(lp);
+                }
+                return insets;
+            });
+        }
         if (lanMonitorQuick != null) lanMonitorQuick.setOnClickListener(v -> showLanMonitorPicker());
         if (lanMonitorFull != null) lanMonitorFull.setOnClickListener(v -> showLanMonitorPicker());
         // 退出远控统一走系统返回键；控制画面不再放红色 X，避免压住画面。
@@ -5322,6 +5353,7 @@ public class MainActivity extends Activity {
         if (lanScreen != null) lanScreen.setCursorVisible(false);
         if (lanScreenFull != null) lanScreenFull.setCursorVisible(false);
         if (lanControlPanel != null) lanControlPanel.setVisibility(View.GONE);
+        setLanTextBarVisible(false);
         if (lanDeviceGlyph != null) lanDeviceGlyph.setVisibility(View.VISIBLE);
         hideLanControlsNow();
         setLanPageImmersive(false);
@@ -5687,6 +5719,8 @@ public class MainActivity extends Activity {
         // 连点“进入全屏”会在旋转尚未完成时再次改方向，部分机型会重建 Activity；
         // 退出全屏必须始终放行，否则停止远控时可能把全屏层留在页面上。
         if (on && lanFullscreenChanging) return;
+        // 切换方向前先收起输入条，避免竖屏输入框留在全屏黑底下面
+        setLanTextBarVisible(false);
         if (on) {
             lanFullscreenChanging = true;
             ui.postDelayed(() -> lanFullscreenChanging = false, 500);
@@ -5860,6 +5894,160 @@ public class MainActivity extends Activity {
             synchronized (lanInputLock) {
                 lanInputQueue.add(o);
             }
+        } catch (Throwable ignored) { }
+    }
+
+    // ---------------- 远程键盘 / 输入法桥接 ----------------
+
+    /** 竖屏和全屏各有一条输入条，按当前模式取用，避免全屏时被黑底盖住。 */
+    private View activeLanTextBar() {
+        return lanFullscreen && lanTextBarFull != null ? lanTextBarFull : lanTextBar;
+    }
+
+    private EditText activeLanTextInput() {
+        return lanFullscreen && lanTextInputFull != null ? lanTextInputFull : lanTextInput;
+    }
+
+    private void bindLanTextBar(View bar, EditText input, int sendId, int backId, int enterId) {
+        if (bar == null || input == null) return;
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                sendLanImeText(input);
+                return true;
+            }
+            return false;
+        });
+        View send = bar.findViewById(sendId);
+        if (send != null) send.setOnClickListener(v -> sendLanImeText(input));
+        View back = bar.findViewById(backId);
+        if (back != null) back.setOnClickListener(v -> {
+            queueLanKey("backspace");
+            input.requestFocus();
+        });
+        View enter = bar.findViewById(enterId);
+        if (enter != null) enter.setOnClickListener(v -> {
+            queueLanKey("enter");
+            input.requestFocus();
+        });
+    }
+
+    /** 控制画面上的键盘按钮：展开/收起输入条，并自动弹出手机输入法。 */
+    private void toggleLanTextBar() {
+        View bar = activeLanTextBar();
+        if (bar == null) return;
+        setLanTextBarVisible(bar.getVisibility() != View.VISIBLE);
+    }
+
+    private void setLanTextBarVisible(boolean show) {
+        if (!show) {
+            if (lanTextBar != null) lanTextBar.setVisibility(View.GONE);
+            if (lanTextBarFull != null) lanTextBarFull.setVisibility(View.GONE);
+            if (lanTextInput != null) {
+                lanTextInput.clearFocus();
+                lanTextInput.setText("");
+            }
+            if (lanTextInputFull != null) {
+                lanTextInputFull.clearFocus();
+                lanTextInputFull.setText("");
+            }
+            hideLanIme();
+            return;
+        }
+        View bar = activeLanTextBar();
+        EditText input = activeLanTextInput();
+        if (bar == null || input == null) return;
+        // 只显示当前方向对应的那一条，避免隐藏的那条抢焦点或把输入法带出来
+        if (lanTextBar != null && lanTextBar != bar) lanTextBar.setVisibility(View.GONE);
+        if (lanTextBarFull != null && lanTextBarFull != bar) lanTextBarFull.setVisibility(View.GONE);
+        bar.setVisibility(View.VISIBLE);
+        input.setHint("先把光标点到电脑上的输入框，再在这里输入");
+        input.requestFocus();
+        input.postDelayed(() -> {
+            try {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            } catch (Throwable ignored) { }
+        }, 120);
+        refreshLanTextFocusHint();
+    }
+
+    private void hideLanIme() {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null && focus != null)
+                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+    }
+
+    /** 电脑当前焦点是不是输入框：不是就先提示用户点一下画面里的输入框。 */
+    private void refreshLanTextFocusHint() {
+        final LanCore core = lan;
+        final LanCore.Device dev = lanSelected;
+        final View bar = activeLanTextBar();
+        final EditText input = activeLanTextInput();
+        if (core == null || dev == null || bar == null || input == null) return;
+        new Thread(() -> {
+            final boolean focused = core.isRemoteTextFocused(dev);
+            ui.post(() -> {
+                if (input != activeLanTextInput()
+                        || bar.getVisibility() != View.VISIBLE) return;
+                input.setHint(focused
+                        ? "已对准电脑输入框，输入后按发送"
+                        : "先把光标点到电脑上的输入框，再在这里输入");
+            });
+        }, "lan-text-focus").start();
+    }
+
+    /** 发送输入条里的整段文字；输入法组词完成后一次注入，中文 / emoji 都不会拆坏。 */
+    private void sendLanImeText(EditText input) {
+        if (input == null) return;
+        if (!lanControlling) {
+            Toast.makeText(this, "请先开始远程控制", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String text = input.getText().toString();
+        if (text.trim().isEmpty()) {
+            Toast.makeText(this, "输入内容为空", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        queueLanText(text);
+        input.setText("");
+        // 保持焦点和输入法，聊天窗口可以连续发下一句
+        input.requestFocus();
+    }
+
+    private void queueLanText(String text) {
+        if (text == null || text.isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("a", "text");
+            o.put("t", text);
+            synchronized (lanInputLock) {
+                lanInputQueue.add(o);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void queueLanKey(String key) {
+        if (key == null || key.isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("a", "key");
+            o.put("k", key);
+            synchronized (lanInputLock) {
+                lanInputQueue.add(o);
+            }
+            // 退格 / 回车后电脑上的输入框仍在焦点，继续让输入法保持展开
+            EditText input = activeLanTextInput();
+            if (input != null) input.requestFocus();
         } catch (Throwable ignored) { }
     }
 
@@ -7049,6 +7237,12 @@ public class MainActivity extends Activity {
 
     /** 返回键统一入口：旧系统走 onBackPressed，Android 13+ 走 OnBackInvokedCallback。 */
     private void handleBackPressed() {
+        // 远程键盘展开时先收键盘，不要一次返回就把远控断掉
+        if ((lanTextBar != null && lanTextBar.getVisibility() == View.VISIBLE)
+                || (lanTextBarFull != null && lanTextBarFull.getVisibility() == View.VISIBLE)) {
+            setLanTextBarVisible(false);
+            return;
+        }
         if (lanFullscreen) {
             // 远控全屏下按返回直接结束远控，避免退回竖屏内嵌画面留下上下大黑边。
             if (lanControlling) stopLanControlAndShowDevice();
