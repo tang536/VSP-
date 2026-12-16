@@ -175,10 +175,19 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_ICON = 1008;
     private static final int REQ_SUBTITLE = 1010;
     private static final int REQ_COOKIE_FILE = 1009;
+    private static final int REQ_GALLERY_PERM = 1011;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
     private static final String RECENT_KEY = "vsp_recent";
+    /** 下载完成后把文件复制进系统媒体库（相册 / 视频 / 音乐 App 可见） */
+    private static final String KEY_GALLERY_EXPORT = "gallery_export";
+    /** 已成功同步过的任务指纹：taskId|文件名|大小，避免每次轮询重复复制 */
+    private static final String KEY_GALLERY_EXPORTED = "gallery_exported_keys";
+    /** 首次升级提示过的旧任务：用户没点同步时不要被后续轮询自动补导出 */
+    private static final String KEY_GALLERY_HANDLED = "gallery_handled_keys";
+    /** 升级后第一次运行只提示一次“旧下载是否同步”，避免不声不响占满存储 */
+    private static final String KEY_GALLERY_BACKLOG_CHECKED = "gallery_backlog_checked";
     /** 系统分享 / 浏览器打开传进来的 Intent，等 Python 引擎就绪后再处理 */
     private Intent pendingIntent;
     /** 恢复的解析结果已过期，等 Python 就绪后自动重新解析 */
@@ -393,10 +402,19 @@ public class MainActivity extends Activity {
     private TextView dirPath, queueSummary, updateVersion, accentValue, appIconValue;
     private ImageView appIconPreview;
     private ProgressBar updateProgress;
-    private Switch themeSwitch, silentSwitch;
+    private Switch themeSwitch, silentSwitch, gallerySwitch;
     /** 一键静音：开启后 VSP 内所有播放器音量强制为 0，不受系统音量影响 */
     private boolean silentMode = false;
     private boolean suppressSilentSwitch = false;
+    private boolean suppressGallerySwitch = false;
+    /** 相册同步：单线程顺序复制，避免同时开多个大文件占满 IO */
+    private final Object galleryLock = new Object();
+    private final java.util.concurrent.ConcurrentLinkedQueue<String[]> galleryQueue =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final Set<String> galleryQueued = Collections.synchronizedSet(new HashSet<>());
+    private Thread galleryWorker;
+    private boolean galleryPermRequested = false;
+    private List<JSONObject> pendingLegacyGallery;
     private volatile boolean checkingUpdate = false;
     private String latestApkUrl = "", latestVersion = "", latestNotes = "", latestDate = "",
             latestSource = "github";
@@ -1478,6 +1496,31 @@ public class MainActivity extends Activity {
         pageSettings.findViewById(R.id.row_silent).setOnClickListener(v -> setSilentMode(!silentMode));
         silentSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressSilentSwitch) setSilentMode(checked);
+        });
+
+        // 下载后同步相册：私有下载目录不会被系统媒体库索引，复制一份到公共媒体集合
+        gallerySwitch = pageSettings.findViewById(R.id.gallery_switch);
+        suppressGallerySwitch = true;
+        gallerySwitch.setChecked(prefs == null || prefs.getBoolean(KEY_GALLERY_EXPORT, true));
+        suppressGallerySwitch = false;
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                gallerySwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
+                gallerySwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
+            } catch (Throwable ignored) {
+            }
+        }
+        pageSettings.findViewById(R.id.row_gallery).setOnClickListener(
+                v -> gallerySwitch.setChecked(!gallerySwitch.isChecked()));
+        gallerySwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (suppressGallerySwitch) return;
+            if (prefs != null) prefs.edit().putBoolean(KEY_GALLERY_EXPORT, checked).apply();
+            if (checked) {
+                // 手动重新打开时，把当前已完成但还没同步的文件补一遍
+                queueGalleryExports(finishedTasks, true);
+            } else {
+                Toast.makeText(this, "下载后不再复制到相册", Toast.LENGTH_SHORT).show();
+            }
         });
 
         // 命名模板与解析缓存有效期移到独立弹窗，主界面只保留入口（防止误触）
@@ -6683,6 +6726,10 @@ public class MainActivity extends Activity {
                     silentSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
                     silentSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
                 }
+                if (gallerySwitch != null) {
+                    gallerySwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
+                    gallerySwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -7329,6 +7376,19 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "未授予局域网权限，无法发现和传输文件", Toast.LENGTH_LONG).show();
                 if (lanStatusText != null)
                     lanStatusText.setText("未授予局域网权限，点「刷新」去系统设置允许「附近的设备」");
+            }
+            return;
+        }
+        if (requestCode == REQ_GALLERY_PERM) {
+            List<JSONObject> pending = pendingLegacyGallery;
+            pendingLegacyGallery = null;
+            galleryPermRequested = false;
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                if (pending != null) queueGalleryExports(pending, true);
+            } else {
+                Toast.makeText(this, "未授予存储权限，无法把下载同步到系统相册", Toast.LENGTH_LONG).show();
             }
             return;
         }
@@ -14424,7 +14484,208 @@ public class MainActivity extends Activity {
                 ui.post(this::ensureNotificationPermission);
             }
             ui.post(() -> renderTasks(active, finished));
+            // 相册同步放在 UI 渲染之后：复制大文件比较慢，绝不能占着主线程
+            syncGalleryFinished(finished);
         } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------- 相册同步 ----------------
+
+    /**
+     * 下载目录在 Android/data 下，系统媒体库不会索引，相册自然看不到。
+     * 完成的任务在这里排进复制队列，由后台线程写进公共媒体集合。
+     */
+    private void syncGalleryFinished(List<JSONObject> finished) {
+        if (prefs == null) return;
+        List<JSONObject> candidates = galleryCandidates(finished);
+        if (candidates.isEmpty()) return;
+        if (!prefs.getBoolean(KEY_GALLERY_BACKLOG_CHECKED, false)) {
+            prefs.edit().putBoolean(KEY_GALLERY_BACKLOG_CHECKED, true).apply();
+            if (!prefs.getBoolean(KEY_GALLERY_EXPORT, true)) return;
+            // 升级前已经下好的文件不默认复制（可能有几十 GB），只提示一次由用户决定
+            long total = 0;
+            for (JSONObject o : candidates) {
+                File f = downloadedFileOf(o.optString("filename", ""));
+                if (f != null) total += f.length();
+            }
+            final List<JSONObject> backlog = new ArrayList<>(candidates);
+            final long totalBytes = total;
+            // 先记成「用户待决定」：后续轮询不会绕过弹窗把旧文件直接复制掉
+            markGalleryHandled(backlog);
+            ui.post(() -> showGalleryBacklogDialog(backlog, totalBytes));
+            return;
+        }
+        if (!prefs.getBoolean(KEY_GALLERY_EXPORT, true)) return;
+        queueGalleryExports(candidates, false);
+    }
+
+    /** 已完成、本地存在、并且属于相册类型（视频 / 音频 / 图片）的任务。 */
+    private List<JSONObject> galleryCandidates(List<JSONObject> finished) {
+        List<JSONObject> out = new ArrayList<>();
+        if (finished == null) return out;
+        for (JSONObject o : finished) {
+            if (o == null || !"done".equals(o.optString("status", ""))) continue;
+            File f = downloadedFileOf(o.optString("filename", ""));
+            if (f == null || !f.isFile() || f.length() <= 0) continue;
+            if (GalleryExporter.mimeOf(f.getName()) == null) continue;
+            out.add(o);
+        }
+        return out;
+    }
+
+    /** 任务指纹：重试后重新生成的文件大小会变，需要重新同步一份。 */
+    private String galleryKey(JSONObject o, File f) {
+        return o.optString("taskId", "") + "|" + f.getName() + "|" + f.length();
+    }
+
+    private void showGalleryBacklogDialog(List<JSONObject> backlog, long totalBytes) {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("同步到系统相册")
+                .setMessage("检测到 " + backlog.size() + " 个之前下载的文件（" + humanSize(totalBytes)
+                        + "）。\n\n应用私有目录不会被相册索引，需要复制一份到相册才能直接打开。"
+                        + "以后的新下载会自动同步。")
+                .setPositiveButton("同步", (d, w) -> queueGalleryExports(backlog, true))
+                .setNegativeButton("暂不", null)
+                .show();
+    }
+
+    /**
+     * 把任务排进相册复制队列。manual=true 是用户明确点「同步」，此时即使开关关闭也执行。
+     */
+    private void queueGalleryExports(List<JSONObject> tasks, boolean manual) {
+        if (prefs == null) return;
+        if (!manual && !prefs.getBoolean(KEY_GALLERY_EXPORT, true)) return;
+        // Android 9 及以下没有分区存储，写公共目录需要存储权限
+        if (Build.VERSION.SDK_INT < 29
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (!galleryPermRequested) {
+                galleryPermRequested = true;
+                pendingLegacyGallery = tasks == null ? null : new ArrayList<>(tasks);
+                // requestPermissions 必须在主线程发起；这里也可能是队列轮询线程
+                ui.post(() -> {
+                    if (isFinishing()) return;
+                    requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                            REQ_GALLERY_PERM);
+                });
+            }
+            return;
+        }
+        Set<String> exported = prefs.getStringSet(KEY_GALLERY_EXPORTED, Collections.emptySet());
+        Set<String> handled = prefs.getStringSet(KEY_GALLERY_HANDLED, Collections.emptySet());
+        int added = 0;
+        synchronized (galleryLock) {
+            if (tasks != null) {
+                for (JSONObject o : tasks) {
+                    if (o == null) continue;
+                    File f = downloadedFileOf(o.optString("filename", ""));
+                    if (f == null || !f.isFile() || f.length() <= 0) continue;
+                    if (GalleryExporter.mimeOf(f.getName()) == null) continue;
+                    String key = galleryKey(o, f);
+                    // 手动「同步」无视等待处理标记；自动同步要尊重用户之前的「暂不」
+                    if (!manual && handled.contains(key)) continue;
+                    if (exported.contains(key) || galleryQueued.contains(key)) continue;
+                    galleryQueued.add(key);
+                    galleryQueue.add(new String[]{key, f.getAbsolutePath()});
+                    added++;
+                }
+            }
+            if (!galleryQueue.isEmpty() && galleryWorker == null) {
+                startGalleryWorkerLocked();
+            }
+        }
+        if (manual && added == 0) {
+            Toast.makeText(this, "没有需要同步的已完成文件", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startGalleryWorkerLocked() {
+        galleryWorker = new Thread(() -> {
+            int ok = 0, fail = 0;
+            String lastError = "";
+            while (true) {
+                String[] item;
+                synchronized (galleryLock) {
+                    item = galleryQueue.poll();
+                    if (item == null) {
+                        galleryWorker = null;
+                        break;
+                    }
+                }
+                File f = new File(item[1]);
+                boolean success = false;
+                for (int attempt = 0; attempt < 2 && !success; attempt++) {
+                    try {
+                        GalleryExporter.export(getApplicationContext(), f);
+                        success = true;
+                    } catch (Throwable t) {
+                        lastError = t.getMessage() == null ? "" : t.getMessage();
+                        if (attempt == 0) {
+                            try {
+                                Thread.sleep(800);
+                            } catch (InterruptedException ignored) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (success) {
+                    markGalleryExported(item[0]);
+                    ok++;
+                } else {
+                    fail++;
+                }
+                galleryQueued.remove(item[0]);
+            }
+            final int okCount = ok, failCount = fail;
+            final String error = lastError;
+            if (okCount == 0 && failCount == 0) return;
+            ui.post(() -> {
+                if (isFinishing()) return;
+                if (failCount == 0) {
+                    Toast.makeText(this, "已同步 " + okCount + " 个文件到系统相册", Toast.LENGTH_SHORT).show();
+                } else if (okCount == 0) {
+                    Toast.makeText(this, "同步相册失败：" + (error.isEmpty() ? "请检查存储空间" : error),
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "已同步 " + okCount + " 个，另有 " + failCount + " 个失败",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "gallery-export");
+        galleryWorker.start();
+    }
+
+    private void markGalleryExported(String key) {
+        if (prefs == null) return;
+        synchronized (galleryLock) {
+            Set<String> done = new HashSet<>(
+                    prefs.getStringSet(KEY_GALLERY_EXPORTED, Collections.emptySet()));
+            done.add(key);
+            Set<String> handled = new HashSet<>(
+                    prefs.getStringSet(KEY_GALLERY_HANDLED, Collections.emptySet()));
+            handled.remove(key);
+            prefs.edit()
+                    .putStringSet(KEY_GALLERY_EXPORTED, done)
+                    .putStringSet(KEY_GALLERY_HANDLED, handled)
+                    .apply();
+        }
+    }
+
+    /** 旧任务在用户选择「暂不」后保持不自动同步；手动点同步时会无视这个标记。 */
+    private void markGalleryHandled(List<JSONObject> tasks) {
+        if (prefs == null || tasks == null || tasks.isEmpty()) return;
+        synchronized (galleryLock) {
+            Set<String> handled = new HashSet<>(
+                    prefs.getStringSet(KEY_GALLERY_HANDLED, Collections.emptySet()));
+            for (JSONObject o : tasks) {
+                if (o == null) continue;
+                File f = downloadedFileOf(o.optString("filename", ""));
+                if (f != null && f.isFile()) handled.add(galleryKey(o, f));
+            }
+            prefs.edit().putStringSet(KEY_GALLERY_HANDLED, handled).apply();
         }
     }
 
