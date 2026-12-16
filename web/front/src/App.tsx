@@ -24,6 +24,8 @@ type ParseResult = {
   description: string
   webpageUrl: string
   source?: string
+  playlistCount?: number
+  pageCount?: number
   videos: Format[]
   audios: Format[]
   images: Format[]
@@ -57,6 +59,12 @@ type HistoryEntry = {
   source: string
   time: string
   favorite: boolean
+}
+
+type PlaylistItem = {
+  url: string
+  title: string
+  source: string
 }
 
 const API = ''
@@ -179,6 +187,12 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light')
   const [page, setPage] = useState<'home' | 'me'>('home')
   const [saveDir, setSaveDir] = useState('')
+  // 本次解析的原始链接，以及合集/频道选条目面板
+  const [parsedUrl, setParsedUrl] = useState('')
+  const [playlistItems, setPlaylistItems] = useState<PlaylistItem[] | null>(null)
+  const [playlistChecked, setPlaylistChecked] = useState<boolean[]>([])
+  const [playlistLoading, setPlaylistLoading] = useState(false)
+  const [playlistAdding, setPlaylistAdding] = useState(false)
   // 每一行格式对应的下载任务，点「下载」立刻能看到进度，不用切到「我的」
   const [rowTasks, setRowTasks] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<HistoryEntry[]>([])
@@ -245,6 +259,9 @@ function App() {
     if (!link || parsing) return
     setError('')
     setResult(null)
+    setParsedUrl(link)
+    setPlaylistItems(null)
+    setPlaylistChecked([])
     setTab('videos')
     setParsing(true)
     const ask = () =>
@@ -265,6 +282,8 @@ function App() {
       }
       if (!r.ok) throw new Error(data?.detail || '解析失败')
       setResult(data)
+      setPlaylistItems(null)
+      setPlaylistChecked([])
       refreshHistory()
     } catch (e: any) {
       setError(e?.message || '解析失败')
@@ -292,7 +311,7 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          url: result.webpageUrl || url,
+          url: result.webpageUrl || parsedUrl || url,
           formatId: fmt.formatId,
           kind,
           directUrl: fmt.url,
@@ -313,9 +332,69 @@ function App() {
     }
   }
 
+  async function onLoadPlaylist() {
+    const target = (result?.webpageUrl || parsedUrl || url).trim()
+    if (!target) return
+    setPlaylistLoading(true)
+    try {
+      const r = await fetch(`${API}/api/playlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: target, limit: 200 }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '读取合集失败')
+      const items: PlaylistItem[] = Array.isArray(data.items) ? data.items : []
+      setPlaylistItems(items)
+      setPlaylistChecked(items.map(() => true))
+      setToast(items.length > 0 ? `已读取 ${items.length} 个条目，可勾选后加入队列` : '这个链接没有可选的合集条目')
+    } catch (e: any) {
+      setToast(`读取合集失败：${e?.message || '请重试'}`)
+    } finally {
+      setPlaylistLoading(false)
+    }
+  }
+
+  function togglePlaylistItem(index: number) {
+    setPlaylistChecked(prev => prev.map((v, i) => (i === index ? !v : v)))
+  }
+
+  function setAllPlaylist(value: boolean) {
+    setPlaylistChecked((playlistItems || []).map(() => value))
+  }
+
+  async function onAddSelectedPlaylist() {
+    if (!playlistItems) return
+    const picked = playlistItems.filter((_, i) => playlistChecked[i])
+    if (picked.length === 0) {
+      setToast('请至少选择一个条目')
+      return
+    }
+    setPlaylistAdding(true)
+    try {
+      const r = await fetch(`${API}/api/playlist/download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: picked, saveDir, kind: 'video' }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '加入队列失败')
+      const parts = [`已加入 ${data.count ?? 0} 个合集条目`]
+      if (data.skipped > 0) parts.push(`${data.skipped} 个已在队列`)
+      if (data.failed > 0) parts.push(`${data.failed} 个失败`)
+      setToast(parts.join('，'))
+      if (data.error) setError(`部分合集条目加入失败：${data.error}`)
+      refreshTasks()
+    } catch (e: any) {
+      setToast(`加入队列失败：${e?.message || '请重试'}`)
+    } finally {
+      setPlaylistAdding(false)
+    }
+  }
+
   function onPreview(fmt: Format, kind: string) {
     if (!result) return
-    const pageUrl = result.webpageUrl || url
+    const pageUrl = result.webpageUrl || parsedUrl || url
     if (kind === 'images') {
       setPreview({ kind, url: proxyUrl(fmt.url, pageUrl), title: result.title })
       return
@@ -558,6 +637,7 @@ function App() {
     { key: 'audios', label: `音频 ${result?.audios.length ? `(${result.audios.length})` : ''}`, data: result?.audios || [] },
     { key: 'images', label: `图片 ${result?.images.length ? `(${result.images.length})` : ''}`, data: result?.images || [] },
   ]
+  const selectedPlaylistCount = playlistChecked.filter(Boolean).length
 
   return (
     <div className="shell">
@@ -601,10 +681,66 @@ function App() {
                   <div className="meta-row">
                     {result.uploader && <span className="chip">{result.uploader}</span>}
                     {result.duration > 0 && <span className="chip">{fmtDuration(result.duration)}</span>}
+                    {(result.playlistCount ?? 0) > 1 && <span className="chip">合集 · {result.playlistCount} 条</span>}
+                    {(result.pageCount ?? 0) > 1 && <span className="chip">多 P · {result.pageCount} P</span>}
                   </div>
                   {result.description && <p className="desc">{result.description}</p>}
                 </div>
               </div>
+
+              <div className="playlist-toolbar">
+                <button className="ghost-btn small" onClick={onLoadPlaylist} disabled={playlistLoading}>
+                  {playlistLoading ? '正在读取合集…' : '合集 / 频道选条目'}
+                </button>
+                <span className="playlist-hint">支持播放列表、合集、频道主页与 B 站多 P，可勾选后批量入队</span>
+              </div>
+
+              {playlistItems && (
+                <div className="playlist-panel">
+                  <div className="playlist-head">
+                    <span className="playlist-title">合集条目 <span className="me-count">{playlistItems.length}</span></span>
+                    <div className="toolbar">
+                      <button className="ghost-btn small" onClick={() => setAllPlaylist(true)}>全选</button>
+                      <button className="ghost-btn small" onClick={() => setAllPlaylist(false)}>全不选</button>
+                      <button
+                        className="ghost-btn small"
+                        onClick={() => { setPlaylistItems(null); setPlaylistChecked([]) }}
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
+                  {playlistItems.length === 0 ? (
+                    <div className="empty">没有可选择的条目</div>
+                  ) : (
+                    <div className="playlist-list">
+                      {playlistItems.map((it, i) => (
+                        <label className="playlist-row" key={`${it.url}-${i}`}>
+                          <input
+                            type="checkbox"
+                            checked={playlistChecked[i] ?? true}
+                            onChange={() => togglePlaylistItem(i)}
+                          />
+                          <span className="playlist-index">{i + 1}</span>
+                          <span className="playlist-name" title={it.title || it.url}>{it.title || it.url}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {playlistItems.length > 0 && (
+                    <div className="playlist-foot">
+                      <span className="playlist-count">已选择 {selectedPlaylistCount} / {playlistItems.length}</span>
+                      <button
+                        className="primary-btn small"
+                        disabled={selectedPlaylistCount === 0 || playlistAdding}
+                        onClick={onAddSelectedPlaylist}
+                      >
+                        {playlistAdding ? '加入中…' : `加入所选 (${selectedPlaylistCount})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="tabs">
                 {lists.map(t => (

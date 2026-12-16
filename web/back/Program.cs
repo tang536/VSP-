@@ -85,6 +85,49 @@ static string ResolveDataDir()
     }
 }
 
+static bool LooksLikeChannelUrl(string url)
+{
+    if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var uri)) return false;
+    var host = (uri.Host ?? "").ToLowerInvariant();
+    var path = (uri.AbsolutePath ?? "").TrimEnd('/').ToLowerInvariant();
+    if (host.EndsWith("space.bilibili.com")) return true;
+    if (host.EndsWith("youtube.com") || host.EndsWith("youtu.be"))
+        return path.StartsWith("/@") || path.StartsWith("/channel/") || path.StartsWith("/c/")
+            || path.StartsWith("/user/") || path.EndsWith("/videos") || path.EndsWith("/shorts")
+            || path.EndsWith("/streams") || path.EndsWith("/playlists");
+    if (host.EndsWith("douyin.com") || host.EndsWith("iesdouyin.com"))
+        return path.Contains("/user/");
+    return path.Contains("/channel/") || path.Contains("/@");
+}
+
+static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistItemsAsync(string url, int limit)
+{
+    var json = await VspBridge.PlaylistAsync(url, limit);
+    using var doc = JsonDocument.Parse(json);
+    var root = doc.RootElement;
+    if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
+        st.GetString() == "error")
+    {
+        var msg = root.TryGetProperty("error", out var ev) && ev.ValueKind == JsonValueKind.String
+            ? ev.GetString() : "读取合集失败";
+        return (new List<PlaylistItemDto>(), string.IsNullOrWhiteSpace(msg) ? "读取合集失败" : msg);
+    }
+    var list = new List<PlaylistItemDto>();
+    if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+    {
+        foreach (var it in arr.EnumerateArray())
+        {
+            if (it.ValueKind != JsonValueKind.Object) continue;
+            string S(string k) => it.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "" : "";
+            var u = S("url");
+            if (!string.IsNullOrWhiteSpace(u)) list.Add(new PlaylistItemDto(u, S("title"), S("source")));
+        }
+    }
+    if (list.Count > limit) list = list.Take(limit).ToList();
+    return (list, null);
+}
+
 var dataDir = ResolveDataDir();
 var store = new WebStore(dataDir);
 var versions = VersionInfo.Load(contentRoot);
@@ -135,33 +178,142 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, WebStore webStore
 {
     if (string.IsNullOrWhiteSpace(req.Url))
         return Results.BadRequest(new { detail = "URL 不能为空" });
+    Exception? firstError = null;
+    // 频道 / UP 主主页直接交给 App 引擎扁平展开，避免 yt-dlp 把整个频道逐条完整解析。
+    if (!LooksLikeChannelUrl(req.Url))
+    {
+        try
+        {
+            var outcome = await yt.ParseAsync(req.Url);
+            webStore.AddHistory(req.Url, outcome.Title, outcome.Uploader, outcome.Source);
+            return Results.Ok(outcome.Result);
+        }
+        catch (Exception ex) { firstError = ex; }
+    }
+    // yt-dlp 不认这类「archives」站点（Unsupported URL）。app 端 vsp.py 自带站点提取器，
+    // 这里回退到同一份引擎，web 与 app 的解析能力保持一致。
     try
     {
-        var outcome = await yt.ParseAsync(req.Url);
-        webStore.AddHistory(req.Url, outcome.Title, outcome.Uploader, outcome.Source);
-        return Results.Ok(outcome.Result);
+        var json = await VspBridge.ParseAsync(req.Url);
+        // 引擎偶发不吐出结果（进程被系统杀掉、输出被截断）时会返回空串，
+        // 直接 200 + 空响应体，前端 r.json() 会抛「Unexpected end of JSON input」。
+        if (string.IsNullOrWhiteSpace(json) || !json.TrimStart().StartsWith("{"))
+            throw new Exception("解析引擎没有返回结果，请重试");
+        var meta = ParseMeta.FromJson(json);
+        webStore.AddHistory(req.Url, meta.Title, meta.Uploader, meta.Source);
+        return Results.Text(json, "application/json");
+    }
+    catch (Exception ex2)
+    {
+        var note = firstError is null
+            ? $"App 引擎：{ex2.Message}"
+            : $"{firstError.Message}；App 引擎：{ex2.Message}";
+        return Results.BadRequest(new { detail = note });
+    }
+});
+
+// ---------------- 播放列表 / 合集 / 频道 ----------------
+
+app.MapPost("/api/playlist", async (PlaylistReq req) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    try
+    {
+        var limit = Math.Clamp(req.Limit ?? 200, 1, 500);
+        var (items, error) = await FetchPlaylistItemsAsync(req.Url.Trim(), limit);
+        if (!string.IsNullOrWhiteSpace(error))
+            return Results.BadRequest(new { detail = error });
+        return Results.Ok(new { items, count = items.Count });
     }
     catch (Exception ex)
     {
-        // yt-dlp 不认这类「archives」站点（Unsupported URL）。app 端 vsp.py 自带站点提取器，
-        // 这里回退到同一份引擎，web 与 app 的解析能力保持一致。
+        return Results.BadRequest(new { detail = "读取合集失败：" + ex.Message });
+    }
+});
+
+app.MapPost("/api/playlist/download", async (PlaylistDownloadReq req, DownloadTaskManager mgr) =>
+{
+    var limit = Math.Clamp(req.Limit ?? 200, 1, 500);
+    var items = (req.Items ?? new List<PlaylistItemDto>())
+        .Where(i => i is not null && !string.IsNullOrWhiteSpace(i.Url))
+        .Select(i => new PlaylistItemDto(i.Url.Trim(), (i.Title ?? "").Trim(), (i.Source ?? "").Trim()))
+        .ToList();
+    if (items.Count == 0)
+    {
+        if (string.IsNullOrWhiteSpace(req.Url))
+            return Results.BadRequest(new { detail = "缺少合集链接或条目" });
         try
         {
-            var json = await VspBridge.ParseAsync(req.Url);
-            // 引擎偶发不吐出结果（进程被系统杀掉、输出被截断）时会返回空串，
-            // 直接 200 + 空响应体，前端 r.json() 会抛「Unexpected end of JSON input」。
-            if (string.IsNullOrWhiteSpace(json) || !json.TrimStart().StartsWith("{"))
-                throw new Exception("解析引擎没有返回结果，请重试");
-            var meta = ParseMeta.FromJson(json);
-            webStore.AddHistory(req.Url, meta.Title, meta.Uploader, meta.Source);
-            return Results.Text(json, "application/json");
+            var (fetched, error) = await FetchPlaylistItemsAsync(req.Url.Trim(), limit);
+            if (!string.IsNullOrWhiteSpace(error))
+                return Results.BadRequest(new { detail = error });
+            items = fetched;
         }
-        catch (Exception ex2)
+        catch (Exception ex)
         {
-            var note = $"{ex.Message}；App 引擎：{ex2.Message}";
-            return Results.BadRequest(new { detail = note });
+            return Results.BadRequest(new { detail = "读取合集失败：" + ex.Message });
         }
     }
+    if (items.Count > limit) items = items.Take(limit).ToList();
+    if (items.Count == 0)
+        return Results.BadRequest(new { detail = "合集里没有可下载的条目" });
+
+    var audioOnly = string.Equals(req.Kind, "audio", StringComparison.OrdinalIgnoreCase);
+    var fmt = string.IsNullOrWhiteSpace(req.FormatId)
+        ? (audioOnly ? "audio:best" : "best") : req.FormatId!.Trim();
+    var kind = audioOnly ? "audio" : "video";
+    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
+    try { Directory.CreateDirectory(dir); }
+    catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
+
+    int added = 0, skipped = 0, failed = 0;
+    string? firstError = null;
+    var taskIds = new List<string>();
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var item in items)
+    {
+        var u = item.Url;
+        if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            failed++;
+            continue;
+        }
+        if (!seen.Add(u)) continue;
+        var title = ((req.TitlePrefix ?? "").Trim() + " " + item.Title).Trim();
+        if (string.IsNullOrWhiteSpace(title)) title = "播放列表条目";
+        if (mgr.HasActiveUrl(u, fmt)) { skipped++; continue; }
+        try
+        {
+            var task = mgr.Enqueue(new DownloadReq
+            {
+                Url = u,
+                FormatId = fmt,
+                Kind = kind,
+                Title = title,
+                SaveDir = dir,
+                Source = string.IsNullOrWhiteSpace(item.Source) ? "playlist" : item.Source,
+                Uploader = req.Uploader ?? "",
+            }, dir);
+            added++;
+            taskIds.Add(task.TaskId);
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            firstError ??= ex.Message;
+        }
+    }
+    return Results.Ok(new
+    {
+        count = added,
+        total = seen.Count,
+        skipped,
+        failed,
+        error = firstError ?? "",
+        taskIds,
+    });
 });
 
 // ---------------- 解析历史 ----------------
@@ -489,6 +641,26 @@ app.Run();
 
 // ---------------- 请求模型 ----------------
 record ParseReq(string Url);
+
+record PlaylistItemDto(string Url, string Title, string Source);
+
+class PlaylistReq
+{
+    public string Url { get; set; } = "";
+    public int? Limit { get; set; }
+}
+
+class PlaylistDownloadReq
+{
+    public string? Url { get; set; }
+    public List<PlaylistItemDto>? Items { get; set; }
+    public int? Limit { get; set; }
+    public string? FormatId { get; set; }
+    public string? Kind { get; set; }
+    public string? SaveDir { get; set; }
+    public string? TitlePrefix { get; set; }
+    public string? Uploader { get; set; }
+}
 
 class DownloadReq
 {
@@ -941,6 +1113,19 @@ class DownloadTaskManager
     }
 
     public void Reschedule() => Pump();
+
+    /// <summary>同一链接 + 同一格式是否已在排队/下载/暂停中，用于合集批量入队去重。</summary>
+    public bool HasActiveUrl(string url, string formatId)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        lock (_gate)
+        {
+            return _tasks.Any(t => !t.Ephemeral &&
+                string.Equals(t.Url, url, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(t.FormatId ?? "", formatId ?? "", StringComparison.OrdinalIgnoreCase) &&
+                (t.Status is "queued" or "running" or "paused"));
+        }
+    }
 
     private void OnEngineEvent(DownloadTask task, CancellationTokenSource runCts, EngineEvent ev)
     {
@@ -1618,6 +1803,37 @@ class VspBridge
         if (proc.ExitCode != 0 || string.IsNullOrEmpty(stdout))
         {
             var msg = string.IsNullOrEmpty(stderr) ? "App 引擎解析失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> PlaylistAsync(string url, int limit = 200)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("playlist");
+        psi.ArgumentList.Add(url);
+        psi.ArgumentList.Add(Math.Clamp(limit, 1, 500).ToString());
+        psi.ArgumentList.Add(""); // 代理
+        psi.ArgumentList.Add(""); // cookie 文件
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("读取播放列表超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "读取播放列表失败" : stderr.Split('\n')[0].Trim();
             throw new Exception(msg);
         }
         return stdout;

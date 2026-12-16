@@ -1587,16 +1587,13 @@ public sealed class MainViewModel : BindableBase
             return;
         }
         if (MainWindowOrNull() is not { } owner) return;
-        var preview = string.Join("\n", items.Take(8).Select(i => "· " + (string.IsNullOrWhiteSpace(i.Title) ? i.Url : i.Title)));
-        if (items.Count > 8) preview += $"\n… 以及另外 {items.Count - 8} 个条目";
-        var confirm = new ConfirmWindow(
-            "下载合集",
-            $"发现 {items.Count} 个条目，将按最佳画质逐个加入下载队列：\n\n{preview}",
-            "全部加入");
-        if (await confirm.ShowDialog<bool>(owner) != true) { Status = "已取消"; return; }
+        var picker = new PlaylistWindow(items);
+        var picked = await picker.ShowDialog<List<(string Url, string Title)>?>(owner);
+        if (picked is null) { Status = "已取消"; return; }
+        if (picked.Count == 0) { Status = "未选择任何合集条目"; return; }
 
         int added = 0, duplicate = 0;
-        foreach (var (u, t) in items.Take(100))
+        foreach (var (u, t) in picked.Take(200))
         {
             if (HasActiveTask(u, "best")) { duplicate++; continue; }
             var title = MediaUtil.SafeFileName(string.IsNullOrWhiteSpace(t) ? "合集条目" : t);

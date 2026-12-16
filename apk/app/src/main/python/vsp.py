@@ -1693,7 +1693,32 @@ def describe_rules():
 def _looks_playlist_url(url):
     low = (url or "").lower()
     return ("list=" in low or "/playlist" in low or "/collection" in low
-            or "medialist" in low or "/series" in low)
+            or "medialist" in low or "/series" in low
+            or _looks_channel_url(low))
+
+
+def _looks_channel_url(url):
+    """频道 / UP 主主页：YouTube @handle、/channel/、/user/、/c/ 与 B 站空间等。"""
+    low = (url or "").strip().lower()
+    if not low:
+        return False
+    try:
+        p = urllib.parse.urlparse(low)
+        host = (p.hostname or "").lower()
+        path = (p.path or "").rstrip("/")
+    except Exception:
+        return False
+    if host.endswith("space.bilibili.com"):
+        return True
+    if host.endswith("youtube.com") or host.endswith("youtu.be"):
+        if path.startswith(("/@", "/channel/", "/c/", "/user/")):
+            return True
+        return path.endswith(("/videos", "/shorts", "/streams", "/playlists", "/podcasts"))
+    if host.endswith("douyin.com") or host.endswith("iesdouyin.com"):
+        return "/user/" in path
+    if "/channel/" in path or "/@" in path:
+        return True
+    return False
 
 
 def parse(url):
@@ -1746,6 +1771,25 @@ def parse(url):
         return text
 
     errors = {}
+    # 频道 / UP 主主页本身没有可下载的清晰度：先扁平列出条目，拿第一条做预览，
+    # 同时把总数带给界面，用户点「合集」时可以勾选任意条目。
+    if _looks_channel_url(url):
+        try:
+            items = playlist_entries(url, 200)
+            first = next((it.get("url") for it in items if it.get("url")), "")
+            if first and not _looks_channel_url(first):
+                text = parse(first)
+                data = json.loads(text)
+                data["webpageUrl"] = url
+                if len(items) > 1:
+                    data["playlistCount"] = len(items)
+                out = json.dumps(data, ensure_ascii=False)
+                if _parse_ttl[0] > 0:
+                    _parse_cache[url] = (time.time(), out)
+                return out
+        except Exception as e:
+            errors["channel"] = str(e)
+
     for rule in _SITE_RULES:
         if _host_is(url, *rule["hosts"]):
             try:
@@ -1844,19 +1888,42 @@ def playlist_entries(url, limit=200):
         except Exception:
             pass
 
+    source = "channel" if _looks_channel_url(real) else "playlist"
+
+    def entry_url(e):
+        u = (e.get("webpage_url") or e.get("url") or "").strip()
+        if u.lower().startswith(("http://", "https://")):
+            return u
+        ie = str(e.get("ie_key") or e.get("extractor_key") or e.get("extractor") or "").lower()
+        vid = str(e.get("id") or "").strip()
+        if not vid:
+            return ""
+        if "youtube" in ie:
+            return "https://www.youtube.com/watch?v=" + vid
+        if "bilibili" in ie:
+            return "https://www.bilibili.com/video/" + vid
+        return ""
+
+    def collect(entries, depth=0):
+        for e in entries or []:
+            if len(out) >= limit:
+                return
+            if not isinstance(e, dict):
+                continue
+            sub = e.get("entries")
+            if sub and depth < 2:
+                # 频道首页可能先返回 Tab / 合集列表，再嵌套真正的视频条目。
+                collect(sub, depth + 1)
+                continue
+            add(entry_url(e), e.get("title") or e.get("fulltitle") or "", source)
+
     info = None
     try:
         with yt_dlp.YoutubeDL(_ydl_opts(real, noplaylist=False, extract_flat=True)) as ydl:
             info = ydl.extract_info(real, download=False)
     except Exception:
         info = None
-    for e in (info or {}).get("entries") or []:
-        if not e:
-            continue
-        add(e.get("webpage_url") or e.get("url") or "",
-            e.get("title") or "", "playlist")
-        if len(out) >= limit:
-            break
+    collect((info or {}).get("entries"))
     if not out:
         add((info or {}).get("webpage_url") or real,
             (info or {}).get("title") or "", "single")
@@ -1868,15 +1935,19 @@ def playlist_entries_json(url, limit=200):
     return json.dumps(playlist_entries(url, limit), ensure_ascii=False)
 
 
-def start_playlist_download(url, title_prefix="", limit=100, audio_only=False):
-    """把播放列表里的条目逐条加入现有队列，返回实际加入数量。"""
-    items = playlist_entries(url, limit)
+def _queue_playlist_items(items, title_prefix="", audio_only=False):
     added = skipped = failed = 0
     first_error = ""
     fmt = AUDIO_PREFIX + "best" if audio_only else "best"
-    for item in items:
-        page = item.get("url") or ""
-        title = ((title_prefix or "").strip() + " " + (item.get("title") or "")).strip()
+    seen = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        page = str(item.get("url") or "").strip()
+        if not page.lower().startswith(("http://", "https://")) or page in seen:
+            continue
+        seen.add(page)
+        title = ((title_prefix or "").strip() + " " + str(item.get("title") or "")).strip()
         if not title:
             title = "播放列表条目"
         if str(has_active_download(page, fmt)) == "1":
@@ -1890,8 +1961,31 @@ def start_playlist_download(url, title_prefix="", limit=100, audio_only=False):
             failed += 1
             if not first_error:
                 first_error = str(e)[:80]
-    return json.dumps({"count": added, "total": len(items), "skipped": skipped,
-                       "failed": failed, "error": first_error}, ensure_ascii=False)
+    return {"count": added, "total": len(seen), "skipped": skipped,
+            "failed": failed, "error": first_error}
+
+
+def start_playlist_download(url, title_prefix="", limit=100, audio_only=False):
+    """把播放列表里的条目逐条加入现有队列，返回实际加入数量。"""
+    items = playlist_entries(url, limit)
+    return json.dumps(_queue_playlist_items(items, title_prefix, audio_only),
+                      ensure_ascii=False)
+
+
+def start_playlist_items_download(items_json, title_prefix="", audio_only=False):
+    """按界面勾选的条目加入队列；items_json 为 [{url,title,source}] 的 JSON。"""
+    try:
+        items = json.loads(items_json) if isinstance(items_json, str) else items_json
+    except Exception:
+        items = []
+    if isinstance(items, dict):
+        items = items.get("items") or []
+    if not isinstance(items, list):
+        items = []
+    if len(items) > 500:
+        items = items[:500]
+    return json.dumps(_queue_playlist_items(items, title_prefix, audio_only),
+                      ensure_ascii=False)
 
 
 def normalize(info):

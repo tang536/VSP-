@@ -8713,33 +8713,48 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "这条链接没有合集，直接下载当前视频即可", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                StringBuilder preview = new StringBuilder();
-                int shown = Math.min(8, list.length());
-                for (int i = 0; i < shown; i++) {
+                final String[] labels = new String[list.length()];
+                final boolean[] checked = new boolean[list.length()];
+                for (int i = 0; i < list.length(); i++) {
                     JSONObject item = list.optJSONObject(i);
-                    if (item == null) continue;
-                    String t = item.optString("title", "").trim();
-                    preview.append("· ").append(t.isEmpty() ? item.optString("url", "") : t).append('\n');
+                    String t = item == null ? "" : item.optString("title", "").trim();
+                    String u = item == null ? "" : item.optString("url", "");
+                    if (t.length() > 60) t = t.substring(0, 60) + "…";
+                    labels[i] = (i + 1) + ". " + (t.isEmpty() ? u : t);
+                    checked[i] = true;
                 }
-                if (list.length() > shown) preview.append("… 以及另外 ").append(list.length() - shown).append(" 个条目");
                 dialogBuilder()
-                        .setTitle("下载合集")
-                        .setMessage("发现 " + list.length() + " 个条目，将按最佳画质逐个加入下载队列：\n\n" + preview)
-                        .setPositiveButton("全部加入", (d, w) -> startPlaylistDownload(pageUrl))
+                        .setTitle("选择合集条目（共 " + list.length() + " 个）")
+                        .setMessage("默认已全选，取消勾选不需要的条目后点「加入所选」：")
+                        .setMultiChoiceItems(labels, checked,
+                                (d, which, isChecked) -> checked[which] = isChecked)
+                        .setPositiveButton("加入所选", (d, w) -> {
+                            JSONArray picked = new JSONArray();
+                            for (int i = 0; i < list.length(); i++) {
+                                if (!checked[i]) continue;
+                                JSONObject item = list.optJSONObject(i);
+                                if (item != null) picked.put(item);
+                            }
+                            if (picked.length() == 0) {
+                                Toast.makeText(this, "请至少选择一个条目", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            startPlaylistItemsDownload(picked);
+                        })
                         .setNegativeButton("取消", null)
                         .show();
             });
         }, "vsp-playlist-list").start();
     }
 
-    private void startPlaylistDownload(final String pageUrl) {
-        final String title = resultTitle.getText().toString();
+    private void startPlaylistItemsDownload(final JSONArray items) {
+        final String itemsJson = items.toString();
         new Thread(() -> {
             int added = 0, total = 0, skipped = 0, failed = 0;
             String why = "";
             try {
                 String raw = py.getModule("vsp")
-                        .callAttr("start_playlist_download", pageUrl, "", 100, false).toString();
+                        .callAttr("start_playlist_items_download", itemsJson, "", false).toString();
                 JSONObject o = new JSONObject(raw);
                 added = o.optInt("count", 0);
                 total = o.optInt("total", 0);
