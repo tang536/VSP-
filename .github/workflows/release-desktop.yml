@@ -19,6 +19,7 @@ jobs:
       PYTHONUTF8: "1"
       WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -111,6 +112,21 @@ jobs:
             "$RUNNER_TEMP/release/Toolbox-Setup-v${VERSION}.msi" \
             --title "全能工具箱桌面端 v${VERSION}" \
             --notes-file "$RUNNER_TEMP/release/notes.md"
+
+      - name: Publish Gitee Release
+        if: env.GITEE_TOKEN != ''
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python .github/scripts/gitee_release.py \
+            --tag "$TAG" \
+            --name "全能工具箱桌面端 v${VERSION}" \
+            --notes "$RUNNER_TEMP/release/notes.md" \
+            --asset "$RUNNER_TEMP/release/Toolbox-Setup-v${VERSION}.msi" \
+            --replace-asset
 
       - name: Publish update index
         shell: bash

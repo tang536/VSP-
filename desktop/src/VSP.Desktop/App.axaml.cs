@@ -307,10 +307,10 @@ public partial class App : Application
             if (text.Length == 0 || string.Equals(text, _lastClipboardText, StringComparison.Ordinal))
                 return;
             _lastClipboardText = text;
-            if (text.Contains('\n') || text.Contains('\r') || text.Contains(' ')) return;
-            if (!text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
-            _mainViewModel?.ApplyClipboardLink(text);
+            // 智能剪贴板：不再要求整段文本只能是纯链接；论坛/分享文案里带的第一条 http(s) 链接也能识别。
+            var link = UrlExtractor.FirstHttpUrl(text);
+            if (link.Length == 0) return;
+            _mainViewModel?.ApplyClipboardLink(link);
         }
         catch
         {
@@ -391,6 +391,12 @@ public partial class App : Application
         await splash.PlayAsync();
         window.Show();
         try { splash.Close(); } catch { /* 进场窗关闭失败不影响主窗 */ }
+        // 冷启动带参数（vsp:// 协议、文件关联、右键「用 VSP 解析」）时直接交给主流程。
+        var startupArgs = desktop.Args ?? [];
+        if (startupArgs.Length > 0 && window.DataContext is MainViewModel startupVm)
+        {
+            try { startupVm.HandleCommandLine(startupArgs); } catch { /* 参数解析失败不阻塞启动 */ }
+        }
     }
 
     /// <summary>

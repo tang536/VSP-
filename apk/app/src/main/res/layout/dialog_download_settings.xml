@@ -34,7 +34,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="决定下载文件的保存名称。可用占位符：{title} 标题、{id} 视频 ID、{uploader} 作者、{quality} 清晰度、{source} 来源、{date} 日期、{ext} 扩展名。留空会恢复默认值。"
+            android:text="决定下载文件的保存名称。可用占位符：{title} 标题、{id} 视频 ID、{uploader} 作者、{quality} 清晰度、{source} 来源、{site} 站点、{date} 日期、{ext} 扩展名。留空会恢复默认值。"
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="11sp"
@@ -89,6 +89,55 @@
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:layout_marginTop="8dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="下载条件（默认关闭）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="20dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="开启后，不满足条件时正在进行的下载会自动暂停，条件恢复后继续；更新下载同样适用。"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:lineSpacingExtra="2dp"
+            android:layout_marginTop="4dp" />
+
+        <CheckBox
+            android:id="@+id/download_wifi_only"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="仅在 Wi-Fi 下下载"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="8dp" />
+
+        <CheckBox
+            android:id="@+id/download_charging_only"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="仅在充电时下载"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
+        <CheckBox
+            android:id="@+id/download_pause_low_battery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="低电量（≤20%）时暂停下载"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
 
     </LinearLayout>
 </ScrollView>

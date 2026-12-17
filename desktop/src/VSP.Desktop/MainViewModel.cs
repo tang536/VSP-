@@ -1928,10 +1928,43 @@ public sealed class MainViewModel : BindableBase
             var value = arg.Trim().Trim('"');
             if (string.IsNullOrWhiteSpace(value)) continue;
 
+            // 浏览器扩展 / 书签小工具 / 分享文案：vsp://parse?url=...&text=...
+            if (value.StartsWith("vsp://", StringComparison.OrdinalIgnoreCase))
+            {
+                string targetUrl = "", sharedText = "";
+                var q = value.IndexOf('?');
+                var query = q >= 0 ? value[(q + 1)..] : "";
+                foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var eq = pair.IndexOf('=');
+                    var key = (eq >= 0 ? pair[..eq] : pair).Trim();
+                    var raw = eq >= 0 ? pair[(eq + 1)..] : "";
+                    var decoded = Uri.UnescapeDataString(raw.Replace('+', ' ')).Trim();
+                    if (key.Equals("url", StringComparison.OrdinalIgnoreCase)) targetUrl = decoded;
+                    else if (key.Equals("text", StringComparison.OrdinalIgnoreCase)) sharedText = decoded;
+                }
+                var picked = UrlExtractor.FirstHttpUrl(targetUrl);
+                if (picked.Length == 0) picked = UrlExtractor.FirstHttpUrl(sharedText);
+                if (picked.Length > 0)
+                {
+                    UseRecent(picked);
+                    return;
+                }
+                continue;
+            }
+
             if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
                 (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
             {
                 UseRecent(value);
+                return;
+            }
+
+            // 任意文本（含空格 / 换行的分享文案）里带链接也能直接解析。
+            var textUrl = UrlExtractor.FirstHttpUrl(value);
+            if (textUrl.Length > 0 && !File.Exists(value))
+            {
+                UseRecent(textUrl);
                 return;
             }
 

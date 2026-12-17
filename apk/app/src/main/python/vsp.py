@@ -76,6 +76,7 @@ _SITE_REFERERS = (
     ("huya.com", "https://www.huya.com/"),
     ("douyu.com", "https://www.douyu.com/"),
 )
+_USER_REFERERS = {}
 
 
 def _referer_for(url):
@@ -83,6 +84,9 @@ def _referer_for(url):
         host = (urllib.parse.urlparse(url).hostname or "").lower()
     except Exception:
         return ""
+    for key, ref in _USER_REFERERS.items():
+        if host == key or host.endswith("." + key):
+            return ref
     for key, ref in _SITE_REFERERS:
         if host.endswith(key):
             return ref
@@ -377,34 +381,135 @@ def pick_media(paths):
     return max(pool, key=os.path.getsize) if pool else None
 
 
+_ILLEGAL_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def _strip_invalid_segment(text):
+    return _ILLEGAL_NAME_RE.sub("_", str(text or ""))
+
+
+def _clean_segment(segment, max_len=80, keep_ext=""):
+    """把单个路径片段清洗成 Windows / Android 都安全的名称。"""
+    seg = _strip_invalid_segment(segment).strip().rstrip(". ").strip()
+    if not seg or not seg.strip("."):
+        return ""
+    first = seg.split(".", 1)[0].strip().upper()
+    if first in _RESERVED_NAMES:
+        seg = "_" + seg
+    keep_ext = keep_ext if (keep_ext and seg.lower().endswith(keep_ext.lower())) else ""
+    if max_len and len(seg) > max_len:
+        if keep_ext and len(keep_ext) < max_len:
+            stem = seg[:-len(keep_ext)].rstrip(". ")
+            seg = stem[:max_len - len(keep_ext)].rstrip(". ") + keep_ext
+        else:
+            seg = seg[:max_len].rstrip(". ")
+    return seg if seg and seg.strip(".") else ""
+
+
 def _safe_name(title, ext):
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]', '_', title or '').strip()[:80]
-    return (name or 'cover') + ext
+    name = _clean_segment(title or "", 80) or "cover"
+    return name + (ext or "")
+
+
+def _template_fields(task):
+    """模板变量：路径分隔符在变量值里要被替换掉，只有模板本身能创建子目录。"""
+    def field(key):
+        return _strip_invalid_segment(task.get(key) or "").strip()[:80]
+
+    source = field("source")
+    index_value = task.get("index")
+    if index_value is None:
+        index_value = task.get("playlistIndex")
+    try:
+        index_value = max(1, int(index_value or 1))
+    except Exception:
+        index_value = 1
+    date_value = str(task.get("date") or task.get("uploadDate") or "").strip()
+    if not re.match(r"^\d{8}$", date_value):
+        date_value = time.strftime("%Y%m%d")
+    ext = str(task.get("_ext") or "").strip().lstrip(".")
+    return {
+        "title": field("title"),
+        "id": field("id") or field("media_id"),
+        "uploader": field("uploader"),
+        # 直链 / 图片的 formatId 是一整条 URL，不能直接塞进文件名
+        "quality": field("quality") or ("" if "url:" in str(task.get("formatId") or "") else field("formatId")),
+        "source": source,
+        "site": source,
+        "date": date_value,
+        "index": index_value,
+        "ext": ext,
+    }
 
 
 def _target_name(task, fpath):
-    """按命名模板生成最终文件名；模板支持 {title}/{id}/{uploader}/{quality}/{source}/{date}/{ext}。"""
-    ext = os.path.splitext(fpath)[1] or ".mp4"
-    template = task.get("nameTemplate") or ""
+    """按命名模板生成相对保存路径，支持 {title}/{id}/{uploader}/{quality}/
+    {source}/{site}/{date}/{ext}/{index}，可用 / 或 \\ 创建安全子目录。"""
+    ext = os.path.splitext(fpath)[1].lower()
+    if not re.match(r"^\.[0-9a-z]{1,10}$", ext or ""):
+        ext = ""
+    fallback = os.path.basename(fpath or "") or ("download" + (ext or ".mp4"))
+    template = str(task.get("nameTemplate") or "").strip()
     if not template:
-        return os.path.basename(fpath)
-    fields = {
-        "title": task.get("title") or "",
-        "id": task.get("id") or "",
-        "uploader": task.get("uploader") or "",
-        # 直链 / 图片的 formatId 是一整条 URL，不能直接塞进文件名
-        "quality": task.get("quality") or task.get("formatId") or "",
-        "source": task.get("source") or "",
-        "date": time.strftime("%Y%m%d"),
-        "ext": ext.lstrip("."),
-    }
+        return _clean_segment(fallback, 120, ext) or ("download" + (ext or ".mp4"))
+    raw = template.replace("\\", "/")
+    if raw.endswith("/"):
+        raw += fallback
+    fields = _template_fields(task)
+    fields["ext"] = ext.lstrip(".")
     try:
-        name = template.format(**fields)
+        rendered = raw.format(**fields)
     except Exception:
-        name = template
-    if ext and not name.lower().endswith(ext.lower()):
-        name += ext
-    return _safe_name(name, "")
+        rendered = raw
+    parts = [p for p in str(rendered).replace("\\", "/").split("/")
+             if p not in ("", ".", "..")]
+    if not parts:
+        parts = [fallback]
+    dirs = []
+    for part in parts[:-1]:
+        seg = _clean_segment(part, 60)
+        if seg:
+            dirs.append(seg)
+    filename = _clean_segment(parts[-1], 120)
+    if not filename:
+        filename = _clean_segment(fallback, 120) or ("download" + (ext or ".mp4"))
+    if ext and not filename.lower().endswith(ext):
+        filename = _clean_segment(filename + ext, 120, ext)
+    if len(dirs) > 4:
+        dirs = dirs[:3] + [_clean_segment("_".join(dirs[3:]), 60) or "folder"]
+    rel = "/".join(dirs + [filename])
+    if len(rel.encode("utf-8")) > 240:
+        # 路径过长时优先保留文件名，逐级缩短目录名
+        filename = _clean_segment(filename, 100, ext) or ("download" + (ext or ".mp4"))
+        while dirs and len(("/".join(dirs + [filename])).encode("utf-8")) > 220:
+            dirs.pop(0)
+        rel = "/".join(dirs + [filename])
+    return rel
+
+
+def _safe_dest_path(target_dir, rel):
+    """把模板生成的相对路径安全地落到 target_dir 下，拒绝目录穿越并建好父目录。"""
+    base = os.path.realpath(target_dir)
+    raw_rel = str(rel or "")
+    if (raw_rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw_rel)
+            or "\x00" in raw_rel):
+        raise ValueError("非法的保存路径")
+    rel_text = raw_rel.replace("\\", "/")
+    parts = [p for p in rel_text.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        raise ValueError("非法的保存路径")
+    if any((":" in p) for p in parts):
+        raise ValueError("非法的保存路径")
+    candidate = os.path.realpath(os.path.join(base, *parts))
+    if os.path.commonpath([base, candidate]) != base or candidate == base:
+        raise ValueError("非法的保存路径")
+    os.makedirs(os.path.dirname(candidate), exist_ok=True)
+    return candidate
 
 
 def human_size(n):
@@ -439,6 +544,9 @@ _JSONLD_RE = re.compile(r'"contentUrl"\s*:\s*"([^"]+)"', re.I)
 
 def _fetch(url, referer=""):
     headers = _headers_for(url, {"Referer": referer} if referer else None)
+    cookie = _cookie_header_for(url)
+    if cookie and "Cookie" not in headers:
+        headers["Cookie"] = cookie
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=25) as r:
         raw = r.read(4 * 1024 * 1024)
@@ -1503,8 +1611,9 @@ def download_danmaku(url, title="", out_dir="", name_template="", quality="",
     os.makedirs(target_dir, exist_ok=True)
     base = _sidecar_base(title or real_title, name_template, quality, source,
                          uploader, media_id)
-    name = (base or "B站视频") + ".danmaku.ass"
-    path = os.path.join(target_dir, name)
+    rel = (base or "B站视频") + ".danmaku.ass"
+    path = _safe_dest_path(target_dir, rel)
+    name = os.path.relpath(path, target_dir).replace(os.sep, "/")
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     return json.dumps({"path": path, "name": name, "count": count,
@@ -1592,8 +1701,9 @@ def _bili_subtitle_file(url, title, lang, out_dir, name_template="", quality="",
     base = _sidecar_base(title or real_title, name_template, quality, source,
                          uploader, media_id)
     lan = re.sub(r"[^0-9A-Za-z_-]", "", picked.get("lan") or "zh") or "zh"
-    name = (base or "B站视频") + "." + lan + ".srt"
-    path = os.path.join(target_dir, name)
+    rel = (base or "B站视频") + "." + lan + ".srt"
+    path = _safe_dest_path(target_dir, rel)
+    name = os.path.relpath(path, target_dir).replace(os.sep, "/")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return json.dumps({"path": path, "name": name, "lang": picked.get("lan") or "",
@@ -1636,8 +1746,9 @@ def _ytdlp_subtitle_file(url, title, lang, out_dir, name_template="", quality=""
     base = _sidecar_base(title or info.get("title") or "视频", name_template, quality,
                          source, uploader, media_id)
     safe_code = re.sub(r"[^0-9A-Za-z_-]", "", code) or "und"
-    name = (base or "video") + "." + safe_code + "." + ext
-    path = os.path.join(target_dir, name)
+    rel = (base or "video") + "." + safe_code + "." + ext
+    path = _safe_dest_path(target_dir, rel)
+    name = os.path.relpath(path, target_dir).replace(os.sep, "/")
     with open(path, "wb") as f:
         f.write(data)
     return json.dumps({"path": path, "name": name, "lang": code, "label": code,
@@ -1743,6 +1854,42 @@ def _rules_file():
         return None
 
 
+def _normalize_user_rule(rule):
+    if not isinstance(rule, dict):
+        return None
+    hosts = rule.get("hosts") or []
+    if isinstance(hosts, str):
+        hosts = [hosts]
+    clean_hosts = []
+    for item in hosts:
+        host = str(item or "").strip().lower()
+        if host.startswith("*."):
+            host = host[2:]
+        host = host.lstrip(".")
+        if host and re.match(r"^[a-z0-9.-]+$", host) and host not in clean_hosts:
+            clean_hosts.append(host)
+    if not clean_hosts:
+        return None
+    kind = str(rule.get("kind") or "referer").strip().lower()
+    if kind not in ("referer", "direct", "regex", "json"):
+        kind = "referer"
+    out = {
+        "name": str(rule.get("name") or "custom").strip()[:60] or "custom",
+        "hosts": clean_hosts[:50],
+        "kind": kind,
+    }
+    for key, limit in (("pattern", 4000), ("referer", 1000), ("urlTemplate", 1000)):
+        value = rule.get(key)
+        if value is not None and str(value).strip():
+            out[key] = str(value).strip()[:limit]
+    if "group" in rule:
+        try:
+            out["group"] = int(rule.get("group"))
+        except Exception:
+            out["group"] = str(rule.get("group"))[:20]
+    return out
+
+
 def _load_user_rules():
     """用户规则：固定放在引擎私有目录，不写进下载目录。"""
     path = _rules_file()
@@ -1751,17 +1898,212 @@ def _load_user_rules():
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return []
+        out = []
+        for item in data[:100]:
+            normalized = _normalize_user_rule(item)
+            if normalized:
+                out.append(normalized)
+        return out
     except Exception:
         return []
+
+
+def save_user_rules(rules):
+    """原子写入用户规则文件；供设置页 / 后端调用。返回写入条数。"""
+    normalized = []
+    items = rules
+    if isinstance(rules, str):
+        try:
+            items = json.loads(rules)
+        except Exception:
+            items = []
+    if isinstance(items, dict):
+        items = items.get("rules") or []
+    if isinstance(items, list):
+        for item in items[:100]:
+            rule = _normalize_user_rule(item)
+            if rule:
+                normalized.append(rule)
+    path = _rules_file()
+    if not path:
+        raise Exception("规则目录不可用")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(normalized, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+    clear_parse_cache()
+    return str(len(normalized))
 
 
 def describe_rules():
     rules = [{"name": r["name"], "hosts": list(r["hosts"]), "builtin": True} for r in _SITE_RULES]
     for r in _load_user_rules():
-        rules.append({"name": r.get("name") or "custom", "hosts": list(r.get("hosts") or []),
-                      "builtin": False, "kind": r.get("kind") or "referer"})
+        item = {"name": r.get("name") or "custom", "hosts": list(r.get("hosts") or []),
+                "builtin": False, "kind": r.get("kind") or "referer"}
+        for key in ("pattern", "referer", "urlTemplate", "group"):
+            if r.get(key) not in (None, ""):
+                item[key] = r[key]
+        rules.append(item)
     return rules
+
+
+def _json_path_values(data, path):
+    """轻量 JSON 路径：a.b[0].c，支持 * 通配数组 / 对象。"""
+    p = str(path or "").strip()
+    if p.startswith("$"):
+        p = p[1:]
+    p = p.replace("[", ".").replace("]", "")
+    parts = [part.strip().strip("'\"") for part in p.split(".") if part.strip().strip("'\"")]
+    values = [data]
+    for part in parts:
+        nxt = []
+        for value in values:
+            if part == "*":
+                if isinstance(value, dict):
+                    nxt.extend(value.values())
+                elif isinstance(value, list):
+                    nxt.extend(value)
+            elif isinstance(value, dict):
+                if part in value:
+                    nxt.append(value[part])
+            elif isinstance(value, list):
+                if part.isdigit() and int(part) < len(value):
+                    nxt.append(value[int(part)])
+                else:
+                    for item in value:
+                        if isinstance(item, dict) and part in item:
+                            nxt.append(item[part])
+        values = nxt
+        if not values:
+            break
+    return values
+
+
+def _iter_json_strings(value, limit=500):
+    stack = [value]
+    seen = 0
+    while stack and seen < limit:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            seen += 1
+            yield cur
+        elif isinstance(cur, dict):
+            stack.extend(reversed(list(cur.values())))
+        elif isinstance(cur, list):
+            stack.extend(reversed(cur))
+
+
+def _rule_value_url(rule, value, base_url):
+    text = _html.unescape(_unescape(str(value or "").strip()))
+    if not text:
+        return ""
+    template = str(rule.get("urlTemplate") or "").strip()
+    if template:
+        try:
+            text = template.format(
+                value=urllib.parse.quote(text, safe=":/?&=%#@+~._-"),
+                raw=text, url=base_url)
+        except Exception:
+            text = template.replace("{value}", text).replace("{url}", base_url)
+        text = _html.unescape(_unescape(text.strip()))
+    if text.startswith("//"):
+        text = "https:" + text
+    elif text.startswith("/"):
+        text = urllib.parse.urljoin(base_url, text)
+    if text.lower().startswith(("http://", "https://")):
+        return text
+    if not re.search(r"\s", text) and ("/" in text or re.search(
+            r"\.(?:m3u8|mp4|m4v|webm|flv|mov|mkv)(?:$|[?#])", text, re.I)):
+        resolved = urllib.parse.urljoin(base_url, text)
+        if resolved.lower().startswith(("http://", "https://")):
+            return resolved
+    found = _scan_media(text, base_url)
+    return found[0] if found else ""
+
+
+def _rule_extract_url(rule, url, html):
+    kind = rule.get("kind")
+    title = ""
+    m = _OG_RE("og:title").search(html) or _TITLE_RE.search(html)
+    if m:
+        title = _html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+    if kind == "regex":
+        pattern = str(rule.get("pattern") or "")
+        if not pattern:
+            raise Exception("规则缺少 pattern 正则")
+        try:
+            rx = re.compile(pattern, re.I | re.S)
+        except re.error as e:
+            raise Exception("规则正则无效：" + str(e)[:100])
+        texts = [_html.unescape(_unescape(html)), html]
+        for text in texts:
+            match = rx.search(text)
+            if not match:
+                continue
+            group = rule.get("group", 1)
+            value = ""
+            try:
+                if isinstance(group, str) and not group.lstrip("-").isdigit():
+                    value = match.group(group) or ""
+                else:
+                    value = match.group(int(group)) or ""
+            except Exception:
+                value = ""
+            if not value:
+                value = next((g for g in match.groups() if g), "") or match.group(0)
+            found = _rule_value_url(rule, value, url)
+            if found:
+                return found, title
+        raise Exception("规则正则未匹配到可用地址")
+    if kind == "json":
+        try:
+            data = json.loads(html)
+        except Exception:
+            found = _scan_media(html, url)
+            if found:
+                return found[0], title
+            raise Exception("页面不是有效 JSON")
+        path = str(rule.get("pattern") or rule.get("path") or "").strip()
+        candidates = []
+        if path:
+            candidates = list(_json_path_values(data, path))
+        else:
+            candidates = list(_iter_json_strings(data))
+            # 优先挑已经像媒体直链的值；否则再按 urlTemplate 尝试任意字符串
+            for value in candidates:
+                found = _rule_value_url(rule, value, url)
+                if found and _MEDIA_RE.search(found):
+                    return found, title
+        for value in candidates:
+            for text in (_iter_json_strings(value) if not isinstance(value, str) else [value]):
+                found = _rule_value_url(rule, text, url)
+                if found:
+                    return found, title
+        raise Exception("规则 JSON 路径未找到可用地址")
+    return "", title
+
+
+def _rule_parse_data(rule, url, html):
+    referer = str(rule.get("referer") or "").strip() or _referer_for(url)
+    found, title = _rule_extract_url(rule, url, html)
+    host = urllib.parse.urlparse(url).hostname or ""
+    return {
+        "title": title or host or "自定义规则",
+        "id": "",
+        "uploader": host,
+        "duration": 0,
+        "thumbnail": "",
+        "description": "",
+        "webpageUrl": url,
+        "videos": [_direct_format(found, 0)],
+        "audios": [],
+        "images": [],
+        "source": rule.get("name") or "custom",
+        "referer": referer,
+    }
 
 
 def _looks_playlist_url(url):
@@ -1864,6 +2206,17 @@ def parse(url):
         except Exception as e:
             errors["channel"] = str(e)
 
+    user_rules = _load_user_rules()
+    try:
+        _USER_REFERERS.clear()
+        for rule in user_rules:
+            ref = str(rule.get("referer") or "").strip()
+            if ref:
+                for host in rule.get("hosts") or []:
+                    _USER_REFERERS[host] = ref
+    except Exception:
+        pass
+
     for rule in _SITE_RULES:
         if _host_is(url, *rule["hosts"]):
             try:
@@ -1871,15 +2224,12 @@ def parse(url):
             except Exception as e:
                 errors[rule["name"]] = str(e)
 
-    for rule in _load_user_rules():
+    for rule in user_rules:
         hosts = [h for h in (rule.get("hosts") or []) if h]
         if not hosts or not _host_is(url, *hosts):
             continue
-        ref = rule.get("referer")
-        if ref:
-            for h in hosts:
-                _SITE_REFERERS[h] = ref
-        if rule.get("kind") == "direct":
+        kind = rule.get("kind") or "referer"
+        if kind == "direct":
             title = url.rstrip("/").split("/")[-1].split("?")[0] or "页面直链"
             data = {
                 "title": title, "videos": [_direct_format(url, 0)],
@@ -1887,6 +2237,16 @@ def parse(url):
                 "webpageUrl": url,
             }
             return finish(json.dumps(data, ensure_ascii=False))
+        if kind in ("regex", "json"):
+            try:
+                referer = str(rule.get("referer") or "").strip() or _referer_for(url)
+                html = _fetch(url, referer)
+                data = _rule_parse_data(rule, url, html)
+                if data.get("videos"):
+                    return finish(json.dumps(data, ensure_ascii=False))
+                raise Exception("规则未找到可用直链")
+            except Exception as e:
+                errors[rule.get("name") or "custom"] = str(e)
 
     real = _resolve_short(url)
     try:
@@ -2014,6 +2374,7 @@ def _queue_playlist_items(items, title_prefix="", audio_only=False):
     first_error = ""
     fmt = AUDIO_PREFIX + "best" if audio_only else "best"
     seen = set()
+    count = 0
     for item in items or []:
         if not isinstance(item, dict):
             continue
@@ -2021,6 +2382,7 @@ def _queue_playlist_items(items, title_prefix="", audio_only=False):
         if not page.lower().startswith(("http://", "https://")) or page in seen:
             continue
         seen.add(page)
+        count += 1
         title = ((title_prefix or "").strip() + " " + str(item.get("title") or "")).strip()
         if not title:
             title = "播放列表条目"
@@ -2029,7 +2391,7 @@ def _queue_playlist_items(items, title_prefix="", audio_only=False):
             continue
         try:
             start_download(page, fmt, title, source=item.get("source") or "playlist",
-                           audio_only=audio_only)
+                           audio_only=audio_only, index=count)
             added += 1
         except Exception as e:
             failed += 1
@@ -2163,7 +2525,8 @@ def _download_thumb(url, title, tmpdir):
 TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
-                 "id", "uploader", "source", "nameTemplate", "quality", "audioOnly")
+                 "id", "uploader", "source", "nameTemplate", "quality", "audioOnly",
+                 "index", "date")
 _last_save = [0.0]
 
 tasks = {}
@@ -2457,7 +2820,7 @@ def _merge_av(video_path, audio_path, out_path):
 
 def start_download(url, format_id, title, thumb="", needs_merge=False,
                    media_id="", uploader="", source="", name_template="",
-                   audio_only=False):
+                   audio_only=False, index=1, date=""):
     with task_lock:
         task_counter[0] += 1
         tid = task_counter[0]
@@ -2474,6 +2837,10 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
             quality = "最佳画质"
         else:
             quality = format_id
+        try:
+            task_index = max(1, int(index or 1))
+        except Exception:
+            task_index = 1
         tasks[tid] = {"taskId": str(tid), "title": title, "status": "running",
                       "progress": 0, "speed": "", "filename": "", "error": "",
                       "total": 0, "downloaded": 0, "thumb": thumb or "",
@@ -2481,6 +2848,7 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
                       "url": url, "formatId": format_id, "quality": quality,
                       "id": media_id or "", "uploader": uploader or "",
                       "source": source or "", "nameTemplate": name_template or "",
+                      "index": task_index, "date": str(date or ""),
                       "needsMerge": bool(needs_merge),
                       "audioOnly": bool(audio_only or format_id.startswith(AUDIO_PREFIX)),
                       # 旧线程收尾时用它判断自己是否已被新一轮重试取代
@@ -3878,17 +4246,28 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     _set_task(tid, status="error", error="已取消", speed="")
                 return
             target_dir = get_download_dir()
-            dest = os.path.join(target_dir, _target_name(tasks.get(tid, {}), fpath))
+            rel_dest = _target_name(tasks.get(tid, {}), fpath)
+            dest = _safe_dest_path(target_dir, rel_dest)
             if os.path.exists(dest) and os.path.abspath(dest) != os.path.abspath(fpath):
                 stem, suffix = os.path.splitext(dest)
                 index = 2
                 while os.path.exists("%s (%d)%s" % (stem, index, suffix)):
                     index += 1
                 dest = "%s (%d)%s" % (stem, index, suffix)
+            rel_final = os.path.relpath(dest, target_dir).replace(os.sep, "/")
             try:
                 # HLS 已经直接拼在下载目录里了，再复制一次等于白占一份空间
                 if os.path.abspath(fpath) != os.path.abspath(dest):
                     shutil.copy2(fpath, dest)
+                    # HLS 直接落在下载根目录的临时命名文件，复制到模板子目录后清掉
+                    try:
+                        src_abs = os.path.abspath(fpath)
+                        base_abs = os.path.abspath(target_dir)
+                        if (os.path.commonpath([base_abs, src_abs]) == base_abs
+                                and src_abs != os.path.abspath(dest)):
+                            os.remove(src_abs)
+                    except Exception:
+                        pass
             except Exception as e:
                 _set_task(tid, status="error", error=f"保存失败: {e}")
                 return
@@ -3903,8 +4282,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     _set_task(tid, status="error", error="已取消", speed="")
                 return
             _set_task(tid, status="done", progress=100,
-                      total=os.path.getsize(fpath), downloaded=os.path.getsize(fpath),
-                      speed="", filename=os.path.basename(dest))
+                      total=os.path.getsize(dest), downloaded=os.path.getsize(dest),
+                      speed="", filename=rel_final)
             _save_tasks(True)
         except Exception as e:
             # 看门狗已经写过更准确的「网络长时间无响应」时不要覆盖；

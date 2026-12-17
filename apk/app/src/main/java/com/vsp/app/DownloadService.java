@@ -5,12 +5,19 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+
+import androidx.annotation.NonNull;
 
 import com.chaquo.python.Python;
 
@@ -19,11 +26,13 @@ import org.json.JSONObject;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 后台下载保活 + 进度通知。
@@ -41,6 +50,7 @@ public class DownloadService extends Service {
     public static final String EXTRA_OPEN_QUEUE = "open_queue";
 
     private static volatile boolean running;
+    private static volatile DownloadService instance;
 
     private ScheduledExecutorService poller;
     private PowerManager.WakeLock wakeLock;
@@ -51,6 +61,11 @@ public class DownloadService extends Service {
     private String lastText = "";
 
     private final Map<String, String> lastStatus = new HashMap<>();
+    /** 因 Wi-Fi / 充电 / 电量条件被服务自动暂停的任务：条件满足后只自动恢复这一批 */
+    private final Set<String> conditionPaused = new HashSet<>();
+    private final AtomicBoolean triggerPending = new AtomicBoolean(false);
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private BroadcastReceiver conditionReceiver;
     private int sessionDone;
     private int sessionFailed;
 
@@ -77,10 +92,17 @@ public class DownloadService extends Service {
         return running;
     }
 
+    /** 设置页改动了下载条件开关后调用，让正在运行的服务立即重新判断。 */
+    public static void recheckConditions() {
+        DownloadService s = instance;
+        if (s != null) s.triggerPoll();
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         running = true;
+        instance = this;
         createChannels();
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -95,7 +117,100 @@ public class DownloadService extends Service {
             t.setDaemon(true);
             return t;
         });
-        poller.scheduleWithFixedDelay(this::pollOnce, 0, 2, TimeUnit.SECONDS);
+        registerConditionMonitors();
+        poller.scheduleWithFixedDelay(() -> {
+            try {
+                pollOnce();
+            } catch (Throwable ignored) {
+            }
+        }, 0, 2, TimeUnit.SECONDS);
+    }
+
+    private void triggerPoll() {
+        if (!triggerPending.compareAndSet(false, true)) return;
+        ScheduledExecutorService p = poller;
+        if (p == null || p.isShutdown()) {
+            triggerPending.set(false);
+            return;
+        }
+        try {
+            p.execute(() -> {
+                triggerPending.set(false);
+                try {
+                    pollOnce();
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable t) {
+            triggerPending.set(false);
+        }
+    }
+
+    private void registerConditionMonitors() {
+        try {
+            ConnectivityManager cm =
+                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(@NonNull Network network) {
+                        triggerPoll();
+                    }
+
+                    @Override
+                    public void onLost(@NonNull Network network) {
+                        triggerPoll();
+                    }
+
+                    @Override
+                    public void onCapabilitiesChanged(@NonNull Network network,
+                                                      @NonNull NetworkCapabilities capabilities) {
+                        triggerPoll();
+                    }
+                };
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Throwable t) {
+            networkCallback = null;
+        }
+        try {
+            conditionReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    triggerPoll();
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
+            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(Intent.ACTION_BATTERY_LOW);
+            filter.addAction(Intent.ACTION_BATTERY_OKAY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(conditionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(conditionReceiver, filter);
+            }
+        } catch (Throwable t) {
+            conditionReceiver = null;
+        }
+    }
+
+    private void unregisterConditionMonitors() {
+        try {
+            if (networkCallback != null) {
+                ConnectivityManager cm =
+                        (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Throwable ignored) {
+        }
+        networkCallback = null;
+        try {
+            if (conditionReceiver != null) unregisterReceiver(conditionReceiver);
+        } catch (Throwable ignored) {
+        }
+        conditionReceiver = null;
     }
 
     private void createChannels() {
@@ -144,25 +259,89 @@ public class DownloadService extends Service {
             return;
         }
         String json;
+        Python py = Python.getInstance();
         try {
-            json = Python.getInstance().getModule("vsp").callAttr("get_tasks").toString();
+            json = py.getModule("vsp").callAttr("get_tasks").toString();
         } catch (Throwable t) {
             return;
         }
-        int runningCount = 0, pausedCount = 0, failedCount = 0;
-        long total = 0, downloaded = 0;
-        String speed = "";
-        Set<String> present = new HashSet<>();
+        JSONArray arr;
         try {
-            JSONArray arr = new JSONArray(json);
+            arr = new JSONArray(json);
+        } catch (Throwable t) {
+            return;
+        }
+
+        // 先按 Wi-Fi / 充电 / 电量开关约束任务：被条件挡住时暂停运行中的任务并记住，
+        // 条件满足后只自动恢复这一批，不碰用户手动暂停的任务。
+        boolean allowed = DownloadPolicy.isAllowed(this);
+        String waitMsg = allowed ? "" : DownloadPolicy.waitMessage(this);
+        Map<String, String> effectiveStatus = new HashMap<>();
+        Set<String> present = new HashSet<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("taskId", "");
+            String st = o.optString("status", "running");
+            if (!id.isEmpty()) {
+                present.add(id);
+                effectiveStatus.put(id, st);
+            }
+        }
+        if (!allowed) {
+            Iterator<String> it = conditionPaused.iterator();
+            while (it.hasNext()) {
+                String id = it.next();
+                String st = effectiveStatus.get(id);
+                if (st == null || (!"running".equals(st) && !"paused".equals(st))) it.remove();
+            }
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 String id = o.optString("taskId", "");
-                String status = o.optString("status", "running");
+                if (id.isEmpty()) continue;
+                if ("running".equals(effectiveStatus.get(id))) {
+                    try {
+                        py.getModule("vsp").callAttr("pause_task", id);
+                    } catch (Throwable ignored) {
+                    }
+                    conditionPaused.add(id);
+                    effectiveStatus.put(id, "paused");
+                }
+            }
+        } else if (!conditionPaused.isEmpty()) {
+            Iterator<String> it = conditionPaused.iterator();
+            while (it.hasNext()) {
+                String id = it.next();
+                String st = effectiveStatus.get(id);
+                if (st == null || (!"paused".equals(st) && !"running".equals(st))) {
+                    it.remove();
+                    continue;
+                }
+                if ("paused".equals(st)) {
+                    try {
+                        py.getModule("vsp").callAttr("resume_task", id);
+                        effectiveStatus.put(id, "running");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                it.remove();
+            }
+        }
+
+        int runningCount = 0, pausedCount = 0, failedCount = 0;
+        long total = 0, downloaded = 0;
+        String speed = "";
+        try {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("taskId", "");
+                String status = !id.isEmpty() && effectiveStatus.containsKey(id)
+                        ? effectiveStatus.get(id) : o.optString("status", "running");
+                if (status == null) status = "running";
                 String error = o.optString("error", "");
                 if (!id.isEmpty()) {
-                    present.add(id);
                     String prev = lastStatus.put(id, status);
                     // 服务刚启动时已经在跑的任务也要算进本次结果；首次看到就是
                     // done/error 的旧记录则不计，避免拉起服务就弹一条旧完成通知。
@@ -198,7 +377,7 @@ public class DownloadService extends Service {
             emptySince = 0;
             if (runningCount > 0) acquireWakeLock();
             else releaseWakeLock();
-            updateProgress(runningCount, pausedCount, failedCount, percent, speed);
+            updateProgress(runningCount, pausedCount, failedCount, percent, speed, waitMsg);
         } else if (sawWork) {
             sawWork = false;
             releaseWakeLock();
@@ -217,7 +396,7 @@ public class DownloadService extends Service {
     }
 
     private void updateProgress(int runningCount, int pausedCount, int failedCount,
-                                int percent, String speed) {
+                                int percent, String speed, String waitMsg) {
         StringBuilder text = new StringBuilder();
         if (runningCount > 0) {
             text.append(runningCount).append(" 个任务下载中");
@@ -230,7 +409,11 @@ public class DownloadService extends Service {
         if (failedCount > 0) {
             text.append(" · ").append(failedCount).append(" 个失败");
         }
-        if (runningCount > 0 && speed != null && !speed.isEmpty()) {
+        boolean waiting = waitMsg != null && !waitMsg.isEmpty();
+        if (waiting) {
+            text.append(" · ").append(waitMsg);
+        }
+        if (!waiting && runningCount > 0 && speed != null && !speed.isEmpty()) {
             text.append(" · ").append(speed);
         }
         String body = text.toString();
@@ -346,6 +529,8 @@ public class DownloadService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (instance == this) instance = null;
+        unregisterConditionMonitors();
         if (poller != null) poller.shutdownNow();
         releaseWakeLock();
         super.onDestroy();

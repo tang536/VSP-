@@ -30,10 +30,33 @@ var envPort = Environment.GetEnvironmentVariable("VSP_PORT");
 if (int.TryParse(envPort, out var ep) && ep > 0 && ep <= 65535) port = ep;
 var portArg = Array.IndexOf(args, "--port");
 if (portArg >= 0 && portArg + 1 < args.Length && int.TryParse(args[portArg + 1], out var ap) && ap > 0 && ap <= 65535) port = ap;
+// 监听地址：默认只绑定本机回环，避免把下载 / 文件能力直接暴露到局域网。
+// 需要局域网或容器访问时显式设置 VSP_WEB_HOST=0.0.0.0（或 *），并建议同时配置 VSP_WEB_TOKEN。
+var bindHost = (Environment.GetEnvironmentVariable("VSP_WEB_HOST") ?? "").Trim();
+if (string.IsNullOrEmpty(bindHost)) bindHost = "127.0.0.1";
+if (bindHost is "*" or "+" or "0.0.0.0") bindHost = "0.0.0.0";
+var urlHost = bindHost.Contains(':') && !bindHost.StartsWith('[') ? $"[{bindHost}]" : bindHost;
 if (string.IsNullOrWhiteSpace(presetUrls))
 {
     port = FirstFreePort(port);
-    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+    builder.WebHost.UseUrls($"http://{urlHost}:{port}");
+}
+
+// 可选访问令牌：设置后所有 /api/* 请求都必须携带令牌（静态前端仍可访问，供前端弹出令牌输入框）。
+// 同时兼容 VSP_WEB_PASSWORD 作为旧变量名；空值表示不启用。
+var webToken = (Environment.GetEnvironmentVariable("VSP_WEB_TOKEN") ?? "").Trim();
+if (webToken.Length == 0)
+    webToken = (Environment.GetEnvironmentVariable("VSP_WEB_PASSWORD") ?? "").Trim();
+var webTokenHash = webToken.Length > 0
+    ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(webToken))).ToLowerInvariant()
+    : "";
+
+static bool TokenMatches(string expected, string candidate)
+{
+    if (string.IsNullOrEmpty(expected) || string.IsNullOrEmpty(candidate)) return false;
+    var a = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+    var b = SHA256.HashData(Encoding.UTF8.GetBytes(candidate));
+    return CryptographicOperations.FixedTimeEquals(a, b);
 }
 
 // 静态文件目录：优先 wwwroot（发布后），其次 ../front/dist（开发时）
@@ -144,6 +167,50 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAn
 
 var app = builder.Build();
 app.UseCors();
+
+// 可选访问令牌：支持 Authorization: Bearer、X-VSP-Token、?token= 以及首次校验后写入的 HttpOnly Cookie。
+// Cookie 里存的是令牌的 SHA-256，不带明文；静态前端放行，令牌输入由前端 401 弹框或 ?token= 完成。
+if (webToken.Length > 0)
+{
+    app.Use(async (context, next) =>
+    {
+        if (!context.Request.Path.StartsWithSegments("/api") || HttpMethods.IsOptions(context.Request.Method))
+        {
+            await next();
+            return;
+        }
+        string supplied = "";
+        var auth = context.Request.Headers.Authorization.ToString();
+        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) supplied = auth[7..].Trim();
+        if (supplied.Length == 0) supplied = context.Request.Query["token"].ToString().Trim();
+        if (supplied.Length == 0) supplied = context.Request.Headers["X-VSP-Token"].ToString().Trim();
+        bool ok = supplied.Length > 0 && TokenMatches(webToken, supplied);
+        if (!ok)
+        {
+            var cookie = context.Request.Cookies["vsp_token"];
+            ok = !string.IsNullOrEmpty(cookie)
+                && string.Equals(cookie, webTokenHash, StringComparison.OrdinalIgnoreCase);
+        }
+        if (!ok)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { error = "需要访问令牌", authRequired = true });
+            return;
+        }
+        if (!string.Equals(context.Request.Cookies["vsp_token"], webTokenHash, StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.Cookies.Append("vsp_token", webTokenHash, new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Lax,
+                Secure = context.Request.IsHttps,
+                Path = "/",
+                MaxAge = TimeSpan.FromDays(30),
+            });
+        }
+        await next();
+    });
+}
 
 // ---------------- API ----------------
 

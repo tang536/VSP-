@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.8.3**（versionCode 11803）｜桌面 **1.7.0**
+当前版本：Android **1.8.4**（versionCode 11804）｜桌面 **1.7.1**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -27,6 +27,9 @@
 - 断点续传（HTTP Range）、弱网重试、更新包下载走前台服务
 - Android 下载时挂前台通知保活；桌面队列落盘，重启后仍能看到完成任务和可重试的未完成任务
 - 图集多张图片自动改用 `(2)`、`(3)` 等不冲突文件名，不再互相覆盖
+- 下载命名模板支持 `{title}`、`{id}`、`{uploader}`、`{quality}`、`{source}`、`{site}`、`{date}`、`{index}`、`{ext}`，可用 `/` 或 `\` 创建子目录；路径会拒绝穿越与非法盘符
+- Android 可在「下载与解析设置」开启仅 Wi-Fi / 仅充电 / 低电量暂停下载，条件恢复自动继续（不影响手动暂停的任务）
+- 自定义解析规则支持正则 `regex` 与 JSON 路径 `json`（可用 `urlTemplate` 拼直链、自定义 Referer），规则保存在引擎私有目录，不写进下载目录
 - 批量下载、下载目录管理、视频一键提取配乐
 
 ### 观看
@@ -64,7 +67,10 @@
 - 批量列表可逐条解析、一键全部入队；解析结果里也有「一键入队最佳画质」，频道 / 合集自动展开为条目入队
 - 可作为 PWA 安装到主屏幕：Service Worker 缓存应用外壳，离线时仍能打开页面，解析与下载在恢复网络后继续可用
 - 解析历史、收藏、并发数与字幕自动保存设置持久化在本机，下载队列与合集 / 字幕选择与 App 共用同一套引擎
+- 后端默认只监听 `127.0.0.1`；需要局域网 / 容器访问时设置 `VSP_WEB_HOST=0.0.0.0`，并建议同时设置 `VSP_WEB_TOKEN`（或旧变量 `VSP_WEB_PASSWORD`）。启用令牌后 `/api/*` 需携带令牌，前端遇到 401 会弹框输入并记住，也支持 `?token=xxx` 首次进入；校验成功后写入仅限本机、HttpOnly 的 Cookie，视频预览与导出链接无需再拼接令牌
 - 「我的」页支持跨设备同步：Web 端只主动发现 / 配对附近已开启互传的桌面或手机（也可手动输入 IP），配对后合并历史、收藏与主题 / 强调色 / 自动字幕设置，不开放局域网监听端口
+- 浏览器扩展 `browser-extension/`（Chrome / Edge 开发者模式加载）与 `bookmarklet.html`：右键页面 / 链接 / 选中文本即可送到 Web 端或桌面端 `vsp://`，不用新开按钮
+- 桌面端安装后注册 `vsp://` 协议与右键「用 VSP 解析」，并支持从分享文案 / 剪贴板提取第一条链接
 
 ### 外观
 
@@ -72,6 +78,14 @@
 - 所有对话框统一圆角卡片与品牌按钮，不用系统默认样式
 - 纯原生控件渲染界面，界面层不套 WebView
 - 文件页支持按时间 / 名称 / 大小排序，可多选批量重命名、批量删除
+
+### 安全与隐私
+
+- Android 更新包下载完成后与安装前都会核对索引里的 SHA-256，不匹配自动删除且不提供安装入口
+- Android 代理设置使用 Android Keystore AES/GCM 加密落盘（旧明文自动迁移）；桌面端代理配置使用 Windows DPAPI 本机加密
+- Android 长按设置页标题查看诊断信息（最近崩溃 / 更新失败摘要，已脱敏 IP 凭据、令牌、Cookie），可复制或分享
+- 长按桌面图标提供「解析剪贴板」「下载队列」快捷方式；支持从分享文案里自动提取链接
+- Web 后端默认仅本机可访问，可选访问令牌保护全部 `/api/*`
 
 ## 目录结构
 
@@ -90,6 +104,7 @@ VSP解析/
 ├── web/
 │   ├── front/                    Vite + React + TypeScript
 │   └── back/                     ASP.NET Core (net10.0)
+├── browser-extension/            Chrome / Edge 扩展与书签小工具（右键发送到 Web / 桌面端）
 ├── mockups/                      设计稿
 └── version.json                  版本号单一来源
 ```
@@ -133,25 +148,27 @@ cd web/back  && dotnet run                     # 后端
 2. 打附注 tag。tag 正文会作为 Release 说明；正文为空时自动取上一个同平台 tag 到当前 tag 之间的提交标题：
 
    ```bash
-   git tag -a v1.8.0 -F android-notes.md
-   git tag -a desktop-v1.7.0 -F desktop-notes.md
-   git push origin main v1.8.0 desktop-v1.7.0
+   git tag -a v1.8.4 -F android-notes.md
+   git tag -a desktop-v1.7.1 -F desktop-notes.md
+   git push origin main v1.8.4 desktop-v1.7.1
    ```
 
 3. GitHub Actions 会：
    - 校验 tag 与 `version.json` 完全一致；已存在 Release 的 tag 直接失败，已发布的 tag 不允许移动或复用；
    - 构建 Android 签名包 `VSP-Parse-v<版本>.apk` 与 `Toolbox-Setup-v<版本>.msi`；
    - 创建 GitHub Release；
+   - 配置了 `GITEE_TOKEN` Secret 时同步创建 / 更新 Gitee Release 并上传 APK / MSI（可重复执行，自动去重并附带 SHA-256 校验值）；
    - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引。
 
 Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp-release.keystore` 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。桌面端 MSI 默认不签 Authenticode；配置 `WINDOWS_CERTIFICATE_BASE64`（PFX 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 后会在打包后自动签名并重新计算索引哈希。
 
-索引提交需要 Actions 对 `main` 有推送权限；如果分支保护禁止机器人推送，需要放行 GitHub Actions，或手动把构建产物对应的 `latest.json` 提交到 `main`。GitHub Actions 只更新 GitHub 仓库；Gitee 镜像的 Release 与 `latest.json` 仍需手动同步，客户端会在 Gitee 不可用时回退到 GitHub 源。
+索引提交需要 Actions 对 `main` 有推送权限；如果分支保护禁止机器人推送，需要放行 GitHub Actions，或手动把构建产物对应的 `latest.json` 提交到 `main`。GitHub 更新索引由 Actions 自动提交；Gitee Release 在配置 `GITEE_TOKEN` 后自动同步。未配置时需手动同步 Gitee Release 与 `latest.json`，客户端会在 Gitee 不可用时回退到 GitHub 源。
 
 ## 版本
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
 
+- 1.8.4 / 1.7.1：更新包增加 SHA-256 下载后与安装前双重校验；Android 支持仅 Wi-Fi / 仅充电 / 低电量暂停下载并自动恢复；代理配置改用 Keystore / DPAPI 本机加密；长按设置标题查看脱敏诊断信息、长按桌面图标直达解析剪贴板 / 下载队列；命名模板支持 `{site}`、`{date}`、`{index}` 与安全子目录；自定义解析规则支持正则 / JSON 路径；Web 后端默认仅监听本机并支持访问令牌；新增浏览器扩展与书签小工具，桌面端注册 `vsp://` 协议、右键「用 VSP 解析」与分享文案提取链接；发布流程支持 Gitee Release 自动同步
 - 1.8.3 / 1.7.0：修复 Android 14 及以下系统更新下载时把多个镜像地址拼成一个地址、导致下载提示「服务器返回 404」的问题；恢复多源测速、断点续传与失败自动切换
 - 1.8.2 / 1.7.0：桌面新增剪贴板链接监听与全局快捷键，Android 新增画中画与播放器亮度 / 音量 / 进度手势；下载增强（多连接直链、仅音频、合集 / 播放列表 / 频道整表入队、B 站多 P、弹幕 ASS 与在线字幕、HLS 直播录制）；Android 远控桌面改用低延迟 H.264 流；远程音频（桌面 WASAPI 回环 + Opus，手机低延迟播放与独立静音）；Android 输入法桥接桌面远控文字输入；站点字幕自动发现、多语言选择与优先语言自动保存；Web 端补齐历史与下载队列持久化、PWA 离线外壳、拖拽 / 批量粘贴、合集频道入队与移动端布局；已配对设备间同步解析历史、收藏与安全设置（深浅主题、强调色、自动字幕），不传代理 / Cookie / 路径等本机配置；修复 Android 下载完成的文件不出现在系统相册及启动崩溃，Android APK 与桌面安装包大幅瘦身
 - 1.7.0 / 1.6.0：远控新增手机硬件 H.264 编码与桌面 Media Foundation 解码、自适应码率、MJPEG 自动回退；局域网互传 / 远控改用配对会话密钥并限速配对申请；桌面下载队列持久化、等待任务排序与失败任务批量重试；历史记录支持搜索、收藏与 CSV 导出；Android 支持单 / 多链接分享、ACTION_SEND_MULTIPLE 批量导入与后台下载服务

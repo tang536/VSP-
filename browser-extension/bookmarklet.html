@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VSP 解析书签小工具</title>
+  <style>
+    body { font: 15px/1.7 system-ui, "Microsoft YaHei", sans-serif; max-width: 760px; margin: 36px auto; padding: 0 18px; color: #1d1d1f; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 17px; margin-top: 26px; }
+    a.tool { display: inline-block; padding: 8px 14px; margin: 6px 0; border-radius: 10px; background: #2f6df6; color: #fff; text-decoration: none; font-weight: 600; }
+    code, pre { background: #f3f3f6; border-radius: 8px; padding: 2px 6px; }
+    pre { padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+    .hint { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>VSP 解析书签小工具</h1>
+  <p class="hint">把下面的按钮拖到浏览器书签栏；在任意视频页面点击即可发送当前页面链接。不安装扩展也能用。</p>
+
+  <h2>发送到 VSP Web（默认端口 80）</h2>
+  <a class="tool" href="javascript:(function(){var u=location.href;window.open('http://127.0.0.1/?url='+encodeURIComponent(u),'_blank');})()">用 VSP Web 解析</a>
+  <p>如果 Web 端换了端口或部署在局域网，把 <code>127.0.0.1</code> 改成对应地址即可。Android / 桌面端也内置了分享与 <code>vsp://</code> 协议支持。</p>
+
+  <h2>发送到 VSP 桌面端（vsp:// 协议）</h2>
+  <a class="tool" href="javascript:(function(){location.href='vsp://parse?url='+encodeURIComponent(location.href);})()">用桌面端解析当前页</a>
+  <a class="tool" href="javascript:(function(){var s=String(getSelection()||location.href);location.href='vsp://parse?text='+encodeURIComponent(s);})()">用桌面端解析选中文本</a>
+  <p class="hint">需要先安装带 vsp:// 协议注册的桌面端安装包。首次点击时浏览器会弹出“打开应用”的确认框。</p>
+
+  <h2>书签源码</h2>
+  <pre>javascript:(function(){var u=location.href;window.open('http://127.0.0.1/?url='+encodeURIComponent(u),'_blank');})()</pre>
+  <pre>javascript:(function(){location.href='vsp://parse?url='+encodeURIComponent(location.href);})()</pre>
+
+  <h2>Chrome / Edge 扩展</h2>
+  <p>也可以加载 <code>browser-extension/</code> 目录（扩展管理 → 开发者模式 → 加载已解压的扩展程序）：支持右键页面/链接/选中文本、工具栏图标一键发送，以及 Web / 桌面端模式切换。</p>
+</body>
+</html>

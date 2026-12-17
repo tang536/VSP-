@@ -313,6 +313,7 @@ function App() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
+  const inboundHandled = useRef(false)
   const [installPrompt, setInstallPrompt] = useState<any>(null)
   const [isStandalone, setIsStandalone] = useState(() => {
     try {
@@ -374,6 +375,35 @@ function App() {
 
   useEffect(() => {
     refreshConfig()
+  }, [])
+
+  // 浏览器扩展 / 书签小工具打开：?url=... 或 ?text=... 自动填入并解析一次，
+  // 随后清掉地址栏参数，避免刷新页面时重复解析。
+  useEffect(() => {
+    if (inboundHandled.current) return
+    inboundHandled.current = true
+    const params = new URLSearchParams(location.search)
+    const rawUrl = (params.get('url') || '').trim()
+    const rawText = (params.get('text') || '').trim()
+    if (!rawUrl && !rawText) return
+    params.delete('url')
+    params.delete('text')
+    const rest = params.toString()
+    try {
+      window.history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash)
+    } catch { /* 忽略受限环境下的历史记录改写 */ }
+    let link = ''
+    if (/^https?:\/\//i.test(rawUrl)) {
+      try { link = new URL(rawUrl).toString() } catch { /* 交给下方通用提取 */ }
+    }
+    if (!link) link = extractUrls(rawText || rawUrl)[0] || ''
+    if (!link) {
+      setToast('没有从传入内容中识别到链接')
+      return
+    }
+    setUrl(link)
+    setPage('home')
+    parseTarget(link)
   }, [])
   // 首次渲染时旧 localStorage 主题先别闪：由服务端配置为准，失败时保持本地主题。
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -435,7 +435,7 @@ public class MainActivity extends Activity {
     private List<JSONObject> pendingLegacyGallery;
     private volatile boolean checkingUpdate = false;
     private String latestApkUrl = "", latestVersion = "", latestNotes = "", latestDate = "",
-            latestSource = "github";
+            latestSource = "github", latestSha256 = "";
     /** 同版本在 GitHub / Gitee 两端的下载地址，下载前并发测速选最快、失败自动切换 */
     private java.util.List<String> latestMirrors = new java.util.ArrayList<>();
     private long latestSize = 0L;
@@ -910,6 +910,7 @@ public class MainActivity extends Activity {
     @androidx.media3.common.util.UnstableApi
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         // Android 13+ 走 OnBackInvoked 通路；targetSdk 37 上 onBackPressed 已不再被调用，
         // 不注册回调的话按返回键会由系统直接结束 Activity（观看层、文件页都退不回去）。
         if (Build.VERSION.SDK_INT >= 33) {
@@ -930,8 +931,9 @@ public class MainActivity extends Activity {
             appIconKey = prefs.getString("app_icon", "amber");
             customAppName = prefs.getString("custom_app_name", "");
             customIconBitmap = loadCustomIcon();
+            installLauncherShortcuts();
             silentMode = prefs.getBoolean("silent_mode", false);
-            parseProxy = prefs.getString("parse_proxy", "");
+            parseProxy = SecretPrefs.loadProxy(prefs, this);
             parseCookiePath = prefs.getString("parse_cookie", "");
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
             // 启动时清一次缩略图缓存：旧版本按 1000px 存过一批，堆到几十上百 MB
@@ -1055,12 +1057,21 @@ public class MainActivity extends Activity {
         Intent intent = pendingIntent;
         if (intent == null) return;
         pendingIntent = null;
+        String action = intent.getAction();
+        // 桌面图标长按快捷方式：解析剪贴板 / 直达下载队列
+        if ("com.vsp.app.action.SHORTCUT_CLIPBOARD".equals(action)) {
+            parseClipboardShortcut();
+            return;
+        }
+        if ("com.vsp.app.action.SHORTCUT_QUEUE".equals(action)) {
+            switchPage(PAGE_QUEUE);
+            return;
+        }
         // 下载完成通知点按回来：直接落到下载队列，而不是停在解析页。
         if (intent.getBooleanExtra(DownloadService.EXTRA_OPEN_QUEUE, false)) {
             switchPage(PAGE_QUEUE);
             return;
         }
-        String action = intent.getAction();
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             String type = intent.getType();
             // 文本分享优先：部分应用会把链接塞进 ClipData，EXTRA_TEXT 反而是空的。
@@ -1084,6 +1095,70 @@ public class MainActivity extends Activity {
                 doParse();
             }
         }
+    }
+
+    /** 注册桌面图标长按快捷方式（Android 7.1+），不新增界面按钮。 */
+    private void installLauncherShortcuts() {
+        if (Build.VERSION.SDK_INT < 25) return;
+        try {
+            ShortcutManager sm = (ShortcutManager) getSystemService(SHORTCUT_SERVICE);
+            if (sm == null) return;
+            int icon = iconRes(appIconKey);
+            Intent clip = new Intent(this, MainActivity.class)
+                    .setAction("com.vsp.app.action.SHORTCUT_CLIPBOARD");
+            Intent queue = new Intent(this, MainActivity.class)
+                    .setAction("com.vsp.app.action.SHORTCUT_QUEUE");
+            java.util.List<ShortcutInfo> list = new java.util.ArrayList<>();
+            list.add(new ShortcutInfo.Builder(this, "vsp_shortcut_clipboard")
+                    .setShortLabel("解析剪贴板")
+                    .setLongLabel("解析剪贴板里的视频链接")
+                    .setIcon(android.graphics.drawable.Icon.createWithResource(this, icon))
+                    .setIntent(clip)
+                    .build());
+            list.add(new ShortcutInfo.Builder(this, "vsp_shortcut_queue")
+                    .setShortLabel("下载队列")
+                    .setLongLabel("打开下载队列")
+                    .setIcon(android.graphics.drawable.Icon.createWithResource(this, icon))
+                    .setIntent(queue)
+                    .build());
+            sm.setDynamicShortcuts(list);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 读取剪贴板里的所有文本并提取链接，命中后直接进入解析。 */
+    private void parseClipboardShortcut() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        CharSequence text = clip.getItemAt(i).coerceToText(this);
+                        if (text == null || text.length() == 0) continue;
+                        if (sb.length() > 0) sb.append('\n');
+                        sb.append(text);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        List<String> urls = collectHttpUrls(sb.toString());
+        switchPage(PAGE_HOME);
+        if (urls.isEmpty()) {
+            if (urlInput != null && urlInput.getText().toString().trim().isEmpty()) checkClipboardLink();
+            Toast.makeText(this, "剪贴板里没有可解析的链接", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder input = new StringBuilder();
+        for (int i = 0; i < urls.size(); i++) {
+            if (i > 0) input.append('\n');
+            input.append(urls.get(i));
+        }
+        urlInput.setText(input.toString());
+        doParse();
     }
 
     /** 从分享文本里提取一条或多条链接并进入解析页；没有链接返回 false。 */
@@ -1479,6 +1554,14 @@ public class MainActivity extends Activity {
 
     /** 设置页：下载目录、外观（深浅 / 主题色）、静音、下载设置、存储与更新 */
     private void bindSettings() {
+        // 长按设置页标题打开诊断信息（不新增可见按钮）：崩溃记录 + 最近一次更新/下载错误。
+        View settingsTitle = pageSettings.findViewById(R.id.settings_title);
+        if (settingsTitle != null) {
+            settingsTitle.setOnLongClickListener(v -> {
+                showDiagnosticsDialog();
+                return true;
+            });
+        }
         dirPath = pageSettings.findViewById(R.id.dir_path);
         dirPath.setText("打开 ›");
         updateVersion = pageSettings.findViewById(R.id.update_version);
@@ -1562,20 +1645,26 @@ public class MainActivity extends Activity {
         applyThemeToTree(view);
         EditText tpl = view.findViewById(R.id.name_template_input);
         EditText ttl = view.findViewById(R.id.parse_ttl_input);
+        CheckBox wifiOnly = view.findViewById(R.id.download_wifi_only);
+        CheckBox chargingOnly = view.findViewById(R.id.download_charging_only);
+        CheckBox lowBattery = view.findViewById(R.id.download_pause_low_battery);
         tpl.setText(nameTemplate());
         ttl.setText(String.valueOf(prefs.getInt("parse_ttl", 600)));
+        if (wifiOnly != null) wifiOnly.setChecked(DownloadPolicy.wifiOnly(this));
+        if (chargingOnly != null) chargingOnly.setChecked(DownloadPolicy.chargingOnly(this));
+        if (lowBattery != null) lowBattery.setChecked(DownloadPolicy.pauseLowBattery(this));
         AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .setPositiveButton("保存", (d, which) -> applyDownloadSettings(
-                        tpl.getText().toString(), ttl.getText().toString()))
-                .setNeutralButton("恢复默认", (d, which) -> applyDownloadSettings("", "600"))
+                        tpl.getText().toString(), ttl.getText().toString(), view))
+                .setNeutralButton("恢复默认", (d, which) -> applyDownloadSettings("", "600", null))
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
     }
 
-    private void applyDownloadSettings(String template, String ttlText) {
+    private void applyDownloadSettings(String template, String ttlText, View policyView) {
         String t = template == null ? "" : template.trim();
         if (t.isEmpty()) t = "{title} [{quality}]";
         int seconds;
@@ -1584,12 +1673,68 @@ public class MainActivity extends Activity {
         } catch (Throwable e) {
             seconds = 600;
         }
-        prefs.edit().putString("name_template", t).putInt("parse_ttl", seconds).apply();
+        boolean wifi = false, charging = false, low = false;
+        if (policyView != null) {
+            CheckBox w = policyView.findViewById(R.id.download_wifi_only);
+            CheckBox c = policyView.findViewById(R.id.download_charging_only);
+            CheckBox l = policyView.findViewById(R.id.download_pause_low_battery);
+            wifi = w != null && w.isChecked();
+            charging = c != null && c.isChecked();
+            low = l != null && l.isChecked();
+        }
+        prefs.edit().putString("name_template", t).putInt("parse_ttl", seconds)
+                .putBoolean(DownloadPolicy.KEY_WIFI_ONLY, wifi)
+                .putBoolean(DownloadPolicy.KEY_CHARGING_ONLY, charging)
+                .putBoolean(DownloadPolicy.KEY_PAUSE_LOW_BATTERY, low)
+                .apply();
         // 必须立刻同步到 Python 引擎，原来只在启动时设置一次，改了 TTL 要重启才生效。
         if (pyReady) {
             try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
         }
+        DownloadService.recheckConditions();
         Toast.makeText(this, "已保存设置", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 诊断信息弹窗：展示最近一次崩溃 / 更新失败摘要，可复制或分享（已脱敏）。 */
+    private void showDiagnosticsDialog() {
+        String crash = CrashLog.lastCrashSummary(this);
+        if (crash == null || crash.isEmpty()) crash = "暂无崩溃记录";
+        String event = CrashLog.latestEventSummary(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append("VSP ").append(versionName()).append(" · Android ")
+                .append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("\n\n");
+        sb.append("【最近崩溃】\n").append(crash).append("\n");
+        if (event != null && !event.isEmpty()) {
+            sb.append("\n【最近事件】\n").append(event).append("\n");
+        }
+        sb.append("\n日志仅保存在应用私有目录，已自动脱敏 IP 凭据 / 令牌 / Cookie。");
+        final String text = CrashLog.redact(sb.toString());
+        dialogBuilder()
+                .setTitle("诊断信息")
+                .setMessage(text)
+                .setPositiveButton("复制", (d, w) -> {
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("VSP 诊断", text));
+                        Toast.makeText(this, "诊断信息已复制", Toast.LENGTH_SHORT).show();
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "复制失败", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNeutralButton("分享", (d, w) -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.putExtra(Intent.EXTRA_TEXT, text);
+                        startActivity(Intent.createChooser(send, "分享诊断信息"));
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "没有可用的分享方式", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     /** 设置页「解析网络」的副标题：让用户一眼看到当前是否走代理 / Cookie。 */
@@ -1625,7 +1770,7 @@ public class MainActivity extends Activity {
                 .setView(view)
                 .setPositiveButton("保存", (d, which) -> {
                     parseProxy = proxyInput.getText().toString().trim();
-                    prefs.edit().putString("parse_proxy", parseProxy).apply();
+                    SecretPrefs.saveProxy(prefs, parseProxy);
                     applyParseNetworkOptions();
                     Toast.makeText(this, "解析网络设置已保存", Toast.LENGTH_SHORT).show();
                 })
@@ -1633,7 +1778,8 @@ public class MainActivity extends Activity {
                 .setNegativeButton("重置", (d, which) -> {
                     parseProxy = "";
                     parseCookiePath = "";
-                    prefs.edit().remove("parse_proxy").remove("parse_cookie").apply();
+                    SecretPrefs.clearProxy(prefs);
+                    prefs.edit().remove("parse_cookie").apply();
                     applyParseNetworkOptions();
                     Toast.makeText(this, "已恢复直连、清除 Cookie", Toast.LENGTH_SHORT).show();
                 })
@@ -1643,7 +1789,7 @@ public class MainActivity extends Activity {
             view.findViewById(R.id.pick_cookie).setOnClickListener(v -> {
                 // 先记住当前代理输入，选完 Cookie 回来重新打开弹窗时不会丢。
                 parseProxy = proxyInput.getText().toString().trim();
-                prefs.edit().putString("parse_proxy", parseProxy).apply();
+                SecretPrefs.saveProxy(prefs, parseProxy);
                 dialog.dismiss();
                 pickCookieFile();
             });
@@ -14270,6 +14416,7 @@ public class MainActivity extends Activity {
         String date = "";
         String apkUrl = "";
         long size = 0L;
+        String sha256 = "";
     }
 
     private void checkUpdate() {
@@ -14295,6 +14442,7 @@ public class MainActivity extends Activity {
         latestDate = "";
         latestMirrors = new java.util.ArrayList<>();
         latestSize = 0L;
+        latestSha256 = "";
         repoEmpty = false;
         updateProgress.setVisibility(View.VISIBLE);
         updateVersion.setText("检查中…");
@@ -14336,6 +14484,7 @@ public class MainActivity extends Activity {
                 latestApkUrl = best.apkUrl;
                 latestMirrors = buildApkMirrors(best.version, best.apkUrl);
                 latestSize = best.size;
+                latestSha256 = best.sha256;
                 latestSource = best.from;
                 err = null;
             } else {
@@ -14420,6 +14569,7 @@ public class MainActivity extends Activity {
                 if (a.optString("name", "").toLowerCase(Locale.ROOT).endsWith(".apk")) {
                     info.apkUrl = a.optString("browser_download_url", "");
                     info.size = a.optLong("size", 0L);
+                    info.sha256 = a.optString("digest", "").trim();
                     break;
                 }
             }
@@ -14449,6 +14599,7 @@ public class MainActivity extends Activity {
                 if (a.optString("name", "").toLowerCase(Locale.ROOT).endsWith(".apk")) {
                     info.apkUrl = a.optString("browser_download_url", "");
                     info.size = a.optLong("size", 0L);
+                    info.sha256 = a.optString("digest", "").trim();
                     break;
                 }
             }
@@ -14521,6 +14672,7 @@ public class MainActivity extends Activity {
                     + "/releases/download/v" + ver + "/VSP-Parse-v" + ver + ".apk";
         }
         info.size = idx.optLong("size", 0L);
+        info.sha256 = idx.optString("sha256", "").trim();
         return info;
     }
 
@@ -15098,6 +15250,16 @@ public class MainActivity extends Activity {
             dismissUpdateDialog();
             return;
         }
+        // 下载完成到点击安装之间文件可能被替换 / 损坏：安装前再核对一次 SHA-256。
+        if (!UpdateService.verifyFileSha256(this, f)) {
+            try { f.delete(); } catch (Throwable ignored) { }
+            CrashLog.logEvent(this, "update", "安装前 SHA-256 校验失败");
+            Toast.makeText(this, "安装包校验失败，已删除，请重新下载", Toast.LENGTH_LONG).show();
+            UpdateStore.clear(this);
+            UpdateService.state = UpdateStore.STATE_IDLE;
+            dismissUpdateDialog();
+            return;
+        }
         dismissUpdateDialog();
         installApk(f);
     }
@@ -15115,7 +15277,7 @@ public class MainActivity extends Activity {
             return;
         }
         updateResumeTried = false;
-        UpdateService.start(this, url, ver, UpdateStore.size(this));
+        UpdateService.start(this, url, ver, UpdateStore.size(this), UpdateStore.sha256(this));
         showUpdateProgress();
         startUpdatePolling();
     }
@@ -15272,9 +15434,9 @@ public class MainActivity extends Activity {
         // 优先用刚检查更新得到的双源地址（下载前测速选最快、失败切换）；
         // 只有恢复旧状态等拿不到地址列表的场景，才退回单一 apkUrl。
         if (latestMirrors != null && !latestMirrors.isEmpty()) {
-            UpdateService.start(this, latestMirrors, ver, latestSize);
+            UpdateService.start(this, latestMirrors, ver, latestSize, latestSha256);
         } else {
-            UpdateService.start(this, apkUrl, ver, latestSize);
+            UpdateService.start(this, apkUrl, ver, latestSize, latestSha256);
         }
         showUpdateProgress();
     }

@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -23,9 +25,11 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.FileProvider;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
@@ -55,6 +59,9 @@ public class UpdateService extends Service {
     public static final String EXTRA_URLS = "urls";
     public static final String EXTRA_VERSION = "version";
     public static final String EXTRA_SIZE = "size";
+    public static final String EXTRA_SHA256 = "sha256";
+    /** 安装包 SHA-256 不匹配时的统一提示 */
+    public static final String SHA_MISMATCH_MSG = "安装包校验失败，可能下载被篡改或损坏，请重试";
 
     /** 跳转最多跟这么多层：Gitee 的 releases/download 要跳两次才到 CDN */
     private static final int MAX_HOPS = 8;
@@ -92,25 +99,40 @@ public class UpdateService extends Service {
     private volatile HttpURLConnection conn;
     /** 检查更新时报文里给出的安装包大小，CDN 不给 Content-Length 时用它兜底 */
     private static volatile long expectedSize = 0L;
+    /** 预期 SHA-256（小写 64 位 hex）；为空表示旧状态/来源未提供，跳过校验 */
+    private static volatile String expectedSha256 = "";
 
     private volatile boolean destroyed = false;
     private volatile long lastDataAt = 0L;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
     private final Object networkLock = new Object();
+    private BroadcastReceiver conditionReceiver;
+    private final Object conditionLock = new Object();
+    private volatile String waitingNotify = "";
 
     // ------------------------------------------------------------ 静态入口
 
     public static void start(Context ctx, String url, String ver, long size) {
+        start(ctx, url, ver, size, "");
+    }
+
+    public static void start(Context ctx, String url, String ver, long size, String sha256) {
         java.util.List<String> one = new java.util.ArrayList<>();
         if (url != null && !url.isEmpty()) one.add(url);
-        start(ctx, one, ver, size);
+        start(ctx, one, ver, size, sha256);
     }
 
     /** 多源下载入口：urls 里第一个作为主地址，其余作为测速/失败切换的候选镜像。 */
     public static void start(Context ctx, java.util.List<String> urls, String ver, long size) {
+        start(ctx, urls, ver, size, "");
+    }
+
+    /** 带可选 SHA-256 的多源下载入口（sha256 为空时沿用已持久化的值，仍为空则跳过校验）。 */
+    public static void start(Context ctx, java.util.List<String> urls, String ver, long size, String sha256) {
         if (ctx == null) return;
         cancelFlag.set(false);
+        String sha = normalizeSha(sha256);
 
         java.util.List<String> sources = (urls == null) ? new java.util.ArrayList<>() : urls;
         String url = sources.isEmpty() ? "" : sources.get(0);
@@ -131,10 +153,15 @@ public class UpdateService extends Service {
         // 同一份下载正在跑时重复点「下载并安装」不再开新线程；其余情况都开启新序号
         if (!(same && running)) downloadGeneration.incrementAndGet();
         if (!same) {
-            UpdateStore.begin(ctx, url, sources, ver, size);
+            UpdateStore.begin(ctx, url, sources, ver, size, sha);
             resetRuntimeState();
+            expectedSha256 = sha;
         } else {
             restoreFromStore(ctx);
+            if (!sha.isEmpty()) {
+                UpdateStore.setSha256(ctx, sha);
+                expectedSha256 = sha;
+            }
         }
 
         expectedSize = size > 0 ? size : UpdateStore.size(ctx);
@@ -153,6 +180,7 @@ public class UpdateService extends Service {
         i.putExtra(EXTRA_URLS, urlsJoined);
         i.putExtra(EXTRA_VERSION, ver);
         i.putExtra(EXTRA_SIZE, size);
+        i.putExtra(EXTRA_SHA256, expectedSha256);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
@@ -216,6 +244,7 @@ public class UpdateService extends Service {
         savedPath = UpdateStore.path(ctx);
         errorText = UpdateStore.error(ctx);
         expectedSize = totalSize;
+        expectedSha256 = UpdateStore.sha256(ctx);
         speedText = "";
         running = UpdateStore.STATE_DOWNLOADING.equals(state);
         percent = totalSize > 0
@@ -243,6 +272,7 @@ public class UpdateService extends Service {
         savedPath = "";
         errorText = "";
         expectedSize = 0L;
+        expectedSha256 = "";
         version = "";
     }
 
@@ -252,6 +282,7 @@ public class UpdateService extends Service {
     public void onCreate() {
         super.onCreate();
         registerNetworkMonitor();
+        registerConditionMonitor();
     }
 
     @Override
@@ -275,6 +306,7 @@ public class UpdateService extends Service {
         if (sources.isEmpty() && url != null && !url.isEmpty()) sources.add(url);
         String ver = intent == null ? "" : String.valueOf(intent.getStringExtra(EXTRA_VERSION));
         long want = intent == null ? 0L : intent.getLongExtra(EXTRA_SIZE, 0L);
+        String sha = normalizeSha(intent == null ? null : intent.getStringExtra(EXTRA_SHA256));
 
         if (url != null && !url.isEmpty()) {
             // 显式 start：只在地址/版本变了时重置状态，重复点「下载」不会清空 .part
@@ -284,10 +316,15 @@ public class UpdateService extends Service {
             boolean same = !UpdateStore.STATE_IDLE.equals(oldState)
                     && url.equals(oldUrl) && ver.equals(oldVer);
             if (!same) {
-                UpdateStore.begin(this, url, sources, ver, want);
+                UpdateStore.begin(this, url, sources, ver, want, sha);
                 resetRuntimeState();
+                expectedSha256 = sha;
             } else {
                 restoreFromStore(this);
+                if (!sha.isEmpty()) {
+                    UpdateStore.setSha256(this, sha);
+                    expectedSha256 = sha;
+                }
             }
             version = ver;
             if (want > 0) expectedSize = want;
@@ -321,9 +358,11 @@ public class UpdateService extends Service {
         // 恢复后立刻判死。
         lastDataAt = System.currentTimeMillis();
 
+        String initialLine = DownloadPolicy.isAllowed(this)
+                ? "正在连接…" : DownloadPolicy.waitMessage(this);
         startForegroundCompat(buildNotification(percent,
                 sizeLine(downloaded, totalSize),
-                "正在连接…", null, false));
+                initialLine, null, false));
 
         long gen = downloadGeneration.get();
         Thread alive = activeDownloadThread;
@@ -359,6 +398,7 @@ public class UpdateService extends Service {
         running = false;
         closeQuietly();
         unregisterNetworkMonitor();
+        unregisterConditionMonitor();
         releaseWakeLock();
         super.onDestroy();
     }
@@ -374,11 +414,24 @@ public class UpdateService extends Service {
         acquireWakeLock();
         lastDataAt = System.currentTimeMillis();
         try {
-            // 上一次其实已经下完、只差改名：直接完成，不再联网
-            if (out.isFile() && out.length() > 200L * 1024L
-                    && (expectedSize <= 0 || Math.abs(out.length() - expectedSize) <= tolerance(expectedSize))) {
-                complete(out, null, gen);
-                return;
+            // 上一次其实已经下完、只差改名：先按预期 SHA-256 校验，通过才直接完成；
+            // 不匹配（被篡改 / 损坏 / 旧包）就删掉目标与残留 .part，重新下载。
+            if (out.isFile()) {
+                boolean reusable = out.length() > 200L * 1024L
+                        && (expectedSize <= 0
+                        || Math.abs(out.length() - expectedSize) <= tolerance(expectedSize));
+                if (reusable && isExpectedSha(out)) {
+                    complete(out, null, gen);
+                    return;
+                }
+                deleteQuietly(out);
+                deleteQuietly(part);
+            }
+
+            // 用户开启了「仅 Wi-Fi / 仅充电 / 低电量暂停」时，先等条件满足再联网
+            waitForConditions(gen);
+            if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
+                throw new InterruptedException("cancel");
             }
 
             long have = part.isFile() ? part.length() : 0L;
@@ -397,6 +450,10 @@ public class UpdateService extends Service {
             if (gen != downloadGeneration.get() || cancelFlag.get() || destroyed) return;
 
             for (int si = 0; si < ranked.size(); si++) {
+                if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
+                    throw new InterruptedException("cancel");
+                }
+                waitForConditions(gen);
                 if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
                     throw new InterruptedException("cancel");
                 }
@@ -423,6 +480,19 @@ public class UpdateService extends Service {
                         return;
                     } catch (InterruptedException ie) {
                         throw ie;
+                    } catch (WaitConditionException wce) {
+                        closeQuietly();
+                        if (gen != downloadGeneration.get()) return;
+                        if (cancelFlag.get()) throw new InterruptedException("cancel");
+                        if (destroyed) return;
+                        long pLen = part.isFile() ? part.length() : 0L;
+                        downloaded = pLen;
+                        if (totalSize > 0) {
+                            percent = (int) Math.min(100L, pLen * 100L / totalSize);
+                        }
+                        UpdateStore.progress(this, downloaded, totalSize);
+                        waitForConditions(gen);
+                        continue;
                     } catch (FatalDownloadException fe) {
                         closeQuietly();
                         if (gen != downloadGeneration.get()) return;
@@ -449,6 +519,9 @@ public class UpdateService extends Service {
                             percent = (int) Math.min(100L, nowLength * 100L / totalSize);
                         }
                         UpdateStore.progress(this, downloaded, totalSize);
+
+                        // 条件受限（如 Wi-Fi 断开）时继续等待，不记为失败
+                        waitForConditions(gen);
 
                         // 断网：不急着失败，前台服务一直等到网络恢复；此时切源也无用
                         if (isNetworkAvailable()) {
@@ -646,6 +719,7 @@ public class UpdateService extends Service {
      * 抛出的普通异常代表可续传的网络错误，FatalDownloadException 表示重试也没用。
      */
     private void downloadOnce(String url, File out, File part, long gen) throws Exception {
+        if (!DownloadPolicy.isAllowed(this)) throw new WaitConditionException();
         long have = part.isFile() ? part.length() : 0L;
         downloaded = have;
         if (totalSize > 0) percent = (int) Math.min(100L, have * 100L / totalSize);
@@ -754,9 +828,15 @@ public class UpdateService extends Service {
             long done = have;
             long lastNotify = 0L, lastBytes = done, lastTime = System.currentTimeMillis();
             long lastPersist = 0L;
+            long lastConditionCheck = 0L;
             while (true) {
                 if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
                     throw new InterruptedException("cancel");
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastConditionCheck >= 800L) {
+                    lastConditionCheck = now;
+                    if (!DownloadPolicy.isAllowed(this)) throw new WaitConditionException();
                 }
                 int n = in.read(buf);
                 if (n < 0) break;
@@ -766,7 +846,6 @@ public class UpdateService extends Service {
                 downloaded = done;
                 lastDataAt = System.currentTimeMillis();
                 if (totalSize > 0) percent = (int) Math.min(100L, done * 100L / totalSize);
-                long now = System.currentTimeMillis();
                 if (now - lastNotify >= 400) {
                     long dt = Math.max(1L, now - lastTime);
                     long db = done - lastBytes;
@@ -834,6 +913,19 @@ public class UpdateService extends Service {
             len = out.length();
         }
 
+        // 下载完成后、标记 done / 通知安装之前校验 SHA-256。
+        // 不匹配：删除坏包与 .part，进入 failed 状态并通知，绝不提供安装入口。
+        if (!expectedSha256.isEmpty()) {
+            String actual = sha256File(out);
+            if (!expectedSha256.equals(actual)) {
+                deleteQuietly(out);
+                deleteQuietly(part);
+                savedPath = "";
+                fail(SHA_MISMATCH_MSG);
+                return;
+            }
+        }
+
         savedPath = out.getAbsolutePath();
         downloaded = len;
         totalSize = len;
@@ -854,9 +946,16 @@ public class UpdateService extends Service {
         running = false;
         errorText = msg == null || msg.isEmpty() ? "下载失败，请稍后重试" : msg;
         speedText = "";
+        savedPath = "";
+        waitingNotify = "";
         UpdateStore.failed(this, errorText);
+        try {
+            CrashLog.logEvent(this, "update", errorText);
+        } catch (Throwable ignored) {
+        }
+        String note = errorText.length() > 48 ? errorText.substring(0, 48) + "…" : errorText;
         notifyProgress(buildNotification(percent,
-                sizeLine(downloaded, totalSize), "下载中断，点开应用可继续", null, false));
+                sizeLine(downloaded, totalSize), note, null, false));
         stopFg(false);
         stopSelf();
     }
@@ -899,6 +998,90 @@ public class UpdateService extends Service {
 
     private static long tolerance(long size) {
         return Math.max(64L * 1024L, Math.max(0L, size) / 50L);
+    }
+
+    /** 小写 64 位十六进制 SHA-256；非法/空返回空串（表示不校验，兼容旧状态）。 */
+    private static String normalizeSha(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.regionMatches(true, 0, "sha256:", 0, 7)) s = s.substring(7).trim();
+        s = s.toLowerCase(Locale.ROOT);
+        if (s.length() != 64) return "";
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+        }
+        return s;
+    }
+
+    /** 安装前再校验一次已下载文件的 SHA-256（配置了索引 sha256 时）；没有 sha 返回 true 兼容旧状态。 */
+    public static boolean verifyFileSha256(Context ctx, File file) {
+        String expected = normalizeSha(UpdateStore.sha256(ctx));
+        if (expected.isEmpty()) return true;
+        if (file == null || !file.isFile()) return false;
+        String actual = sha256File(file);
+        return !actual.isEmpty() && expected.equals(actual);
+    }
+
+    private boolean isExpectedSha(File file) {
+        if (expectedSha256.isEmpty()) return true;
+        if (file == null || !file.isFile()) return false;
+        String actual = sha256File(file);
+        return expectedSha256.equals(actual);
+    }
+
+    /** 流式计算文件 SHA-256（128KB 缓冲）；失败返回空串。 */
+    private static String sha256File(File file) {
+        if (file == null || !file.isFile()) return "";
+        InputStream in = null;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            in = new FileInputStream(file);
+            byte[] buf = new byte[128 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 条件不满足时挂在 conditionLock 上等待；网络 / 电源广播会唤醒，最长 1.5s 自检一次防漏事件。 */
+    private void waitForConditions(long gen) throws InterruptedException {
+        while (!cancelFlag.get() && !destroyed && gen == downloadGeneration.get()) {
+            if (DownloadPolicy.isAllowed(this)) {
+                waitingNotify = "";
+                return;
+            }
+            String msg = DownloadPolicy.waitMessage(this);
+            if (!msg.equals(waitingNotify)) {
+                waitingNotify = msg;
+                speedText = msg;
+                notifyProgress(buildNotification(percent,
+                        sizeLine(downloaded, totalSize), msg, null, false));
+            }
+            synchronized (conditionLock) {
+                if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) break;
+                if (DownloadPolicy.isAllowed(this)) break;
+                conditionLock.wait(1500L);
+            }
+        }
+        if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
+            throw new InterruptedException("cancel");
+        }
+        waitingNotify = "";
     }
 
     private static long parseContentRangeStart(String cr) {
@@ -992,6 +1175,7 @@ public class UpdateService extends Service {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
+                    wakeConditionWaiters();
                     // 切网后旧 socket 可能一直不返回数据，主动断开让循环带 Range 重连
                     if (System.currentTimeMillis() - lastDataAt > 6000L) closeQuietly();
                 }
@@ -1001,6 +1185,7 @@ public class UpdateService extends Service {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
+                    wakeConditionWaiters();
                     closeQuietly();
                 }
 
@@ -1009,12 +1194,51 @@ public class UpdateService extends Service {
                     synchronized (networkLock) {
                         networkLock.notifyAll();
                     }
+                    wakeConditionWaiters();
                 }
             };
             cm.registerDefaultNetworkCallback(networkCallback);
         } catch (Throwable t) {
             networkCallback = null;
         }
+    }
+
+    private void wakeConditionWaiters() {
+        synchronized (conditionLock) {
+            conditionLock.notifyAll();
+        }
+    }
+
+    private void registerConditionMonitor() {
+        try {
+            conditionReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    wakeConditionWaiters();
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
+            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(Intent.ACTION_BATTERY_LOW);
+            filter.addAction(Intent.ACTION_BATTERY_OKAY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(conditionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(conditionReceiver, filter);
+            }
+        } catch (Throwable t) {
+            conditionReceiver = null;
+        }
+    }
+
+    private void unregisterConditionMonitor() {
+        try {
+            if (conditionReceiver != null) unregisterReceiver(conditionReceiver);
+        } catch (Throwable ignored) {
+        }
+        conditionReceiver = null;
     }
 
     private void unregisterNetworkMonitor() {
@@ -1186,6 +1410,13 @@ public class UpdateService extends Service {
     private static class FatalDownloadException extends Exception {
         FatalDownloadException(String msg) {
             super(msg);
+        }
+    }
+
+    /** 下载条件（Wi-Fi / 充电 / 电量）暂时不满足：不失败，等条件恢复后续传 */
+    private static class WaitConditionException extends Exception {
+        WaitConditionException() {
+            super("wait-condition");
         }
     }
 }

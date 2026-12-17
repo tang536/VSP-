@@ -18,6 +18,8 @@ env:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -139,6 +141,21 @@ jobs:
             "$RUNNER_TEMP/release/VSP-Parse-v${VERSION}.apk" \
             --title "VSP 解析 v${VERSION}" \
             --notes-file "$RUNNER_TEMP/release/notes.md"
+
+      - name: Publish Gitee Release
+        if: env.GITEE_TOKEN != ''
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python .github/scripts/gitee_release.py \
+            --tag "$TAG" \
+            --name "VSP 解析 v${VERSION}" \
+            --notes "$RUNNER_TEMP/release/notes.md" \
+            --asset "$RUNNER_TEMP/release/VSP-Parse-v${VERSION}.apk" \
+            --replace-asset
 
       - name: Publish update index
         shell: bash

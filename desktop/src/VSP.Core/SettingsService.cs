@@ -61,6 +61,16 @@ public sealed class SettingsService
         _data = Load();
         if (string.IsNullOrWhiteSpace(_data.DownloadDir))
             _data.DownloadDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "VSP解析");
+        // 旧版本 settings.json 里的明文代理（可能带账号密码）启动时迁移成 DPAPI 密文。
+        if (!string.IsNullOrWhiteSpace(_data.ProxyUrl) && !SecretProtector.IsProtected(_data.ProxyUrl))
+        {
+            var encrypted = SecretProtector.Protect(_data.ProxyUrl);
+            if (SecretProtector.IsProtected(encrypted))
+            {
+                _data.ProxyUrl = encrypted;
+                SaveLocked();
+            }
+        }
         MigrateHistory();
     }
 
@@ -133,8 +143,16 @@ public sealed class SettingsService
     /// <summary>解析/下载代理，例如 http://127.0.0.1:7890；空字符串表示直连。</summary>
     public string ProxyUrl
     {
-        get { lock (_gate) return _data.ProxyUrl ?? ""; }
-        set { lock (_gate) { _data.ProxyUrl = (value ?? "").Trim(); SaveLocked(); } }
+        get { lock (_gate) return SecretProtector.Unprotect(_data.ProxyUrl ?? ""); }
+        set
+        {
+            lock (_gate)
+            {
+                var plain = (value ?? "").Trim();
+                _data.ProxyUrl = SecretProtector.Protect(plain);
+                SaveLocked();
+            }
+        }
     }
 
     /// <summary>Netscape 格式 cookies.txt 路径；用于需要登录的站点。</summary>

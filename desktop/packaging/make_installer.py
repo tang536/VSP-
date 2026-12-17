@@ -226,6 +226,38 @@ def build_wxs(files: list[Path]) -> None:
             "Type": "string", "Value": "VSP.Media",
         })
 
+    # vsp:// 协议 + 右键「用 VSP 解析」：浏览器扩展 / 书签小工具可把当前页直接交给桌面端。
+    protocol_comp = ET.SubElement(install, q("Component"), {
+        "Id": "ProtocolAndMenu", "Guid": guid_for("protocol-and-menu"),
+    })
+    vsp_proto = ET.SubElement(protocol_comp, q("RegistryKey"), {
+        "Root": "HKCU", "Key": r"Software\Classes\vsp",
+    })
+    ET.SubElement(vsp_proto, q("RegistryValue"), {
+        "Type": "string", "Value": "URL:VSP 解析协议", "KeyPath": "yes",
+    })
+    ET.SubElement(vsp_proto, q("RegistryValue"), {
+        "Type": "string", "Name": "URL Protocol", "Value": "",
+    })
+    vsp_proto_cmd = ET.SubElement(vsp_proto, q("RegistryKey"), {"Key": r"shell\open\command"})
+    ET.SubElement(vsp_proto_cmd, q("RegistryValue"), {
+        "Type": "string", "Value": '"[INSTALLFOLDER]VSP.Desktop.exe" "%1"',
+    })
+    for menu_scope in (r"*\shell", r"Directory\shell"):
+        menu_key = ET.SubElement(protocol_comp, q("RegistryKey"), {
+            "Root": "HKCU", "Key": rf"Software\Classes\{menu_scope}\VSPParse",
+        })
+        ET.SubElement(menu_key, q("RegistryValue"), {
+            "Type": "string", "Value": "用 VSP 解析",
+        })
+        ET.SubElement(menu_key, q("RegistryValue"), {
+            "Type": "string", "Name": "Icon", "Value": r"[INSTALLFOLDER]app.ico",
+        })
+        menu_cmd = ET.SubElement(menu_key, q("RegistryKey"), {"Key": "command"})
+        ET.SubElement(menu_cmd, q("RegistryValue"), {
+            "Type": "string", "Value": '"[INSTALLFOLDER]VSP.Desktop.exe" "%1"',
+        })
+
     shortcuts = ET.SubElement(install, q("Component"), {
         "Id": "Shortcuts", "Guid": guid_for("shortcuts"),
     })
@@ -249,6 +281,7 @@ def build_wxs(files: list[Path]) -> None:
         ET.SubElement(group, q("ComponentRef"), {"Id": cid})
     ET.SubElement(group, q("ComponentRef"), {"Id": "Shortcuts"})
     ET.SubElement(group, q("ComponentRef"), {"Id": "FileAssoc"})
+    ET.SubElement(group, q("ComponentRef"), {"Id": "ProtocolAndMenu"})
     ET.SubElement(group, q("ComponentRef"), {"Id": "AppIconFile"})
 
     ET.indent(wix, space="  ")

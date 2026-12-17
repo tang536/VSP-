@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "VSP 解析助手",
+  "version": "1.0.0",
+  "description": "把当前页面、链接或选中的分享文本发送到本机 VSP Web 或桌面端解析，不用复制粘贴。",
+  "permissions": ["contextMenus", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "用 VSP 解析当前页面"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "icons": {
+    "192": "icons/icon-192.png"
+  }
+}

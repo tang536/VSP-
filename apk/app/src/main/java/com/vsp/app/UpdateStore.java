@@ -32,6 +32,7 @@ final class UpdateStore {
     private static final String K_DOWNLOADED = "downloaded";
     private static final String K_PATH = "path";
     private static final String K_ERROR = "error";
+    private static final String K_SHA256 = "sha256";
     private static final String K_TIME = "time";
 
     private UpdateStore() {
@@ -44,8 +45,15 @@ final class UpdateStore {
 
     /** 带多下载源的开始：urls 为 null/空时等价于单 url。首元素同时写进 K_URL 便于兼容旧逻辑。 */
     static void begin(Context ctx, String url, java.util.List<String> urls, String version, long size) {
+        begin(ctx, url, urls, version, size, "");
+    }
+
+    /** 带预期 SHA-256 的开始（旧调用方的 5 参重载保持兼容，sha 为空时不校验）。 */
+    static void begin(Context ctx, String url, java.util.List<String> urls, String version,
+                      long size, String sha256) {
         String first = url == null ? "" : url;
         StringBuilder joined = createJoined(urls, first);
+        String sha = normalizeSha(sha256);
         prefs(ctx).edit()
                 .putString(K_STATE, STATE_DOWNLOADING)
                 .putString(K_URL, first)
@@ -53,10 +61,34 @@ final class UpdateStore {
                 .putString(K_VERSION, version == null ? "" : version)
                 .putLong(K_SIZE, Math.max(0L, size))
                 .putLong(K_DOWNLOADED, 0L)
+                .putString(K_SHA256, sha)
                 .remove(K_PATH)
                 .remove(K_ERROR)
                 .putLong(K_TIME, System.currentTimeMillis())
                 .apply();
+    }
+
+    static void setSha256(Context ctx, String sha256) {
+        prefs(ctx).edit().putString(K_SHA256, normalizeSha(sha256)).apply();
+    }
+
+    static String sha256(Context ctx) {
+        return normalizeSha(prefs(ctx).getString(K_SHA256, ""));
+    }
+
+    private static String normalizeSha(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.regionMatches(true, 0, "sha256:", 0, 7)) s = s.substring(7).trim();
+        s = s.toLowerCase(java.util.Locale.ROOT);
+        if (s.length() == 64) {
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+            }
+            return s;
+        }
+        return "";
     }
 
     @NonNull
