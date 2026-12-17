@@ -25,6 +25,16 @@
   --ok: #16a34a;
 }
 
+:root[data-theme='dark'][data-accent='pink'] {
+  --accent: #ff6fa5;
+  --accent-press: #ec4899;
+}
+
+:root[data-theme='light'][data-accent='pink'] {
+  --accent: #db2777;
+  --accent-press: #be185d;
+}
+
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
 html, body, #root {
@@ -454,6 +464,73 @@ button { font-family: inherit; touch-action: manipulation; }
 .setting-label { flex: 1; font-size: 14px; }
 .setting-value { font-size: 13px; color: var(--ink-dim); }
 
+/* ---------- 跨设备同步 ---------- */
+.sync-card {
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sync-hint { font-size: 12px; line-height: 1.6; color: var(--ink-dim); }
+.sync-empty { font-size: 13px; color: var(--ink-dim); }
+.sync-status { font-size: 12px; color: var(--accent); line-height: 1.5; }
+.sync-error {
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.sync-paired {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.sync-actions { display: flex; align-items: center; gap: 8px; }
+.sync-device-main { min-width: 0; flex: 1; }
+.sync-device-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-device-sub { font-size: 12px; color: var(--ink-dim); margin-top: 2px; }
+.sync-manual { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sync-input {
+  flex: 1;
+  min-width: 170px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+.sync-input:focus { border-color: var(--accent); }
+.sync-input::placeholder { color: var(--ink-dim); }
+.sync-device-list { display: flex; flex-direction: column; gap: 8px; }
+.sync-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.sync-device.paired { border-color: var(--accent); }
+
 .me-footer {
   text-align: center;
   font-size: 12px;
@@ -754,7 +831,7 @@ button { font-family: inherit; touch-action: manipulation; }
   }
   .search-tools { margin: 0 0 14px; }
   .search-tip { display: none; }
-  .url-input, .paste-area, .setting-select { font-size: 16px !important; }
+  .url-input, .paste-area, .setting-select, .sync-input { font-size: 16px !important; }
   .url-input.slim { padding: 10px 12px !important; }
   .format-row {
     grid-template-columns: 62px 1fr auto !important;

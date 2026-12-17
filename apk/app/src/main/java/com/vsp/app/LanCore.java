@@ -159,6 +159,11 @@ public final class LanCore {
         default void onFileReceived(String name, long total) { }
         /** 收到对方发来的文本 / 剪贴板内容（已写入本机剪贴板） */
         default void onTextReceived(String text) { }
+        /**
+         * 已连接对端发来 /sync 快照：返回与本地合并后的 JSON；返回 null 表示本机未开启同步或失败。
+         * 在 HTTP 工作线程调用，实现方必须线程安全，且不能阻塞太久。
+         */
+        default String onSyncSnapshot(String snapshotJson) { return null; }
     }
 
     private final Context ctx;
@@ -691,6 +696,27 @@ public final class LanCore {
                             hello.toString().getBytes(StandardCharsets.UTF_8));
                 } else {
                     respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
+                }
+            } else if ("/sync".equals(path)) {
+                // 同步快照只接受已配对连接的设备；快照内容由会话密钥签名保护。
+                String requester = uri.getQueryParameter("id");
+                if (!isConnectedTo(requester)) {
+                    respond(out, 403, "text/plain", "not connected".getBytes());
+                    return;
+                }
+                if (body.length == 0) {
+                    respond(out, 400, "text/plain", "empty snapshot".getBytes());
+                    return;
+                }
+                String incoming = new String(body, StandardCharsets.UTF_8);
+                String merged = null;
+                try { merged = callback.onSyncSnapshot(incoming); }
+                catch (Throwable ignored) { }
+                if (merged == null) {
+                    respond(out, 403, "text/plain", "sync disabled".getBytes());
+                } else {
+                    respond(out, 200, "application/json; charset=utf-8",
+                            merged.getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/files".equals(path)) {
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
@@ -1611,6 +1637,15 @@ public final class LanCore {
         return screen(d, QUALITY_MEDIUM, FPS_60);
     }
 
+    /** 向已连接对端发起同步：发送本地快照并返回对方合并后的快照 JSON；失败返回 null。 */
+    public String requestSync(Device d, String snapshotJson) {
+        if (d == null || snapshotJson == null || !isConnectedTo(d.id)) return null;
+        try {
+            byte[] body = snapshotJson.getBytes(StandardCharsets.UTF_8);
+            return httpPostRaw(signedUrl(d, "/sync", null, "POST", body), body);
+        } catch (Throwable t) { return null; }
+    }
+
     /** 被控端显示器列表：索引、名称、宽高、是否主屏。 */
     public String screens(Device d) {
         try {
@@ -1982,6 +2017,23 @@ public final class LanCore {
             try (OutputStream os = c.getOutputStream()) { os.write(body); }
             return c.getResponseCode() == 200;
         } catch (Throwable ignored) { return false; }
+        finally { if (c != null) c.disconnect(); }
+    }
+
+    /** POST JSON 并返回 200 响应体；非 200/网络失败返回 null。 */
+    private String httpPostRaw(String url, byte[] body) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setConnectTimeout(8000); c.setReadTimeout(15000);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setFixedLengthStreamingMode(body.length);
+            c.connect();
+            try (OutputStream os = c.getOutputStream()) { os.write(body); }
+            if (c.getResponseCode() != 200) return null;
+            return new String(readAll(c.getInputStream()), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) { return null; }
         finally { if (c != null) c.disconnect(); }
     }
 

@@ -312,6 +312,8 @@ public sealed class LanService : IDisposable
     public event Action<LanControlRequest>? ControlRequested;
     /// <summary>连接状态变化（建立、断开、对方断开）。两端状态通过 hello 广播同步。</summary>
     public event Action? ConnectionChanged;
+    /// <summary>已连接对端请求 /sync：传入对端快照，返回本地合并后的快照；返回 null 表示未开启或失败。</summary>
+    public Func<SyncSnapshot, SyncSnapshot?>? SyncMerge { get; set; }
 
     /// <summary>当前已连接的对端 Id，未连接时为 null。</summary>
     public string? ConnectedPeerId { get { lock (_connLock) return _connectedPeerId; } }
@@ -710,7 +712,46 @@ public sealed class LanService : IDisposable
 
             switch (path)
             {
-                case "/hello": Respond(stream, 200, $"{_deviceName}|pc"); break;
+                case "/hello":
+                    if (qs.GetValueOrDefault("full") == "1")
+                    {
+                        var hello = new
+                        {
+                            id = _deviceId,
+                            n = _deviceName,
+                            t = "pc",
+                            p = HttpPort,
+                            c = ConnectedPeerId ?? "",
+                        };
+                        await RespondBytesAsync(stream, 200, "application/json; charset=utf-8",
+                            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(hello)));
+                    }
+                    else Respond(stream, 200, $"{_deviceName}|pc");
+                    break;
+                case "/sync":
+                    {
+                        // 只有已配对连接的设备能同步；快照本身已由会话密钥签名保护。
+                        if (!IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                        { Respond(stream, 403, "not connected"); break; }
+                        var merge = SyncMerge;
+                        if (merge is null)
+                        { Respond(stream, 503, "sync disabled"); break; }
+                        SyncSnapshot? remote;
+                        try
+                        {
+                            if (body.Length == 0) { Respond(stream, 400, "empty snapshot"); break; }
+                            remote = JsonSerializer.Deserialize<SyncSnapshot>(
+                                Encoding.UTF8.GetString(body), SyncRules.JsonOptions);
+                        }
+                        catch { Respond(stream, 400, "bad snapshot"); break; }
+                        if (remote is null) { Respond(stream, 400, "bad snapshot"); break; }
+                        var merged = merge(remote);
+                        if (merged is null) { Respond(stream, 403, "sync disabled"); break; }
+                        var json = JsonSerializer.Serialize(merged, SyncRules.JsonOptions);
+                        await RespondBytesAsync(stream, 200, "application/json; charset=utf-8",
+                            Encoding.UTF8.GetBytes(json));
+                        break;
+                    }
                 case "/screens":
                     // 主控端用这个列表做多显示器切换；单屏时只返回一项。
                     if (!_remoteEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
@@ -1991,6 +2032,23 @@ public sealed class LanService : IDisposable
     public async Task<string?> HelloAsync(LanDevice dev)
     {
         try { return await _client.GetStringAsync(SignedUrl(dev, "/hello")); }
+        catch { return null; }
+    }
+
+    /// <summary>向已连接对端发起同步：发送本地快照并返回对方合并后的快照；失败返回 null。</summary>
+    public async Task<SyncSnapshot?> SyncAsync(LanDevice dev, SyncSnapshot snapshot, CancellationToken ct = default)
+    {
+        try
+        {
+            var body = JsonSerializer.SerializeToUtf8Bytes(snapshot, SyncRules.JsonOptions);
+            var url = SignedUrl(dev, "/sync", null, "POST", body);
+            using var content = new ByteArrayContent(body);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            using var resp = await _client.PostAsync(url, content, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            return JsonSerializer.Deserialize<SyncSnapshot>(json, SyncRules.JsonOptions);
+        }
         catch { return null; }
     }
 

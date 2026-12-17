@@ -4,7 +4,7 @@
         x:Class="VSP.Desktop.Views.LanSettingsWindow"
         x:DataType="vm:MainViewModel"
         Title="互传与远控设置"
-        Width="400" Height="310"
+        Width="400" Height="390"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}">
     <StackPanel Margin="24,20" Spacing="14">
@@ -22,7 +22,11 @@
                   Foreground="{DynamicResource Ink}">
             附近有设备可连接时提示我
         </CheckBox>
-        <TextBlock Text="设置后，发现新设备会在桌面右下角通知。" Classes="dim"
+        <CheckBox IsChecked="{Binding LanSyncEnabled}"
+                  Foreground="{DynamicResource Ink}">
+            同步收藏、历史与安全设置
+        </CheckBox>
+        <TextBlock Text="设置后，发现新设备会在桌面右下角通知；连接同一局域网设备后自动同步收藏、历史和主题 / 字幕设置（不含路径、代理与 Cookie）。" Classes="dim"
                    TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="10">
             <TextBlock Text="{Binding LanLocalIp, StringFormat=本机 IP：{0}}"

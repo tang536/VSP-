@@ -323,7 +323,7 @@
                     </Grid>
 
                     <!-- 一行紧凑操作：连接后才允许发送文件 / 文本 / 查看文件 -->
-                    <Grid x:Name="DeviceFooter" Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*"
+                    <Grid x:Name="DeviceFooter" Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*"
                           Margin="0,10,0,0" IsVisible="{Binding !IsLanFullScreen}">
                         <Button Grid.Column="0" Classes="ghost small" Command="{Binding LanUploadCommand}"
                                 IsVisible="{Binding IsSelectedLanConnected}">
@@ -360,8 +360,25 @@
                                 <TextBlock Text="{Binding LanFilesToggleText}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <TextBlock Grid.Column="3" Text="{Binding LanStatus}" Classes="dim"
-                                   VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0" />
+                        <Button Grid.Column="3" Classes="ghost small" Margin="8,0,0,0"
+                                Command="{Binding LanSyncCommand}"
+                                IsEnabled="{Binding !LanSyncing}"
+                                IsVisible="{Binding CanLanSync}"
+                                ToolTip.Tip="同步收藏、历史与安全设置"
+                                AutomationProperties.Name="同步收藏、历史与安全设置">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Data="{StaticResource IconRefresh}" Width="13" Height="13" />
+                                <TextBlock Text="同步" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="10"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0">
+                            <TextBlock Text="{Binding LanSyncStatus}" Classes="dim"
+                                       VerticalAlignment="Center"
+                                       IsVisible="{Binding HasLanSyncStatus}" />
+                            <TextBlock Text="{Binding LanStatus}" Classes="dim"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </Grid>
 
                     <!-- 断开确认：避免误触后直接失去连接 -->

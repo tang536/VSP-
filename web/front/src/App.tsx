@@ -62,6 +62,25 @@ type HistoryEntry = {
   favorite: boolean
 }
 
+type SyncDevice = {
+  id: string
+  name: string
+  kind: string
+  ip: string
+  port: number
+  paired?: boolean
+}
+
+type SyncStatus = {
+  enabled: boolean
+  syncing: boolean
+  local: { id: string; name: string; ip: string; port: number }
+  paired: SyncDevice | null
+  devices: SyncDevice[]
+  lastSyncAt: number
+  lastMessage: string
+}
+
 type PlaylistItem = {
   url: string
   title: string
@@ -248,6 +267,11 @@ const Icon = {
       <rect x="6" y="2" width="12" height="20" rx="2" /><path d="M12 7v7m0 0 3-3m-3 3-3-3M10 18h4" />
     </svg>
   ),
+  sync: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />
+    </svg>
+  ),
 }
 
 function App() {
@@ -259,6 +283,13 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [preview, setPreview] = useState<{ kind: string; url: string; title: string } | null>(null)
   const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light')
+  const [accentTheme, setAccentTheme] = useState<'amber' | 'pink'>('amber')
+  const [syncEnabled, setSyncEnabled] = useState(true)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [syncDevices, setSyncDevices] = useState<SyncDevice[]>([])
+  const [syncHost, setSyncHost] = useState('')
+  const [syncBusy, setSyncBusy] = useState('')
+  const [syncError, setSyncError] = useState('')
   const [page, setPage] = useState<'home' | 'me'>('home')
   const [saveDir, setSaveDir] = useState('')
   // 本次解析的原始链接，以及合集/频道选条目面板
@@ -310,8 +341,9 @@ function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+    document.documentElement.setAttribute('data-accent', accentTheme)
     localStorage.setItem('theme', dark ? 'dark' : 'light')
-  }, [dark])
+  }, [dark, accentTheme])
 
   useEffect(() => {
     if (!toast) return
@@ -319,20 +351,46 @@ function App() {
     return () => clearTimeout(t)
   }, [toast])
 
-  useEffect(() => {
-    fetch(`${API}/api/config`)
+  const applyConfig = (d: any) => {
+    if (!d || typeof d !== 'object') return
+    setSaveDir(d.saveDir || '')
+    if (typeof d.maxConcurrentDownloads === 'number') {
+      setMaxConcurrent(Math.min(6, Math.max(1, d.maxConcurrentDownloads)))
+    }
+    if (typeof d.autoSubtitles === 'boolean') setAutoSubtitles(d.autoSubtitles)
+    if (typeof d.theme === 'string') setDark(d.theme === 'dark')
+    if (d.accentTheme === 'pink' || d.accentTheme === 'amber') setAccentTheme(d.accentTheme)
+    if (typeof d.syncEnabled === 'boolean') setSyncEnabled(d.syncEnabled)
+    if (typeof d.androidVersion === 'string') setAndroidVersion(d.androidVersion)
+    if (typeof d.androidVersionCode === 'number') setAndroidVersionCode(d.androidVersionCode)
+  }
+
+  const refreshConfig = () => {
+    return fetch(`${API}/api/config`)
       .then(r => r.json())
-      .then(d => {
-        setSaveDir(d.saveDir || '')
-        if (typeof d.maxConcurrentDownloads === 'number') {
-          setMaxConcurrent(Math.min(6, Math.max(1, d.maxConcurrentDownloads)))
-        }
-        if (typeof d.autoSubtitles === 'boolean') setAutoSubtitles(d.autoSubtitles)
-        setAndroidVersion(typeof d.androidVersion === 'string' ? d.androidVersion : '')
-        setAndroidVersionCode(typeof d.androidVersionCode === 'number' ? d.androidVersionCode : 0)
-      })
+      .then(applyConfig)
       .catch(() => {})
+  }
+
+  useEffect(() => {
+    refreshConfig()
   }, [])
+  // 首次渲染时旧 localStorage 主题先别闪：由服务端配置为准，失败时保持本地主题。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+
+  const applySyncStatus = (data: any) => {
+    if (!data || typeof data !== 'object') return
+    setSyncStatus(data as SyncStatus)
+    if (typeof data.enabled === 'boolean') setSyncEnabled(data.enabled)
+    if (Array.isArray(data.devices)) setSyncDevices(data.devices as SyncDevice[])
+  }
+
+  const refreshSyncStatus = () => {
+    return fetch(`${API}/api/sync/status`)
+      .then(r => r.json())
+      .then(applySyncStatus)
+      .catch(() => {})
+  }
 
   const refreshTasks = () => {
     fetch(`${API}/api/tasks`)
@@ -354,6 +412,11 @@ function App() {
     const t = setInterval(refreshTasks, 1000)
     return () => clearInterval(t)
   }, [])
+
+  useEffect(() => {
+    if (page === 'me') refreshSyncStatus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page])
 
   // 离线 / 在线状态与 PWA 安装提示
   useEffect(() => {
@@ -1057,6 +1120,190 @@ function App() {
     }
   }
 
+  async function onToggleTheme() {
+    const next = !dark
+    setDark(next)
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: next ? 'dark' : 'light' }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      if (typeof data.theme === 'string') setDark(data.theme === 'dark')
+      setToast(data.theme === 'dark' ? '已切换为深色外观' : '已切换为浅色外观')
+    } catch (e: any) {
+      setDark(!next)
+      setToast(`保存失败：${e?.message || '请重试'}`)
+    }
+  }
+
+  async function onAccentChange(value: string) {
+    const next: 'amber' | 'pink' = value === 'pink' ? 'pink' : 'amber'
+    if (next === accentTheme) return
+    const prev = accentTheme
+    setAccentTheme(next)
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accentTheme: next }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      if (data.accentTheme === 'pink' || data.accentTheme === 'amber') setAccentTheme(data.accentTheme)
+      setToast(next === 'pink' ? '主题色已切换为樱花粉' : '主题色已切换为琥珀黄')
+    } catch (e: any) {
+      setAccentTheme(prev)
+      setToast(`保存失败：${e?.message || '请重试'}`)
+    }
+  }
+
+  async function onToggleSyncEnabled() {
+    const next = !syncEnabled
+    setSyncEnabled(next)
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ syncEnabled: next }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      if (typeof data.syncEnabled === 'boolean') setSyncEnabled(data.syncEnabled)
+      setToast(next ? '已开启跨设备同步' : '已关闭跨设备同步')
+      refreshSyncStatus()
+    } catch (e: any) {
+      setSyncEnabled(!next)
+      setToast(`保存失败：${e?.message || '请重试'}`)
+    }
+  }
+
+  async function onSyncDiscover() {
+    if (syncBusy) return
+    setSyncBusy('discover')
+    setSyncError('')
+    try {
+      const host = syncHost.trim()
+      const r = await fetch(`${API}/api/sync/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(host ? { host } : {}),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '发现设备失败')
+      const list: SyncDevice[] = Array.isArray(data.devices) ? data.devices : []
+      setSyncDevices(list)
+      if (data.error) {
+        setSyncError(String(data.error))
+      } else {
+        setSyncError('')
+        setToast(`发现 ${list.length} 台设备`)
+      }
+      refreshSyncStatus()
+    } catch (e: any) {
+      setSyncError(e?.message || '发现设备失败')
+      setToast(`发现失败：${e?.message || '请重试'}`)
+    } finally {
+      setSyncBusy('')
+    }
+  }
+
+  async function onSyncPair(deviceId?: string, host?: string) {
+    if (syncBusy) return
+    if (!syncEnabled) {
+      setToast('同步已关闭，请先开启')
+      return
+    }
+    const targetHost = (host || '').trim()
+    if (!deviceId && !targetHost) {
+      setToast('请先发现设备或输入对方 IP')
+      return
+    }
+    setSyncBusy('pair')
+    setSyncError('')
+    try {
+      const payload = deviceId ? { deviceId } : { host: targetHost }
+      const r = await fetch(`${API}/api/sync/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await readJson(r)
+      if (data?.status) applySyncStatus(data.status)
+      if (!r.ok) throw new Error(data?.detail || '配对失败')
+      setToast(data.message || '已配对并完成同步')
+      setSyncError('')
+      setSyncHost('')
+      await Promise.all([refreshConfig(), Promise.resolve(refreshHistory()), refreshSyncStatus()])
+    } catch (e: any) {
+      setSyncError(e?.message || '配对失败')
+      setToast(`配对失败：${e?.message || '请重试'}`)
+      refreshSyncStatus()
+    } finally {
+      setSyncBusy('')
+    }
+  }
+
+  async function onSyncRun(deviceId?: string) {
+    if (syncBusy) return
+    if (!syncEnabled) {
+      setToast('同步已关闭，请先开启')
+      return
+    }
+    setSyncBusy('run')
+    setSyncError('')
+    try {
+      const payload: any = {}
+      if (deviceId) payload.deviceId = deviceId
+      else if (syncHost.trim()) payload.host = syncHost.trim()
+      const r = await fetch(`${API}/api/sync/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await readJson(r)
+      if (data?.status) applySyncStatus(data.status)
+      if (!r.ok) throw new Error(data?.detail || '同步失败')
+      setToast(data.message || '同步完成')
+      setSyncError('')
+      await Promise.all([refreshConfig(), Promise.resolve(refreshHistory()), refreshSyncStatus()])
+    } catch (e: any) {
+      setSyncError(e?.message || '同步失败')
+      setToast(`同步失败：${e?.message || '请重试'}`)
+      refreshSyncStatus()
+    } finally {
+      setSyncBusy('')
+    }
+  }
+
+  async function onSyncUnpair() {
+    if (syncBusy) return
+    setSyncBusy('unpair')
+    try {
+      const r = await fetch(`${API}/api/sync/unpair`, { method: 'POST' })
+      const data = await readJson(r)
+      if (data?.status) applySyncStatus(data.status)
+      if (!r.ok) throw new Error(data?.detail || '断开失败')
+      setToast('已断开同步配对')
+      setSyncError('')
+      refreshSyncStatus()
+    } catch (e: any) {
+      setSyncError(e?.message || '断开失败')
+      setToast(`断开失败：${e?.message || '请重试'}`)
+    } finally {
+      setSyncBusy('')
+    }
+  }
+
+  function syncDeviceKind(kind: string) {
+    if (kind === 'android') return '手机'
+    if (kind === 'web') return '网页'
+    if (kind === 'pc' || kind === 'desktop') return '电脑'
+    return '设备'
+  }
+
   async function onToggleFavorite(entry: HistoryEntry) {
     setHistory(prev => prev.map(h => (h.url === entry.url ? { ...h, favorite: !h.favorite } : h)))
     try {
@@ -1678,10 +1925,23 @@ function App() {
 
           <section className="me-section">
             <h2 className="me-title">设置</h2>
-            <div className="setting-row" onClick={() => setDark(d => !d)}>
+            <div className="setting-row" onClick={onToggleTheme}>
               <span className="setting-icon">{dark ? Icon.moon : Icon.sun}</span>
               <span className="setting-label">外观</span>
               <span className="setting-value">{dark ? '深色' : '浅色'}</span>
+            </div>
+            <div className="setting-row static">
+              <span className="setting-icon">{Icon.subtitle}</span>
+              <span className="setting-label">主题色</span>
+              <select
+                className="setting-select"
+                value={accentTheme}
+                onChange={e => onAccentChange(e.target.value)}
+                aria-label="主题色"
+              >
+                <option value="amber">琥珀黄</option>
+                <option value="pink">樱花粉</option>
+              </select>
             </div>
             <div className="setting-row" onClick={() => fetch('/api/open-folder')}>
               <span className="setting-icon">{Icon.folder}</span>
@@ -1714,6 +1974,116 @@ function App() {
                 <span className="setting-value">{installPrompt ? '点此安装' : '查看方法'}</span>
               </div>
             )}
+          </section>
+
+          <section className="me-section">
+            <div className="section-head">
+              <h2 className="me-title">跨设备同步</h2>
+              <div className="toolbar">
+                <button
+                  className="ghost-btn small"
+                  disabled={!!syncBusy || !syncEnabled}
+                  onClick={onSyncDiscover}
+                >
+                  {syncBusy === 'discover' ? '搜索中…' : '发现设备'}
+                </button>
+              </div>
+            </div>
+            <div className="setting-row" onClick={onToggleSyncEnabled}>
+              <span className="setting-icon">{Icon.sync}</span>
+              <span className="setting-label">同步历史、收藏与安全设置</span>
+              <span className="setting-value">{syncEnabled ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="sync-card">
+              <div className="sync-hint">
+                Web 端只主动连接附近设备；仅同步解析历史、收藏、外观主题、主题色与自动字幕，
+                不同步代理、Cookie、下载路径、图标、快捷键等本机设置。
+              </div>
+              {syncStatus?.paired ? (
+                <div className="sync-paired">
+                  <div className="sync-device-main">
+                    <div className="sync-device-name">已配对：{syncStatus.paired.name}</div>
+                    <div className="sync-device-sub">
+                      {syncStatus.paired.ip}:{syncStatus.paired.port} · {syncDeviceKind(syncStatus.paired.kind)}
+                    </div>
+                  </div>
+                  <div className="sync-actions">
+                    <button
+                      className="primary-btn small"
+                      disabled={!!syncBusy || !syncEnabled}
+                      onClick={() => onSyncRun()}
+                    >
+                      {syncBusy === 'run' ? '同步中…' : '立即同步'}
+                    </button>
+                    <button
+                      className="ghost-btn small"
+                      disabled={!!syncBusy}
+                      onClick={onSyncUnpair}
+                    >
+                      断开
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="sync-empty">尚未配对设备：先发现附近设备，或手动输入对方 IP 配对。</div>
+              )}
+              {syncBusy === 'pair' && (
+                <div className="sync-status">配对中，请在对方设备上确认连接申请…</div>
+              )}
+              {syncBusy === 'run' && <div className="sync-status">正在同步，请稍候…</div>}
+              {syncStatus && syncStatus.lastSyncAt > 0 && (
+                <div className="sync-status">
+                  上次同步：{fmtHistoryTime(new Date(syncStatus.lastSyncAt).toISOString())}
+                  {syncStatus.lastMessage ? ` · ${syncStatus.lastMessage}` : ''}
+                </div>
+              )}
+              <div className="sync-manual">
+                <input
+                  className="sync-input"
+                  placeholder="对方 IP，如 192.168.1.20"
+                  value={syncHost}
+                  onChange={e => setSyncHost(e.target.value)}
+                />
+                <button
+                  className="ghost-btn small"
+                  disabled={!!syncBusy || !syncEnabled}
+                  onClick={onSyncDiscover}
+                >
+                  查找此设备
+                </button>
+                <button
+                  className="primary-btn small"
+                  disabled={!syncHost.trim() || !!syncBusy || !syncEnabled}
+                  onClick={() => onSyncPair(undefined, syncHost)}
+                >
+                  配对并同步
+                </button>
+              </div>
+              {syncDevices.length > 0 && (
+                <div className="sync-device-list">
+                  {syncDevices.map(d => (
+                    <div className={`sync-device ${d.paired ? 'paired' : ''}`} key={d.id}>
+                      <div className="sync-device-main">
+                        <div className="sync-device-name">
+                          {d.name}{d.paired ? '（已配对）' : ''}
+                        </div>
+                        <div className="sync-device-sub">
+                          {d.ip}:{d.port} · {syncDeviceKind(d.kind)}
+                        </div>
+                      </div>
+                      <button
+                        className="ghost-btn small"
+                        disabled={!!syncBusy || !syncEnabled}
+                        onClick={() => (d.paired ? onSyncRun(d.id) : onSyncPair(d.id))}
+                      >
+                        {d.paired ? '同步' : '配对'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {syncError && <div className="sync-error">{syncError}</div>}
+            </div>
           </section>
 
           <section className="me-section">

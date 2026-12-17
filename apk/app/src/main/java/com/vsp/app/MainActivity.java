@@ -180,6 +180,8 @@ public class MainActivity extends Activity {
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
     private static final String RECENT_KEY = "vsp_recent";
+    private static final String HISTORY_KEY = "vsp_history";
+    private static final String SYNC_KEY = "vsp_sync";
     /** 远程声音独立静音，不跟本机「一键静音」联动 */
     private static final String KEY_LAN_AUDIO_MUTED = "lan_audio_muted";
     private static final String KEY_AUTO_SUBTITLE = "auto_subtitle";
@@ -250,7 +252,9 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ScheduledExecutorService taskPoller;
 
-    private SharedPreferences prefs, recentPrefs;
+    private SharedPreferences prefs, recentPrefs, historyPrefs, syncPrefs;
+    /** 历史 / 收藏 / 安全设置 / 同步元数据的进程内锁，跨同步线程与 UI 线程保护一致性。 */
+    private final Object syncLock = new Object();
     private String parseProxy = "";
     private String parseCookiePath = "";
     private TextView networkValue;
@@ -916,6 +920,10 @@ public class MainActivity extends Activity {
         try {
             prefs = getSharedPreferences(PREF, MODE_PRIVATE);
             recentPrefs = getSharedPreferences(RECENT_KEY, MODE_PRIVATE);
+            historyPrefs = getSharedPreferences(HISTORY_KEY, MODE_PRIVATE);
+            syncPrefs = getSharedPreferences(SYNC_KEY, MODE_PRIVATE);
+            migrateHistoryIfNeeded();
+            ensureSyncBaselineHash();
             playbackPrefs = getSharedPreferences("vsp_playback", MODE_PRIVATE);
             darkMode = prefs.getBoolean("dark_mode", false);
             pinkTheme = "pink".equals(prefs.getString("accent_theme", "amber"));
@@ -2634,6 +2642,12 @@ public class MainActivity extends Activity {
     private static final String PREF_LAN_NOTIFY = "notify_available";
     private static final String PREF_LAN_QUALITY = "stream_quality";
     private static final String PREF_LAN_FPS = "stream_fps";
+    private static final String PREF_LAN_SYNC = "sync_enabled";
+    /** 跨设备同步：本机开关（不同步给对端），以及正在进行的同步状态。 */
+    private volatile boolean lanSyncEnabled = true;
+    private int lanSyncGeneration;
+    private boolean lanSyncing;
+    private String lanAutoSyncPeerId;
 
     private void loadLanSettings() {
         android.content.SharedPreferences sp = getSharedPreferences(PREFS_LAN, MODE_PRIVATE);
@@ -2642,6 +2656,7 @@ public class MainActivity extends Activity {
         lanNotifyAvailable = sp.getBoolean(PREF_LAN_NOTIFY, false);
         lanQuality = LanCore.normalizeQuality(sp.getString(PREF_LAN_QUALITY, LanCore.QUALITY_HIGH));
         lanFps = LanCore.normalizeFps(sp.getInt(PREF_LAN_FPS, LanCore.FPS_120));
+        lanSyncEnabled = sp.getBoolean(PREF_LAN_SYNC, true);
     }
 
     private void saveLanSettings() {
@@ -2651,6 +2666,7 @@ public class MainActivity extends Activity {
                 .putBoolean(PREF_LAN_NOTIFY, lanNotifyAvailable)
                 .putString(PREF_LAN_QUALITY, lanQuality)
                 .putInt(PREF_LAN_FPS, lanFps)
+                .putBoolean(PREF_LAN_SYNC, lanSyncEnabled)
                 .apply();
     }
 
@@ -2753,6 +2769,9 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this,
                             "收到文本，已复制到剪贴板：" + shown, Toast.LENGTH_LONG).show();
                 });
+            }
+            @Override public String onSyncSnapshot(String snapshotJson) {
+                return handleIncomingSync(snapshotJson);
             }
         });
         lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
@@ -3550,6 +3569,18 @@ public class MainActivity extends Activity {
         });
         box.addView(notifySwitch);
 
+        android.widget.Switch syncSwitch = new android.widget.Switch(this);
+        syncSwitch.setText("同步收藏、历史与设置");
+        syncSwitch.setTextColor(P.text);
+        syncSwitch.setTextSize(14);
+        syncSwitch.setChecked(lanSyncEnabled);
+        tintLanSwitch(syncSwitch);
+        syncSwitch.setOnCheckedChangeListener((b, checked) -> {
+            lanSyncEnabled = checked;
+            saveLanSettings();
+        });
+        box.addView(syncSwitch);
+
         LinearLayout ipRow = new LinearLayout(this);
         ipRow.setOrientation(LinearLayout.HORIZONTAL);
         ipRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -3770,8 +3801,15 @@ public class MainActivity extends Activity {
             }
             switchPage(PAGE_LAN_DEVICE);
             if (lanControlButton != null) lanControlButton.post(this::positionLanControlButton);
+            if (lanSyncEnabled && !peer.id.equals(lanAutoSyncPeerId)) {
+                lanAutoSyncPeerId = peer.id;
+                syncLanNow(false);
+            }
         } else {
             // 本机主动断开与对端断开要分开提示：后者必须让用户知道连接已经没了。
+            lanAutoSyncPeerId = null;
+            lanSyncGeneration++;
+            lanSyncing = false;
             String droppedName = lanSelected != null ? lanSelected.name
                     : (lanConnectedName != null ? lanConnectedName : "对方");
             boolean hadPeer = lanSelected != null || lanConnectedName != null;
@@ -3836,15 +3874,20 @@ public class MainActivity extends Activity {
         box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
         box.setElevation(dp(10));
 
+        TextView syncRow = lanternMenuRow(lanSyncing ? "正在同步…" : "同步收藏与设置", P.text);
         TextView nearby = lanternMenuRow("附近设备", P.text);
         TextView disconnect = lanternMenuRow("断开连接", P.danger);
 
-        int width = dp(154);
+        int width = dp(160);
         PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);
         popup.setElevation(dp(10));
 
+        syncRow.setOnClickListener(v -> {
+            popup.dismiss();
+            syncLanNow(true);
+        });
         nearby.setOnClickListener(v -> {
             popup.dismiss();
             showLanDevicesDialog();
@@ -3853,6 +3896,8 @@ public class MainActivity extends Activity {
             popup.dismiss();
             confirmDisconnectLan();
         });
+        box.addView(syncRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
         box.addView(nearby, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
         box.addView(disconnect, new LinearLayout.LayoutParams(
@@ -6576,7 +6621,10 @@ public class MainActivity extends Activity {
     private void setDarkMode(boolean dark) {
         if (darkMode == dark) return;
         darkMode = dark;
-        prefs.edit().putBoolean("dark_mode", dark).apply();
+        synchronized (syncLock) {
+            prefs.edit().putBoolean("dark_mode", dark).apply();
+            touchSyncSettingsLocked();
+        }
         P = dark ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
         applyTheme();
         refreshLocalFilterColors();
@@ -6598,7 +6646,10 @@ public class MainActivity extends Activity {
     private void setAccentTheme(boolean pink) {
         if (pinkTheme == pink) return;
         pinkTheme = pink;
-        prefs.edit().putString("accent_theme", pink ? "pink" : "amber").apply();
+        synchronized (syncLock) {
+            prefs.edit().putString("accent_theme", pink ? "pink" : "amber").apply();
+            touchSyncSettingsLocked();
+        }
         P = darkMode ? Palette.dark(pink) : Palette.light(pink);
         applyTheme();
         updateAccentLabel();
@@ -8026,6 +8077,502 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- 跨设备同步：历史 / 收藏 / 安全设置 ----------------
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String normalizeSyncTheme(String theme) {
+        return theme != null && "dark".equalsIgnoreCase(theme.trim()) ? "dark" : "light";
+    }
+
+    private static String normalizeSyncAccent(String accent) {
+        return accent != null && "pink".equalsIgnoreCase(accent.trim()) ? "pink" : "amber";
+    }
+
+    private static String safeSettingsHash(String theme, String accent, boolean autoSubtitles) {
+        String canonical = "theme=" + normalizeSyncTheme(theme) + "\n"
+                + "accentTheme=" + normalizeSyncAccent(accent) + "\n"
+                + "autoSubtitles=" + (autoSubtitles ? "1" : "0") + "\n";
+        return sha256Hex(canonical);
+    }
+
+    private String currentLocalSyncHash() {
+        String theme = prefs != null && prefs.getBoolean("dark_mode", false) ? "dark" : "light";
+        String accent = prefs != null && "pink".equals(prefs.getString("accent_theme", "amber"))
+                ? "pink" : "amber";
+        boolean auto = autoSubtitleEnabled();
+        return safeSettingsHash(theme, accent, auto);
+    }
+
+    private void ensureSyncBaselineHash() {
+        if (prefs == null || syncPrefs == null) return;
+        synchronized (syncLock) {
+            if (!syncPrefs.getString("settings_hash", "").isEmpty()) return;
+            syncPrefs.edit().putString("settings_hash", currentLocalSyncHash()).apply();
+        }
+    }
+
+    /** 本地安全设置变化后调用（已持有 syncLock）：哈希真的变了才推进时间戳。 */
+    private void touchSyncSettingsLocked() {
+        if (prefs == null || syncPrefs == null) return;
+        String hash = currentLocalSyncHash();
+        String old = syncPrefs.getString("settings_hash", "");
+        if (old.isEmpty()) {
+            syncPrefs.edit().putString("settings_hash", hash).apply();
+            return;
+        }
+        if (old.equals(hash)) return;
+        long now = System.currentTimeMillis();
+        long prev = syncPrefs.getLong("settings_updated_at", 0L);
+        long updated = Math.max(now, prev + 1);
+        syncPrefs.edit().putString("settings_hash", hash)
+                .putLong("settings_updated_at", updated).apply();
+    }
+
+    /** 旧版本只有最近解析（vsp_recent），升级后迁移为完整历史 / 收藏存储。 */
+    private void migrateHistoryIfNeeded() {
+        if (historyPrefs == null) return;
+        if (historyPrefs.getBoolean("seeded", false)) return;
+        JSONArray out = new JSONArray();
+        JSONArray recent = getRecent();
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < recent.length(); i++) {
+            JSONObject o = recent.optJSONObject(i);
+            if (o == null) continue;
+            String url = o.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            try {
+                out.put(new JSONObject()
+                        .put("url", url)
+                        .put("title", o.optString("title", "").trim())
+                        .put("uploader", "")
+                        .put("source", "")
+                        .put("time", Math.max(0L, now - i * 1000L))
+                        .put("favorite", false));
+            } catch (Throwable ignored) { }
+        }
+        historyPrefs.edit().putString("items", out.toString()).putBoolean("seeded", true).apply();
+    }
+
+    private JSONArray readHistoryLocked() {
+        if (historyPrefs == null) return new JSONArray();
+        try {
+            JSONArray arr = new JSONArray(historyPrefs.getString("items", "[]"));
+            return arr == null ? new JSONArray() : arr;
+        } catch (Throwable t) {
+            return new JSONArray();
+        }
+    }
+
+    private static void trimHistoryArray(JSONArray arr) {
+        while (arr.length() > 300) {
+            int victim = -1;
+            for (int i = arr.length() - 1; i >= 0; i--) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || !o.optBoolean("favorite", false)) {
+                    victim = i;
+                    break;
+                }
+            }
+            if (victim < 0) break;
+            arr.remove(victim);
+        }
+        while (arr.length() > 500) arr.remove(arr.length() - 1);
+    }
+
+    private void recordHistory(String url, String title, String uploader, String source) {
+        if (historyPrefs == null || url == null) return;
+        String u = url.trim();
+        if (u.isEmpty()) return;
+        synchronized (syncLock) {
+            try {
+                JSONArray arr = readHistoryLocked();
+                JSONObject previous = null;
+                JSONArray rest = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (u.equalsIgnoreCase(o.optString("url", "").trim())) {
+                        previous = o;
+                    } else {
+                        rest.put(o);
+                    }
+                }
+                String t = title == null ? "" : title.trim();
+                String up = uploader == null ? "" : uploader.trim();
+                String src = source == null ? "" : source.trim();
+                if (t.isEmpty() && previous != null) t = previous.optString("title", "");
+                if (up.isEmpty() && previous != null) up = previous.optString("uploader", "");
+                if (src.isEmpty() && previous != null) src = previous.optString("source", "");
+                JSONObject item = new JSONObject()
+                        .put("url", u)
+                        .put("title", t)
+                        .put("uploader", up)
+                        .put("source", src)
+                        .put("time", System.currentTimeMillis())
+                        .put("favorite", previous != null && previous.optBoolean("favorite", false));
+                JSONArray out = new JSONArray();
+                out.put(item);
+                for (int i = 0; i < rest.length(); i++) {
+                    JSONObject o = rest.optJSONObject(i);
+                    if (o != null) out.put(o);
+                }
+                trimHistoryArray(out);
+                historyPrefs.edit().putString("items", out.toString()).apply();
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private boolean toggleHistoryFavorite(String url) {
+        if (historyPrefs == null || url == null) return false;
+        String u = url.trim();
+        if (u.isEmpty()) return false;
+        synchronized (syncLock) {
+            try {
+                JSONArray arr = readHistoryLocked();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (u.equalsIgnoreCase(o.optString("url", "").trim())) {
+                        boolean next = !o.optBoolean("favorite", false);
+                        o.put("favorite", next);
+                        historyPrefs.edit().putString("items", arr.toString()).apply();
+                        return next;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
+    private void clearAllHistory() {
+        synchronized (syncLock) {
+            if (historyPrefs != null)
+                historyPrefs.edit().putString("items", "[]").putBoolean("seeded", true).apply();
+            if (recentPrefs != null) recentPrefs.edit().remove("items").apply();
+        }
+    }
+
+    private static JSONObject buildHistoryItem(JSONObject raw) {
+        if (raw == null) return null;
+        String url = raw.optString("url", "").trim();
+        if (url.isEmpty()) return null;
+        try {
+            return new JSONObject()
+                    .put("url", url)
+                    .put("title", raw.optString("title", "").trim())
+                    .put("uploader", raw.optString("uploader", "").trim())
+                    .put("source", raw.optString("source", "").trim())
+                    .put("time", Math.max(0L, raw.optLong("time", 0L)))
+                    .put("favorite", raw.optBoolean("favorite", false));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String combineHistoryField(String xRaw, String yRaw, long tx, long ty) {
+        String x = xRaw == null ? "" : xRaw.trim();
+        String y = yRaw == null ? "" : yRaw.trim();
+        if (tx > ty) return x.isEmpty() ? y : x;
+        if (ty > tx) return y.isEmpty() ? x : y;
+        if (x.isEmpty()) return y;
+        if (y.isEmpty()) return x;
+        return x.compareTo(y) >= 0 ? x : y;
+    }
+
+    private static JSONObject combineHistoryItem(JSONObject a, JSONObject b) {
+        long ta = a.optLong("time", 0L), tb = b.optLong("time", 0L);
+        try {
+            return new JSONObject()
+                    .put("url", combineHistoryField(a.optString("url"), b.optString("url"), ta, tb))
+                    .put("title", combineHistoryField(a.optString("title"), b.optString("title"), ta, tb))
+                    .put("uploader", combineHistoryField(a.optString("uploader"), b.optString("uploader"), ta, tb))
+                    .put("source", combineHistoryField(a.optString("source"), b.optString("source"), ta, tb))
+                    .put("time", Math.max(ta, tb))
+                    .put("favorite", a.optBoolean("favorite", false) || b.optBoolean("favorite", false));
+        } catch (Throwable t) {
+            return a;
+        }
+    }
+
+    private static void addHistoryItemsLocked(java.util.LinkedHashMap<String, JSONObject> map, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = buildHistoryItem(arr.optJSONObject(i));
+            if (item == null) continue;
+            String key = item.optString("url", "").toLowerCase(java.util.Locale.ROOT);
+            JSONObject existing = map.get(key);
+            map.put(key, existing == null ? item : combineHistoryItem(existing, item));
+        }
+    }
+
+    private static JSONArray mergeHistoryArrays(JSONArray left, JSONArray right) {
+        java.util.LinkedHashMap<String, JSONObject> map = new java.util.LinkedHashMap<>();
+        addHistoryItemsLocked(map, left);
+        addHistoryItemsLocked(map, right);
+        java.util.List<JSONObject> list = new java.util.ArrayList<>(map.values());
+        java.util.Collections.sort(list, (a, b) -> {
+            long ta = a.optLong("time", 0L), tb = b.optLong("time", 0L);
+            if (ta != tb) return Long.compare(tb, ta);
+            String ua = a.optString("url", ""), ub = b.optString("url", "");
+            int c = ua.compareToIgnoreCase(ub);
+            return c != 0 ? c : ua.compareTo(ub);
+        });
+        JSONArray out = new JSONArray();
+        for (JSONObject o : list) out.put(o);
+        trimHistoryArray(out);
+        return out;
+    }
+
+    private static String[] mergeSyncSettings(JSONObject local, JSONObject remote, long[] updatedOut) {
+        JSONObject ls = local.optJSONObject("settings");
+        JSONObject rs = remote.optJSONObject("settings");
+        String lt = normalizeSyncTheme(ls == null ? "light" : ls.optString("theme", "light"));
+        String la = normalizeSyncAccent(ls == null ? "amber" : ls.optString("accentTheme", "amber"));
+        boolean lb = ls == null || ls.optBoolean("autoSubtitles", true);
+        String rt = normalizeSyncTheme(rs == null ? "light" : rs.optString("theme", "light"));
+        String ra = normalizeSyncAccent(rs == null ? "amber" : rs.optString("accentTheme", "amber"));
+        boolean rb = rs == null || rs.optBoolean("autoSubtitles", true);
+        String lh = safeSettingsHash(lt, la, lb), rh = safeSettingsHash(rt, ra, rb);
+        long lu = Math.max(0L, local.optLong("settingsUpdatedAt", 0L));
+        long ru = Math.max(0L, remote.optLong("settingsUpdatedAt", 0L));
+        if (lh.equals(rh)) {
+            updatedOut[0] = Math.max(lu, ru);
+            return new String[]{lt, la, lb ? "1" : "0", lh};
+        }
+        if (lu > ru) {
+            updatedOut[0] = lu;
+            return new String[]{lt, la, lb ? "1" : "0", lh};
+        }
+        if (ru > lu) {
+            updatedOut[0] = ru;
+            return new String[]{rt, ra, rb ? "1" : "0", rh};
+        }
+        if (lh.compareTo(rh) >= 0) {
+            updatedOut[0] = lu;
+            return new String[]{lt, la, lb ? "1" : "0", lh};
+        }
+        updatedOut[0] = ru;
+        return new String[]{rt, ra, rb ? "1" : "0", rh};
+    }
+
+    private static JSONObject mergeSyncSnapshots(JSONObject local, JSONObject remote) throws Exception {
+        if (local == null) local = new JSONObject();
+        if (remote == null) remote = new JSONObject();
+        JSONArray history = mergeHistoryArrays(local.optJSONArray("history"), remote.optJSONArray("history"));
+        long[] updated = new long[]{0L};
+        String[] s = mergeSyncSettings(local, remote, updated);
+        JSONObject settings = new JSONObject()
+                .put("theme", s[0])
+                .put("accentTheme", s[1])
+                .put("autoSubtitles", "1".equals(s[2]));
+        return new JSONObject()
+                .put("history", history)
+                .put("settings", settings)
+                .put("settingsUpdatedAt", updated[0])
+                .put("settingsHash", s[3]);
+    }
+
+    /** 调用方持有 syncLock。 */
+    private JSONObject buildSyncSnapshotLocked() throws Exception {
+        JSONArray arr = readHistoryLocked();
+        JSONArray sorted = mergeHistoryArrays(arr, null);
+        String theme = prefs != null && prefs.getBoolean("dark_mode", false) ? "dark" : "light";
+        String accent = prefs != null && "pink".equals(prefs.getString("accent_theme", "amber"))
+                ? "pink" : "amber";
+        boolean auto = autoSubtitleEnabled();
+        String hash = safeSettingsHash(theme, accent, auto);
+        long updated = syncPrefs == null ? 0L : Math.max(0L, syncPrefs.getLong("settings_updated_at", 0L));
+        return new JSONObject()
+                .put("history", sorted)
+                .put("settings", new JSONObject()
+                        .put("theme", theme)
+                        .put("accentTheme", accent)
+                        .put("autoSubtitles", auto))
+                .put("settingsUpdatedAt", updated)
+                .put("settingsHash", hash);
+    }
+
+    /** 调用方持有 syncLock：把合并结果落盘为本地状态（不推进本机设置时间戳）。 */
+    private void applyMergedSnapshotLocked(JSONObject merged) {
+        if (merged == null) return;
+        try {
+            JSONArray hist = merged.optJSONArray("history");
+            if (hist == null) hist = new JSONArray();
+            if (historyPrefs != null)
+                historyPrefs.edit().putString("items", hist.toString()).putBoolean("seeded", true).apply();
+            rebuildRecentFromHistoryLocked(hist);
+            JSONObject s = merged.optJSONObject("settings");
+            String theme = normalizeSyncTheme(s == null ? "light" : s.optString("theme", "light"));
+            String accent = normalizeSyncAccent(s == null ? "amber" : s.optString("accentTheme", "amber"));
+            boolean auto = s == null || s.optBoolean("autoSubtitles", true);
+            if (prefs != null) {
+                prefs.edit()
+                        .putBoolean("dark_mode", "dark".equals(theme))
+                        .putString("accent_theme", accent)
+                        .putBoolean(KEY_AUTO_SUBTITLE, auto)
+                        .apply();
+            }
+            String hash = merged.optString("settingsHash", "");
+            if (hash == null || hash.isEmpty()) hash = safeSettingsHash(theme, accent, auto);
+            if (syncPrefs != null) {
+                syncPrefs.edit()
+                        .putLong("settings_updated_at", Math.max(0L, merged.optLong("settingsUpdatedAt", 0L)))
+                        .putString("settings_hash", hash)
+                        .apply();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void rebuildRecentFromHistoryLocked(JSONArray hist) {
+        if (recentPrefs == null) return;
+        try {
+            java.util.Map<String, JSONObject> old = new java.util.HashMap<>();
+            JSONArray oldRecent = getRecent();
+            for (int i = 0; i < oldRecent.length(); i++) {
+                JSONObject o = oldRecent.optJSONObject(i);
+                if (o == null) continue;
+                old.put(o.optString("url", "").toLowerCase(java.util.Locale.ROOT), o);
+            }
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < hist.length() && out.length() < RECENT_MAX; i++) {
+                JSONObject o = hist.optJSONObject(i);
+                if (o == null) continue;
+                String url = o.optString("url", "").trim();
+                if (url.isEmpty()) continue;
+                JSONObject oldItem = old.get(url.toLowerCase(java.util.Locale.ROOT));
+                String title = o.optString("title", "");
+                if (title.isEmpty() && oldItem != null) title = oldItem.optString("title", "");
+                String thumb = oldItem == null ? "" : oldItem.optString("thumb", "");
+                out.put(new JSONObject().put("url", url).put("title", title).put("thumb", thumb));
+            }
+            recentPrefs.edit().putString("items", out.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    /** 在 UI 线程把同步后的主题 / 强调色 / 列表刷新到界面。 */
+    private void applyMergedSnapshotUi(JSONObject merged) {
+        if (merged == null) return;
+        try {
+            JSONObject s = merged.optJSONObject("settings");
+            if (s != null) {
+                darkMode = "dark".equals(normalizeSyncTheme(s.optString("theme", "light")));
+                pinkTheme = "pink".equals(normalizeSyncAccent(s.optString("accentTheme", "amber")));
+            }
+            P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
+            applyTheme();
+            updateAccentLabel();
+            refreshLocalFilterColors();
+        } catch (Throwable ignored) { }
+    }
+
+    /** LanCore 服务端 /sync 回调（HTTP 工作线程）：合并、落盘并返回合并后的快照 JSON。 */
+    private String handleIncomingSync(String snapshotJson) {
+        if (snapshotJson == null) return null;
+        synchronized (syncLock) {
+            if (!lanSyncEnabled) return null;
+            try {
+                JSONObject remote = new JSONObject(snapshotJson);
+                JSONObject local = buildSyncSnapshotLocked();
+                JSONObject merged = mergeSyncSnapshots(local, remote);
+                applyMergedSnapshotLocked(merged);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    applyMergedSnapshotUi(merged);
+                });
+                return merged.toString();
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+    }
+
+    /** 主动同步：手动触发显示结果提示；连接建立后自动触发只更新状态。 */
+    private void syncLanNow(final boolean manual) {
+        final LanCore core = lan;
+        final LanCore.Device peer = core == null ? null : core.getConnectedDevice();
+        if (core == null || peer == null) {
+            if (manual) showLanToast("请先连接设备");
+            return;
+        }
+        if (!lanSyncEnabled) {
+            if (manual) showLanToast("同步已关闭，可在连接设置中开启");
+            return;
+        }
+        if ("web".equalsIgnoreCase(peer.kind)) {
+            if (manual) showLanToast("网页端会主动发起同步");
+            return;
+        }
+        if (lanSyncing) {
+            if (manual) showLanToast("正在同步，请稍候…");
+            return;
+        }
+        lanSyncing = true;
+        final int gen = ++lanSyncGeneration;
+        if (manual && lanStatusText != null) {
+            lanStatusText.setVisibility(View.VISIBLE);
+            lanStatusText.setText("正在同步收藏、历史与设置…");
+        }
+        new Thread(() -> {
+            String localJson = null;
+            try {
+                synchronized (syncLock) { localJson = buildSyncSnapshotLocked().toString(); }
+            } catch (Throwable ignored) { }
+            final String res = localJson == null ? null : core.requestSync(peer, localJson);
+            JSONObject merged = null;
+            if (res != null) {
+                try {
+                    synchronized (syncLock) {
+                        JSONObject parsed = new JSONObject(res);
+                        merged = mergeSyncSnapshots(parsed, parsed);
+                        applyMergedSnapshotLocked(merged);
+                    }
+                } catch (Throwable ignored) { merged = null; }
+            }
+            final JSONObject mergedFinal = merged;
+            ui.post(() -> {
+                if (gen != lanSyncGeneration) return;
+                lanSyncing = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (mergedFinal == null) {
+                    if (manual) showLanToast("同步失败：对方未开启同步或连接已断开");
+                    if (lanStatusText != null && core.isConnectedTo(peer.id))
+                        lanStatusText.setText("已连接 " + peer.name);
+                    return;
+                }
+                applyMergedSnapshotUi(mergedFinal);
+                JSONArray hist = mergedFinal.optJSONArray("history");
+                int count = hist == null ? 0 : hist.length();
+                int fav = 0;
+                if (hist != null) {
+                    for (int i = 0; i < hist.length(); i++) {
+                        JSONObject o = hist.optJSONObject(i);
+                        if (o != null && o.optBoolean("favorite", false)) fav++;
+                    }
+                }
+                if (lanStatusText != null && core.isConnectedTo(peer.id)) {
+                    lanStatusText.setVisibility(View.VISIBLE);
+                    lanStatusText.setText("已连接 " + peer.name + " · 已同步 " + count + " 条"
+                            + (fav > 0 ? " · " + fav + " 收藏" : ""));
+                }
+                if (manual) {
+                    showLanToast("同步完成：" + count + " 条历史"
+                            + (fav > 0 ? "，" + fav + " 条收藏" : ""));
+                }
+            });
+        }, "lan-sync").start();
+    }
+
     // ---------------- 最近解析 ----------------
 
     private void saveRecent(String url, String title, String thumb) {
@@ -8080,13 +8627,13 @@ public class MainActivity extends Activity {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("最近解析");
+        title.setText("解析历史");
         title.setTextColor(P.text);
         title.setTextSize(16);
         title.setTypeface(null, Typeface.BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        ImageButton clear = historyIconButton(R.drawable.ic_delete, P.danger, "清空最近解析");
+        ImageButton clear = historyIconButton(R.drawable.ic_delete, P.danger, "清空解析历史");
         head.addView(clear);
         ImageButton close = historyIconButton(R.drawable.ic_close, P.dim, "关闭");
         head.addView(close);
@@ -8094,7 +8641,17 @@ public class MainActivity extends Activity {
 
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        JSONArray arr = getRecent();
+        JSONArray arr;
+        synchronized (syncLock) { arr = readHistoryLocked(); }
+        final java.util.Map<String, String> thumbByUrl = new java.util.HashMap<>();
+        JSONArray recent = getRecent();
+        for (int i = 0; i < recent.length(); i++) {
+            JSONObject o = recent.optJSONObject(i);
+            if (o == null) continue;
+            String u = o.optString("url", "").trim().toLowerCase(java.util.Locale.ROOT);
+            String th = o.optString("thumb", "");
+            if (!u.isEmpty() && !th.isEmpty()) thumbByUrl.put(u, th);
+        }
         if (arr.length() == 0) {
             TextView empty = new TextView(this);
             empty.setText("暂无解析记录");
@@ -8119,7 +8676,8 @@ public class MainActivity extends Activity {
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             roundBg(iv, P.divider, 8, false);
             row.addView(iv, new LinearLayout.LayoutParams(dp(50), dp(50)));
-            loadThumb(iv, o.optString("thumb", ""));
+            loadThumb(iv, thumbByUrl.getOrDefault(
+                    u.toLowerCase(java.util.Locale.ROOT), ""));
 
             LinearLayout txt = new LinearLayout(this);
             txt.setOrientation(LinearLayout.VERTICAL);
@@ -8140,6 +8698,22 @@ public class MainActivity extends Activity {
             txt.addView(s);
             row.addView(txt, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            final TextView star = new TextView(this);
+            final boolean[] fav = {o.optBoolean("favorite", false)};
+            star.setText(fav[0] ? "★" : "☆");
+            star.setTextSize(20);
+            star.setTextColor(fav[0] ? P.accentInk : P.dim);
+            star.setGravity(android.view.Gravity.CENTER);
+            star.setPadding(dp(8), dp(8), dp(8), dp(8));
+            star.setContentDescription(fav[0] ? "取消收藏" : "收藏");
+            star.setOnClickListener(v -> {
+                fav[0] = toggleHistoryFavorite(u);
+                star.setText(fav[0] ? "★" : "☆");
+                star.setTextColor(fav[0] ? P.accentInk : P.dim);
+                star.setContentDescription(fav[0] ? "取消收藏" : "收藏");
+            });
+            row.addView(star, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             row.setOnClickListener(v -> {
                 urlInput.setText(u);
                 switchPage(PAGE_HOME);
@@ -8156,9 +8730,9 @@ public class MainActivity extends Activity {
 
         historyDialog = dialogBuilder().setView(box).create();
         clear.setOnClickListener(v -> {
-            recentPrefs.edit().remove("items").apply();
+            clearAllHistory();
             historyDialog.dismiss();
-            Toast.makeText(this, "已清空最近解析", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已清空解析历史", Toast.LENGTH_SHORT).show();
         });
         close.setOnClickListener(v -> historyDialog.dismiss());
         historyDialog.show();
@@ -8289,6 +8863,8 @@ public class MainActivity extends Activity {
                     resultUploader.setText(data.optString("uploader", ""));
                     loadThumb(resultThumb, currentThumb);
                     saveRecent(target, data.optString("title", ""), currentThumb);
+                    recordHistory(target, data.optString("title", ""),
+                            data.optString("uploader", ""), data.optString("source", ""));
                     // 优先停在有内容的分类上，避免「没有视频」的空列表
                     int v = data.optJSONArray("videos") == null ? 0 : data.optJSONArray("videos").length();
                     int a = data.optJSONArray("audios") == null ? 0 : data.optJSONArray("audios").length();
@@ -8947,7 +9523,10 @@ public class MainActivity extends Activity {
                 })
                 .setNeutralButton(auto ? "自动下载：开" : "自动下载：关", (d, w) -> {
                     boolean next = !autoSubtitleEnabled();
-                    if (prefs != null) prefs.edit().putBoolean(KEY_AUTO_SUBTITLE, next).apply();
+                    synchronized (syncLock) {
+                        if (prefs != null) prefs.edit().putBoolean(KEY_AUTO_SUBTITLE, next).apply();
+                        touchSyncSettingsLocked();
+                    }
                     Toast.makeText(this, next ? "已开启：下载视频时自动保存首选字幕" : "已关闭随视频自动下载字幕",
                             Toast.LENGTH_SHORT).show();
                     ui.postDelayed(this::downloadSubtitles, 180);

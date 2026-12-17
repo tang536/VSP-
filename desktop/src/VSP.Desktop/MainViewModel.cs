@@ -726,6 +726,7 @@ public sealed class MainViewModel : BindableBase
             Raise(nameof(HasSelectedLanDevice));
             Raise(nameof(IsSelectedLanConnected));
             Raise(nameof(CanRemoteControl));
+            Raise(nameof(CanLanSync));
             Raise(nameof(SelectedLanMeta));
             Raise(nameof(LanBreadcrumb));
         }
@@ -824,6 +825,35 @@ public sealed class MainViewModel : BindableBase
         get => _services.Settings.LanNotifyAvailable;
         set { _services.Settings.LanNotifyAvailable = value; Raise(nameof(LanNotifyAvailable)); }
     }
+
+    /// <summary>是否参与跨设备同步（本机开关，不同步给对端）。</summary>
+    public bool LanSyncEnabled
+    {
+        get => _services.Settings.SyncEnabled;
+        set
+        {
+            _services.Settings.SyncEnabled = value;
+            if (!value) LanSyncStatus = "";
+            Raise(nameof(LanSyncEnabled));
+        }
+    }
+
+    public bool LanSyncing
+    {
+        get => _lanSyncing;
+        private set { if (Set(ref _lanSyncing, value)) Raise(nameof(LanSyncing)); }
+    }
+    private bool _lanSyncing;
+    public string LanSyncStatus
+    {
+        get => _lanSyncStatus;
+        private set { if (Set(ref _lanSyncStatus, value)) Raise(nameof(HasLanSyncStatus)); }
+    }
+    private string _lanSyncStatus = "";
+    public bool HasLanSyncStatus => !string.IsNullOrEmpty(LanSyncStatus);
+    /// <summary>网页端没有监听端口，只能由 Web 主动发起同步；PC/手机端不向它主动推送。</summary>
+    public bool CanLanSync => IsSelectedLanConnected && SelectedLanDevice is { } syncDev
+        && !string.Equals(syncDev.Kind, "web", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>远控画质：low / medium / high；修改后当前拉流会立即用新档位重连。</summary>
     /// <summary>远控画质：与手机端一致的 480p / 720p / 1080p / 2K 四档。</summary>
@@ -1042,8 +1072,11 @@ public sealed class MainViewModel : BindableBase
     public ICommand LanShowFilesCommand { get; }
     public ICommand LanToggleFilesCommand { get; }
     public ICommand LanRefreshCommand { get; }
+    public ICommand LanSyncCommand { get; }
     public ICommand LanSettingsCommand { get; }
     private CancellationTokenSource? _lanConnectCts;
+    private int _lanSyncGeneration;
+    private bool _lanSyncFailureToastShown;
     private CancellationTokenSource? _lanControlCts;
     private CancellationTokenSource? _lanStreamCts;
     private string? _lanControlCid;
@@ -1212,6 +1245,7 @@ public sealed class MainViewModel : BindableBase
             LanFilesVisible = true;
         });
         LanRefreshCommand = new RelayCommand(() => RefreshLanDevices());
+        LanSyncCommand = new RelayCommand(() => _ = SyncLanAsync(SelectedLanDevice ?? _lan?.ConnectedPeer, true));
         LanSettingsCommand = new RelayCommand(() => RequestLanSettings?.Invoke());
         StartLan();
 
@@ -2510,6 +2544,23 @@ public sealed class MainViewModel : BindableBase
                 TransferEnabled = LanTransferEnabled,
                 RemoteEnabled = LanRemoteEnabled,
             };
+            _lan.SyncMerge = remote =>
+            {
+                var merged = _services.Settings.MergeSyncSnapshot(remote);
+                if (merged is null) return null;
+                // 服务端合并成功后把主题 / 历史等刷新到 UI 线程；不阻塞 /sync 响应。
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (Application.Current is null) return;
+                    try
+                    {
+                        ApplySyncedSettingsUi();
+                        LanSyncStatus = $"已同步 {DateTime.Now:HH:mm}";
+                    }
+                    catch { }
+                });
+                return merged;
+            };
             _lan.DevicesChanged += () => Dispatch(() => RefreshLanDevices());
             _lan.ConnectionChanged += () => Dispatch(OnLanConnectionChanged);
             _lan.PairRequested += req => Dispatch(() =>
@@ -2668,6 +2719,10 @@ public sealed class MainViewModel : BindableBase
             LanStatus = $"已连接 {peer.Name}，可互传文件或远程控制";
             RequestCloseLanDevices?.Invoke();
             if (IsSelectedLanConnected) _ = RefreshLanFilesAsync();
+            LanSyncStatus = "";
+            _lanSyncFailureToastShown = false;
+            if (LanSyncEnabled && !string.Equals(peer.Kind, "web", StringComparison.OrdinalIgnoreCase))
+                _ = SyncLanAsync(peer, false);
         }
         else
         {
@@ -2681,6 +2736,10 @@ public sealed class MainViewModel : BindableBase
             AbortLanControl();
             if (SelectedLanDevice is not null) SelectedLanDevice = null;
             LanDevicePageVisible = false;
+            _lanSyncGeneration++;
+            _lanSyncing = false;
+            LanSyncing = false;
+            LanSyncStatus = "";
             if (local)
             {
                 ShowLanToast("已断开连接");
@@ -2694,8 +2753,98 @@ public sealed class MainViewModel : BindableBase
         }
         Raise(nameof(IsSelectedLanConnected));
         Raise(nameof(CanRemoteControl));
+        Raise(nameof(CanLanSync));
         Raise(nameof(SelectedLanMeta));
         RefreshLanDevices();
+    }
+
+    /// <summary>请求对端 /sync 并应用合并结果：手动同步显示 5 秒结果提示，自动同步只更新状态。</summary>
+    private async Task SyncLanAsync(LanDevice? dev, bool manual)
+    {
+        if (_lan is null) return;
+        dev ??= _lan.ConnectedPeer ?? SelectedLanDevice;
+        if (dev is null || !_lan.IsConnectedTo(dev.Id))
+        {
+            if (manual) ShowLanToast("请先连接设备");
+            return;
+        }
+        if (!LanSyncEnabled)
+        {
+            if (manual) ShowLanToast("同步已关闭，可在连接设置中开启");
+            return;
+        }
+        if (string.Equals(dev.Kind, "web", StringComparison.OrdinalIgnoreCase))
+        {
+            if (manual) ShowLanToast("网页端会主动发起同步");
+            return;
+        }
+        if (_lanSyncing)
+        {
+            if (manual) ShowLanToast("正在同步，请稍候…");
+            return;
+        }
+        _lanSyncing = true;
+        LanSyncing = true;
+        var gen = ++_lanSyncGeneration;
+        LanSyncStatus = "同步中…";
+        try
+        {
+            var snapshot = _services.Settings.CreateSyncSnapshot();
+            var merged = await _lan.SyncAsync(dev, snapshot);
+            if (gen != _lanSyncGeneration) return;
+            if (merged is null)
+            {
+                LanSyncStatus = "同步失败";
+                if (manual || !_lanSyncFailureToastShown)
+                {
+                    _lanSyncFailureToastShown = true;
+                    ShowLanToast("同步失败：对方未开启同步或连接已断开");
+                }
+                return;
+            }
+            _services.Settings.ApplyMergedSyncSnapshot(merged);
+            Dispatch(() =>
+            {
+                if (gen != _lanSyncGeneration) return;
+                ApplySyncedSettingsUi();
+                var history = _services.Settings.History;
+                var fav = history.Count(h => h.Favorite);
+                LanSyncStatus = $"已同步 {DateTime.Now:HH:mm} · {history.Count} 条"
+                    + (fav > 0 ? $" · {fav} 收藏" : "");
+                _lanSyncFailureToastShown = false;
+                if (manual)
+                    ShowLanToast($"同步完成：{history.Count} 条历史" + (fav > 0 ? $"，{fav} 条收藏" : ""));
+            });
+        }
+        catch (Exception ex)
+        {
+            if (gen == _lanSyncGeneration)
+            {
+                LanSyncStatus = "同步失败";
+                if (manual) ShowLanToast("同步失败：" + ex.Message);
+            }
+        }
+        finally
+        {
+            if (gen == _lanSyncGeneration)
+            {
+                _lanSyncing = false;
+                LanSyncing = false;
+            }
+        }
+    }
+
+    /// <summary>同步应用远端安全设置后，把主题 / 强调色 / 历史刷新到当前界面。</summary>
+    private void ApplySyncedSettingsUi()
+    {
+        App.ApplyTheme(_services.Settings.Theme);
+        Raise(nameof(IsDarkTheme));
+        Raise(nameof(ThemeText));
+        Raise(nameof(ThemeIcon));
+        Raise(nameof(IsPinkAccent));
+        Raise(nameof(IsAmberAccent));
+        RebuildRecent();
+        RebuildHistory();
     }
 
     /// <summary>返回附近设备列表；连接保持，已连接设备仍显示绿点，再点可回到设备页。</summary>
