@@ -2,7 +2,6 @@ package com.vsp.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
 
 import androidx.annotation.NonNull;
 
@@ -66,14 +65,12 @@ final class UpdateStore {
         if (urls != null) {
             for (String u : urls) {
                 if (u == null || u.trim().isEmpty()) continue;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    if (!joined.isEmpty()) joined.append('\n');
-                }
+                if (!joined.isEmpty()) joined.append('\n');
                 joined.append(u.trim());
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            if (joined.isEmpty() && !first.isEmpty()) joined.append(first);
+        if (joined.isEmpty() && first != null && !first.trim().isEmpty()) {
+            joined.append(first.trim());
         }
         return joined;
     }

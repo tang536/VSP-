@@ -116,11 +116,9 @@ public class UpdateService extends Service {
         String url = sources.isEmpty() ? "" : sources.get(0);
         StringBuilder joined = new StringBuilder();
         for (String u : sources) {
-            if (u == null || u.isEmpty()) continue;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                if (!joined.isEmpty()) joined.append('\n');
-            }
-            joined.append(u);
+            if (u == null || u.trim().isEmpty()) continue;
+            if (!joined.isEmpty()) joined.append('\n');
+            joined.append(u.trim());
         }
         final String urlsJoined = joined.toString();
 
