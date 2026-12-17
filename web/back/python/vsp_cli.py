@@ -117,11 +117,13 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
             if speed and time.time() - last_bytes_at > 3:
                 speed = "等待源站重试…"
             state = (me.get("status"), round(float(me.get("progress") or 0), 1),
-                     speed, me.get("error") or "", me.get("filename") or "")
+                     speed, me.get("error") or "", me.get("filename") or "",
+                     me.get("title") or "")
             if state != last_state:
                 last_state = state
                 emit({
                     "taskId": str(tid),
+                    "title": me.get("title") or "",
                     "status": me.get("status") or "running",
                     "progress": float(me.get("progress") or 0),
                     "speed": speed,

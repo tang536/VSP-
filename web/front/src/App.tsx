@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import './App.css'
 
 type Format = {
@@ -153,6 +153,40 @@ function proxyUrl(url: string, referer: string): string {
   return `/api/proxy?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
 }
 
+const URL_CHARS = "A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%"
+const SCHEME_URL_RE = new RegExp(`https?://[${URL_CHARS}]+`, 'gi')
+const BARE_URL_RE = new RegExp(
+  `(?:www\\.|b23\\.tv|bili2233\\.cn|bilibili\\.com|m\\.bilibili\\.com|youtu\\.be|youtube\\.com|douyin\\.com|v\\.douyin\\.com|iesdouyin\\.com)/[${URL_CHARS}]+`,
+  'gi',
+)
+
+/** 从任意文本里提取链接（支持分享文案、换行、txt/url/m3u 列表），自动去重与清理尾部标点。 */
+function extractUrls(text: string): string[] {
+  const src = (text || '').trim()
+  if (!src) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (raw: string) => {
+    let u = raw.trim().replace(/[)\]}>.,;:!?'"]+$/g, '')
+    if (!u) return
+    try {
+      const parsed = new URL(u)
+      if (!parsed.hostname || !parsed.hostname.includes('.')) return
+      u = parsed.toString().replace(/\/$/, '')
+    } catch {
+      return
+    }
+    const key = u.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(u)
+  }
+  for (const m of src.matchAll(SCHEME_URL_RE)) push(m[0])
+  const rest = src.replace(SCHEME_URL_RE, ' ')
+  for (const m of rest.matchAll(BARE_URL_RE)) push('https://' + m[0])
+  return out
+}
+
 const Icon = {
   home: (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -199,6 +233,21 @@ const Icon = {
       <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
     </svg>
   ),
+  bolt: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+    </svg>
+  ),
+  queue: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </svg>
+  ),
+  install: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="6" y="2" width="12" height="20" rx="2" /><path d="M12 7v7m0 0 3-3m-3 3-3-3M10 18h4" />
+    </svg>
+  ),
 }
 
 function App() {
@@ -224,6 +273,26 @@ function App() {
   const [subtitleLoading, setSubtitleLoading] = useState(false)
   const [subtitleDownloading, setSubtitleDownloading] = useState(false)
   const [autoSubtitles, setAutoSubtitles] = useState(true)
+  // 批量链接 / 一键入队 / 批量粘贴 / 拖拽导入 / PWA 离线与安装
+  const [batchLinks, setBatchLinks] = useState<string[]>([])
+  const [batchChecked, setBatchChecked] = useState<boolean[]>([])
+  const [quickQueueing, setQuickQueueing] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteText, setPasteText] = useState('')
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const [installPrompt, setInstallPrompt] = useState<any>(null)
+  const [isStandalone, setIsStandalone] = useState(() => {
+    try {
+      return (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (navigator as any).standalone === true
+      )
+    } catch {
+      return false
+    }
+  })
   // 每一行格式对应的下载任务，点「下载」立刻能看到进度，不用切到「我的」
   const [rowTasks, setRowTasks] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<HistoryEntry[]>([])
@@ -286,6 +355,51 @@ function App() {
     return () => clearInterval(t)
   }, [])
 
+  // 离线 / 在线状态与 PWA 安装提示
+  useEffect(() => {
+    const goOnline = () => {
+      setOnline(true)
+      setToast('网络已恢复')
+      refreshTasks()
+    }
+    const goOffline = () => {
+      setOnline(false)
+      setToast('已进入离线模式：已缓存页面可查看，解析和下载需要联网')
+    }
+    window.addEventListener('online', goOnline)
+    window.addEventListener('offline', goOffline)
+    return () => {
+      window.removeEventListener('online', goOnline)
+      window.removeEventListener('offline', goOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault()
+      setInstallPrompt(e)
+    }
+    const onInstalled = () => {
+      setInstallPrompt(null)
+      setIsStandalone(true)
+      setToast('已安装到主屏幕')
+    }
+    window.addEventListener('beforeinstallprompt', onPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    const resetDrag = () => {
+      dragDepth.current = 0
+      setDragging(false)
+    }
+    window.addEventListener('dragend', resetDrag)
+    window.addEventListener('blur', resetDrag)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+      window.removeEventListener('dragend', resetDrag)
+      window.removeEventListener('blur', resetDrag)
+    }
+  }, [])
+
   async function parseTarget(target: string) {
     const link = target.trim()
     if (!link || parsing) return
@@ -322,7 +436,11 @@ function App() {
       setSubtitleChecked([])
       refreshHistory()
     } catch (e: any) {
-      setError(e?.message || '解析失败')
+      setError(
+        navigator.onLine === false
+          ? '当前处于离线状态，联网后才能解析链接'
+          : (e?.message || '解析失败'),
+      )
     } finally {
       setParsing(false)
     }
@@ -337,6 +455,258 @@ function App() {
     setPage('home')
     window.scrollTo({ top: 0, behavior: 'smooth' })
     parseTarget(entry.url)
+  }
+
+  // ---------------- 批量链接 / 批量粘贴 / 拖拽导入 / 一键入队 ----------------
+
+  function addBatchLinks(links: string[]): number {
+    if (!links.length) return 0
+    const existing = new Set(batchLinks.map(l => l.toLowerCase()))
+    const fresh: string[] = []
+    for (const raw of links) {
+      if (batchLinks.length + fresh.length >= 60) break
+      const link = (raw || '').trim()
+      if (!link) continue
+      const key = link.toLowerCase()
+      if (existing.has(key)) continue
+      existing.add(key)
+      fresh.push(link)
+    }
+    if (fresh.length === 0) return 0
+    const next = [...batchLinks, ...fresh]
+    setBatchLinks(next)
+    setBatchChecked(next.map((_, i) => (i < batchLinks.length ? batchChecked[i] ?? true : true)))
+    setTimeout(() => {
+      document.getElementById('batch-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }, 80)
+    return fresh.length
+  }
+
+  function toggleBatchItem(index: number) {
+    setBatchChecked(prev => prev.map((v, i) => (i === index ? !(v ?? true) : v)))
+  }
+
+  function removeBatchItem(index: number) {
+    setBatchLinks(prev => prev.filter((_, i) => i !== index))
+    setBatchChecked(prev => prev.filter((_, i) => i !== index))
+  }
+
+  function onParseBatchItem(link: string) {
+    setUrl(link)
+    setPage('home')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    parseTarget(link)
+  }
+
+  function onParseSelectedBatch() {
+    const first = batchLinks.find((_, i) => batchChecked[i] ?? true)
+    if (first) onParseBatchItem(first)
+  }
+
+  async function queueUrls(targets: string[], fromBatch: boolean) {
+    const links: string[] = []
+    const seen = new Set<string>()
+    for (const t of targets) {
+      const u = (t || '').trim()
+      if (!/^https?:\/\//i.test(u)) continue
+      const key = u.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      links.push(u)
+    }
+    if (links.length === 0) {
+      setToast('没有可入队的 http/https 链接')
+      return null
+    }
+    setQuickQueueing(true)
+    try {
+      if (!navigator.onLine) throw new Error('当前处于离线状态，联网后才能加入下载队列')
+      const r = await fetch(`${API}/api/quick-download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ urls: links.slice(0, 12), saveDir, kind: 'video' }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '加入下载队列失败')
+      const parts: string[] = []
+      if (data.count > 0) parts.push(`已加入 ${data.count} 个下载任务`)
+      if (data.skipped > 0) parts.push(`${data.skipped} 个已在队列`)
+      if (data.failed > 0) parts.push(`${data.failed} 个失败`)
+      if (parts.length === 0) parts.push('没有新增下载任务')
+      setToast(parts.join('，') + (data.count > 0 ? '（进度见顶部「下载中」或「我的」）' : ''))
+      if (data.failed > 0 && data.error) setError(`部分链接入队失败：${data.error}`)
+      if (fromBatch && data.failed === 0) {
+        const remaining = batchLinks.filter((_, i) => !(batchChecked[i] ?? true))
+        setBatchLinks(remaining)
+        setBatchChecked(remaining.map(() => true))
+      }
+      refreshTasks()
+      return data
+    } catch (e: any) {
+      setToast(`入队失败：${e?.message || '请重试'}`)
+      return null
+    } finally {
+      setQuickQueueing(false)
+    }
+  }
+
+  async function onQuickQueue() {
+    const typed = extractUrls(url)
+    if (typed.length > 1) {
+      addBatchLinks(typed)
+      await queueUrls(typed, false)
+      return
+    }
+    const targets = typed.length > 0
+      ? typed
+      : batchLinks.filter((_, i) => batchChecked[i] ?? true)
+    if (targets.length === 0) {
+      setToast('请先粘贴链接，或勾选批量列表里的链接')
+      return
+    }
+    await queueUrls(targets, typed.length === 0)
+  }
+
+  async function onQueueSelectedBatch() {
+    const picked = batchLinks.filter((_, i) => batchChecked[i] ?? true)
+    if (picked.length === 0) {
+      setToast('请至少勾选一条链接')
+      return
+    }
+    await queueUrls(picked, true)
+  }
+
+  function onQuickDownloadBest() {
+    if (!result) return
+    const video = result.videos[0]
+    if (video) { onDownload(video, 'video'); return }
+    const audio = result.audios[0]
+    if (audio) { onDownload(audio, 'audio'); return }
+    const image = result.images[0]
+    if (image) { onDownload(image, 'image'); return }
+    setToast('该页面没有可下载的格式')
+  }
+
+  function onUrlPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData?.getData('text') || ''
+    if (!text.trim()) return
+    const found = extractUrls(text)
+    if (found.length === 0) return
+    if (found.length > 1) {
+      e.preventDefault()
+      const added = addBatchLinks(found)
+      setToast(added > 0 ? `识别到 ${found.length} 条链接，已加入批量列表` : '这些链接已在批量列表中')
+      return
+    }
+    // 单条链接但剪贴板里夹着分享文案：只保留链接本身
+    if (text.trim() !== found[0]) {
+      e.preventDefault()
+      setUrl(found[0])
+    }
+  }
+
+  function onConfirmPaste() {
+    const links = extractUrls(pasteText)
+    if (links.length === 0) {
+      setToast('没有识别到链接')
+      return
+    }
+    setPasteOpen(false)
+    setPasteText('')
+    setPage('home')
+    if (links.length === 1) {
+      setUrl(links[0])
+      setToast('已导入链接并开始解析')
+      parseTarget(links[0])
+      return
+    }
+    const added = addBatchLinks(links)
+    setToast(added > 0 ? `已导入 ${added} 条链接，可批量解析或一键入队` : '这些链接已在批量列表中')
+  }
+
+  function dragHasPayload(e: DragEvent<HTMLDivElement>): boolean {
+    const types = Array.from(e.dataTransfer?.types || [])
+    return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/plain') || types.includes('text/html')
+  }
+
+  function onDragEnter(e: DragEvent<HTMLDivElement>) {
+    if (!dragHasPayload(e)) return
+    e.preventDefault()
+    dragDepth.current += 1
+    if (!dragging) setDragging(true)
+  }
+
+  function onDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!dragHasPayload(e)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+
+  function onDragLeave(e: DragEvent<HTMLDivElement>) {
+    if (!dragHasPayload(e)) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+
+  async function onDrop(e: DragEvent<HTMLDivElement>) {
+    if (!dragHasPayload(e)) return
+    e.preventDefault()
+    dragDepth.current = 0
+    setDragging(false)
+    const dt = e.dataTransfer
+    if (!dt) return
+    let text = dt.getData('text/uri-list') || dt.getData('text/plain') || ''
+    if (!text) {
+      const html = dt.getData('text/html')
+      if (html) {
+        try {
+          const doc = new DOMParser().parseFromString(html, 'text/html')
+          text = Array.from(doc.querySelectorAll('a[href]')).map(a => a.getAttribute('href') || '').join('\n')
+          if (!text) {
+            const media = doc.querySelector('img[src], video[src], source[src]')
+            if (media) text = media.getAttribute('src') || ''
+          }
+        } catch {}
+      }
+    }
+    const parts = [text]
+    const files = Array.from(dt.files || [])
+    for (const f of files.slice(0, 10)) {
+      if (f.size > 2 * 1024 * 1024) continue
+      if (f.type.startsWith('text/') || /\.(txt|url|csv|m3u|m3u8|list)$/i.test(f.name)) {
+        try { parts.push(await f.text()) } catch {}
+      }
+    }
+    const links = extractUrls(parts.join('\n')).slice(0, 60)
+    if (links.length === 0) {
+      setToast(files.length ? '没有在文件中找到链接（支持 txt / url / m3u 列表）' : '没有识别到链接')
+      return
+    }
+    setPage('home')
+    if (links.length === 1) {
+      setUrl(links[0])
+      setToast('已导入拖入的链接并开始解析')
+      parseTarget(links[0])
+    } else {
+      const added = addBatchLinks(links)
+      setToast(`已从拖入内容识别 ${links.length} 条链接${added > 0 ? `，新增 ${added} 条到批量列表` : ''}`)
+    }
+  }
+
+  async function onInstallClick() {
+    if (installPrompt) {
+      try {
+        await installPrompt.prompt()
+        const choice = await installPrompt.userChoice
+        if (choice?.outcome === 'accepted') setToast('正在安装到主屏幕…')
+        else setToast('已取消安装')
+      } catch {
+        setToast('安装提示不可用，请从浏览器菜单添加到主屏幕')
+      }
+      setInstallPrompt(null)
+      return
+    }
+    setToast('请在浏览器菜单选择「添加到主屏幕」/「安装应用」')
   }
 
   async function requestSubtitleDownload(langs: string[], quality: string): Promise<any> {
@@ -800,35 +1170,135 @@ function App() {
   const selectedSubtitleCount = subtitleChecked.filter(Boolean).length
   const canFetchSubtitles = !!result && ((result.subtitles?.length ?? 0) > 0
     || (result.source || '').toLowerCase().includes('bili'))
+  const selectedBatchCount = batchLinks.filter((_, i) => batchChecked[i] ?? true).length
+  const activeTaskCount = tasks.filter(
+    t => !t.ephemeral && (t.status === 'running' || t.status === 'queued' || t.status === 'paused'),
+  ).length
+  const hasAnyFormat = !!result && (
+    result.videos.length > 0 || result.audios.length > 0 || result.images.length > 0
+  )
 
   return (
-    <div className="shell">
+    <div
+      className={`shell ${dragging ? 'is-dragging' : ''}`}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <header className="topbar">
         <div className="brand" onClick={() => setPage('home')} style={{ cursor: 'pointer' }}>
           <span className="brand-mark">V</span>
           <span className="brand-name">VSP 解析</span>
         </div>
-        <button className="icon-btn desktop-only" onClick={() => setPage('me')} title="我的">
-          {Icon.user}
-        </button>
+        <div className="topbar-actions">
+          {!online && <span className="net-chip offline">离线</span>}
+          {activeTaskCount > 0 && (
+            <button className="queue-chip" onClick={() => setPage('me')} title="查看下载队列">
+              {Icon.queue}
+              <span>下载中 {activeTaskCount}</span>
+            </button>
+          )}
+          <button className="icon-btn desktop-only" onClick={() => setPage('me')} title="我的">
+            {Icon.user}
+          </button>
+        </div>
       </header>
+
+      {!online && (
+        <div className="offline-banner">
+          离线模式：已缓存页面仍可查看，解析、字幕与下载需要恢复网络
+        </div>
+      )}
 
       {page === 'home' && (
         <main className="main">
           <section className="search">
             <input
               className="url-input"
-              placeholder="粘贴视频 / 图片 / 音频页面链接，回车解析"
+              placeholder="粘贴视频 / 图片 / 音频页面链接，或直接粘贴多条链接"
               value={url}
               onChange={e => setUrl(e.target.value)}
+              onPaste={onUrlPaste}
               onKeyDown={e => { if (e.key === 'Enter' && url.trim()) onParse() }}
             />
-            <button className="primary-btn" onClick={onParse} disabled={parsing || !url.trim()}>
+            <button className="primary-btn parse-btn" onClick={onParse} disabled={parsing || !url.trim()}>
               {parsing ? '解析中…' : '解析'}
             </button>
+            <button
+              className="ghost-btn quick-queue-btn"
+              onClick={onQuickQueue}
+              disabled={quickQueueing || (!url.trim() && selectedBatchCount === 0)}
+              title="不挑选格式，按最佳画质（自动展开合集/频道）立即加入下载队列"
+            >
+              {Icon.bolt}
+              <span>{quickQueueing ? '入队中…' : '一键入队'}</span>
+            </button>
           </section>
+          <div className="search-tools">
+            <button className="link-btn" onClick={() => setPasteOpen(true)}>批量粘贴</button>
+            <span className="search-tip">可把链接、分享文本或 txt / url / m3u 列表拖到页面任意位置</span>
+          </div>
 
           {error && <section className="error">{error}</section>}
+
+          {batchLinks.length > 0 && (
+            <section className="playlist-panel batch-panel" id="batch-panel">
+              <div className="playlist-head">
+                <span className="playlist-title">
+                  批量链接 <span className="me-count">{batchLinks.length}</span>
+                </span>
+                <div className="toolbar">
+                  <button className="ghost-btn small" onClick={() => setBatchChecked(batchLinks.map(() => true))}>全选</button>
+                  <button className="ghost-btn small" onClick={() => setBatchChecked(batchLinks.map(() => false))}>全不选</button>
+                  <button
+                    className="ghost-btn small"
+                    onClick={() => { setBatchLinks([]); setBatchChecked([]) }}
+                  >
+                    清空
+                  </button>
+                </div>
+              </div>
+              <div className="playlist-list">
+                {batchLinks.map((link, i) => (
+                  <div className="playlist-row batch-row" key={`${link}-${i}`}>
+                    <input
+                      type="checkbox"
+                      checked={batchChecked[i] ?? true}
+                      onChange={() => toggleBatchItem(i)}
+                    />
+                    <span className="playlist-index">{i + 1}</span>
+                    <span className="playlist-name" title={link}>{link}</span>
+                    <div className="batch-row-actions">
+                      <button className="tiny-btn" onClick={() => onParseBatchItem(link)}>解析</button>
+                      <button className="task-action" onClick={() => removeBatchItem(i)} title="移除">
+                        {Icon.close}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="playlist-foot">
+                <span className="playlist-count">已选择 {selectedBatchCount} / {batchLinks.length}</span>
+                <div className="toolbar">
+                  <button
+                    className="ghost-btn small"
+                    disabled={selectedBatchCount === 0 || parsing}
+                    onClick={onParseSelectedBatch}
+                  >
+                    解析首个
+                  </button>
+                  <button
+                    className="primary-btn small"
+                    disabled={selectedBatchCount === 0 || quickQueueing}
+                    onClick={onQueueSelectedBatch}
+                  >
+                    {quickQueueing ? '入队中…' : `一键入队 (${selectedBatchCount})`}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
 
           {result && (
             <section className="result">
@@ -851,6 +1321,15 @@ function App() {
               </div>
 
               <div className="playlist-toolbar">
+                <button
+                  className="primary-btn small quick-download-best"
+                  onClick={onQuickDownloadBest}
+                  disabled={!hasAnyFormat}
+                  title="自动选择最高画质并加入下载队列"
+                >
+                  {Icon.bolt}
+                  <span>一键入队最佳画质</span>
+                </button>
                 <button className="ghost-btn small" onClick={onLoadPlaylist} disabled={playlistLoading}>
                   {playlistLoading ? '正在读取合集…' : '合集 / 频道选条目'}
                 </button>
@@ -1228,6 +1707,13 @@ function App() {
               <span className="setting-label">随视频自动保存字幕</span>
               <span className="setting-value">{autoSubtitles ? '已开启' : '已关闭'}</span>
             </div>
+            {!isStandalone && (
+              <div className="setting-row" onClick={onInstallClick}>
+                <span className="setting-icon">{Icon.install}</span>
+                <span className="setting-label">安装到主屏幕（PWA）</span>
+                <span className="setting-value">{installPrompt ? '点此安装' : '查看方法'}</span>
+              </div>
+            )}
           </section>
 
           <section className="me-section">
@@ -1252,6 +1738,7 @@ function App() {
             </div>
             <div className="about-note">
               解析历史与下载队列自动保存在本机，支持收藏、搜索、CSV 导出、并发与暂停/继续；
+              支持批量粘贴、拖拽导入与一键入队，可安装为 PWA 并离线打开应用外壳；
               与 App 共用解析和下载引擎，版本号取自 version.json。
             </div>
           </section>
@@ -1270,6 +1757,56 @@ function App() {
       </nav>
 
       {toast && <div className="toast">{toast}</div>}
+
+      {dragging && (
+        <div className="drop-overlay">
+          <div className="drop-box">
+            <div className="drop-mark">V</div>
+            <div className="drop-title">松开导入链接</div>
+            <div className="drop-sub">支持网页链接、分享文本、批量链接以及 txt / url / m3u 列表文件</div>
+          </div>
+        </div>
+      )}
+
+      {pasteOpen && (
+        <div className="modal" onClick={() => setPasteOpen(false)}>
+          <div className="modal-body paste-modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-head">
+              <span className="modal-title">批量粘贴链接</span>
+              <button className="icon-btn modal-close" onClick={() => setPasteOpen(false)} title="关闭">
+                {Icon.close}
+              </button>
+            </div>
+            <div className="paste-body">
+              <textarea
+                className="paste-area"
+                autoFocus
+                value={pasteText}
+                onChange={e => setPasteText(e.target.value)}
+                placeholder={'每行一个链接，或直接粘贴含多条链接的分享文本，例如：\nhttps://www.bilibili.com/video/BV...\nhttps://v.douyin.com/...\n\n导入后可逐条解析，也可以一键全部加入下载队列。'}
+              />
+              <div className="paste-foot">
+                <span className="playlist-count">
+                  {(() => {
+                    const n = extractUrls(pasteText).length
+                    return n > 0 ? `已识别 ${n} 条链接` : '等待粘贴链接…'
+                  })()}
+                </span>
+                <div className="toolbar">
+                  <button className="ghost-btn small" onClick={() => setPasteOpen(false)}>取消</button>
+                  <button
+                    className="primary-btn small"
+                    disabled={extractUrls(pasteText).length === 0}
+                    onClick={onConfirmPaste}
+                  >
+                    导入链接
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {preview && (
         <div className="modal" onClick={() => setPreview(null)}>

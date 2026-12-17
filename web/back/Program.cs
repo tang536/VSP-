@@ -465,6 +465,138 @@ app.MapGet("/api/history/export", (WebStore webStore) =>
 
 // ---------------- 下载队列 ----------------
 
+// 一键入队：不先解析格式，直接把链接（频道 / 合集 / 播放列表自动展开）按最佳画质加入下载队列。
+// 引擎下载 "best" 时会自己解析并在拿到真实标题后更新任务标题，前端无需等待解析返回。
+app.MapPost("/api/quick-download", async (QuickDownloadReq req, DownloadTaskManager mgr) =>
+{
+    var raw = new List<string>();
+    if (!string.IsNullOrWhiteSpace(req.Url)) raw.Add(req.Url);
+    if (req.Urls is not null) raw.AddRange(req.Urls.Where(u => !string.IsNullOrWhiteSpace(u)));
+    var urls = new List<string>();
+    var seenInput = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var r in raw)
+    {
+        var u = r.Trim();
+        if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) continue;
+        if (seenInput.Add(u)) urls.Add(u);
+        if (urls.Count >= 12) break;
+    }
+    if (urls.Count == 0)
+        return Results.BadRequest(new { detail = "没有可入队的链接（需要 http/https 链接）" });
+
+    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
+    try { Directory.CreateDirectory(dir); }
+    catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
+
+    var audioOnly = string.Equals(req.Kind, "audio", StringComparison.OrdinalIgnoreCase);
+    var fmt = audioOnly ? "audio:best" : "best";
+    var kind = audioOnly ? "audio" : "video";
+    var work = new List<(string Url, string Title, string Source, string Uploader)>();
+    var taskIds = new List<string>();
+    var itemsOut = new List<object>();
+    int skipped = 0, failed = 0;
+    string? firstError = null;
+
+    foreach (var u in urls)
+    {
+        if (work.Count >= 200) break;
+        var isPlaylist = LooksLikeChannelUrl(u)
+            || Regex.IsMatch(u, @"[?&](?:list|playlist)=|/playlist(?:/|\?|$)|/playlist\?", RegexOptions.IgnoreCase)
+            || Regex.IsMatch(u, @"bilibili\.com/video/[^/?#]+.*[?&]p=\d+", RegexOptions.IgnoreCase);
+        if (isPlaylist)
+        {
+            try
+            {
+                var (items, err) = await FetchPlaylistItemsAsync(u, 100);
+                if (!string.IsNullOrWhiteSpace(err) || items.Count == 0)
+                {
+                    // 有些「多 P」链接按合集取不到条目，退回当单条链接交给引擎
+                    if (!LooksLikeChannelUrl(u) && !u.Contains("list=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        work.Add((u, QuickTitle(u), "", ""));
+                        continue;
+                    }
+                    failed++;
+                    firstError ??= string.IsNullOrWhiteSpace(err) ? "合集里没有可下载的条目" : err;
+                    continue;
+                }
+                foreach (var it in items)
+                {
+                    if (work.Count >= 200) break;
+                    work.Add((it.Url, it.Title, string.IsNullOrWhiteSpace(it.Source) ? "playlist" : it.Source, ""));
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!LooksLikeChannelUrl(u) && !u.Contains("list=", StringComparison.OrdinalIgnoreCase))
+                {
+                    work.Add((u, QuickTitle(u), "", ""));
+                    continue;
+                }
+                failed++;
+                firstError ??= ex.Message;
+            }
+            continue;
+        }
+        work.Add((u, QuickTitle(u), "", ""));
+    }
+
+    foreach (var w in work)
+    {
+        if (taskIds.Count >= 200) break;
+        if (!w.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !w.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            failed++;
+            continue;
+        }
+        if (mgr.HasActiveUrl(w.Url, fmt)) { skipped++; continue; }
+        try
+        {
+            var task = mgr.Enqueue(new DownloadReq
+            {
+                Url = w.Url,
+                FormatId = fmt,
+                Kind = kind,
+                Title = w.Title,
+                SaveDir = dir,
+                Source = w.Source,
+                Uploader = w.Uploader,
+            }, dir);
+            taskIds.Add(task.TaskId);
+            itemsOut.Add(new { url = w.Url, taskId = task.TaskId, title = w.Title });
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            firstError ??= ex.Message;
+        }
+    }
+    return Results.Ok(new
+    {
+        count = taskIds.Count,
+        skipped,
+        failed,
+        error = firstError ?? "",
+        taskIds,
+        items = itemsOut,
+    });
+});
+
+static string QuickTitle(string url)
+{
+    try
+    {
+        var uri = new Uri(url);
+        var seg = (uri.AbsolutePath ?? "").Trim('/').Split('/');
+        var last = seg.Length > 0 ? seg[^1] : "";
+        var host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        return string.IsNullOrWhiteSpace(last) ? host : $"{host} · {last}";
+    }
+    catch { return url; }
+}
+
 app.MapPost("/api/download", (DownloadReq req, DownloadTaskManager mgr) =>
 {
     if (string.IsNullOrWhiteSpace(req.Url))
@@ -716,12 +848,17 @@ if (Directory.Exists(wwwroot))
         FileProvider = fileProvider,
         OnPrepareResponse = ctx =>
         {
-            if (ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+            var name = ctx.File.Name;
+            if (name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("sw.js", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".webmanifest", StringComparison.OrdinalIgnoreCase))
             {
                 ctx.Context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
                 ctx.Context.Response.Headers["Pragma"] = "no-cache";
                 ctx.Context.Response.Headers["Expires"] = "0";
             }
+            if (name.Equals("sw.js", StringComparison.OrdinalIgnoreCase))
+                ctx.Context.Response.Headers["Service-Worker-Allowed"] = "/";
         }
     };
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
@@ -804,6 +941,14 @@ class DownloadReq
     public string? MediaId { get; set; }
     public string? Uploader { get; set; }
     public string? Source { get; set; }
+}
+
+class QuickDownloadReq
+{
+    public string? Url { get; set; }
+    public List<string>? Urls { get; set; }
+    public string? SaveDir { get; set; }
+    public string? Kind { get; set; }
 }
 
 class HistoryUrlReq
@@ -1306,6 +1451,7 @@ class DownloadTaskManager
             }
             if (ev.HasProgress) task.Progress = ev.Progress;
             if (ev.HasSpeed) task.Speed = ev.Speed;
+            if (ev.HasTitle && !string.IsNullOrWhiteSpace(ev.Title)) task.Title = ev.Title.Trim();
             if (ev.HasFilename && !string.IsNullOrEmpty(ev.Filename)) task.Filename = ev.Filename;
             if (ev.Total > 0) task.Total = ev.Total;
             if (ev.Downloaded > 0) task.Downloaded = ev.Downloaded;
@@ -2103,6 +2249,11 @@ class VspBridge
                         ev.Speed = sp.GetString() ?? "";
                         ev.HasSpeed = true;
                     }
+                    if (root.TryGetProperty("title", out var ttl) && ttl.ValueKind == JsonValueKind.String)
+                    {
+                        ev.Title = ttl.GetString() ?? "";
+                        ev.HasTitle = true;
+                    }
                     if (root.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String)
                     {
                         ev.Filename = fn.GetString() ?? "";
@@ -2161,6 +2312,8 @@ class EngineEvent
     public bool HasProgress { get; set; }
     public string Speed { get; set; } = "";
     public bool HasSpeed { get; set; }
+    public string Title { get; set; } = "";
+    public bool HasTitle { get; set; }
     public string Filename { get; set; } = "";
     public bool HasFilename { get; set; }
     public string Error { get; set; } = "";

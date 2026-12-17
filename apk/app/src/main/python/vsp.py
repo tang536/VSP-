@@ -3674,8 +3674,16 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             data = json.loads(parse(url))
             picked = (data.get("videos") or data.get("audios") or [None])[0]
             if picked:
-                format_id = picked.get("formatId") or format_id
+                picked_fmt = str(picked.get("formatId") or "")
+                if picked_fmt:
+                    format_id = picked_fmt
+                    if picked_fmt.startswith(AUDIO_PREFIX):
+                        audio_only = True
                 needs_merge = bool(picked.get("needsMerge"))
+            real_title = str(data.get("title") or "").strip()
+            if real_title:
+                title = real_title
+                _set_task(tid, title=real_title)
         except Exception:
             pass
     direct = format_id[len(DIRECT_PREFIX):] if format_id.startswith(DIRECT_PREFIX) else ""

@@ -1,0 +1,36 @@
+{
+  "id": "/",
+  "name": "VSP 解析",
+  "short_name": "VSP 解析",
+  "description": "全能工具箱 Web 端：在线解析、下载队列、合集与字幕选择、批量粘贴与一键入队，支持离线应用外壳。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "background_color": "#0f1115",
+  "theme_color": "#f97316",
+  "categories": ["utilities", "entertainment"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
