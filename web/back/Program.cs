@@ -146,6 +146,7 @@ app.MapGet("/api/config", (WebStore webStore) => Results.Ok(new
 {
     saveDir,
     maxConcurrentDownloads = webStore.MaxConcurrentDownloads,
+    autoSubtitles = webStore.AutoSubtitles,
     androidVersion = versions.Android,
     androidVersionCode = versions.AndroidCode,
     desktopVersion = versions.Desktop,
@@ -158,7 +159,13 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
         webStore.MaxConcurrentDownloads = n;
         mgr.Reschedule();
     }
-    return Results.Ok(new { ok = true, maxConcurrentDownloads = webStore.MaxConcurrentDownloads });
+    if (req.AutoSubtitles is bool autoSubs) webStore.AutoSubtitles = autoSubs;
+    return Results.Ok(new
+    {
+        ok = true,
+        maxConcurrentDownloads = webStore.MaxConcurrentDownloads,
+        autoSubtitles = webStore.AutoSubtitles,
+    });
 });
 
 // 打开浏览器默认下载目录（~/Downloads）
@@ -313,6 +320,110 @@ app.MapPost("/api/playlist/download", async (PlaylistDownloadReq req, DownloadTa
         failed,
         error = firstError ?? "",
         taskIds,
+    });
+});
+
+// ---------------- 在线字幕（站点语言列表 / 下载到保存目录） ----------------
+
+app.MapPost("/api/subtitles", async (SubtitleReq req) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    try
+    {
+        var json = await VspBridge.SubtitlesListAsync(req.Url.Trim());
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
+            st.GetString() == "error")
+        {
+            var msg = root.TryGetProperty("error", out var ev) && ev.ValueKind == JsonValueKind.String
+                ? ev.GetString() : "读取在线字幕列表失败";
+            return Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(msg) ? "读取在线字幕列表失败" : msg });
+        }
+        var list = new List<SubtitleOptionDto>();
+        if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var it in arr.EnumerateArray())
+            {
+                if (it.ValueKind != JsonValueKind.Object) continue;
+                string S(string k) => it.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString() ?? "" : "";
+                var code = S("code").Trim();
+                if (string.IsNullOrWhiteSpace(code)) continue;
+                var name = S("name").Trim();
+                var auto = it.TryGetProperty("auto", out var a) && a.ValueKind == JsonValueKind.True;
+                list.Add(new SubtitleOptionDto(code, string.IsNullOrWhiteSpace(name) ? code : name, auto));
+            }
+        }
+        return Results.Ok(new { items = list, count = list.Count });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "读取在线字幕列表失败：" + ex.Message });
+    }
+});
+
+app.MapPost("/api/subtitles/download", async (SubtitleDownloadReq req) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
+    try { Directory.CreateDirectory(dir); }
+    catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
+
+    var langs = new List<string>();
+    foreach (var raw in req.Langs ?? new List<string>())
+    {
+        var lang = (raw ?? "").Trim();
+        if (!langs.Contains(lang, StringComparer.OrdinalIgnoreCase)) langs.Add(lang);
+        if (langs.Count >= 10) break;
+    }
+    if (langs.Count == 0) langs.Add("");
+
+    var files = new List<object>();
+    var errors = new List<string>();
+    foreach (var lang in langs)
+    {
+        try
+        {
+            var json = await VspBridge.SubtitlesAsync(
+                req.Url.Trim(), req.Title ?? "", lang, dir, req.NameTemplate ?? "",
+                req.Quality ?? "", req.Uploader ?? "", req.MediaId ?? "", req.Source ?? "");
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
+                st.GetString() == "error")
+            {
+                var msg = root.TryGetProperty("error", out var ev) && ev.ValueKind == JsonValueKind.String
+                    ? ev.GetString() ?? "字幕下载失败" : "字幕下载失败";
+                throw new Exception(msg);
+            }
+            string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "" : "";
+            var name = S("name");
+            var path = S("path");
+            if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileName(path);
+            if (string.IsNullOrWhiteSpace(name)) throw new Exception("引擎没有返回字幕文件");
+            files.Add(new
+            {
+                name,
+                path,
+                lang = S("lang"),
+                label = S("label"),
+            });
+        }
+        catch (Exception ex)
+        {
+            errors.Add(string.IsNullOrWhiteSpace(ex.Message) ? "字幕下载失败" : ex.Message);
+        }
+    }
+    return Results.Ok(new
+    {
+        count = files.Count,
+        files,
+        failed = errors.Count,
+        error = errors.FirstOrDefault() ?? "",
     });
 });
 
@@ -662,6 +773,26 @@ class PlaylistDownloadReq
     public string? Uploader { get; set; }
 }
 
+class SubtitleReq
+{
+    public string Url { get; set; } = "";
+}
+
+record SubtitleOptionDto(string Code, string Name, bool Auto);
+
+class SubtitleDownloadReq
+{
+    public string Url { get; set; } = "";
+    public string? Title { get; set; }
+    public List<string>? Langs { get; set; }
+    public string? SaveDir { get; set; }
+    public string? NameTemplate { get; set; }
+    public string? Quality { get; set; }
+    public string? Uploader { get; set; }
+    public string? MediaId { get; set; }
+    public string? Source { get; set; }
+}
+
 class DownloadReq
 {
     public string Url { get; set; } = "";
@@ -683,6 +814,7 @@ class HistoryUrlReq
 class ConfigUpdateReq
 {
     public int? MaxConcurrentDownloads { get; set; }
+    public bool? AutoSubtitles { get; set; }
 }
 
 // ---------------- 历史与设置 ----------------
@@ -702,6 +834,7 @@ class WebStore
     {
         public List<HistoryEntry> History { get; set; } = new();
         public int MaxConcurrentDownloads { get; set; } = 2;
+        public bool AutoSubtitles { get; set; } = true;
     }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -748,6 +881,19 @@ class WebStore
             File.Move(tmp, _file, true);
         }
         catch { }
+    }
+
+    public bool AutoSubtitles
+    {
+        get { lock (_gate) return _data.AutoSubtitles; }
+        set
+        {
+            lock (_gate)
+            {
+                _data.AutoSubtitles = value;
+                SaveLocked();
+            }
+        }
     }
 
     public int MaxConcurrentDownloads
@@ -1839,6 +1985,74 @@ class VspBridge
         return stdout;
     }
 
+    public static async Task<string> SubtitlesListAsync(string url)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("subtitles-list");
+        psi.ArgumentList.Add(url);
+        psi.ArgumentList.Add(""); // 代理
+        psi.ArgumentList.Add(""); // cookie 文件
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("读取在线字幕列表超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "读取在线字幕列表失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> SubtitlesAsync(
+        string url, string title, string lang, string dir, string nameTemplate,
+        string quality, string uploader, string mediaId, string source)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("subtitles");
+        psi.ArgumentList.Add(url);
+        psi.ArgumentList.Add(title ?? "");
+        psi.ArgumentList.Add(lang ?? "");
+        psi.ArgumentList.Add(dir ?? "");
+        psi.ArgumentList.Add(nameTemplate ?? "");
+        psi.ArgumentList.Add(quality ?? "");
+        psi.ArgumentList.Add(uploader ?? "");
+        psi.ArgumentList.Add(mediaId ?? "");
+        psi.ArgumentList.Add(source ?? "");
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("下载在线字幕超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "字幕下载失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
     public static async Task<(int ExitCode, string Error)> DownloadAsync(
         DownloadTask task, string pageUrl, string formatId, string title, string dir,
         Action<EngineEvent>? onEvent = null)
@@ -2089,6 +2303,37 @@ class YtDlpRunner
         string S(string k) => d.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         double? N(string k) => d.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
 
+        var subtitles = new List<object>();
+        var seenSub = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddSubGroup(JsonElement group, bool auto)
+        {
+            if (group.ValueKind != JsonValueKind.Object) return;
+            foreach (var prop in group.EnumerateObject())
+            {
+                if (seenSub.Count >= 40 || seenSub.Contains(prop.Name)) continue;
+                if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.GetArrayLength() == 0) continue;
+                seenSub.Add(prop.Name);
+                var name = "";
+                foreach (var ent in prop.Value.EnumerateArray())
+                {
+                    if (ent.ValueKind != JsonValueKind.Object) continue;
+                    if (ent.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String)
+                    {
+                        name = nm.GetString() ?? "";
+                        if (!string.IsNullOrWhiteSpace(name)) break;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(name)) name = prop.Name;
+                subtitles.Add(new { code = prop.Name, name, auto });
+            }
+        }
+        if (d.TryGetProperty("subtitles", out var subsEl)) AddSubGroup(subsEl, false);
+        if (d.TryGetProperty("automatic_captions", out var autoEl)) AddSubGroup(autoEl, true);
+
+        var source = S("extractor_key");
+        if (string.IsNullOrWhiteSpace(source)) source = S("extractor");
+        if (string.IsNullOrWhiteSpace(source)) source = S("webpage_url_domain");
+
         return new
         {
             title = S("title"),
@@ -2098,6 +2343,8 @@ class YtDlpRunner
             thumbnail = S("thumbnail"),
             description = Truncate(S("description"), 500),
             webpageUrl = S("webpage_url"),
+            source,
+            subtitles,
             videos = videos.OrderByDescending(v => ((dynamic)v).height ?? 0).ToList(),
             audios = audios.OrderByDescending(a => ((dynamic)a).bitrate).ToList(),
             images,

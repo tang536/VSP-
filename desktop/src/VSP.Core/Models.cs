@@ -41,6 +41,17 @@ public sealed class MediaFormat
     }
 }
 
+public sealed class SubtitleOption
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Auto { get; set; }
+    public string DisplayName =>
+        (string.IsNullOrWhiteSpace(Name) ? Code : Name)
+        + (Auto ? "（自动生成）" : "")
+        + (string.IsNullOrWhiteSpace(Code) ? "" : $" · {Code}");
+}
+
 public sealed class ParseResult
 {
     public string Title { get; set; } = "";
@@ -55,7 +66,8 @@ public sealed class ParseResult
     public bool IsLive { get; set; }
     public int PlaylistCount { get; set; }
     public int PageCount { get; set; }
-    public int SubtitleCount { get; set; }
+    public List<SubtitleOption> Subtitles { get; } = [];
+    public int SubtitleCount => Subtitles.Count;
     public List<MediaFormat> Videos { get; } = [];
     public List<MediaFormat> Audios { get; } = [];
     public List<MediaFormat> Images { get; } = [];
@@ -85,7 +97,18 @@ public sealed class ParseResult
         result.PageCount = (int)Json.Num(root, "pageCount");
         if (root.TryGetProperty("subtitles", out var subtitles) &&
             subtitles.ValueKind == JsonValueKind.Array)
-            result.SubtitleCount = subtitles.GetArrayLength();
+        {
+            foreach (var item in subtitles.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                result.Subtitles.Add(new SubtitleOption
+                {
+                    Code = Json.Str(item, "code"),
+                    Name = Json.Str(item, "name"),
+                    Auto = Json.Bool(item, "auto"),
+                });
+            }
+        }
 
         foreach (var name in new[] { "videos", "audios", "images" })
         {

@@ -1485,6 +1485,9 @@ public sealed class MainViewModel : BindableBase
         Status = "已加入下载队列：" + title;
         RebuildTasks();
         FormatTasksChanged?.Invoke();
+        if (!format.IsImage && _result is not null && _services.Settings.AutoSubtitles
+            && _result.Subtitles.Count > 0)
+            _ = AutoDownloadSubtitleAsync(format);
         return true;
     }
 
@@ -1622,21 +1625,76 @@ public sealed class MainViewModel : BindableBase
         catch (Exception ex) { Status = "弹幕下载失败：" + ex.Message; }
     }
 
-    private async Task DownloadSubtitlesAsync()
+    private static string PreferredSubtitleCode(ParseResult result)
     {
-        if (_result is null) return;
-        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
-        Status = "正在下载在线字幕…";
+        if (result.Subtitles.Count == 0) return "";
+        var prefs = new[] { "zh-hans", "zh-cn", "zh", "ai-zh", "zh-hant", "en", "en-us", "en-gb" };
+        foreach (var pref in prefs)
+        {
+            foreach (var item in result.Subtitles)
+            {
+                var code = (item.Code ?? "").Trim().ToLowerInvariant();
+                if (code == pref || (pref.Length <= 5 && code.StartsWith(pref, StringComparison.Ordinal)))
+                    return item.Code;
+            }
+        }
+        return result.Subtitles[0].Code;
+    }
+
+    private async Task AutoDownloadSubtitleAsync(MediaFormat format)
+    {
+        if (_result is not { } result) return;
+        var pageUrl = string.IsNullOrWhiteSpace(result.WebpageUrl) ? Url : result.WebpageUrl;
+        var lang = PreferredSubtitleCode(result);
         try
         {
             var json = await _services.Engine.SubtitlesAsync(
-                pageUrl, _result.Title, "", DownloadDir, _services.Settings.NameTemplate,
-                PrimaryQuality, _result.Uploader, _result.Id, _result.Source,
+                pageUrl, result.Title, lang, DownloadDir, _services.Settings.NameTemplate,
+                format.Quality, result.Uploader, result.Id, result.Source,
                 CancellationToken.None);
             var (name, _) = ParseFileResult(json);
-            Status = $"字幕已保存：{name}";
+            Status = $"{Status}；已自动保存字幕：{name}";
         }
-        catch (Exception ex) { Status = "字幕下载失败：" + ex.Message; }
+        catch
+        {
+            // 自动字幕失败不影响视频下载本身
+        }
+    }
+
+    private async Task DownloadSubtitlesAsync()
+    {
+        if (_result is null) return;
+        var items = _result.Subtitles.Count > 0
+            ? _result.Subtitles.ToList()
+            : new List<SubtitleOption> { new() { Code = "", Name = "自动选择（优先中文）" } };
+        if (MainWindowOrNull() is not { } owner) return;
+        var picker = new SubtitleWindow(items, _services.Settings.AutoSubtitles);
+        var pick = await picker.ShowDialog<SubtitlePick?>(owner);
+        if (pick is null) { Status = "已取消"; return; }
+        _services.Settings.AutoSubtitles = pick.AutoSubtitles;
+
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        Status = "正在下载在线字幕…";
+        var saved = new List<string>();
+        var errors = new List<string>();
+        foreach (var lang in pick.Langs)
+        {
+            try
+            {
+                var json = await _services.Engine.SubtitlesAsync(
+                    pageUrl, _result.Title, lang, DownloadDir, _services.Settings.NameTemplate,
+                    PrimaryQuality, _result.Uploader, _result.Id, _result.Source,
+                    CancellationToken.None);
+                var (name, _) = ParseFileResult(json);
+                saved.Add(name);
+            }
+            catch (Exception ex) { errors.Add(ex.Message); }
+        }
+        if (saved.Count > 0)
+            Status = $"字幕已保存：{string.Join("、", saved)}"
+                     + (errors.Count > 0 ? $"（{errors.Count} 个失败：{errors[0]}）" : "");
+        else
+            Status = "字幕下载失败：" + (errors.FirstOrDefault() ?? "未知错误");
     }
 
     private static (string Name, string Path) ParseFileResult(string json)

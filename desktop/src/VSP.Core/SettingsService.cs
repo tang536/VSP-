@@ -42,6 +42,7 @@ public sealed class SettingsService
         public bool LaunchAtStartup { get; set; }
         public bool ClipboardWatch { get; set; }
         public bool GlobalHotkey { get; set; } = true;
+        public bool AutoSubtitles { get; set; } = true;
 
     }
 
@@ -198,6 +199,13 @@ public sealed class SettingsService
     {
         get => _data.GlobalHotkey;
         set { _data.GlobalHotkey = value; Save(); }
+    }
+
+    /// <summary>入队视频下载时自动保存站点首选字幕（与视频同名，播放时自动加载）。</summary>
+    public bool AutoSubtitles
+    {
+        get => _data.AutoSubtitles;
+        set { _data.AutoSubtitles = value; Save(); }
     }
 
     public IReadOnlyList<string> Recent => _data.Recent;

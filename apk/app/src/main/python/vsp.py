@@ -1266,6 +1266,27 @@ def _bili_api(path, **params):
                     + (last or "空响应"))
 
 
+def _bili_subtitle_options(bvid, cid):
+    """只读 B 站字幕元数据，不下载正文：给解析页 / Web 端列可选语言。"""
+    try:
+        data = _bili_api("/x/player/v2", bvid=bvid, cid=cid)
+        subs = (((data.get("data") or {}).get("subtitle") or {}).get("subtitles") or [])
+    except Exception:
+        return []
+    out = []
+    seen = set()
+    for s in subs:
+        if not isinstance(s, dict) or not s.get("subtitle_url"):
+            continue
+        lan = str(s.get("lan") or "").strip()
+        if not lan or lan in seen:
+            continue
+        seen.add(lan)
+        doc = str(s.get("lan_doc") or lan).strip() or lan
+        out.append({"code": lan, "name": doc, "auto": lan.lower().startswith("ai-")})
+    return out
+
+
 def _bilibili_parse(url):
     bvid, aid = _bili_ids(url)
     real = url
@@ -1345,6 +1366,7 @@ def _bilibili_parse(url):
         "title": title, "id": bvid, "uploader": owner,
         "duration": duration, "thumbnail": pic, "description": vd.get("desc") or "",
         "webpageUrl": real, "videos": videos, "audios": [], "images": images,
+        "subtitles": _bili_subtitle_options(bvid, cid),
         "source": "bilibili", "cid": cid, "bvid": bvid,
         "pageCount": len(pages), "isLive": False,
     }
@@ -1621,6 +1643,58 @@ def _ytdlp_subtitle_file(url, title, lang, out_dir, name_template="", quality=""
     return json.dumps({"path": path, "name": name, "lang": code, "label": code,
                        "count": 0, "title": info.get("title") or title},
                       ensure_ascii=False)
+
+
+def _ytdlp_subtitle_options(real):
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(real, noplaylist=True)) as ydl:
+            info = ydl.extract_info(real, download=False)
+    except Exception as e:
+        raise Exception("读取在线字幕列表失败：" + str(e)[:120])
+    out = []
+    seen = set()
+    for auto, group in ((False, (info or {}).get("subtitles") or {}),
+                        (True, (info or {}).get("automatic_captions") or {})):
+        for code, items in (group or {}).items():
+            if not items or code in seen:
+                continue
+            seen.add(code)
+            name = ""
+            for it in items:
+                if isinstance(it, dict) and it.get("name"):
+                    name = it.get("name")
+                    break
+            out.append({"code": code, "name": name or code, "auto": auto})
+        if len(out) >= 40:
+            break
+    return out
+
+
+def site_subtitles(url):
+    """返回站点可用字幕语言列表（不下载正文），结构与解析结果的 subtitles 一致。"""
+    url = _first_url(url)
+    if not url.lower().startswith(("http://", "https://")):
+        raise Exception("请输入完整的 http(s) 链接")
+    real = _resolve_short(url) or url
+    errors = []
+    if _host_is(real, "bilibili.com", "b23.tv"):
+        try:
+            bvid, cid, _title, _pages, _page_no = _bili_cid_for(real)
+            items = _bili_subtitle_options(bvid, cid)
+            if items:
+                return json.dumps({"items": items, "source": "bilibili"}, ensure_ascii=False)
+            # 官方接口未登录时可能拿不到字幕，再让 yt-dlp 兜底试一次。
+            errors.append("B 站接口未返回可用字幕")
+        except Exception as e:
+            errors.append("B 站：" + str(e)[:100])
+    try:
+        items = _ytdlp_subtitle_options(real)
+        return json.dumps({"items": items, "source": "site"}, ensure_ascii=False)
+    except Exception as e:
+        errors.append(str(e)[:120])
+    if any("B 站" in x for x in errors):
+        return json.dumps({"items": [], "source": "bilibili"}, ensure_ascii=False)
+    raise Exception("读取在线字幕列表失败（" + "；".join(errors)[:160] + "）")
 
 
 def download_subtitles(url, title="", lang="", out_dir="", name_template="",

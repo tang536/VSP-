@@ -236,6 +236,18 @@ def cmd_subtitles(url, title, lang, out_dir, name_template="", quality="", uploa
     return 0
 
 
+def cmd_subtitles_list(url, proxy="", cookie_file=""):
+    vsp.set_network_options(proxy, cookie_file)
+    try:
+        data = json.loads(vsp.site_subtitles(url))
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200], "items": []})
+        return 2
+    data["status"] = "ok"
+    emit(data)
+    return 0
+
+
 def cmd_control(action, out_dir, value=None):
     """暂停/继续/取消/限速：写控制文件，由正在下载的子进程轮询生效。"""
     target_dir = out_dir or vsp.get_download_dir()
@@ -290,6 +302,7 @@ def main(argv):
                          "record <pageUrl> <title> <outDir> [proxy] [cookieFile] | "
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
                          "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
+                         "subtitles-list <url> [proxy] [cookieFile] | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
@@ -333,6 +346,12 @@ def main(argv):
         extra = argv[6:] + [""] * (5 - min(5, len(argv[6:])))
         return cmd_subtitles(argv[2], argv[3], argv[4], argv[5],
                              extra[0], extra[1], extra[2], extra[3], extra[4])
+    if cmd == "subtitles-list":
+        if len(argv) < 3:
+            return 64
+        proxy = argv[3] if len(argv) > 3 else ""
+        cookie_file = argv[4] if len(argv) > 4 else ""
+        return cmd_subtitles_list(argv[2], proxy, cookie_file)
     if cmd in ("pause", "resume", "cancel"):
         if len(argv) < 4:
             return 64

@@ -26,6 +26,7 @@ type ParseResult = {
   source?: string
   playlistCount?: number
   pageCount?: number
+  subtitles?: SubtitleOption[]
   videos: Format[]
   audios: Format[]
   images: Format[]
@@ -65,6 +66,25 @@ type PlaylistItem = {
   url: string
   title: string
   source: string
+}
+
+type SubtitleOption = {
+  code: string
+  name: string
+  auto?: boolean
+}
+
+function preferredSubtitleIndex(items: SubtitleOption[]): number {
+  if (!items.length) return -1
+  const prefs = ['zh-hans', 'zh-cn', 'zh', 'ai-zh', 'zh-hant', 'en', 'en-us', 'en-gb']
+  for (const pref of prefs) {
+    const idx = items.findIndex(it => {
+      const code = (it.code || '').toLowerCase()
+      return code === pref || (pref.length <= 5 && code.startsWith(pref))
+    })
+    if (idx >= 0) return idx
+  }
+  return 0
 }
 
 const API = ''
@@ -149,6 +169,11 @@ const Icon = {
       <path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" />
     </svg>
   ),
+  subtitle: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 11h4M7 15h6M15 11h2M15 15h2" />
+    </svg>
+  ),
   concurrent: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 7h16M4 12h10M4 17h13" />
@@ -193,6 +218,12 @@ function App() {
   const [playlistChecked, setPlaylistChecked] = useState<boolean[]>([])
   const [playlistLoading, setPlaylistLoading] = useState(false)
   const [playlistAdding, setPlaylistAdding] = useState(false)
+  // 在线字幕语言列表 / 勾选 / 自动保存设置
+  const [subtitleItems, setSubtitleItems] = useState<SubtitleOption[] | null>(null)
+  const [subtitleChecked, setSubtitleChecked] = useState<boolean[]>([])
+  const [subtitleLoading, setSubtitleLoading] = useState(false)
+  const [subtitleDownloading, setSubtitleDownloading] = useState(false)
+  const [autoSubtitles, setAutoSubtitles] = useState(true)
   // 每一行格式对应的下载任务，点「下载」立刻能看到进度，不用切到「我的」
   const [rowTasks, setRowTasks] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<HistoryEntry[]>([])
@@ -227,6 +258,7 @@ function App() {
         if (typeof d.maxConcurrentDownloads === 'number') {
           setMaxConcurrent(Math.min(6, Math.max(1, d.maxConcurrentDownloads)))
         }
+        if (typeof d.autoSubtitles === 'boolean') setAutoSubtitles(d.autoSubtitles)
         setAndroidVersion(typeof d.androidVersion === 'string' ? d.androidVersion : '')
         setAndroidVersionCode(typeof d.androidVersionCode === 'number' ? d.androidVersionCode : 0)
       })
@@ -262,6 +294,8 @@ function App() {
     setParsedUrl(link)
     setPlaylistItems(null)
     setPlaylistChecked([])
+    setSubtitleItems(null)
+    setSubtitleChecked([])
     setTab('videos')
     setParsing(true)
     const ask = () =>
@@ -284,6 +318,8 @@ function App() {
       setResult(data)
       setPlaylistItems(null)
       setPlaylistChecked([])
+      setSubtitleItems(null)
+      setSubtitleChecked([])
       refreshHistory()
     } catch (e: any) {
       setError(e?.message || '解析失败')
@@ -301,6 +337,117 @@ function App() {
     setPage('home')
     window.scrollTo({ top: 0, behavior: 'smooth' })
     parseTarget(entry.url)
+  }
+
+  async function requestSubtitleDownload(langs: string[], quality: string): Promise<any> {
+    if (!result) throw new Error('请先解析页面')
+    const r = await fetch(`${API}/api/subtitles/download`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: result.webpageUrl || parsedUrl || url,
+        title: result.title || '',
+        langs,
+        saveDir,
+        quality,
+        uploader: result.uploader || '',
+        mediaId: result.id || '',
+        source: result.source || '',
+      }),
+    })
+    const data = await readJson(r)
+    if (!r.ok) throw new Error(data?.detail || '字幕下载失败')
+    return data
+  }
+
+  async function onLoadSubtitles() {
+    if (!result) return
+    const target = (result.webpageUrl || parsedUrl || url).trim()
+    if (!target) return
+    setSubtitleLoading(true)
+    try {
+      let items: SubtitleOption[] = []
+      try {
+        const r = await fetch(`${API}/api/subtitles`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: target }),
+        })
+        const data = await readJson(r)
+        if (!r.ok) throw new Error(data?.detail || '读取在线字幕失败')
+        items = Array.isArray(data.items) ? data.items : []
+      } catch (e) {
+        if (!(result.subtitles && result.subtitles.length)) throw e
+        items = result.subtitles
+      }
+      if (items.length === 0 && result.subtitles && result.subtitles.length > 0) items = result.subtitles
+      if (items.length === 0 && (result.source || '').toLowerCase().includes('bili')) {
+        items = [{ code: '', name: '自动选择（优先中文）' }]
+      }
+      setSubtitleItems(items)
+      const checked = items.map(() => false)
+      const pref = preferredSubtitleIndex(items)
+      if (pref >= 0) checked[pref] = true
+      setSubtitleChecked(checked)
+      setToast(items.length > 0 ? `可用字幕 ${items.length} 种，勾选后下载` : '该站点没有可用字幕')
+    } catch (e: any) {
+      setToast(`读取在线字幕失败：${e?.message || '请重试'}`)
+    } finally {
+      setSubtitleLoading(false)
+    }
+  }
+
+  function toggleSubtitleItem(index: number) {
+    setSubtitleChecked(prev => prev.map((v, i) => (i === index ? !v : v)))
+  }
+
+  function setAllSubtitles(value: boolean) {
+    setSubtitleChecked((subtitleItems || []).map(() => value))
+  }
+
+  async function onDownloadSelectedSubtitles() {
+    if (!subtitleItems) return
+    const picked = subtitleItems.filter((_, i) => subtitleChecked[i]).map(it => it.code)
+    if (picked.length === 0) {
+      setToast('请至少选择一种字幕')
+      return
+    }
+    setSubtitleDownloading(true)
+    try {
+      const data = await requestSubtitleDownload(picked, '')
+      const files: string[] = Array.isArray(data.files)
+        ? data.files.map((f: any) => f.name).filter(Boolean)
+        : []
+      const extra = data.failed > 0 ? `（${data.failed} 个失败：${data.error || '部分语言不可用'}）` : ''
+      setToast(
+        files.length > 0
+          ? `字幕已保存：${files.slice(0, 2).join('、')}${files.length > 2 ? ` 等 ${files.length} 个` : ''}${extra}`
+          : `字幕下载失败：${data.error || '请重试'}`,
+      )
+    } catch (e: any) {
+      setToast(`字幕下载失败：${e?.message || '请重试'}`)
+    } finally {
+      setSubtitleDownloading(false)
+    }
+  }
+
+  async function onToggleAutoSubtitles() {
+    const next = !autoSubtitles
+    setAutoSubtitles(next)
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoSubtitles: next }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      if (typeof data.autoSubtitles === 'boolean') setAutoSubtitles(data.autoSubtitles)
+      setToast(data.autoSubtitles ? '已开启：下载视频时自动保存首选字幕' : '已关闭随视频自动保存字幕')
+    } catch (e: any) {
+      setAutoSubtitles(!next)
+      setToast(`保存失败：${e?.message || '请重试'}`)
+    }
   }
 
   async function onDownload(fmt: Format, kind: 'video' | 'audio' | 'image') {
@@ -327,6 +474,18 @@ function App() {
       setRowTasks(m => ({ ...m, [key]: data.taskId }))
       setToast('已加入下载队列，进度就在这一行')
       refreshTasks()
+      if (kind === 'video' && autoSubtitles && result.subtitles && result.subtitles.length > 0) {
+        const idx = preferredSubtitleIndex(result.subtitles)
+        const lang = idx >= 0 ? result.subtitles[idx].code : ''
+        requestSubtitleDownload([lang], fmt.quality || '')
+          .then(sd => {
+            if (sd.count > 0) {
+              const nm = sd.files?.[0]?.name || ''
+              setToast(`已加入下载队列${nm ? `；已自动保存字幕：${nm}` : ''}`)
+            }
+          })
+          .catch(() => {})
+      }
     } catch (e: any) {
       setToast(`下载失败：${e.message}`)
     }
@@ -638,6 +797,9 @@ function App() {
     { key: 'images', label: `图片 ${result?.images.length ? `(${result.images.length})` : ''}`, data: result?.images || [] },
   ]
   const selectedPlaylistCount = playlistChecked.filter(Boolean).length
+  const selectedSubtitleCount = subtitleChecked.filter(Boolean).length
+  const canFetchSubtitles = !!result && ((result.subtitles?.length ?? 0) > 0
+    || (result.source || '').toLowerCase().includes('bili'))
 
   return (
     <div className="shell">
@@ -736,6 +898,68 @@ function App() {
                         onClick={onAddSelectedPlaylist}
                       >
                         {playlistAdding ? '加入中…' : `加入所选 (${selectedPlaylistCount})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {canFetchSubtitles && (
+                <div className="playlist-toolbar subtitle-toolbar">
+                  <button className="ghost-btn small" onClick={onLoadSubtitles} disabled={subtitleLoading}>
+                    {subtitleLoading ? '正在读取在线字幕…' : '在线字幕'}
+                  </button>
+                  <span className="playlist-hint">
+                    选择站点字幕语言保存到下载目录（与视频同名自动加载）·
+                    {autoSubtitles ? '随视频自动保存已开启' : '随视频自动保存已关闭'}
+                  </span>
+                </div>
+              )}
+
+              {subtitleItems && (
+                <div className="playlist-panel subtitle-panel">
+                  <div className="playlist-head">
+                    <span className="playlist-title">在线字幕 <span className="me-count">{subtitleItems.length}</span></span>
+                    <div className="toolbar">
+                      <button className="ghost-btn small" onClick={() => setAllSubtitles(true)}>全选</button>
+                      <button className="ghost-btn small" onClick={() => setAllSubtitles(false)}>全不选</button>
+                      <button
+                        className="ghost-btn small"
+                        onClick={() => { setSubtitleItems(null); setSubtitleChecked([]) }}
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
+                  {subtitleItems.length === 0 ? (
+                    <div className="empty">该站点没有可用字幕</div>
+                  ) : (
+                    <div className="playlist-list">
+                      {subtitleItems.map((it, i) => (
+                        <label className="playlist-row" key={`${it.code}-${i}`}>
+                          <input
+                            type="checkbox"
+                            checked={subtitleChecked[i] ?? false}
+                            onChange={() => toggleSubtitleItem(i)}
+                          />
+                          <span className="playlist-index">{i + 1}</span>
+                          <span className="playlist-name">
+                            {(it.name || it.code || '自动选择')}{it.auto ? '（自动生成）' : ''}
+                            {it.code ? ` · ${it.code}` : ''}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {subtitleItems.length > 0 && (
+                    <div className="playlist-foot">
+                      <span className="playlist-count">已选择 {selectedSubtitleCount} / {subtitleItems.length}</span>
+                      <button
+                        className="primary-btn small"
+                        disabled={selectedSubtitleCount === 0 || subtitleDownloading}
+                        onClick={onDownloadSelectedSubtitles}
+                      >
+                        {subtitleDownloading ? '下载中…' : `下载所选 (${selectedSubtitleCount})`}
                       </button>
                     </div>
                   )}
@@ -998,6 +1222,11 @@ function App() {
                   <option key={n} value={n}>{n} 个</option>
                 ))}
               </select>
+            </div>
+            <div className="setting-row" onClick={onToggleAutoSubtitles}>
+              <span className="setting-icon">{Icon.subtitle}</span>
+              <span className="setting-label">随视频自动保存字幕</span>
+              <span className="setting-value">{autoSubtitles ? '已开启' : '已关闭'}</span>
             </div>
           </section>
 

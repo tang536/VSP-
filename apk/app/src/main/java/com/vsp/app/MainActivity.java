@@ -182,6 +182,7 @@ public class MainActivity extends Activity {
     private static final String RECENT_KEY = "vsp_recent";
     /** 远程声音独立静音，不跟本机「一键静音」联动 */
     private static final String KEY_LAN_AUDIO_MUTED = "lan_audio_muted";
+    private static final String KEY_AUTO_SUBTITLE = "auto_subtitle";
     /** 下载完成后把文件复制进系统媒体库（相册 / 视频 / 音乐 App 可见） */
     private static final String KEY_GALLERY_EXPORT = "gallery_export";
     /** 已成功同步过的任务指纹：taskId|文件名|大小，避免每次轮询重复复制 */
@@ -8861,12 +8862,102 @@ public class MainActivity extends Activity {
         }, "vsp-danmaku").start();
     }
 
-    /** 在线字幕：B 站走官方接口，其它站点用 yt-dlp 的字幕列表。 */
+    private boolean autoSubtitleEnabled() {
+        return prefs == null || prefs.getBoolean(KEY_AUTO_SUBTITLE, true);
+    }
+
+    /** 按常见语言优先级选一个字幕条目下标；无条目返回 -1。 */
+    private static int preferredSubtitleIndex(JSONArray subs) {
+        if (subs == null || subs.length() == 0) return -1;
+        String[] prefs = {"zh-hans", "zh-cn", "zh", "ai-zh", "zh-hant", "en", "en-us", "en-gb"};
+        for (String pref : prefs) {
+            for (int i = 0; i < subs.length(); i++) {
+                JSONObject o = subs.optJSONObject(i);
+                String code = o == null ? "" : o.optString("code", "").toLowerCase(Locale.ROOT);
+                if (code.equals(pref) || (pref.length() <= 5 && code.startsWith(pref))) return i;
+            }
+        }
+        return 0;
+    }
+
+    private String preferredSubtitleCode(JSONObject data) {
+        if (data == null) return "";
+        JSONArray subs = data.optJSONArray("subtitles");
+        int idx = preferredSubtitleIndex(subs);
+        if (idx < 0) return "";
+        JSONObject o = subs.optJSONObject(idx);
+        return o == null ? "" : o.optString("code", "");
+    }
+
+    /** 在线字幕：列出站点可用语言，可多选下载，并可开关「下载视频时自动保存首选字幕」。 */
     private void downloadSubtitles() {
         if (parsedData == null || !pyReady) {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
+        JSONArray subs = parsedData.optJSONArray("subtitles");
+        final List<String> labels = new ArrayList<>();
+        final List<String> codes = new ArrayList<>();
+        int total = subs == null ? 0 : subs.length();
+        for (int i = 0; i < total; i++) {
+            JSONObject o = subs.optJSONObject(i);
+            if (o == null) continue;
+            String code = o.optString("code", "").trim();
+            if (code.isEmpty()) continue;
+            String name = o.optString("name", code).trim();
+            if (o.optBoolean("auto", false)) name = name + "（自动生成）";
+            labels.add(name + " · " + code);
+            codes.add(code);
+        }
+        final boolean[] checked;
+        if (labels.isEmpty()) {
+            labels.add("自动选择（优先中文）");
+            codes.add("");
+            checked = new boolean[]{true};
+        } else {
+            checked = new boolean[labels.size()];
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < labels.size(); i++) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("code", codes.get(i));
+                    arr.put(o);
+                } catch (Throwable ignored) {
+                }
+            }
+            int preferred = preferredSubtitleIndex(arr);
+            if (preferred >= 0 && preferred < checked.length) checked[preferred] = true;
+            else checked[0] = true;
+        }
+        CharSequence[] items = labels.toArray(new CharSequence[0]);
+        final boolean auto = autoSubtitleEnabled();
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("下载在线字幕")
+                .setMultiChoiceItems(items, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("下载所选", (d, w) -> {
+                    List<String> picked = new ArrayList<>();
+                    for (int i = 0; i < codes.size() && i < checked.length; i++) {
+                        if (checked[i]) picked.add(codes.get(i));
+                    }
+                    if (picked.isEmpty()) {
+                        Toast.makeText(this, "请至少选择一种字幕", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    downloadSubtitleLangs(picked);
+                })
+                .setNeutralButton(auto ? "自动下载：开" : "自动下载：关", (d, w) -> {
+                    boolean next = !autoSubtitleEnabled();
+                    if (prefs != null) prefs.edit().putBoolean(KEY_AUTO_SUBTITLE, next).apply();
+                    Toast.makeText(this, next ? "已开启：下载视频时自动保存首选字幕" : "已关闭随视频自动下载字幕",
+                            Toast.LENGTH_SHORT).show();
+                    ui.postDelayed(this::downloadSubtitles, 180);
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+    }
+
+    private void downloadSubtitleLangs(final List<String> langs) {
         final String pageUrl = currentUrl;
         final String title = resultTitle.getText().toString();
         final String tpl = nameTemplate();
@@ -8874,34 +8965,66 @@ public class MainActivity extends Activity {
         final String uploader = parsedData.optString("uploader", "");
         final String mediaId = parsedData.optString("id", "");
         final String source = parsedData.optString("source", "");
-        Toast.makeText(this, "正在下载在线字幕…", Toast.LENGTH_SHORT).show();
+        if (langs.size() > 1) Toast.makeText(this, "正在下载 " + langs.size() + " 种在线字幕…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            String name = "";
-            String lang = "";
+            List<String> saved = new ArrayList<>();
             String why = "";
-            try {
-                String raw = py.getModule("vsp")
-                        .callAttr("download_subtitles", pageUrl, title, "", "", tpl, quality,
-                                uploader, mediaId, source).toString();
-                JSONObject o = new JSONObject(raw);
-                name = o.optString("name", "");
-                lang = o.optString("label", "");
-                if (lang.isEmpty()) lang = o.optString("lang", "");
-            } catch (Exception e) {
-                why = friendlyError(e);
+            for (String lang : langs) {
+                try {
+                    String raw = py.getModule("vsp")
+                            .callAttr("download_subtitles", pageUrl, title, lang, "", tpl, quality,
+                                    uploader, mediaId, source).toString();
+                    JSONObject o = new JSONObject(raw);
+                    String name = o.optString("name", "");
+                    String label = o.optString("label", "");
+                    if (label.isEmpty()) label = o.optString("lang", lang);
+                    if (!name.isEmpty()) saved.add(name + (label.isEmpty() ? "" : "（" + label + "）"));
+                } catch (Exception e) {
+                    if (why.isEmpty()) why = friendlyError(e);
+                }
             }
-            final String file = name;
-            final String label = lang;
+            final List<String> files = saved;
             final String error = why;
             ui.post(() -> {
-                if (!file.isEmpty()) {
-                    Toast.makeText(this, "字幕已保存：" + file + (label.isEmpty() ? "" : "（" + label + "）"),
-                            Toast.LENGTH_LONG).show();
+                if (!files.isEmpty()) {
+                    String summary = files.size() == 1 ? files.get(0) : (files.get(0) + " 等 " + files.size() + " 个");
+                    Toast.makeText(this, "字幕已保存：" + summary
+                            + (error.isEmpty() ? "" : "（部分失败：" + error + "）"), Toast.LENGTH_LONG).show();
                 } else {
                     Toast.makeText(this, "字幕下载失败：" + error, Toast.LENGTH_LONG).show();
                 }
             });
         }, "vsp-subtitles").start();
+    }
+
+    /** 入队视频后按设置自动下载首选字幕，与视频套用同一份标题 / 模板 / 清晰度标签。 */
+    private void maybeAutoDownloadSubtitle(final String pageUrl, final String title,
+                                           final JSONObject fmt, final JSONObject data) {
+        if (!pyReady || !autoSubtitleEnabled() || data == null || fmt == null) return;
+        String formatId = fmt.optString("formatId", "");
+        if ("images".equals(currentTab) || "audios".equals(currentTab)
+                || "thumb".equals(formatId) || formatId.startsWith("img:")
+                || formatId.startsWith("audio:")) return;
+        JSONArray subs = data.optJSONArray("subtitles");
+        if (subs == null || subs.length() == 0) return;
+        final String lang = preferredSubtitleCode(data);
+        final String tpl = nameTemplate();
+        final String quality = fmt.optString("quality", primaryQuality());
+        final String uploader = data.optString("uploader", "");
+        final String mediaId = data.optString("id", "");
+        final String source = data.optString("source", "");
+        try {
+            String raw = py.getModule("vsp")
+                    .callAttr("download_subtitles", pageUrl, title, lang, "", tpl, quality,
+                            uploader, mediaId, source).toString();
+            JSONObject o = new JSONObject(raw);
+            String name = o.optString("name", "");
+            if (!name.isEmpty()) {
+                ui.post(() -> Toast.makeText(this, "已自动保存字幕：" + name, Toast.LENGTH_SHORT).show());
+            }
+        } catch (Throwable ignored) {
+            // 自动字幕失败不影响视频下载本身
+        }
     }
 
     /** 推荐下载格式的 quality 标签；弹幕 / 字幕要与视频任务套同一份命名模板。 */
@@ -9075,6 +9198,7 @@ public class MainActivity extends Activity {
                 if (!quiet) {
                     ui.post(() -> Toast.makeText(this, "已加入下载队列 · 我的 → 下载队列", Toast.LENGTH_SHORT).show());
                 }
+                maybeAutoDownloadSubtitle(pageUrl, title, fmt, data);
             } catch (Exception e) {
                 ui.post(() -> Toast.makeText(this, "下载失败: " + friendlyError(e), Toast.LENGTH_SHORT).show());
             }
