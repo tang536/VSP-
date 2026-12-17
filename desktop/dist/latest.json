@@ -1,13 +1,13 @@
 {
   "platform": "desktop",
-  "version": "1.6.0",
-  "msi": "dist/Toolbox-Setup-v1.6.0.msi",
-  "size": 88763536,
-  "sha256": "78bde20ec427f5b41cdd2596a882032c1e41f855c06a5498ea13dfc89d4ef543",
-  "notes": "· 远控画质升级：手机被控端新增 MediaCodec 硬件 H.264 编码，桌面主控端使用 Media Foundation 直接解码，画面更清晰、延迟更低\n· 自适应码率：根据网络阻塞和编码队列自动升降码率，拥塞时丢弃非关键帧并请求同步帧，弱网下优先保证流畅\n· 兼容兜底：H.264 不可用或 4 秒内没有首帧时自动切回 MJPEG；网络抖动后优先重连 H.264\n· 局域网互传 / 远控改用配对会话密钥，固定口令只用于首次握手；配对申请限速并绑定来源 IP，降低同网段冒用风险\n· 下载队列持久化：等待任务可排序，失败任务可批量重试，重启后继续未完成队列\n· 历史记录支持搜索、收藏和 CSV 导出，下载记录可长期保留\n· 修复 H.264 解码器资源释放导致的崩溃与内存增长，长时间远控保持稳定",
+  "version": "1.7.0",
+  "msi": "dist/Toolbox-Setup-v1.7.0.msi",
+  "size": 76575133,
+  "sha256": "27648e1dcf9e899f6587d9a9269a2daea526b633ba7790e822784c81dad260f5",
+  "notes": "v1.7.0\n\n- feat: sync history, favorites and safe settings across LAN devices\n- feat(web): add PWA offline shell, drag-drop, batch paste, one-shot queue and mobile layout\n- feat: site subtitle selection and auto-download across app, desktop and web\n- feat: select playlist and channel entries across app, desktop and web\n- feat: stream remote desktop audio over LAN with WASAPI and Opus\n- feat(android): bridge phone IME text into remote desktop focus\n- fix(android): make completed downloads visible in system gallery\n- ci: run Gradle setup against the apk wrapper\n- ci: add tag-driven signed release workflows\n- perf(desktop): shrink installer from 84.7 MB to 72.6 MB\n- perf(android): shrink release APK from 30.7 MB to 16.8 MB\n- fix(android): remove TextureView backgrounds that crash startup\n- feat(web): add persistent history and download queue with dynamic versions\n- feat: use low-latency H.264 for Android remote control of desktop\n- feat: enhance downloads and parsing\n- feat(android): add picture-in-picture and player brightness/volume/seek gestures\n- feat: add desktop clipboard link watch and global hotkey",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.6.0/Toolbox-Setup-v1.6.0.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.6.0/Toolbox-Setup-v1.6.0.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.0/Toolbox-Setup-v1.7.0.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.0/Toolbox-Setup-v1.7.0.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.6.0"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.0"
 }
