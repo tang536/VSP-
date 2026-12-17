@@ -1,9 +1,9 @@
 {
-  "version": "1.8.2",
-  "versionCode": 11802,
-  "apk": "dist/VSP-Parse-v1.8.2.apk",
-  "size": 17653222,
-  "sha256": "a2c6675ee4acf168c361eb80f979a6371fc9742c4d0b06581c155d47f071ab96",
+  "version": "1.8.3",
+  "versionCode": 11803,
+  "apk": "dist/VSP-Parse-v1.8.3.apk",
+  "size": 17653030,
+  "sha256": "2869b928e388b87bc7383ecc44fe87bf1ea96295fd8db1f3e300cc04d4e76b23",
   "date": "2026-12-17",
-  "notes": "v1.8.2\n\n- ci(release): use android-37.0 SDK platform and decode git output as UTF-8"
+  "notes": "- 修复 Android 14 及以下系统检查更新后下载安装包提示「服务器返回 404」：多个下载镜像地址改为始终逐个保存并参与测速，不再拼成一个错误链接\n- 修复更新包断点续传状态保存时同样丢失镜像分隔符的问题，更新失败后可继续从正确的镜像源续传\n- 发布工作流在提取 Release 说明前强制获取仓库附注 tag，后续版本说明保持完整中文更新日志"
 }
