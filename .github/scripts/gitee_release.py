@@ -263,7 +263,7 @@ def main() -> None:
     checksum_lines = []
     for asset in assets:
         checksum_lines.append(f"- `{asset.name}` ({asset.stat().st_size} bytes), SHA-256: `{sha256_of(asset)}`")
-    if checksum_lines and "SHA-256" not in body:
+    if checksum_lines and "### 附件校验" not in body:
         body += "\n\n### 附件校验\n\n" + "\n".join(checksum_lines)
 
     client = GiteeClient(args.api, args.owner, args.repo, token)

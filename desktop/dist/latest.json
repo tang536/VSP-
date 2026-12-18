@@ -4,7 +4,7 @@
   "msi": "dist/Toolbox-Setup-v1.7.1.msi",
   "size": 76579836,
   "sha256": "0e17b22641e8c1c7fed1ef12faf658562a83c7ba40724867d4bcf0b06599118d",
-  "notes": "Adds update SHA-256 verification, encrypted proxy secrets, download policies, diagnostics, launcher shortcuts, safe naming templates, custom regex/JSON rules, loopback Web backend with token auth, browser extension, vsp:// protocol integration, and Gitee release publishing.",
+  "notes": "- 安全：代理配置改用 Windows DPAPI 本机加密存储，旧明文配置启动时自动迁移\n- 系统整合：安装包注册 vsp:// 协议与资源管理器右键「用 VSP 解析」；冷启动、单实例转交与剪贴板监听均可识别分享文案中的第一条链接\n- 浏览器扩展与书签小工具：右键页面 / 链接 / 选中文本即可送到 Web 端或 vsp:// 桌面端，无需复制粘贴\n- 发布：工作流自动同步 Gitee Release，并附带 MSI 的 SHA-256 校验值",
   "mirrors": [
     "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi",
     "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi"

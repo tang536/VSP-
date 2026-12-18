@@ -45,6 +45,7 @@ jobs:
             exit 1
           fi
           git fetch --no-tags origin main
+          git fetch --force --tags origin
           TAG_COMMIT="$(git rev-parse "${TAG}^{commit}")"
           if ! git merge-base --is-ancestor "$TAG_COMMIT" FETCH_HEAD; then
             echo "::error::Tag $TAG must point to a commit that is already on main."
