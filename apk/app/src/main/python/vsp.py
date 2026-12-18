@@ -1,4 +1,5 @@
 import json, os, random, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib
+import calendar, datetime
 import html as _html
 import urllib.request, urllib.parse, urllib.error, http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -5352,3 +5353,1134 @@ def scan_media_json(html, base=""):
     except Exception:
         pass
     return json.dumps(found, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 订阅 / 定时下载
+#
+# 多端共享的订阅刷新与定时下载引擎：状态只落在 _internal_dir() 里的一个 JSON 文件，
+# 到期检查返回待入队的下载 job，宿主（桌面 DownloadManager / Android DownloadService）
+# 负责真正入队并调用 ack_job 确认。Web 端 Subscriptions.cs / Automation.cs 是行为参考。
+
+_SUBSCRIPTION_MIN_INTERVAL = 15
+_SUBSCRIPTION_MAX_INTERVAL = 10080
+_SUBSCRIPTION_DEFAULT_INTERVAL = 360
+_SUBSCRIPTION_MAX_COUNT = 200
+_SUBSCRIPTION_MAX_SEEN = 500
+_SCHEDULE_MAX_PENDING = 200
+_AUTOMATION_STATE_NAME = "vsp_automation.json"
+_AUTOMATION_LOCK_NAME = "vsp_automation.lock"
+
+_automation_thread_lock = threading.RLock()
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+def _as_int(value, default=0):
+    try:
+        if isinstance(value, bool):
+            return default
+        return int(value)
+    except Exception:
+        try:
+            return int(float(value))
+        except Exception:
+            return default
+
+
+def _truthy(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "y")
+    return bool(value)
+
+
+def _new_short_id():
+    return os.urandom(6).hex()
+
+
+def _is_http_url(url):
+    raw = str(url or "").strip()
+    if not raw or len(raw) > 2048:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        return parsed.scheme.lower() in ("http", "https") and bool(parsed.hostname)
+    except Exception:
+        return False
+
+
+def _normalize_kind(kind):
+    return "audio" if str(kind or "").strip().lower() == "audio" else "video"
+
+
+def _normalize_interval(minutes):
+    value = _as_int(minutes, 0)
+    if value <= 0:
+        value = _SUBSCRIPTION_DEFAULT_INTERVAL
+    return max(_SUBSCRIPTION_MIN_INTERVAL, min(_SUBSCRIPTION_MAX_INTERVAL, value))
+
+
+def _coerce_dict(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except Exception:
+            raise Exception("参数格式不正确")
+        if isinstance(parsed, dict):
+            return parsed
+    raise Exception("参数格式不正确")
+
+
+def _automation_state_file():
+    return os.path.join(_internal_dir(), _AUTOMATION_STATE_NAME)
+
+
+class _AutomationFileLock:
+    """进程内 + 跨进程的状态文件锁，只在读写 JSON 时短暂持有。"""
+
+    def __init__(self, timeout=8.0, stale=20.0):
+        self.path = os.path.join(_internal_dir(), _AUTOMATION_LOCK_NAME)
+        self.timeout = timeout
+        self.stale = stale
+        self.held = False
+
+    def __enter__(self):
+        _automation_thread_lock.acquire()
+        deadline = time.time() + self.timeout
+        try:
+            while True:
+                try:
+                    fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    try:
+                        os.write(fd, str(os.getpid()).encode("ascii", "ignore"))
+                    finally:
+                        os.close(fd)
+                    self.held = True
+                    return self
+                except FileExistsError:
+                    try:
+                        if time.time() - os.path.getmtime(self.path) > self.stale:
+                            os.remove(self.path)
+                            continue
+                    except Exception:
+                        pass
+                    if time.time() >= deadline:
+                        raise Exception("订阅/定时状态正被占用，请稍后重试")
+                    time.sleep(0.05)
+        except Exception:
+            _automation_thread_lock.release()
+            raise
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if self.held:
+                try:
+                    os.remove(self.path)
+                except Exception:
+                    pass
+                self.held = False
+        finally:
+            _automation_thread_lock.release()
+        return False
+
+
+def _normalize_subscription(entry):
+    if not isinstance(entry, dict):
+        return None
+    e = dict(entry)
+    e["id"] = str(e.get("id") or "").strip() or _new_short_id()
+    e["url"] = str(e.get("url") or "").strip()
+    e["title"] = str(e.get("title") or "").strip()[:200]
+    e["kind"] = _normalize_kind(e.get("kind"))
+    e["saveDir"] = str(e.get("saveDir") or "").strip()[:512]
+    e["intervalMinutes"] = _normalize_interval(e.get("intervalMinutes"))
+    enabled = e.get("enabled")
+    if isinstance(enabled, str):
+        enabled = _truthy(enabled)
+    e["enabled"] = True if enabled is None else bool(enabled)
+    for key in ("createdAt", "nextRunAt", "lastRunAt"):
+        e[key] = _as_int(e.get(key), 0)
+    e["lastStatus"] = str(e.get("lastStatus") or "")[:40]
+    e["lastError"] = str(e.get("lastError") or "")[:300]
+    e["lastAdded"] = max(0, _as_int(e.get("lastAdded"), 0))
+    seen = e.get("seenUrls")
+    if not isinstance(seen, list):
+        seen = []
+    clean = []
+    seen_lower = set()
+    for u in seen:
+        us = str(u or "").strip()
+        if not us or us.lower() in seen_lower:
+            continue
+        seen_lower.add(us.lower())
+        clean.append(us)
+    e["seenUrls"] = clean[-_SUBSCRIPTION_MAX_SEEN:]
+    return e
+
+
+def _normalize_schedule(entry):
+    if not isinstance(entry, dict):
+        return None
+    e = dict(entry)
+    e["id"] = str(e.get("id") or "").strip() or _new_short_id()
+    e["url"] = str(e.get("url") or "").strip()
+    e["title"] = str(e.get("title") or "").strip()[:200]
+    e["kind"] = _normalize_kind(e.get("kind"))
+    e["saveDir"] = str(e.get("saveDir") or "").strip()[:512]
+    e["runAt"] = _as_int(e.get("runAt"), 0)
+    e["createdAt"] = _as_int(e.get("createdAt"), 0)
+    e["cron"] = str(e.get("cron") or "").strip()
+    e["timezone"] = str(e.get("timezone") or "").strip()[:100]
+    status = str(e.get("status") or "").strip()
+    e["status"] = status or "pending"
+    e["taskId"] = str(e.get("taskId") or "")
+    e["error"] = str(e.get("error") or "")[:300]
+    return e
+
+
+def _normalize_job(entry):
+    if not isinstance(entry, dict):
+        return None
+    e = dict(entry)
+    e["jobId"] = str(e.get("jobId") or e.get("id") or "").strip() or _new_short_id()
+    e.pop("id", None)
+    e["url"] = str(e.get("url") or "").strip()
+    e["formatId"] = str(e.get("formatId") or "").strip() or "best"
+    e["kind"] = _normalize_kind(e.get("kind"))
+    e["title"] = str(e.get("title") or "").strip()[:200]
+    e["saveDir"] = str(e.get("saveDir") or "").strip()[:512]
+    e["source"] = str(e.get("source") or "").strip()[:100]
+    e["subscriptionId"] = str(e.get("subscriptionId") or "").strip()
+    e["scheduleId"] = str(e.get("scheduleId") or "").strip()
+    e["createdAt"] = _as_int(e.get("createdAt"), 0)
+    return e
+
+
+def _load_automation_state():
+    path = _automation_state_file()
+    raw = {}
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                raw = data
+    except Exception:
+        raw = {}
+    state = {"version": 1, "subscriptions": [], "schedules": [], "jobs": []}
+    for key, normalizer in (("subscriptions", _normalize_subscription),
+                            ("schedules", _normalize_schedule),
+                            ("jobs", _normalize_job)):
+        items = raw.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            norm = normalizer(item)
+            if norm is not None:
+                state[key].append(norm)
+    return state
+
+
+def _save_automation_state(state):
+    path = _automation_state_file()
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + ".%d.%s.tmp" % (os.getpid(), os.urandom(3).hex())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except Exception:
+                pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
+# ---- cron 与内置时区回退 ----------------------------------------------------
+
+class _CronField:
+    __slots__ = ("values", "wildcard")
+
+    def __init__(self):
+        self.values = set()
+        self.wildcard = False
+
+    def matches(self, value):
+        return self.wildcard or value in self.values
+
+
+def _parse_strict_int(text):
+    s = str(text).strip()
+    if not re.match(r"^[+-]?\d+$", s):
+        return None
+    try:
+        return int(s)
+    except Exception:
+        return None
+
+
+def _cron_parse(expression):
+    raw = str(expression or "").strip()
+    if not raw:
+        return None, "cron 表达式不能为空"
+    parts = raw.split()
+    if len(parts) != 5:
+        return None, "cron 表达式需要 5 段：分 时 日 月 周"
+    ranges = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+    fields = []
+    for i in range(5):
+        field = _CronField()
+        items = [p for p in parts[i].split(",") if p]
+        for item in items:
+            segment = item.strip()
+            if not segment:
+                return None, "cron 第 %d 段为空" % (i + 1)
+            step = 1
+            step_index = segment.find("/")
+            if step_index >= 0:
+                parsed_step = _parse_strict_int(segment[step_index + 1:])
+                if parsed_step is None or parsed_step <= 0:
+                    return None, "cron 步长无效：%s" % segment
+                step = parsed_step
+                segment = segment[:step_index]
+            if segment == "*":
+                start, end = ranges[i]
+            elif "-" in segment:
+                bounds = segment.split("-", 1)
+                start = _parse_strict_int(bounds[0])
+                end = _parse_strict_int(bounds[1])
+                if start is None or end is None:
+                    return None, "cron 范围无效：%s" % item.strip()
+            else:
+                start = _parse_strict_int(segment)
+                if start is None:
+                    return None, "cron 数值无效：%s" % item.strip()
+                end = ranges[i][1] if step_index >= 0 else start
+            if start < ranges[i][0] or end > ranges[i][1] or start > end:
+                return None, "cron 第 %d 段超出范围：%s" % (i + 1, item.strip())
+            for v in range(start, end + 1, step):
+                field.values.add(v)
+            if segment == "*" and step == 1:
+                field.wildcard = True
+        if i == 4 and 7 in field.values:
+            field.values.discard(7)
+            field.values.add(0)
+        if not field.values:
+            return None, "cron 第 %d 段没有有效值" % (i + 1)
+        fields.append(field)
+    return fields, ""
+
+
+def _nth_weekday_day(year, month, weekday_sun0, n):
+    first = datetime.date(year, month, 1)
+    first_sun0 = (first.weekday() + 1) % 7
+    return 1 + ((weekday_sun0 - first_sun0) % 7) + (n - 1) * 7
+
+
+def _last_weekday_day(year, month, weekday_sun0):
+    if month == 12:
+        nxt = datetime.date(year + 1, 1, 1)
+    else:
+        nxt = datetime.date(year, month + 1, 1)
+    last = nxt - datetime.timedelta(days=1)
+    last_sun0 = (last.weekday() + 1) % 7
+    return last.day - ((last_sun0 - weekday_sun0) % 7)
+
+
+def _local_epoch(year, month, day, hour, minute, offset_minutes):
+    # 把指定偏移时区的本地时间换算成 Unix 秒
+    return calendar.timegm((year, month, day, hour, minute, 0, 0, 0, 0)) - int(offset_minutes) * 60
+
+
+def _in_dst_rule(rule, std_offset, dst_offset, sec):
+    utc_year = datetime.datetime.fromtimestamp(sec, datetime.timezone.utc).year
+    if rule == "US":
+        # 3 月第二个周日 02:00 本地标准时间开始，11 月第一个周日 02:00 本地夏令时结束
+        for y in (utc_year - 1, utc_year, utc_year + 1):
+            start = _local_epoch(y, 3, _nth_weekday_day(y, 3, 0, 2), 2, 0, std_offset)
+            end = _local_epoch(y, 11, _nth_weekday_day(y, 11, 0, 1), 2, 0, dst_offset)
+            if start <= sec < end:
+                return True
+        return False
+    if rule == "EU":
+        # 3 月最后一个周日 01:00 UTC 开始，10 月最后一个周日 01:00 UTC 结束
+        for y in (utc_year - 1, utc_year, utc_year + 1):
+            start = calendar.timegm((y, 3, _last_weekday_day(y, 3, 0), 1, 0, 0, 0, 0, 0))
+            end = calendar.timegm((y, 10, _last_weekday_day(y, 10, 0), 1, 0, 0, 0, 0, 0))
+            if start <= sec < end:
+                return True
+        return False
+    if rule in ("AU", "NZ"):
+        # 南半球：10 月/9 月最后一个/第一个周日开始，次年 4 月第一个周日结束
+        for y in (utc_year - 1, utc_year, utc_year + 1):
+            if rule == "AU":
+                start = _local_epoch(y, 10, _nth_weekday_day(y, 10, 0, 1), 2, 0, std_offset)
+            else:
+                start = _local_epoch(y, 9, _last_weekday_day(y, 9, 0), 2, 0, std_offset)
+            end = _local_epoch(y + 1, 4, _nth_weekday_day(y + 1, 4, 0, 1), 3, 0, dst_offset)
+            if start <= sec < end:
+                return True
+        return False
+    return False
+
+
+# (标准偏移分钟, 夏令时偏移分钟, 规则) ; 同时收录 IANA 名和 Windows 时区 ID
+_TZ_RULES = {
+    "utc": (0, 0, None),
+    "etc/utc": (0, 0, None),
+    "gmt": (0, 0, None),
+    "etc/gmt": (0, 0, None),
+    "coordinated universal time": (0, 0, None),
+    "asia/shanghai": (480, 480, None),
+    "asia/chongqing": (480, 480, None),
+    "asia/harbin": (480, 480, None),
+    "asia/urumqi": (480, 480, None),
+    "asia/hong_kong": (480, 480, None),
+    "asia/macau": (480, 480, None),
+    "prc": (480, 480, None),
+    "china standard time": (480, 480, None),
+    "asia/taipei": (480, 480, None),
+    "taipei standard time": (480, 480, None),
+    "asia/tokyo": (540, 540, None),
+    "tokyo standard time": (540, 540, None),
+    "asia/seoul": (540, 540, None),
+    "korea standard time": (540, 540, None),
+    "asia/singapore": (480, 480, None),
+    "singapore standard time": (480, 480, None),
+    "asia/kolkata": (330, 330, None),
+    "asia/calcutta": (330, 330, None),
+    "india standard time": (330, 330, None),
+    "asia/dubai": (240, 240, None),
+    "arabian standard time": (240, 240, None),
+    "asia/jakarta": (420, 420, None),
+    "asia/bangkok": (420, 420, None),
+    "asia/ho_chi_minh": (420, 420, None),
+    "asia/manila": (480, 480, None),
+    "asia/karachi": (300, 300, None),
+    "asia/dhaka": (360, 360, None),
+    "asia/kathmandu": (345, 345, None),
+    "asia/riyadh": (180, 180, None),
+    "asia/baghdad": (180, 180, None),
+    "asia/tehran": (210, 210, None),
+    "asia/jerusalem": (120, 120, None),
+    "europe/istanbul": (180, 180, None),
+    "europe/moscow": (180, 180, None),
+    "russian standard time": (180, 180, None),
+    "africa/cairo": (120, 120, None),
+    "africa/johannesburg": (120, 120, None),
+    "europe/london": (0, 60, "EU"),
+    "europe/dublin": (0, 60, "EU"),
+    "europe/lisbon": (0, 60, "EU"),
+    "gmt standard time": (0, 60, "EU"),
+    "europe/paris": (60, 120, "EU"),
+    "europe/berlin": (60, 120, "EU"),
+    "europe/madrid": (60, 120, "EU"),
+    "europe/rome": (60, 120, "EU"),
+    "europe/amsterdam": (60, 120, "EU"),
+    "europe/brussels": (60, 120, "EU"),
+    "europe/vienna": (60, 120, "EU"),
+    "europe/warsaw": (60, 120, "EU"),
+    "europe/stockholm": (60, 120, "EU"),
+    "europe/oslo": (60, 120, "EU"),
+    "europe/copenhagen": (60, 120, "EU"),
+    "romance standard time": (60, 120, "EU"),
+    "w. europe standard time": (60, 120, "EU"),
+    "central europe standard time": (60, 120, "EU"),
+    "central european standard time": (60, 120, "EU"),
+    "america/new_york": (-300, -240, "US"),
+    "america/toronto": (-300, -240, "US"),
+    "eastern standard time": (-300, -240, "US"),
+    "america/chicago": (-360, -300, "US"),
+    "central standard time": (-360, -300, "US"),
+    "america/denver": (-420, -360, "US"),
+    "mountain standard time": (-420, -360, "US"),
+    "america/phoenix": (-420, -420, None),
+    "us mountain standard time": (-420, -420, None),
+    "america/los_angeles": (-480, -420, "US"),
+    "america/vancouver": (-480, -420, "US"),
+    "pacific standard time": (-480, -420, "US"),
+    "america/mexico_city": (-360, -360, None),
+    "america/sao_paulo": (-180, -180, None),
+    "australia/sydney": (600, 660, "AU"),
+    "aus eastern standard time": (600, 660, "AU"),
+    "pacific/auckland": (720, 780, "NZ"),
+    "new zealand standard time": (720, 780, "NZ"),
+}
+
+
+class _TimeZoneSpec:
+    def __init__(self, name, std_offset, dst_offset=None, rule=None, tzinfo=None):
+        self.name = name
+        self.std_offset = int(std_offset)
+        self.dst_offset = int(std_offset if dst_offset is None else dst_offset)
+        self.rule = rule
+        self.tzinfo = tzinfo
+
+    def offset_at(self, sec):
+        if self.tzinfo is not None:
+            dt = datetime.datetime.fromtimestamp(sec, datetime.timezone.utc).astimezone(self.tzinfo)
+            off = dt.utcoffset()
+            return int(off.total_seconds() // 60) if off is not None else 0
+        if self.rule and _in_dst_rule(self.rule, self.std_offset, self.dst_offset, sec):
+            return self.dst_offset
+        return self.std_offset
+
+    def local_parts(self, sec):
+        offset = self.offset_at(sec)
+        dt = datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=sec + offset * 60)
+        dow = (dt.weekday() + 1) % 7  # 与 .NET DayOfWeek 一致：周日=0
+        return dt.year, dt.month, dt.day, dt.hour, dt.minute, dow
+
+
+def _resolve_timezone(tz_id):
+    name = str(tz_id or "").strip()
+    if not name:
+        return _TimeZoneSpec("UTC", 0)
+    # 系统 / Android 自带 IANA 时区库时优先用 zoneinfo（可精确处理夏令时）
+    try:
+        from zoneinfo import ZoneInfo
+        zi = ZoneInfo(name)
+        return _TimeZoneSpec(name, 0, tzinfo=zi)
+    except Exception:
+        pass
+    spec = _TZ_RULES.get(name.casefold())
+    if spec is not None:
+        return _TimeZoneSpec(name, spec[0], spec[1], spec[2])
+    m = re.match(r"^(?:UTC|GMT)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?$", name, re.I)
+    if m:
+        hours = int(m.group(2))
+        minutes = int(m.group(3) or 0)
+        if hours <= 14 and minutes < 60:
+            offset = (hours * 60 + minutes) * (1 if m.group(1) == "+" else -1)
+            return _TimeZoneSpec(name, offset)
+    return None
+
+
+def _cron_next(expression, timezone, after_unix_ms):
+    fields, error = _cron_parse(expression)
+    if fields is None:
+        return 0, error
+    spec = _resolve_timezone(timezone)
+    if spec is None:
+        return 0, "无法识别时区：%s" % str(timezone or "").strip()
+    after = max(0, _as_int(after_unix_ms, 0))
+    candidate = (after // 60000 + 1) * 60000
+    limit = candidate + 367 * 86400000
+    minute_f, hour_f, dom_f, month_f, dow_f = fields
+    while candidate <= limit:
+        _y, month, day, hour, minute, dow = spec.local_parts(candidate // 1000)
+        if minute_f.matches(minute) and hour_f.matches(hour) and month_f.matches(month):
+            dom_ok = dom_f.matches(day)
+            dow_ok = dow_f.matches(dow)
+            if dom_f.wildcard and dow_f.wildcard:
+                day_ok = True
+            elif dom_f.wildcard:
+                day_ok = dow_ok
+            elif dow_f.wildcard:
+                day_ok = dom_ok
+            else:
+                day_ok = dom_ok or dow_ok
+            if day_ok:
+                return candidate, ""
+        candidate += 60000
+    return 0, "cron 表达式在一年内没有可执行时间"
+
+
+def cron_validate_json(expression):
+    _fields, error = _cron_parse(expression)
+    return json.dumps({"ok": not error, "error": error}, ensure_ascii=False)
+
+
+def cron_next_json(expression, timezone="", after_ms=0):
+    ts = _as_int(after_ms, 0) or _now_ms()
+    next_ms, error = _cron_next(expression, timezone, ts)
+    return json.dumps({"ok": not error, "nextRunAt": next_ms, "error": error},
+                      ensure_ascii=False)
+
+
+# ---- 订阅 CRUD --------------------------------------------------------------
+
+def get_subscriptions():
+    with _AutomationFileLock():
+        state = _load_automation_state()
+    return json.dumps(state["subscriptions"], ensure_ascii=False)
+
+
+def upsert_subscription(req):
+    data = _coerce_dict(req)
+    url = str(data.get("url") or "").strip()
+    if not _is_http_url(url):
+        raise Exception("请输入有效的 http(s) 链接")
+    kind = _normalize_kind(data.get("kind"))
+    title = str(data.get("title") or "").strip()
+    if len(title) > 200:
+        title = title[:200]
+    save_dir = str(data.get("saveDir") or "").strip()
+    if len(save_dir) > 512:
+        raise Exception("保存目录过长")
+    interval = _normalize_interval(data.get("intervalMinutes"))
+    enabled = None if data.get("enabled") is None else _truthy(data.get("enabled"))
+    run_now = _truthy(data.get("runNow"))
+    now = _as_int(data.get("nowMs"), 0) or _now_ms()
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        subs = state["subscriptions"]
+        entry = next((s for s in subs if str(s.get("url") or "").lower() == url.lower()), None)
+        if entry is None:
+            if len(subs) >= _SUBSCRIPTION_MAX_COUNT:
+                raise Exception("订阅数量已达上限（200 条）")
+            entry = _normalize_subscription({
+                "id": _new_short_id(),
+                "url": url,
+                "title": title,
+                "kind": kind,
+                "saveDir": save_dir,
+                "intervalMinutes": interval,
+                "enabled": True if enabled is None else enabled,
+                "createdAt": now,
+                "nextRunAt": now if run_now else now + interval * 60000,
+                "seenUrls": [],
+            })
+            subs.append(entry)
+        else:
+            entry["kind"] = kind
+            if title or not entry.get("title"):
+                entry["title"] = title
+            entry["saveDir"] = save_dir
+            entry["intervalMinutes"] = interval
+            if enabled is not None:
+                entry["enabled"] = enabled
+            if run_now:
+                entry["nextRunAt"] = now
+            elif _as_int(entry.get("nextRunAt"), 0) <= 0:
+                entry["nextRunAt"] = now + interval * 60000
+            elif entry.get("enabled"):
+                entry["nextRunAt"] = min(_as_int(entry.get("nextRunAt"), 0),
+                                         now + interval * 60000)
+            if not isinstance(entry.get("seenUrls"), list):
+                entry["seenUrls"] = []
+        state["subscriptions"] = [_normalize_subscription(s) for s in subs]
+        _save_automation_state(state)
+        saved = next((s for s in state["subscriptions"] if s.get("id") == entry.get("id")), entry)
+        result = dict(saved)
+    return json.dumps(result, ensure_ascii=False)
+
+
+def remove_subscription(sub_id):
+    sid = str(sub_id or "").strip()
+    if not sid:
+        return False
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        before = len(state["subscriptions"])
+        state["subscriptions"] = [s for s in state["subscriptions"] if s.get("id") != sid]
+        removed = len(state["subscriptions"]) < before
+        if removed:
+            _save_automation_state(state)
+    return removed
+
+
+# ---- 定时下载 CRUD ----------------------------------------------------------
+
+def get_schedules():
+    with _AutomationFileLock():
+        state = _load_automation_state()
+    items = sorted(state["schedules"], key=lambda s: _as_int(s.get("runAt"), 0))
+    return json.dumps(items, ensure_ascii=False)
+
+
+def add_schedule(req):
+    data = _coerce_dict(req)
+    url = str(data.get("url") or "").strip()
+    if not _is_http_url(url):
+        raise Exception("请输入有效的 http(s) 链接")
+    kind = _normalize_kind(data.get("kind"))
+    title = str(data.get("title") or "").strip()
+    if len(title) > 200:
+        title = title[:200]
+    save_dir = str(data.get("saveDir") or "").strip()
+    if len(save_dir) > 512:
+        raise Exception("保存目录过长")
+    cron = str(data.get("cron") or "").strip()
+    timezone = str(data.get("timezone") or "").strip()[:100]
+    now = _as_int(data.get("nowMs"), 0) or _now_ms()
+    if len(cron) > 200:
+        raise Exception("cron 表达式过长")
+    if cron:
+        if not timezone:
+            timezone = "Asia/Shanghai"
+        run_at, error = _cron_next(cron, timezone, now)
+        if error:
+            raise Exception(error)
+    else:
+        run_at = _as_int(data.get("runAt"), 0)
+        if run_at <= 0:
+            raise Exception("需要提供执行时间 runAt（毫秒时间戳）或 cron 表达式")
+        if run_at > now + 365 * 86400000:
+            raise Exception("定时时间不能超过一年")
+        run_at = max(run_at, now)
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        active = [s for s in state["schedules"]
+                  if s.get("status") in ("pending", "queued")]
+        if len(active) >= _SCHEDULE_MAX_PENDING:
+            raise Exception("待执行的定时任务过多（上限 200 条）")
+        entry = _normalize_schedule({
+            "id": _new_short_id(),
+            "url": url,
+            "title": title,
+            "kind": kind,
+            "saveDir": save_dir,
+            "runAt": run_at,
+            "createdAt": now,
+            "cron": cron,
+            "timezone": timezone,
+            "status": "pending",
+            "taskId": "",
+            "error": "",
+        })
+        state["schedules"].append(entry)
+        _save_automation_state(state)
+        result = dict(entry)
+    return json.dumps(result, ensure_ascii=False)
+
+
+def remove_schedule(schedule_id):
+    sid = str(schedule_id or "").strip()
+    if not sid:
+        return False
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        before = len(state["schedules"])
+        state["schedules"] = [s for s in state["schedules"] if s.get("id") != sid]
+        removed = len(state["schedules"]) < before
+        if removed:
+            _save_automation_state(state)
+    return removed
+
+
+# ---- 到期收集 / 待办 job 队列 / 确认 ----------------------------------------
+
+def _parse_active_pairs(active):
+    if active is None or active == "":
+        return set()
+    if isinstance(active, str):
+        text = active.strip()
+        if not text:
+            return set()
+        try:
+            active = json.loads(text)
+        except Exception:
+            return set()
+    pairs = set()
+    if isinstance(active, dict):
+        if isinstance(active.get("items"), list):
+            active = active["items"]
+        elif isinstance(active.get("tasks"), list):
+            active = active["tasks"]
+        elif active.get("url"):
+            active = [active]
+        else:
+            active = []
+    if not isinstance(active, list):
+        return pairs
+    for item in active:
+        u, f = "", ""
+        if isinstance(item, dict):
+            u = str(item.get("url") or "").strip()
+            f = str(item.get("formatId") or item.get("format_id")
+                    or item.get("format") or "").strip()
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            u = str(item[0] or "").strip()
+            f = str(item[1] or "").strip()
+        elif isinstance(item, str) and "|" in item:
+            u, f = item.split("|", 1)
+            u, f = u.strip(), f.strip()
+        if u and f:
+            pairs.add((u, f))
+    return pairs
+
+
+def _looks_like_playlist_url(url):
+    raw = str(url or "").strip()
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").rstrip("/").lower()
+    except Exception:
+        return False
+    if host.endswith("space.bilibili.com"):
+        return True
+    if host.endswith("youtube.com") or host.endswith("youtu.be"):
+        if path.startswith(("/@", "/channel/", "/c/", "/user/")) or path.endswith(
+                ("/videos", "/shorts", "/streams", "/playlists")):
+            return True
+    if host.endswith("douyin.com") or host.endswith("iesdouyin.com"):
+        if "/user/" in path:
+            return True
+    if "/channel/" in path or "/@" in path:
+        return True
+    if re.search(r"[?&](?:list|playlist)=|/playlist(?:/|\?|$)|/collection(?:/|\?|$)|/series(?:/|\?|$)",
+                 raw, re.I):
+        return True
+    if re.search(r"bilibili\.com/video/[^/?#]+.*[?&]p=\d+", raw, re.I):
+        return True
+    return False
+
+
+def _resolve_save_dir(save_dir, default_dir):
+    target = str(save_dir or "").strip() or str(default_dir or "").strip()
+    if not target:
+        try:
+            target = get_download_dir()
+        except Exception:
+            target = ""
+    if not target:
+        raise Exception("下载目录不可用")
+    if not _writable(target):
+        raise Exception("下载目录不可用：%s" % target)
+    return target
+
+
+def _is_active_download(url, format_id, active_set):
+    if (url, format_id) in active_set:
+        return True
+    try:
+        if has_active_download(url, format_id) == "1":
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _finish_schedule_update(sched, now, status, task_id, error, still_queued=False):
+    cron = str(sched.get("cron") or "").strip()
+    timezone = str(sched.get("timezone") or "").strip()
+    original_run_at = _as_int(sched.get("runAt"), 0)
+    note = str(error or "")[:300]
+    if cron:
+        next_at, cron_error = _cron_next(cron, timezone, now)
+        if not cron_error:
+            return {"status": "pending", "runAt": next_at, "taskId": "", "error": note}
+        combined = (note + "；" + cron_error) if note else cron_error
+        if still_queued:
+            return {"status": "queued", "runAt": original_run_at,
+                    "taskId": "", "error": combined[:300]}
+        return {"status": status, "runAt": original_run_at,
+                "taskId": task_id or "", "error": combined[:300]}
+    if still_queued:
+        return {"status": "queued", "runAt": original_run_at,
+                "taskId": "", "error": note}
+    return {"status": status, "runAt": original_run_at,
+            "taskId": task_id or "", "error": note}
+
+
+def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist):
+    kind = _normalize_kind(sub.get("kind"))
+    fmt = "audio:best" if kind == "audio" else "best"
+    url = str(sub.get("url") or "").strip()
+    error = ""
+    items = []
+    if not _is_http_url(url):
+        error = "请输入有效的 http(s) 链接"
+    else:
+        try:
+            fetch = fetch_playlist or playlist_entries
+            if _looks_like_playlist_url(url):
+                try:
+                    fetched = fetch(url, 50)
+                except TypeError:
+                    fetched = fetch(url)
+                if isinstance(fetched, str):
+                    try:
+                        fetched = json.loads(fetched)
+                    except Exception:
+                        fetched = []
+                items = fetched if isinstance(fetched, list) else []
+            else:
+                items = [{"url": url,
+                          "title": str(sub.get("title") or "").strip() or "订阅更新",
+                          "source": "subscription"}]
+        except Exception as exc:
+            error = str(exc)[:300]
+    save_dir = ""
+    if not error:
+        try:
+            save_dir = _resolve_save_dir(sub.get("saveDir"), default_dir)
+        except Exception as exc:
+            error = str(exc)[:300]
+
+    added = skipped = failed = 0
+    newly_seen = []
+    new_jobs = []
+    seen = {str(u).strip().lower() for u in (sub.get("seenUrls") or []) if str(u).strip()}
+    if not error:
+        for item in items[:50]:
+            if not isinstance(item, dict):
+                continue
+            u = str(item.get("url") or "").strip()
+            if not _is_http_url(u):
+                continue
+            ul = u.lower()
+            if ul in seen:
+                skipped += 1
+                continue
+            if _is_active_download(u, fmt, active):
+                skipped += 1
+                seen.add(ul)
+                newly_seen.append(u)
+                continue
+            title = (str(item.get("title") or "").strip()
+                     or str(sub.get("title") or "").strip() or "订阅更新")
+            source = str(item.get("source") or "").strip() or "subscription"
+            job = {
+                "jobId": _new_short_id(),
+                "url": u,
+                "formatId": fmt,
+                "kind": kind,
+                "title": title[:200],
+                "saveDir": save_dir,
+                "source": source,
+                "subscriptionId": str(sub.get("id") or ""),
+                "scheduleId": "",
+                "createdAt": now,
+            }
+            new_jobs.append(job)
+            active.add((u, fmt))
+            seen.add(ul)
+            newly_seen.append(u)
+            added += 1
+    status = "error" if error else ("ok" if added > 0 else "idle")
+    job_ids = [j["jobId"] for j in new_jobs]
+    result = {
+        "type": "subscription",
+        "id": str(sub.get("id") or ""),
+        "url": url,
+        "title": str(sub.get("title") or ""),
+        "status": status,
+        "added": added,
+        "skipped": skipped,
+        "failed": failed,
+        "error": error,
+        "jobIds": job_ids,
+    }
+    return {
+        "id": str(sub.get("id") or ""),
+        "status": status,
+        "error": error,
+        "lastAdded": added,
+        "newlySeen": newly_seen,
+        "newJobs": new_jobs,
+        "result": result,
+    }
+
+
+def _process_schedule_snapshot(sched, now, default_dir, active):
+    kind = _normalize_kind(sched.get("kind"))
+    fmt = "audio:best" if kind == "audio" else "best"
+    url = str(sched.get("url") or "").strip()
+    sid = str(sched.get("id") or "")
+    if not _is_http_url(url):
+        update = _finish_schedule_update(sched, now, "error", "", "请输入有效的 http(s) 链接")
+        result = {"type": "schedule", "id": sid, "url": url,
+                  "title": str(sched.get("title") or ""), "status": update["status"],
+                  "error": update["error"], "jobId": ""}
+        return {"id": sid, "update": update, "job": None, "result": result}
+    if _is_active_download(url, fmt, active):
+        update = _finish_schedule_update(sched, now, "done", "", "相同链接已在队列中")
+        result = {"type": "schedule", "id": sid, "url": url,
+                  "title": str(sched.get("title") or ""), "status": update["status"],
+                  "error": update["error"], "jobId": ""}
+        return {"id": sid, "update": update, "job": None, "result": result}
+    try:
+        save_dir = _resolve_save_dir(sched.get("saveDir"), default_dir)
+    except Exception as exc:
+        update = _finish_schedule_update(sched, now, "error", "", str(exc))
+        result = {"type": "schedule", "id": sid, "url": url,
+                  "title": str(sched.get("title") or ""), "status": update["status"],
+                  "error": update["error"], "jobId": ""}
+        return {"id": sid, "update": update, "job": None, "result": result}
+    title = str(sched.get("title") or "").strip() or "定时下载"
+    job = {
+        "jobId": _new_short_id(),
+        "url": url,
+        "formatId": fmt,
+        "kind": kind,
+        "title": title[:200],
+        "saveDir": save_dir,
+        "source": "schedule",
+        "subscriptionId": "",
+        "scheduleId": sid,
+        "createdAt": now,
+    }
+    active.add((url, fmt))
+    update = _finish_schedule_update(sched, now, "done", "", "", still_queued=True)
+    result = {"type": "schedule", "id": sid, "url": url, "title": title,
+              "status": update["status"], "error": update["error"], "jobId": job["jobId"]}
+    return {"id": sid, "update": update, "job": job, "result": result}
+
+
+def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
+                     fetch_playlist=None):
+    """处理到期的订阅与定时下载，返回 {"jobs": 待宿主入队的 job, "results": 本轮结果}。"""
+    now = _as_int(now_ms, 0) or _now_ms()
+    default_dir = str(default_dir or "").strip()
+    force_sub_id = str(force_sub_id or "").strip()
+    active = _parse_active_pairs(active_json)
+
+    with _AutomationFileLock():
+        snapshot = _load_automation_state()
+
+    for job in snapshot["jobs"]:
+        if job.get("url") and job.get("formatId"):
+            active.add((job["url"], job["formatId"]))
+
+    due_subs = []
+    if force_sub_id:
+        forced = next((s for s in snapshot["subscriptions"]
+                       if str(s.get("id")) == force_sub_id), None)
+        if forced is not None:
+            due_subs.append(forced)
+    else:
+        for sub in snapshot["subscriptions"]:
+            if not sub.get("enabled"):
+                continue
+            next_run = _as_int(sub.get("nextRunAt"), 0)
+            if next_run > 0 and next_run <= now:
+                due_subs.append(sub)
+
+    due_schedules = []
+    for sched in snapshot["schedules"]:
+        if sched.get("status") != "pending":
+            continue
+        run_at = _as_int(sched.get("runAt"), 0)
+        if run_at > 0 and run_at <= now:
+            due_schedules.append(sched)
+    due_schedules.sort(key=lambda s: _as_int(s.get("runAt"), 0))
+    due_schedules = due_schedules[:50]
+
+    if not due_subs and not due_schedules:
+        with _AutomationFileLock():
+            fresh = _load_automation_state()
+            jobs = fresh["jobs"]
+        return json.dumps({"jobs": jobs, "results": []}, ensure_ascii=False)
+
+    sub_updates = []
+    for sub in due_subs:
+        upd = _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist)
+        own = _as_int(sub.get("nextRunAt"), 0)
+        sub_updates.append({"update": upd, "snapshotNextRunAt": own})
+
+    schedule_updates = []
+    for sched in due_schedules:
+        upd = _process_schedule_snapshot(sched, now, default_dir, active)
+        schedule_updates.append(upd)
+
+    applied_results = []
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        changed = False
+        jobs_by_id = {j.get("jobId"): j for j in state["jobs"]}
+        for item in sub_updates:
+            upd = item["update"]
+            fresh = next((s for s in state["subscriptions"]
+                          if str(s.get("id")) == upd["id"]), None)
+            if fresh is None:
+                continue
+            if not force_sub_id:
+                fresh_next = _as_int(fresh.get("nextRunAt"), 0)
+                # 其它进程 / 线程已经处理过这一轮：跳过，避免重复入队
+                if fresh_next <= 0 or fresh_next > now or fresh_next != item["snapshotNextRunAt"]:
+                    continue
+            fresh["lastRunAt"] = now
+            fresh["lastStatus"] = upd["status"]
+            fresh["lastError"] = (upd["error"] or "")[:300]
+            fresh["lastAdded"] = upd["lastAdded"]
+            enabled = bool(fresh.get("enabled"))
+            interval = _normalize_interval(fresh.get("intervalMinutes"))
+            fresh["nextRunAt"] = now + interval * 60000 if enabled else 0
+            seen = list(fresh.get("seenUrls") or [])
+            seen_lower = {str(u).strip().lower() for u in seen if str(u).strip()}
+            for u in upd["newlySeen"]:
+                us = str(u or "").strip()
+                if not us or us.lower() in seen_lower:
+                    continue
+                seen_lower.add(us.lower())
+                seen.append(us)
+            fresh["seenUrls"] = seen[-_SUBSCRIPTION_MAX_SEEN:]
+            for job in upd["newJobs"]:
+                if job["jobId"] not in jobs_by_id:
+                    state["jobs"].append(job)
+                    jobs_by_id[job["jobId"]] = job
+            applied_results.append(upd["result"])
+            changed = True
+        for item in schedule_updates:
+            fresh = next((s for s in state["schedules"]
+                          if str(s.get("id")) == item["id"]), None)
+            if fresh is None or fresh.get("status") != "pending":
+                continue
+            if _as_int(fresh.get("runAt"), 0) > now:
+                continue
+            fresh.update(item["update"])
+            job = item.get("job")
+            if job and job["jobId"] not in jobs_by_id:
+                state["jobs"].append(job)
+                jobs_by_id[job["jobId"]] = job
+            applied_results.append(item["result"])
+            changed = True
+        if changed:
+            _save_automation_state(state)
+        jobs = state["jobs"]
+    return json.dumps({"jobs": jobs, "results": applied_results}, ensure_ascii=False)
+
+
+def list_pending_jobs():
+    with _AutomationFileLock():
+        state = _load_automation_state()
+    return json.dumps(state["jobs"], ensure_ascii=False)
+
+
+def ack_job(job_id, task_id="", status="done", error=""):
+    jid = str(job_id or "").strip()
+    if not jid:
+        return json.dumps({"acked": False}, ensure_ascii=False)
+    tid = str(task_id or "").strip()
+    st = str(status or "done").strip().lower()
+    err = str(error or "").strip()[:300]
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        job = next((j for j in state["jobs"] if j.get("jobId") == jid), None)
+        if job is None:
+            return json.dumps({"acked": False}, ensure_ascii=False)
+        state["jobs"] = [j for j in state["jobs"] if j.get("jobId") != jid]
+        sched_id = str(job.get("scheduleId") or "").strip()
+        if sched_id:
+            sched = next((s for s in state["schedules"]
+                          if str(s.get("id")) == sched_id), None)
+            if sched is not None and sched.get("status") == "queued":
+                if st in ("error", "failed", "fail", "cancelled", "canceled", "cancel"):
+                    sched["status"] = "error"
+                    sched["taskId"] = ""
+                    sched["error"] = err or "下载失败"
+                else:
+                    sched["status"] = "done"
+                    sched["taskId"] = tid
+                    if err:
+                        sched["error"] = err
+        _save_automation_state(state)
+    return json.dumps({"acked": True, "jobId": jid}, ensure_ascii=False)

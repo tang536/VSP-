@@ -12,6 +12,7 @@
   python vsp_cli.py download <pageUrl> <formatId> <title> <outDir>
       → 每行输出一个 JSON 进度对象，直到 status 变成 done / error
 """
+import base64
 import json
 import os
 import random
@@ -343,6 +344,133 @@ def cmd_rules(action, out_dir=None, value=None):
     return 64
 
 
+def _decode_json_payload(text, default=None):
+    raw = str(text or "").strip()
+    if not raw:
+        return {} if default is None else default
+    if raw[0] in "[{":
+        return json.loads(raw)
+    decoded = base64.b64decode(raw.encode("ascii"), validate=True).decode("utf-8")
+    return json.loads(decoded)
+
+
+def _command_error(exc, code=2):
+    sys.stderr.write(str(exc) + "\n")
+    sys.stderr.flush()
+    return code
+
+
+def cmd_automation_list(kind):
+    try:
+        if kind == "subscriptions":
+            text = vsp.get_subscriptions()
+        elif kind == "schedules":
+            text = vsp.get_schedules()
+        else:
+            text = vsp.list_pending_jobs()
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_automation_sub_upsert(payload_arg):
+    try:
+        req = _decode_json_payload(payload_arg)
+        text = vsp.upsert_subscription(req)
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_automation_sub_remove(sub_id):
+    try:
+        removed = vsp.remove_subscription(sub_id)
+    except Exception as e:
+        return _command_error(e)
+    emit({"removed": bool(removed)})
+    return 0
+
+
+def cmd_automation_schedule_add(payload_arg):
+    try:
+        req = _decode_json_payload(payload_arg)
+        text = vsp.add_schedule(req)
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_automation_schedule_remove(schedule_id):
+    try:
+        removed = vsp.remove_schedule(schedule_id)
+    except Exception as e:
+        return _command_error(e)
+    emit({"removed": bool(removed)})
+    return 0
+
+
+def cmd_automation_ack(payload_arg):
+    try:
+        data = _decode_json_payload(payload_arg)
+        if not isinstance(data, dict):
+            raise Exception("参数格式不正确")
+        text = vsp.ack_job(data.get("jobId") or "", data.get("taskId") or "",
+                           data.get("status") or "done", data.get("error") or "")
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_automation_poll(active_arg, default_dir, force_sub_id="", now_ms="0",
+                        proxy="", cookie_file=""):
+    try:
+        if default_dir:
+            init_state(default_dir)
+        vsp.set_network_options(proxy or "", cookie_file or "")
+        active = _decode_json_payload(active_arg, default=[])
+        now = int(str(now_ms or "0").strip() or "0")
+        if force_sub_id:
+            text = vsp.collect_due_jobs(active_json=active, default_dir=default_dir,
+                                        force_sub_id=force_sub_id, now_ms=now)
+        else:
+            text = vsp.collect_due_jobs(active_json=active, default_dir=default_dir,
+                                        now_ms=now)
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_cron_next(expression, timezone="", after_ms="0"):
+    try:
+        text = vsp.cron_next_json(expression, timezone or "",
+                                  int(str(after_ms or "0").strip() or "0"))
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_cron_validate(expression):
+    try:
+        text = vsp.cron_validate_json(expression)
+    except Exception as e:
+        return _command_error(e)
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
@@ -429,6 +557,48 @@ def main(argv):
         return cmd_rules("ttl", argv[3] if len(argv) > 3 else None, int(argv[2]))
     if cmd == "clearcache":
         return cmd_rules("clearcache", argv[3] if len(argv) > 3 else None)
+    if cmd == "subs":
+        return cmd_automation_list("subscriptions")
+    if cmd == "sub-upsert":
+        if len(argv) < 3:
+            return 64
+        return cmd_automation_sub_upsert(argv[2])
+    if cmd == "sub-remove":
+        if len(argv) < 3:
+            return 64
+        return cmd_automation_sub_remove(argv[2])
+    if cmd == "schedules":
+        return cmd_automation_list("schedules")
+    if cmd == "schedule-add":
+        if len(argv) < 3:
+            return 64
+        return cmd_automation_schedule_add(argv[2])
+    if cmd == "schedule-remove":
+        if len(argv) < 3:
+            return 64
+        return cmd_automation_schedule_remove(argv[2])
+    if cmd == "jobs":
+        return cmd_automation_list("jobs")
+    if cmd == "job-ack":
+        if len(argv) < 3:
+            return 64
+        return cmd_automation_ack(argv[2])
+    if cmd == "poll":
+        if len(argv) < 5:
+            return 64
+        extra = argv[5:] + [""] * (3 - min(3, len(argv[5:])))
+        return cmd_automation_poll(argv[2], argv[3], argv[4],
+                                   extra[0], extra[1], extra[2])
+    if cmd == "cron-next":
+        if len(argv) < 3:
+            return 64
+        timezone = argv[3] if len(argv) > 3 else ""
+        after = argv[4] if len(argv) > 4 else "0"
+        return cmd_cron_next(argv[2], timezone, after)
+    if cmd == "cron-validate":
+        if len(argv) < 3:
+            return 64
+        return cmd_cron_validate(argv[2])
     sys.stderr.write("unknown command: %s\n" % cmd)
     return 64
 
