@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  python-web:
+    name: Python tests & Web build/tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/front/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web/front
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: web/front
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: web/front
+        run: npm run build
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Web backend
+        run: dotnet build web/back/back.csproj -c Release --nologo
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --disable-pip-version-check yt-dlp
+
+      - name: Run Python test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  desktop:
+    name: Desktop build & tests
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build desktop projects
+        run: dotnet build desktop/VSP.Desktop.slnx -c Release --nologo
+
+      - name: Run desktop unit tests
+        run: dotnet test desktop/tests/VSP.Core.Tests/VSP.Core.Tests.csproj -c Release --nologo
+
+  android:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Remember Chaquopy build Python
+        shell: bash
+        run: echo "VSP_BUILD_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: apk
+
+      - name: Build debug APK
+        working-directory: apk
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+  extension:
+    name: Browser extension checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax-check extension scripts
+        shell: bash
+        run: |
+          for f in browser-extension/*.js; do
+            echo "node --check $f"
+            node --check "$f"
+          done
+
+      - name: Validate extension manifest and token handling
+        run: python -m unittest discover -s tests -p "test_browser_extension.py" -v

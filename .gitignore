@@ -79,3 +79,4 @@ desktop.ini
 *.log
 *.tmp
 _*.json
+desktop/packaging/index-signing-key.pem

@@ -65,11 +65,15 @@
 
 - 浏览器里直接解析、预览与下载；支持把链接 / 分享文本 / txt、url、m3u 列表拖进页面，或批量粘贴多条链接
 - 批量列表可逐条解析、一键全部入队；解析结果里也有「一键入队最佳画质」，频道 / 合集自动展开为条目入队
-- 可作为 PWA 安装到主屏幕：Service Worker 缓存应用外壳，离线时仍能打开页面，解析与下载在恢复网络后继续可用
+- 可作为 PWA 安装到主屏幕：Service Worker 缓存应用外壳，离线时仍能打开页面；支持系统分享目标，从手机 / 其他应用分享链接或文本进来后自动提取并清理地址栏参数
 - 解析历史、收藏、并发数与字幕自动保存设置持久化在本机，下载队列与合集 / 字幕选择与 App 共用同一套引擎
-- 后端默认只监听 `127.0.0.1`；需要局域网 / 容器访问时设置 `VSP_WEB_HOST=0.0.0.0`，并建议同时设置 `VSP_WEB_TOKEN`（或旧变量 `VSP_WEB_PASSWORD`）。启用令牌后 `/api/*` 需携带令牌，前端遇到 401 会弹框输入并记住，也支持 `?token=xxx` 首次进入；校验成功后写入仅限本机、HttpOnly 的 Cookie，视频预览与导出链接无需再拼接令牌
+- 「我的」页新增「网络与 Cookie」：代理地址失焦 / 回车即保存（支持 http / https / socks5），Cookie 可从文件或剪贴板导入 Netscape cookies.txt / 浏览器 JSON；只显示条数、过期数与域名分布，不回显值，可一键清除
+- 「订阅更新」可添加频道 / 合集 / 视频链接，设置 15 分钟到 7 天的检查间隔；后台每 30 秒检查到期项，按已见链接去重后自动入队，也可手动检查、启停或删除
+- 「定时下载」按本机时间一次性执行，支持视频 / 音频与删除；到期任务由后台轮询执行，也可手动触发到期检查
+- 后端默认只监听 `127.0.0.1`；需要局域网 / 容器访问时设置 `VSP_WEB_HOST=0.0.0.0`，并强烈建议同时设置 `VSP_WEB_TOKEN`（或旧变量 `VSP_WEB_PASSWORD`）。启用后 `/api/*` 只接受 `Authorization: Bearer`、`X-VSP-Token` 或首次校验后写入的 HttpOnly、SameSite=Strict Cookie；不接受 `?token=` 查询参数，避免令牌进入历史与访问日志。前端从 `#token=` 片段读取后只放内存，遇到 401 会弹框输入；失败 10 次锁定 5 分钟（429）
+- 后端启用 CSP、nosniff、DENY、Referrer-Policy、Permissions-Policy 等安全头，不开放 CORS；所有状态变更请求和 `/api/open-folder` 都校验同源 / Fetch Metadata，跨站请求直接 403
 - 「我的」页支持跨设备同步：Web 端只主动发现 / 配对附近已开启互传的桌面或手机（也可手动输入 IP），配对后合并历史、收藏与主题 / 强调色 / 自动字幕设置，不开放局域网监听端口
-- 浏览器扩展 `browser-extension/`（Chrome / Edge 开发者模式加载）与 `bookmarklet.html`：右键页面 / 链接 / 选中文本即可送到 Web 端或桌面端 `vsp://`，不用新开按钮
+- 浏览器扩展 `browser-extension/`（Chrome / Edge 开发者模式加载）与 `bookmarklet.html`：右键页面 / 链接 / 选中文本即可送到 Web 端或桌面端 `vsp://`，不用新开按钮；扩展令牌只存 `chrome.storage.local`，通过 URL 片段 `#token=` 传给前端
 - 桌面端安装后注册 `vsp://` 协议与右键「用 VSP 解析」，并支持从分享文案 / 剪贴板提取第一条链接
 
 ### 外观
@@ -83,27 +87,37 @@
 
 - Android 更新包下载完成后与安装前都会核对索引里的 SHA-256，不匹配自动删除且不提供安装入口
 - Android 代理设置使用 Android Keystore AES/GCM 加密落盘（旧明文自动迁移）；桌面端代理配置使用 Windows DPAPI 本机加密
+- Android 默认禁止明文 HTTP，仅放行 `localhost` / `127.0.0.1`；局域网互传的原始 Socket 只接受回环与私网地址；云备份 / 设备迁移排除全部应用数据；前台服务声明类型并处理 Android 15+ `onTimeout`，下载超时会暂停并保留进度
 - Android 长按设置页标题查看诊断信息（最近崩溃 / 更新失败摘要，已脱敏 IP 凭据、令牌、Cookie），可复制或分享
 - 长按桌面图标提供「解析剪贴板」「下载队列」快捷方式；支持从分享文案里自动提取链接
-- Web 后端默认仅本机可访问，可选访问令牌保护全部 `/api/*`
+- Web 后端默认仅本机可访问；可选访问令牌保护全部 `/api/*`，令牌只走请求头或 HttpOnly Cookie，查询参数无效；安全头、同源校验、登录失败限速与无 CORS 默认开启
+- Web Cookie 只保存到本机数据目录，API 仅返回统计与域名分布，不回显 Cookie 值，也不参与跨设备同步
+- 桌面更新索引使用 ECDSA P-256（ES256）签名，客户端内置公钥校验；raw 索引缺少签名或验签失败会被拒绝，Release API 响应若带签名也会校验；旧客户端会忽略新增的 `signature` 字段
+- 发布脚本与 Gitee 同步只从 Secrets 读取令牌，错误信息统一脱敏；签名私钥与签名材料不入库，发布后清理临时文件
+- 浏览器扩展令牌只存 `chrome.storage.local`，不写同步存储；通过 URL 片段传给 Web 前端，前端只放内存
 
 ## 目录结构
 
 ```
 VSP解析/
+├── .github/
+│   ├── scripts/                  发布、索引签名、Gitee Release / main 同步脚本
+│   └── workflows/                CI、Android / 桌面发布、Gitee main 同步
 ├── apk/                          Android 工程（Gradle + Java + Chaquopy）
 │   └── app/src/main/
 │       ├── java/com/vsp/app/     MainActivity（页面切换与观看层）、UpdateService、MediaUtil
 │       ├── python/               vsp.py 解析核心、server.py 内置服务
-│       └── res/                  布局 / 图标 / 主题色
+│       └── res/                  布局 / 图标 / 主题色 / 网络安全与备份规则
 ├── desktop/                      Avalonia (.NET 10)
-│   ├── src/VSP.Core/             解析、下载、设置、互传协议
+│   ├── src/VSP.Core/             解析、下载、设置、互传协议、更新索引验签
 │   ├── src/VSP.Desktop/          Views / ViewModels / 主题
+│   ├── tests/VSP.Core.Tests/     桌面端 xUnit 测试
 │   ├── packaging/                WiX 安装包脚本、图标
 │   └── tools/                    wix.exe 等打包工具
 ├── web/
-│   ├── front/                    Vite + React + TypeScript
-│   └── back/                     ASP.NET Core (net10.0)
+│   ├── front/                    Vite + React + TypeScript（含 PWA / 分享目标）
+│   └── back/                     ASP.NET Core (net10.0)，API / 下载 / 订阅 / Cookie / 安全
+├── tests/                        Python 跨端、Web 安全、索引签名与扩展测试
 ├── browser-extension/            Chrome / Edge 扩展与书签小工具（右键发送到 Web / 桌面端）
 ├── mockups/                      设计稿
 └── version.json                  版本号单一来源
@@ -117,28 +131,54 @@ VSP解析/
 cd apk
 export ANDROID_HOME="$HOME/AppData/Local/Android/Sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export VSP_BUILD_PYTHON="$(command -v python3.12)"
 ./gradlew :app:assembleDebug     # 调试包
 ./gradlew :app:assembleRelease   # 发布包（需要签名）
 ```
 
-- Chaquopy 需要本机 Python 3.12 且在 `PATH` 最前，否则报 `Couldn't find Python 3.12`
+- Chaquopy 需要 Python 3.12；`VSP_BUILD_PYTHON` 可显式指定解释器，未设置时回退到 `PATH`，否则会报 `Couldn't find Python 3.12`
 - 签名需要 `apk/app/vsp-release.keystore` 与 `apk/app/keystore.properties`（不入库），见 `apk/签名与打包说明.txt`
+- CI 只构建 debug APK；发布工作流会生成签名包并用 `apksigner` 校验
 
 ### 桌面端
 
 ```powershell
 cd desktop
-dotnet build .\src\VSP.Desktop\VSP.Desktop.csproj -c Release
+dotnet build .\VSP.Desktop.slnx -c Release
+dotnet test .\tests\VSP.Core.Tests\VSP.Core.Tests.csproj -c Release --nologo
 ```
 
-安装包由 `packaging/prepare_runtime.py` 准备运行时、`packaging/make_installer.py` 调 WiX 生成。
+安装包由 `packaging/prepare_runtime.py` 准备运行时、`packaging/make_installer.py` 调 WiX 生成。桌面更新索引签名与验签逻辑在 `src/VSP.Core/UpdateIndexSignature.cs`，对应公钥固定在该文件，私钥不入库。
 
 ### Web 端
 
 ```bash
-cd web/front && npm install && npm run dev     # 前端开发
-cd web/back  && dotnet run                     # 后端
+cd web/front
+npm ci && npm run lint && npm run build
+cd ../back
+dotnet build back.csproj -c Release
+dotnet run --project back.csproj -- --port 8080
 ```
+
+- 后端默认监听 `127.0.0.1:80`，端口可用 `--port` / `VSP_PORT` 指定；`VSP_DATA_DIR` 可改数据目录
+- 需要局域网访问时设置 `VSP_WEB_HOST=0.0.0.0`，并同时设置 `VSP_WEB_TOKEN` 或 `VSP_WEB_PASSWORD`
+- 后端会自动寻找带 `yt-dlp` 的 Python，也可用 `VSP_PYTHON` 指定；测试前先构建后端 DLL
+
+### 测试
+
+```bash
+# 仓库根目录；Python 依赖 yt-dlp
+python -m unittest discover -s tests -p "test_*.py" -v
+
+# 桌面端
+dotnet test desktop/tests/VSP.Core.Tests/VSP.Core.Tests.csproj -c Release --nologo
+
+# Web 安全 / Cookie / 订阅测试会启动已构建的后端
+dotnet build web/back/back.csproj -c Release
+python -m unittest discover -s tests -p "test_web_security.py" -v
+```
+
+CI 分四个 job：Python + Web 构建 / 测试、桌面构建 / xUnit、Android debug 构建、扩展语法与令牌处理检查。
 
 ## 发布
 
@@ -154,21 +194,31 @@ cd web/back  && dotnet run                     # 后端
    ```
 
 3. GitHub Actions 会：
-   - 校验 tag 与 `version.json` 完全一致；已存在 Release 的 tag 直接失败，已发布的 tag 不允许移动或复用；
-   - 构建 Android 签名包 `VSP-Parse-v<版本>.apk` 与 `Toolbox-Setup-v<版本>.msi`；
+   - 校验 tag 与 `version.json` 完全一致；已存在 Release 的 tag 直接失败，已发布的 tag 不允许移动或复用；tag 必须指向 `main` 上已有的提交；
+   - 构建 Android 签名包 `VSP-Parse-v<版本>.apk` 与 `Toolbox-Setup-v<版本>.msi`，并用 `apksigner` 校验 APK 签名；
+   - 桌面发布必须配置 `VSP_INDEX_PRIVATE_KEY`，重新计算索引后附加 ECDSA P-256（ES256）签名；缺失时发布直接失败；
    - 创建 GitHub Release；
    - 配置了 `GITEE_TOKEN` Secret 时同步创建 / 更新 Gitee Release 并上传 APK / MSI（可重复执行，自动去重并附带 SHA-256 校验值）；
-   - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引。
+   - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引；随后通过 Gitee API 同步白名单文件。
 
-Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp-release.keystore` 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。桌面端 MSI 默认不签 Authenticode；配置 `WINDOWS_CERTIFICATE_BASE64`（PFX 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 后会在打包后自动签名并重新计算索引哈希。
+Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp-release.keystore` 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。桌面端 MSI 默认不签 Authenticode；配置 `WINDOWS_CERTIFICATE_BASE64`（PFX 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 后会在打包后自动签名并重新计算索引哈希。桌面更新索引必须配置 `VSP_INDEX_PRIVATE_KEY`（ES256 私钥 PEM，可为本机 `desktop/packaging/index-signing-key.pem` 的内容）；对应公钥已固定在 `desktop/src/VSP.Core/UpdateIndexSignature.cs`，私钥文件被 `.gitignore` 忽略，禁止提交。
 
-索引提交需要 Actions 对 `main` 有推送权限；如果分支保护禁止机器人推送，需要放行 GitHub Actions，或手动把构建产物对应的 `latest.json` 提交到 `main`。GitHub 更新索引由 Actions 自动提交；Gitee Release 在配置 `GITEE_TOKEN` 后自动同步。未配置时需手动同步 Gitee Release 与 `latest.json`，客户端会在 Gitee 不可用时回退到 GitHub 源。
+`gitee-sync.yml` 与两个发布工作流会把 `version.json`、`apk/dist/latest.json`、`desktop/dist/latest.json`、`README.md` 同步到 Gitee `main`。同步走 Gitee API v5 contents：优先 PUT 更新，遇到 404 / 405 回退 POST；令牌只从 `GITEE_TOKEN` 读取，错误信息统一脱敏。未配置 `GITEE_TOKEN` 时跳过同步，需手动更新 Gitee Release 与 `latest.json`，客户端会在 Gitee 不可用时回退到 GitHub 源。
+
+索引提交需要 Actions 对 `main` 有推送权限；如果分支保护禁止机器人推送，需要放行 GitHub Actions，或手动把构建产物对应的 `latest.json` 提交到 `main`。
+
+## 未验证项
+
+- Android 真机上的 UI、在线更新、远程播放、NSC / 前台服务超时行为、局域网原始 Socket 互传尚未在当前环境完成真机验证。
+- 桌面 Authenticode 签名、Gitee Release / main 同步与索引签名的实际 CI 运行依赖仓库 Secrets 和外部凭据；本地只验证了脚本、单元测试与工作流静态检查。
+- B 站字幕正向测试需要有效 Cookie；YouTube 在当前网络环境不可达；GitHub API / 下载偶发不稳定。
 
 ## 版本
 
-版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。
+版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。当前 `main` 的后续加固仍沿用 1.8.4 / 1.7.1 版本号，未移动已发布 tag；下一次发版时再统一提升。
 
 - 1.8.4 / 1.7.1：更新包增加 SHA-256 下载后与安装前双重校验；Android 支持仅 Wi-Fi / 仅充电 / 低电量暂停下载并自动恢复；代理配置改用 Keystore / DPAPI 本机加密；长按设置标题查看脱敏诊断信息、长按桌面图标直达解析剪贴板 / 下载队列；命名模板支持 `{site}`、`{date}`、`{index}` 与安全子目录；自定义解析规则支持正则 / JSON 路径；Web 后端默认仅监听本机并支持访问令牌；新增浏览器扩展与书签小工具，桌面端注册 `vsp://` 协议、右键「用 VSP 解析」与分享文案提取链接；发布流程支持 Gitee Release 自动同步
+- 1.8.4 / 1.7.1（main 后续加固，未提升版本号）：Web 增加代理 / Cookie 管理、订阅与定时下载、PWA 分享目标；后端补齐 CSP 等安全头、Bearer / `X-VSP-Token` / HttpOnly Cookie 鉴权、同源 CSRF 校验与登录失败限速；Android 收紧明文流量与备份、处理 dataSync 前台服务超时并保留下载进度；桌面更新索引改用 ECDSA P-256 签名并在客户端验签；Gitee `main` 白名单同步接入发布流程；新增 GitHub Actions CI、Python 跨端测试与桌面 xUnit 测试，Web 后端与前端网络面板拆分
 - 1.8.3 / 1.7.0：修复 Android 14 及以下系统更新下载时把多个镜像地址拼成一个地址、导致下载提示「服务器返回 404」的问题；恢复多源测速、断点续传与失败自动切换
 - 1.8.2 / 1.7.0：桌面新增剪贴板链接监听与全局快捷键，Android 新增画中画与播放器亮度 / 音量 / 进度手势；下载增强（多连接直链、仅音频、合集 / 播放列表 / 频道整表入队、B 站多 P、弹幕 ASS 与在线字幕、HLS 直播录制）；Android 远控桌面改用低延迟 H.264 流；远程音频（桌面 WASAPI 回环 + Opus，手机低延迟播放与独立静音）；Android 输入法桥接桌面远控文字输入；站点字幕自动发现、多语言选择与优先语言自动保存；Web 端补齐历史与下载队列持久化、PWA 离线外壳、拖拽 / 批量粘贴、合集频道入队与移动端布局；已配对设备间同步解析历史、收藏与安全设置（深浅主题、强调色、自动字幕），不传代理 / Cookie / 路径等本机配置；修复 Android 下载完成的文件不出现在系统相册及启动崩溃，Android APK 与桌面安装包大幅瘦身
 - 1.7.0 / 1.6.0：远控新增手机硬件 H.264 编码与桌面 Media Foundation 解码、自适应码率、MJPEG 自动回退；局域网互传 / 远控改用配对会话密钥并限速配对申请；桌面下载队列持久化、等待任务排序与失败任务批量重试；历史记录支持搜索、收藏与 CSV 导出；Android 支持单 / 多链接分享、ACTION_SEND_MULTIPLE 批量导入与后台下载服务

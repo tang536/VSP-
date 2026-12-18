@@ -223,10 +223,11 @@ def cmd_danmaku(url, title, out_dir, name_template="", quality="", uploader="",
 
 
 def cmd_subtitles(url, title, lang, out_dir, name_template="", quality="", uploader="",
-                  media_id="", source=""):
+                  media_id="", source="", proxy="", cookie_file=""):
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
+    vsp.set_network_options(proxy, cookie_file)
     try:
         data = json.loads(vsp.download_subtitles(url, title, lang, "", name_template,
                                                  quality, uploader, media_id, source))
@@ -277,6 +278,24 @@ def cmd_control(action, out_dir, value=None):
     return 0
 
 
+def cmd_cookies(import_mode, src, dest=""):
+    try:
+        if import_mode:
+            if not dest:
+                raise Exception("缺少目标 Cookie 文件路径")
+            with open(src, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+            data = json.loads(vsp.import_cookies(text, dest))
+        else:
+            data = json.loads(vsp.cookie_stats(src))
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200]})
+        return 2
+    data["status"] = "ok"
+    emit(data)
+    return 0
+
+
 def cmd_rules(action, out_dir=None, value=None):
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -303,8 +322,9 @@ def main(argv):
                          "playlist <url> [limit] [proxy] [cookieFile] | "
                          "record <pageUrl> <title> <outDir> [proxy] [cookieFile] | "
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
-                         "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
+                         "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
                          "subtitles-list <url> [proxy] [cookieFile] | "
+                         "cookies-stats <cookieFile> | cookies-import <srcFile> <destFile> | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
@@ -345,15 +365,24 @@ def main(argv):
     if cmd == "subtitles":
         if len(argv) < 6:
             return 64
-        extra = argv[6:] + [""] * (5 - min(5, len(argv[6:])))
+        extra = argv[6:] + [""] * (7 - min(7, len(argv[6:])))
         return cmd_subtitles(argv[2], argv[3], argv[4], argv[5],
-                             extra[0], extra[1], extra[2], extra[3], extra[4])
+                             extra[0], extra[1], extra[2], extra[3], extra[4],
+                             extra[5], extra[6])
     if cmd == "subtitles-list":
         if len(argv) < 3:
             return 64
         proxy = argv[3] if len(argv) > 3 else ""
         cookie_file = argv[4] if len(argv) > 4 else ""
         return cmd_subtitles_list(argv[2], proxy, cookie_file)
+    if cmd == "cookies-stats":
+        if len(argv) < 3:
+            return 64
+        return cmd_cookies(False, argv[2])
+    if cmd == "cookies-import":
+        if len(argv) < 4:
+            return 64
+        return cmd_cookies(True, argv[2], argv[3])
     if cmd in ("pause", "resume", "cancel"):
         if len(argv) < 4:
             return 64

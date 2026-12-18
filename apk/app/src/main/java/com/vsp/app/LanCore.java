@@ -1532,20 +1532,18 @@ public final class LanCore {
     }
 
     public boolean download(Device d, FileEntry e, File local, ProgressListener progress) {
-        java.net.HttpURLConnection c = null;
+        RawHttpResponse r = null;
         try {
             Map<String, String> p = new HashMap<>();
             p.put("path", e.path);
-            c = (java.net.HttpURLConnection) new java.net.URL(signedUrl(d, "/dl", p, "GET", null)).openConnection();
-            c.setConnectTimeout(15000); c.setReadTimeout(30000);
             long have = local.exists() ? local.length() : 0;
-            if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
-            c.connect();
-            int code = c.getResponseCode();
-            if (code != 200 && code != 206) return false;
-            boolean append = have > 0 && code == 206;
-            long total = c.getContentLengthLong() + (append ? have : 0);
-            try (InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(local, append)) {
+            Map<String, String> headers = new HashMap<>();
+            if (have > 0) headers.put("Range", "bytes=" + have + "-");
+            r = rawHttpRequest(signedUrl(d, "/dl", p, "GET", null), "GET", null, headers, 15000, 30000);
+            if (r == null || (r.code != 200 && r.code != 206)) return false;
+            boolean append = have > 0 && r.code == 206;
+            long total = (r.contentLength >= 0 ? r.contentLength : 0) + (append ? have : 0);
+            try (InputStream in = r.body; FileOutputStream fos = new FileOutputStream(local, append)) {
                 byte[] buf = new byte[16384];
                 long read = append ? have : 0; int n;
                 while ((n = in.read(buf)) > 0) {
@@ -1555,7 +1553,7 @@ public final class LanCore {
             }
             return true;
         } catch (Throwable ignored) { return false; }
-        finally { if (c != null) c.disconnect(); }
+        finally { if (r != null) r.close(); }
     }
 
     /** 流式发送：不再把整个文件读进内存，大文件也不会把 App 撑爆。 */
@@ -1981,24 +1979,181 @@ public final class LanCore {
 
     private String base(Device d) { return "http://" + d.ip + ":" + d.port; }
 
-    private String httpGetRaw(String url) {
-        java.net.HttpURLConnection c = null;
+    /*
+     * 局域网 HTTP 客户端统一走原始 Socket：
+     * 1) Android 的 Network Security Config 已默认禁止普通明文 HTTP，而局域网直连
+     *    只能使用 http://私网IP:端口，无法用域名白名单覆盖动态网段；
+     * 2) 原始 Socket 不受明文策略拦截，但这里强制校验目标必须是私网 / 回环地址，
+     *    不会把任意公网 HTTP 流量绕过安全策略。TLS 解码 / 播放仍走系统策略。
+     */
+    private static final class RawHttpResponse {
+        final int code;
+        final InputStream body;
+        final long contentLength;
+        private final Socket socket;
+
+        RawHttpResponse(Socket socket, int code, InputStream body, long contentLength) {
+            this.socket = socket;
+            this.code = code;
+            this.body = body;
+            this.contentLength = contentLength;
+        }
+
+        void close() {
+            try { socket.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static final class LimitedInputStream extends InputStream {
+        private final InputStream in;
+        private long remaining;
+        LimitedInputStream(InputStream in, long limit) { this.in = in; this.remaining = limit; }
+        @Override public int read() throws java.io.IOException {
+            if (remaining <= 0) return -1;
+            int b = in.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws java.io.IOException {
+            if (remaining <= 0) return -1;
+            int n = in.read(b, off, (int) Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+    }
+
+    private static final class ChunkedInputStream extends InputStream {
+        private final InputStream in;
+        private long remaining;
+        private boolean eof;
+        ChunkedInputStream(InputStream in) { this.in = in; }
+        private void ensureChunk() throws java.io.IOException {
+            if (eof || remaining > 0) return;
+            String line = readLine(in);
+            if (line == null) { eof = true; return; }
+            int semi = line.indexOf(';');
+            String hex = (semi >= 0 ? line.substring(0, semi) : line).trim();
+            try {
+                remaining = Long.parseLong(hex, 16);
+            } catch (Throwable t) {
+                throw new java.io.IOException("bad chunk size");
+            }
+            if (remaining <= 0) {
+                eof = true;
+                // 消费末尾 CRLF / trailer 行，连接本身随后关闭。
+                while (true) {
+                    String trailer = readLine(in);
+                    if (trailer == null || trailer.isEmpty()) break;
+                }
+            }
+        }
+        @Override public int read() throws java.io.IOException {
+            ensureChunk();
+            if (eof) return -1;
+            int b = in.read();
+            if (b >= 0) {
+                remaining--;
+                if (remaining == 0) { readLine(in); }
+            }
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws java.io.IOException {
+            ensureChunk();
+            if (eof) return -1;
+            int n = in.read(b, off, (int) Math.min(len, remaining));
+            if (n > 0) {
+                remaining -= n;
+                if (remaining == 0) { readLine(in); }
+            }
+            return n;
+        }
+    }
+
+    private static RawHttpResponse rawHttpRequest(String url, String method, byte[] body,
+                                                  Map<String, String> headers,
+                                                  int connectTimeout, int readTimeout) throws Exception {
+        java.net.URL u = new java.net.URL(url);
+        if (!"http".equalsIgnoreCase(u.getProtocol())) return null;
+        String host = u.getHost();
+        if (host == null || !(isPrivate(host) || isLoopback(host) || "localhost".equalsIgnoreCase(host)))
+            return null;
+        int port = u.getPort() > 0 ? u.getPort() : 80;
+        String path = u.getFile();
+        if (path == null || path.isEmpty()) path = "/";
+        Socket s = new Socket();
         try {
-            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setConnectTimeout(8000); c.setReadTimeout(8000);
-            return new String(readAll(c.getInputStream()), StandardCharsets.UTF_8);
+            s.connect(new InetSocketAddress(host, port), Math.max(1, connectTimeout));
+            s.setSoTimeout(Math.max(1, readTimeout));
+            OutputStream out = s.getOutputStream();
+            StringBuilder req = new StringBuilder();
+            req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+            req.append("Host: ").append(host).append(':').append(port).append("\r\n");
+            req.append("Connection: close\r\n");
+            if (headers != null) {
+                for (Map.Entry<String, String> e : headers.entrySet())
+                    req.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+            }
+            if (body != null)
+                req.append("Content-Length: ").append(body.length).append("\r\n");
+            req.append("\r\n");
+            out.write(req.toString().getBytes(StandardCharsets.ISO_8859_1));
+            if (body != null && body.length > 0) out.write(body);
+            out.flush();
+
+            InputStream in = s.getInputStream();
+            String status = readLine(in);
+            if (status == null) throw new java.io.IOException("empty response");
+            int sp = status.indexOf(' ');
+            int code = 0;
+            if (sp >= 0) {
+                String rest = status.substring(sp + 1).trim();
+                int sp2 = rest.indexOf(' ');
+                code = parseInt(sp2 >= 0 ? rest.substring(0, sp2) : rest, 0);
+            }
+            long contentLength = -1L;
+            boolean chunked = false;
+            while (true) {
+                String line = readLine(in);
+                if (line == null || line.isEmpty()) break;
+                int colon = line.indexOf(':');
+                if (colon <= 0) continue;
+                String key = line.substring(0, colon).trim();
+                String val = line.substring(colon + 1).trim();
+                if ("Content-Length".equalsIgnoreCase(key)) {
+                    try { contentLength = Long.parseLong(val); } catch (Throwable ignored) { }
+                } else if ("Transfer-Encoding".equalsIgnoreCase(key)
+                        && val.toLowerCase(Locale.ROOT).contains("chunked")) {
+                    chunked = true;
+                }
+            }
+            InputStream bodyStream = in;
+            if (chunked) bodyStream = new ChunkedInputStream(in);
+            else if (contentLength >= 0) bodyStream = new LimitedInputStream(in, contentLength);
+            return new RawHttpResponse(s, code, bodyStream, contentLength);
+        } catch (Throwable t) {
+            try { s.close(); } catch (Throwable ignored) { }
+            throw t;
+        }
+    }
+
+    private String httpGetRaw(String url) {
+        RawHttpResponse r = null;
+        try {
+            r = rawHttpRequest(url, "GET", null, null, 8000, 8000);
+            if (r == null || r.code < 200 || r.code >= 300) return "";
+            return new String(readAll(r.body), StandardCharsets.UTF_8);
         } catch (Throwable ignored) { return ""; }
-        finally { if (c != null) c.disconnect(); }
+        finally { if (r != null) r.close(); }
     }
 
     private byte[] httpGetBytes(String url) {
-        java.net.HttpURLConnection c = null;
+        RawHttpResponse r = null;
         try {
-            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setConnectTimeout(8000); c.setReadTimeout(8000);
-            return readAll(c.getInputStream());
+            r = rawHttpRequest(url, "GET", null, null, 8000, 8000);
+            if (r == null || r.code < 200 || r.code >= 300) return null;
+            return readAll(r.body);
         } catch (Throwable ignored) { return null; }
-        finally { if (c != null) c.disconnect(); }
+        finally { if (r != null) r.close(); }
     }
 
     private boolean httpPostUrl(String url, byte[] body) {
@@ -2006,35 +2161,30 @@ public final class LanCore {
     }
 
     private boolean httpPostUrl(String url, byte[] body, int readTimeout) {
-        java.net.HttpURLConnection c = null;
+        RawHttpResponse r = null;
         try {
-            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setRequestMethod("POST"); c.setDoOutput(true);
-            // 文件分片可达 4MB，慢速 Wi-Fi 下 8 秒读超时会误判失败。
-            c.setConnectTimeout(8000); c.setReadTimeout(readTimeout);
-            c.setFixedLengthStreamingMode(body.length);
-            c.connect();
-            try (OutputStream os = c.getOutputStream()) { os.write(body); }
-            return c.getResponseCode() == 200;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "application/octet-stream");
+            r = rawHttpRequest(url, "POST", body, headers, 8000, readTimeout);
+            if (r == null) return false;
+            // 读完小响应体，避免服务端写响应时连接提前关闭留下 broken pipe。
+            try { readAll(r.body); } catch (Throwable ignored) { }
+            return r.code == 200;
         } catch (Throwable ignored) { return false; }
-        finally { if (c != null) c.disconnect(); }
+        finally { if (r != null) r.close(); }
     }
 
     /** POST JSON 并返回 200 响应体；非 200/网络失败返回 null。 */
     private String httpPostRaw(String url, byte[] body) {
-        java.net.HttpURLConnection c = null;
+        RawHttpResponse r = null;
         try {
-            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setRequestMethod("POST"); c.setDoOutput(true);
-            c.setConnectTimeout(8000); c.setReadTimeout(15000);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            c.setFixedLengthStreamingMode(body.length);
-            c.connect();
-            try (OutputStream os = c.getOutputStream()) { os.write(body); }
-            if (c.getResponseCode() != 200) return null;
-            return new String(readAll(c.getInputStream()), StandardCharsets.UTF_8);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "application/json; charset=utf-8");
+            r = rawHttpRequest(url, "POST", body, headers, 8000, 15000);
+            if (r == null || r.code != 200) return null;
+            return new String(readAll(r.body), StandardCharsets.UTF_8);
         } catch (Throwable ignored) { return null; }
-        finally { if (c != null) c.disconnect(); }
+        finally { if (r != null) r.close(); }
     }
 
     // ---------------- 工具 ----------------

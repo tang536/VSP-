@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import MeNetworkPanel from './MeNetworkPanel.tsx'
 import './App.css'
 
 type Format = {
@@ -384,10 +385,11 @@ function App() {
     inboundHandled.current = true
     const params = new URLSearchParams(location.search)
     const rawUrl = (params.get('url') || '').trim()
-    const rawText = (params.get('text') || '').trim()
+    const rawText = (params.get('text') || params.get('title') || '').trim()
     if (!rawUrl && !rawText) return
     params.delete('url')
     params.delete('text')
+    params.delete('title')
     const rest = params.toString()
     try {
       window.history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash)
@@ -442,6 +444,7 @@ function App() {
     const t = setInterval(refreshTasks, 1000)
     return () => clearInterval(t)
   }, [])
+
 
   useEffect(() => {
     if (page === 'me') refreshSyncStatus()
@@ -2005,6 +2008,8 @@ function App() {
               </div>
             )}
           </section>
+
+          <MeNetworkPanel setToast={setToast} iconBolt={Icon.bolt} iconClose={Icon.close} />
 
           <section className="me-section">
             <div className="section-head">

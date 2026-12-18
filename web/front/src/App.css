@@ -530,6 +530,59 @@ button { font-family: inherit; touch-action: manipulation; }
   background: var(--surface-2);
 }
 .sync-device.paired { border-color: var(--accent); }
+.sync-device.paused { opacity: 0.72; }
+
+/* ---------- 代理 / Cookie / 订阅 / 定时下载 ---------- */
+.setting-input {
+  flex: 0 1 280px;
+  min-width: 140px;
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.cookie-row {
+  padding: 0;
+  background: transparent;
+}
+.cookie-row:hover { background: transparent; }
+.cookie-domains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cookie-domain {
+  font-size: 11px;
+  color: var(--ink-dim);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  padding: 2px 7px;
+  border-radius: 999px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cookie-file {
+  font-size: 12px;
+  color: var(--ink-dim);
+  max-width: 100%;
+}
+.cookie-area {
+  min-height: 200px;
+}
+.sub-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sub-form .sync-input { flex: 1 1 220px; min-width: 150px; }
+.sub-form .sub-title-input { flex: 1 1 130px; }
+.sub-form .sched-time-input { flex: 0 1 190px; }
+.sub-form .setting-select { min-height: 36px; }
+.sub-item { align-items: flex-start; }
+.sub-item .sync-actions { flex-wrap: wrap; justify-content: flex-end; }
+.sub-card .sync-device-sub { line-height: 1.5; word-break: break-word; }
 
 .me-footer {
   text-align: center;

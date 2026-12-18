@@ -183,6 +183,15 @@ jobs:
           echo "::error::Failed to push apk/dist/latest.json to main"
           exit 1
 
+      - name: Sync Gitee main
+        if: env.GITEE_TOKEN != ''
+        shell: bash
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python .github/scripts/gitee_sync.py
+
       - name: Remove signing material
         if: always()
         shell: bash

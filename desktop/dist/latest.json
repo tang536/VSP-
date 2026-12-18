@@ -9,5 +9,9 @@
     "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi",
     "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.1"
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.1",
+  "signature": {
+    "alg": "ES256",
+    "value": "MEUCIQCtPOe53VhtUxBvHjn5wGJ1r3Bxda52D1MXKYgoCkVEyAIgUAqp/jnck7mAbLVT5xGdTfJbyp0cHqR3aSPz88qEdeQ="
+  }
 }

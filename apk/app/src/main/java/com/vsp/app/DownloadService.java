@@ -55,6 +55,7 @@ public class DownloadService extends Service {
     private ScheduledExecutorService poller;
     private PowerManager.WakeLock wakeLock;
     private boolean foreground;
+    private volatile boolean timedOut;
     private boolean sawWork;
     private long emptySince;
     private int lastPercent = -2;
@@ -232,6 +233,7 @@ public class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        timedOut = false;
         // startForeground 必须在 startForegroundService 后 5 秒内调用；
         // 后续重复 start 只刷新通知，不重复登记前台服务。
         if (!foreground) {
@@ -247,6 +249,51 @@ public class DownloadService extends Service {
             }
         }
         return START_NOT_STICKY;
+    }
+
+    /**
+     * Android 15+ 对 dataSync 前台服务累计运行时长设限，超时会回调 onTimeout。
+     * 这里暂停所有运行中的任务并主动退出前台，保留队列进度，用户回到前台后可手动继续。
+     */
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        handleForegroundTimeout();
+    }
+
+    @Override
+    public void onTimeout(int startId) {
+        handleForegroundTimeout();
+    }
+
+    private void handleForegroundTimeout() {
+        if (timedOut) return;
+        timedOut = true;
+        releaseWakeLock();
+        try {
+            Python py = Python.getInstance();
+            JSONArray arr = new JSONArray(py.getModule("vsp").callAttr("get_tasks").toString());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if ("running".equals(o.optString("status", ""))) {
+                    try {
+                        py.getModule("vsp").callAttr("pause_task", o.optString("taskId", ""));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {
+        }
+        foreground = false;
+        stopSelf();
     }
 
     /**
@@ -504,7 +551,17 @@ public class DownloadService extends Service {
 
     private void startForegroundCompat(Notification n) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            try {
+                startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } catch (Throwable t) {
+                // 个别 ROM 不认 dataSync 类型，退化成普通前台服务；仍失败则交给外层停止服务。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    stopForeground(true);
+                }
+                startForeground(NOTI_ID, n);
+            }
         } else {
             startForeground(NOTI_ID, n);
         }

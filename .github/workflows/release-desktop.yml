@@ -102,6 +102,19 @@ jobs:
           cp "$MSI" "$RUNNER_TEMP/release/"
           cp desktop/dist/latest.json "$RUNNER_TEMP/release/latest.json"
 
+      - name: Sign desktop update index
+        shell: bash
+        env:
+          VSP_INDEX_PRIVATE_KEY: ${{ secrets.VSP_INDEX_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VSP_INDEX_PRIVATE_KEY" ]; then
+            echo "::error::Missing repository secret VSP_INDEX_PRIVATE_KEY (ES256 PEM for desktop update index)."
+            exit 1
+          fi
+          python .github/scripts/release.py sign-index --index desktop/dist/latest.json
+          cp desktop/dist/latest.json "$RUNNER_TEMP/release/latest.json"
+
       - name: Create GitHub Release
         shell: bash
         env:
@@ -157,6 +170,15 @@ jobs:
           done
           echo "::error::Failed to push desktop/dist/latest.json to main"
           exit 1
+
+      - name: Sync Gitee main
+        if: env.GITEE_TOKEN != ''
+        shell: bash
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python .github/scripts/gitee_sync.py
 
       - name: Remove signing material
         if: always()

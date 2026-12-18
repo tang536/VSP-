@@ -1,4 +1,4 @@
-const DEFAULTS = { mode: "web", baseUrl: "http://127.0.0.1/" };
+const DEFAULTS = { mode: "web", baseUrl: "http://127.0.0.1/", port: 80 };
 const MENU_ID = "vsp-parse";
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -13,18 +13,29 @@ chrome.runtime.onInstalled.addListener(() => {
 
 function firstUrl(text) {
   const match = String(text || "").match(/https?:\/\/[^\s<>"']+/i);
-  return match ? match[0].replace(/[.,;:!?)\]}，。！？；：]+$/g, "") : "";
+  return match ? match[0].replace(/[.,;:!?)\]}，。；：！？）】》”’]+$/g, "") : "";
 }
 
-function normalizeBase(value) {
+function normalizeBase(value, port) {
   let base = String(value || DEFAULTS.baseUrl).trim();
   if (!/^https?:\/\//i.test(base)) base = "http://" + base;
   if (!base.endsWith("/")) base += "/";
-  return base;
+  try {
+    const url = new URL(base);
+    const p = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULTS.port;
+    url.port = String(p);
+    url.hash = "";
+    return url.toString();
+  } catch (_) {
+    return DEFAULTS.baseUrl;
+  }
 }
 
 async function openVsp(rawUrl, rawText) {
-  const settings = await chrome.storage.sync.get(DEFAULTS);
+  const [settings, local] = await Promise.all([
+    chrome.storage.sync.get(DEFAULTS),
+    chrome.storage.local.get({ token: "" })
+  ]);
   const text = String(rawText || "").slice(0, 4000);
   const url = firstUrl(rawUrl) || (rawUrl || "").trim();
   if (!url && !text) return;
@@ -37,17 +48,20 @@ async function openVsp(rawUrl, rawText) {
     return;
   }
 
-  const base = normalizeBase(settings.baseUrl);
+  const base = normalizeBase(settings.baseUrl, settings.port);
   const params = new URLSearchParams();
   if (url) params.set("url", url);
   if (text && text !== url) params.set("text", text);
   if (!params.toString()) return;
-  const target = base + (base.includes("?") ? "&" : "?") + params.toString();
+  const token = String(local.token || "").trim();
+  // 令牌只放在 URL 片段里，不上传到服务器日志；前端读取后立即从地址栏清除。
+  let target = base + "?" + params.toString();
+  if (token) target += "#token=" + encodeURIComponent(token);
 
-  // 已经有打开的 VSP Web 标签页时复用它，避免每次新开一堆标签页。
+  // 已经打开过 VSP Web 标签页时复用并更新地址，避免每次新开一堆标签页。
   try {
-    const tabs = await chrome.tabs.query({ url: base.replace(/\/$/, "") + "*" });
-    const existing = tabs.find((tab) => tab.id != null);
+    const tabs = await chrome.tabs.query({});
+    const existing = tabs.find((tab) => tab.id != null && String(tab.url || "").startsWith(base));
     if (existing) {
       await chrome.tabs.update(existing.id, { url: target, active: true });
       if (existing.windowId != null) {
@@ -56,7 +70,7 @@ async function openVsp(rawUrl, rawText) {
       return;
     }
   } catch (_) {
-    // 查询失败时退回新开标签页
+    // 查询失败时回退到新开标签页
   }
   await chrome.tabs.create({ url: target });
 }

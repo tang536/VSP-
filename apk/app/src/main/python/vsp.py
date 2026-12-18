@@ -184,6 +184,191 @@ def _cookie_header_for(target):
     return "; ".join(pairs)
 
 
+def _valid_cookie_domain(domain):
+    if not domain or len(domain) > 255 or ".." in domain:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in domain):
+        return False
+    if any(ch in "/\\:;=,@?#\'\"[]" for ch in domain):
+        return False
+    return bool(domain.lstrip("."))
+
+
+def _valid_cookie_name(name):
+    if not name or len(name) > 256:
+        return False
+    return not any(ch in "=;,\t\r\n" or ord(ch) < 32 or ord(ch) == 127 for ch in name)
+
+
+def _valid_cookie_value(value):
+    return len(value) <= 8192 and "\r" not in value and "\n" not in value and "\x00" not in value
+
+
+def _valid_cookie_path(path):
+    if not path:
+        return True
+    return path.startswith("/") and len(path) <= 1024 and "\r" not in path and "\n" not in path
+
+
+def _normalize_cookie_expiry(value):
+    try:
+        expires = int(float(value or 0))
+    except Exception:
+        return 0
+    if expires > 100000000000:
+        expires //= 1000
+    return expires
+
+
+def parse_cookie_entries(text):
+    """Parse Netscape cookies.txt (including #HttpOnly_ lines) or JSON cookie exports.
+
+    Returns (entries, skipped). Each entry has domain/include_subdomains/path/secure/
+    expires/name/value/httponly fields; cookie values are never logged.
+    """
+    entries = []
+    skipped = 0
+    raw = (text or "").strip()
+    if not raw:
+        return entries, skipped
+    data = None
+    if raw[0] in "[{":
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = None
+    if isinstance(data, dict):
+        data = data.get("cookies") or data.get("Cookies") or []
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            domain = str(item.get("domain") or "").strip()
+            name = str(item.get("name") or "").strip()
+            value = str(item.get("value") or "")
+            path = str(item.get("path") or "/").strip() or "/"
+            if (not _valid_cookie_domain(domain) or not _valid_cookie_name(name)
+                    or not _valid_cookie_value(value) or not _valid_cookie_path(path)):
+                skipped += 1
+                continue
+            expires = _normalize_cookie_expiry(item.get("expirationDate") or item.get("expires"))
+            entries.append({
+                "domain": domain,
+                "include_subdomains": bool((item.get("hostOnly") is False) or domain.startswith(".")),
+                "path": path,
+                "secure": bool(item.get("secure")),
+                "expires": expires,
+                "name": name,
+                "value": value,
+                "httponly": bool(item.get("httpOnly")),
+            })
+        return entries, skipped
+    for line in raw.splitlines():
+        line = line.rstrip("\r")
+        httponly = False
+        if line.startswith("#HttpOnly_"):
+            httponly = True
+            line = line[len("#HttpOnly_"):]
+        elif not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 7:
+            skipped += 1
+            continue
+        domain = (parts[0] or "").strip()
+        path = (parts[2] or "/").strip() or "/"
+        name = (parts[5] or "").strip()
+        value = (parts[6] or "").strip()
+        if (not _valid_cookie_domain(domain) or not _valid_cookie_name(name)
+                or not _valid_cookie_value(value) or not _valid_cookie_path(path)):
+            skipped += 1
+            continue
+        entries.append({
+            "domain": domain,
+            "include_subdomains": parts[1].strip().upper() == "TRUE" or domain.startswith("."),
+            "path": path,
+            "secure": parts[3].strip().upper() == "TRUE",
+            "expires": _normalize_cookie_expiry(parts[4]),
+            "name": name,
+            "value": value,
+            "httponly": httponly,
+        })
+    return entries, skipped
+
+
+def normalize_cookie_text(text):
+    """Normalise imported cookies to Netscape cookies.txt; returns (text, entries, skipped)."""
+    entries, skipped = parse_cookie_entries(text)
+    lines = []
+    for e in entries:
+        prefix = "#HttpOnly_" if e.get("httponly") else ""
+        domain = e["domain"]
+        flag = "TRUE" if (e.get("include_subdomains") or domain.startswith(".")) else "FALSE"
+        secure = "TRUE" if e.get("secure") else "FALSE"
+        lines.append("\t".join([
+            prefix + domain, flag, e.get("path") or "/", secure,
+            str(e.get("expires") or 0), e["name"], e["value"],
+        ]))
+    body = "\n".join(lines) + ("\n" if lines else "")
+    return body, entries, skipped
+
+
+def _cookie_stats_dict(entries, skipped=0):
+    now = time.time()
+    domains = {}
+    expired = 0
+    for e in entries:
+        domain = e["domain"].lstrip(".").lower()
+        domains[domain] = domains.get(domain, 0) + 1
+        if e.get("expires") and e["expires"] < now:
+            expired += 1
+    return {
+        "count": len(entries),
+        "expired": expired,
+        "skipped": skipped,
+        "domains": [{"domain": d, "count": c}
+                    for d, c in sorted(domains.items(), key=lambda kv: (-kv[1], kv[0]))],
+    }
+
+
+def cookie_stats(source):
+    """Return JSON stats for a cookies.txt file path or raw cookie text (no values leaked)."""
+    if isinstance(source, os.PathLike):
+        source = os.fspath(source)
+    text = source
+    if isinstance(source, str) and len(source) < 1024 and os.path.isfile(source):
+        try:
+            with open(source, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+        except Exception:
+            text = ""
+    entries, skipped = parse_cookie_entries(text or "")
+    return json.dumps(_cookie_stats_dict(entries, skipped), ensure_ascii=False)
+
+
+def import_cookies(text, dest_path):
+    """Atomically write normalised cookies to dest_path and return JSON stats."""
+    if not dest_path:
+        raise Exception("Cookie 文件路径为空")
+    normalized, entries, skipped = normalize_cookie_text(text)
+    if not entries:
+        raise Exception("没有可用的 Cookie 条目（需要 Netscape cookies.txt 或浏览器导出的 JSON）")
+    parent = os.path.dirname(os.path.abspath(dest_path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = dest_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(normalized)
+    os.replace(tmp, dest_path)
+    try:
+        os.chmod(dest_path, 0o600)
+    except Exception:
+        pass
+    data = _cookie_stats_dict(entries, skipped)
+    data["saved"] = len(entries)
+    return json.dumps(data, ensure_ascii=False)
+
+
 def set_speed_limit(kbps):
     try:
         _speed_limit_kbps[0] = max(0, int(kbps or 0))

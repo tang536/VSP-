@@ -27,4 +27,8 @@
     <EmbeddedResource Include="..\..\..\version.json" LogicalName="VSP.Version.json" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="VSP.Core.Tests" />
+  </ItemGroup>
+
 </Project>

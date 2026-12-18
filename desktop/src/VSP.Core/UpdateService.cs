@@ -94,12 +94,24 @@ public sealed class UpdateService
         url.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ||
         url.Contains(".msi?", StringComparison.OrdinalIgnoreCase);
 
-    private static UpdateInfo? Parse(string source, string json)
+    internal static UpdateInfo? Parse(string source, string json)
     {
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+
+            // 自家 raw 索引必须带有效签名（防止索引被篡改后把下载指向恶意安装包）；
+            // Release API 响应没有签名字段，保持原有行为；若响应带签名则同样必须校验通过。
+            var isRawIndex = source == DesktopIndex || source == GithubIndex;
+            if (UpdateIndexSignature.HasSignature(root))
+            {
+                if (!UpdateIndexSignature.Verify(root)) return null;
+            }
+            else if (isRawIndex)
+            {
+                return null;
+            }
 
             // 桌面版索引必须写 platform=desktop/windows；带 apk 字段而没有 msi 字段的一律是 App 更新。
             var platform = Str(root, "platform");

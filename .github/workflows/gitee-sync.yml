@@ -1,0 +1,44 @@
+name: Sync Gitee main
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "version.json"
+      - "apk/dist/latest.json"
+      - "desktop/dist/latest.json"
+      - "README.md"
+      - ".github/scripts/gitee_sync.py"
+      - ".github/workflows/gitee-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mirror whitelisted files to Gitee main
+        if: env.GITEE_TOKEN != ''
+        run: python .github/scripts/gitee_sync.py
+
+      - name: Gitee token not configured
+        if: env.GITEE_TOKEN == ''
+        run: echo "GITEE_TOKEN secret is not configured; skipping Gitee main sync."

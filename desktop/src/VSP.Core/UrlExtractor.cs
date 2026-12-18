@@ -6,7 +6,7 @@ namespace VSP.Core;
 public static class UrlExtractor
 {
     private static readonly Regex HttpUrl = new(
-        @"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"https?://[^\s<>""'，。；！？、）】》”’]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static string FirstHttpUrl(string? text)
     {

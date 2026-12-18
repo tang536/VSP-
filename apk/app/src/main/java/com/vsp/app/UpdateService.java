@@ -103,6 +103,7 @@ public class UpdateService extends Service {
     private static volatile String expectedSha256 = "";
 
     private volatile boolean destroyed = false;
+    private volatile boolean timedOut = false;
     private volatile long lastDataAt = 0L;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -300,6 +301,10 @@ public class UpdateService extends Service {
             return START_NOT_STICKY;
         }
 
+        boolean wasTimedOut = timedOut;
+        timedOut = false;
+        destroyed = false;
+        if (wasTimedOut) downloadGeneration.incrementAndGet();
         String url = intent == null ? null : intent.getStringExtra(EXTRA_URL);
         String urlsRaw = intent == null ? null : intent.getStringExtra(EXTRA_URLS);
         java.util.List<String> sources = splitUrls(urlsRaw);
@@ -401,6 +406,36 @@ public class UpdateService extends Service {
         unregisterConditionMonitor();
         releaseWakeLock();
         super.onDestroy();
+    }
+
+    /**
+     * Android 15+ dataSync 前台服务达到系统时长上限时回调。
+     * 保留 .part 与持久化的下载状态，关闭连接后退出前台服务；用户再次点「继续下载」
+     * 会从断点续传，而不是把任务标记为失败或删除已下载分片。
+     */
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        handleForegroundTimeout();
+    }
+
+    @Override
+    public void onTimeout(int startId) {
+        handleForegroundTimeout();
+    }
+
+    private void handleForegroundTimeout() {
+        if (timedOut) return;
+        timedOut = true;
+        running = false;
+        destroyed = true;
+        closeQuietly();
+        releaseWakeLock();
+        errorText = "后台下载已达到系统时长上限，已暂停并保留已下载部分，点继续下载可续传";
+        try {
+            stopFg(true);
+        } catch (Throwable ignored) {
+        }
+        stopSelf();
     }
 
     // ------------------------------------------------------------ 下载

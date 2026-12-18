@@ -56,10 +56,23 @@ public final class LanPrepareService extends Service {
                     .setContentIntent(pi)
                     .setOngoing(true)
                     .build();
-            if (Build.VERSION.SDK_INT >= 29)
-                startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-            else
+            boolean started = false;
+            try {
+                if (Build.VERSION.SDK_INT >= 29)
+                    startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                else
+                    startForeground(NOTI_ID, n);
+                started = true;
+            } catch (Throwable ignored) {
+                try {
+                    stopForeground(true);
+                } catch (Throwable ignored2) {
+                }
+            }
+            if (!started) {
+                // 系统拒绝 dataSync 前台服务时，回退为普通前台服务；仍失败则停止服务。
                 startForeground(NOTI_ID, n);
+            }
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, TIMEOUT_MS);
         } catch (Throwable t) {
@@ -67,6 +80,25 @@ public final class LanPrepareService extends Service {
             return START_NOT_STICKY;
         }
         return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        handleForegroundTimeout();
+    }
+
+    @Override
+    public void onTimeout(int startId) {
+        handleForegroundTimeout();
+    }
+
+    private void handleForegroundTimeout() {
+        main.removeCallbacks(timeout);
+        try {
+            stopForeground(true);
+        } catch (Throwable ignored) {
+        }
+        stopSelf();
     }
 
     @Override

@@ -1,0 +1,20 @@
+{
+  "publicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2M0S6lxn8vigDBEkiT7c+mdUxNbO3mvhO98ilcgQqX+lqJ0tKjYMDKmk1sfJ7Uso0+GZ1mJ/LmltaJwxClsPSA==",
+  "index": {
+    "platform": "desktop",
+    "version": "1.7.1",
+    "msi": "dist/Toolbox-Setup-v1.7.1.msi",
+    "size": 76579836,
+    "sha256": "0e17b22641e8c1c7fed1ef12faf658562a83c7ba40724867d4bcf0b06599118d",
+    "notes": "line1\n\"quoted\" \\ backslash\t中文",
+    "mirrors": [
+      "https://example.com/a.msi",
+      "dist/a.msi"
+    ],
+    "page": "https://example.com",
+    "signature": {
+      "alg": "ES256",
+      "value": "MEUCIQDHA5l+Aglk+Tmnyp5izZJUQdlljlhQDVATO+hB/9k0KwIgKPq0L6u3hQb39CZH91g8202jSBt9fovtR4AaZNMP7Co="
+    }
+  }
+}
