@@ -84,6 +84,31 @@ class EngineNamingAndRulesTests(unittest.TestCase):
         described = vsp.describe_rules()
         self.assertTrue(any(r.get("name") == "regex rule" for r in described))
 
+    def test_state_dir_isolated_from_download_dir_and_cli_control(self):
+        import subprocess
+        state = os.path.join(self.base, "engine")
+        download = os.path.join(self.base, "download")
+        os.makedirs(download, exist_ok=True)
+        vsp.set_state_dir(state)
+        vsp.set_private_dir(download)
+        self.addCleanup(lambda: (vsp.set_state_dir(""), vsp.set_private_dir("")))
+        vsp.save_user_rules([{"name": "state rule", "hosts": ["example.org"]}])
+        self.assertTrue(os.path.isfile(os.path.join(state, "vsp_rules.json")))
+        self.assertFalse(os.path.exists(os.path.join(download, "vsp_rules.json")))
+        self.assertEqual(vsp._internal_dir(), state)
+
+        cli = ROOT / "web" / "back" / "python" / "vsp_cli.py"
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["VSP_STATE_DIR"] = state
+        proc = subprocess.run(
+            [sys.executable, str(cli), "pause", "12345", download],
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(state, "vsp_control.json")))
+        self.assertFalse(os.path.exists(os.path.join(download, "vsp_control.json")))
+
 
 if __name__ == "__main__":
     unittest.main()

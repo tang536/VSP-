@@ -18,6 +18,7 @@ except Exception:
 # 原来的 os.makedirs(DOWNLOAD_DIR) 在导入时就抛 PermissionError，
 # 导致 Chaquopy 初始化失败、App 一启动就报错。
 _private_dir = None
+_state_dir = None
 _cached_dir = None
 
 VIDEO_AUDIO_EXTS = ('.mp4', '.webm', '.mkv', '.mov', '.m4v', '.avi', '.3gp', '.flv', '.ts',
@@ -497,7 +498,55 @@ def set_private_dir(path):
     return get_download_dir()
 
 
+def set_state_dir(path):
+    """桌面命令行等宿主可单独指定引擎状态文件目录，避免与下载目录混在一起。"""
+    global _state_dir
+    _state_dir = (path or "").strip() or None
+    return _internal_dir()
+
+
+def default_state_dir():
+    """桌面命令行默认的引擎状态目录（%APPDATA%\\VSP解析\\engine 等）。"""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "VSP解析", "engine")
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(base, "VSP解析", "engine")
+
+
 _LEGACY_STATE_FILES = ("vsp_tasks.json", "vsp_rules.json", "vsp_control.json", "vsp_douyin.json")
+
+
+def _migrate_state_from(dl, target=None):
+    """把旧版本落在下载目录的引擎状态文件搬到当前状态目录（不覆盖已有文件）。"""
+    target = target or _internal_dir()
+    moved = 0
+    try:
+        if not dl or not os.path.isdir(dl):
+            return 0
+        if os.path.abspath(dl) == os.path.abspath(target):
+            return 0
+        for name in _LEGACY_STATE_FILES:
+            src = os.path.join(dl, name)
+            if not os.path.exists(src):
+                continue
+            dst = os.path.join(target, name)
+            try:
+                if not os.path.exists(dst):
+                    shutil.move(src, dst)
+                else:
+                    os.remove(src)
+                moved += 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return moved
+
+
+def migrate_state_from(directory):
+    """宿主可显式指定旧下载目录，把遗留的 vsp_tasks.json 等迁移到状态目录。"""
+    return _migrate_state_from(directory, _internal_dir())
 
 
 def _migrate_legacy_state_files():
@@ -509,22 +558,7 @@ def _migrate_legacy_state_files():
         os.path.join(os.path.expanduser("~"), "Downloads", "VSP解析"),
     ]
     for dl in candidates:
-        try:
-            if not dl or not os.path.isdir(dl):
-                continue
-            if os.path.abspath(dl) == os.path.abspath(target):
-                continue
-            for name in _LEGACY_STATE_FILES:
-                src = os.path.join(dl, name)
-                if not os.path.exists(src):
-                    continue
-                dst = os.path.join(target, name)
-                if not os.path.exists(dst):
-                    shutil.move(src, dst)
-                else:
-                    os.remove(src)
-        except Exception:
-            continue
+        _migrate_state_from(dl, target)
 
 
 def get_download_dir():
@@ -2731,6 +2765,9 @@ _watchdog_started = [False]
 # 多出来的任务在队列里显示「排队等待下载…」，取消 / 暂停照样有效。
 _DOWNLOAD_CONCURRENCY = 2
 _download_slots = threading.Semaphore(_DOWNLOAD_CONCURRENCY)
+# 网络抖动类失败在任务层自动重试（退避 2s / 6s）；取消、空间不足、解析失败不重试。
+_AUTO_RETRY_MAX = 2
+_AUTO_RETRY_DELAYS = (2.0, 6.0)
 
 
 def _take_download_slot(tid):
@@ -2765,7 +2802,9 @@ def _internal_dir():
     绝不能回落到下载目录：那会让用户在本机媒体、文件页甚至系统下载里
     看到一个凭空出现的 vsp_tasks.json，还会被当成可删除的用户文件。
     """
-    if _private_dir:
+    if _state_dir:
+        base = _state_dir
+    elif _private_dir:
         base = _private_dir
     elif os.name == "nt":
         base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "VSP解析")
@@ -2826,6 +2865,11 @@ def flush_tasks():
 def restore_tasks():
     """启动时恢复队列；上次运行被中断的任务改成可原地重试的失败态。"""
     global task_counter
+    # 启动时顺手清理上次崩溃 / 断电留下的临时分片和过期 HLS 缓存。
+    try:
+        cleanup_temp_artifacts(24)
+    except Exception:
+        pass
     path = _tasks_file()
     if not path or not os.path.exists(path):
         return "0"
@@ -3369,6 +3413,7 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
     empty_streak = 0
     total = 0
     start_time = time.time()
+    space_checked = False
     while True:
         _wait_if_paused(tid)
         _check_abort(tid)
@@ -3397,6 +3442,9 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                 else:
                     mode = "wb"
                     total = clen
+                if total and not space_checked:
+                    _ensure_free_space(dest, total)
+                    space_checked = True
                 with open(dest, mode) as f:
                     while True:
                         _wait_if_paused(tid)
@@ -3411,8 +3459,12 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                         _touch(tid)
                         if on_progress:
                             on_progress(done, total)
-                if total and done < total:
-                    raise http.client.IncompleteRead(b"", total - done)
+                if total and done != total:
+                    if done < total:
+                        raise http.client.IncompleteRead(b"", total - done)
+                    raise Exception("下载大小异常（期望 %d，实际 %d）" % (total, done))
+            if done <= 0 or not os.path.exists(dest) or os.path.getsize(dest) <= 0:
+                raise Exception("下载文件为空，请重试")
             return dest
         except Exception as e:
             attempts += 1
@@ -3459,12 +3511,95 @@ def _fatal_transfer_error(exc):
     return text == "已取消" or text.startswith("网络长时间无响应")
 
 
+def _ensure_free_space(path, needed_bytes=0, label=""):
+    """下载前检查目标/临时目录剩余空间；空间不足时给出明确错误而不是写到一半失败。"""
+    try:
+        base = path if os.path.isdir(path) else (os.path.dirname(path) or ".")
+        os.makedirs(base, exist_ok=True)
+        free = shutil.disk_usage(base).free
+    except Exception:
+        return
+    if needed_bytes and needed_bytes > 0:
+        required = int(needed_bytes * 1.05) + 24 * 1024 * 1024
+    else:
+        required = 32 * 1024 * 1024
+    if free < required:
+        where = label or "目标目录"
+        raise Exception("磁盘空间不足：%s需要 %s，当前可用 %s" %
+                        (where, human_size(required), human_size(free)))
+
+
+def _is_transient_download_error(exc):
+    """网络抖动类错误允许自动重试一次；取消 / 空间不足 / 解析失败不重试。"""
+    text = str(exc or "")
+    if not text:
+        return False
+    if text in ("已取消",) or text.startswith(("网络长时间无响应", "磁盘空间不足",
+                                                 "保存失败", "该链接没有", "未找到媒体文件",
+                                                 "解析失败")):
+        return False
+    needles = ("超时", "timed out", "timeout", "无响应", "IncompleteRead", "连接",
+               "网络", "源站", "Remote end", "reset", "Connection", "Temporary",
+               "429", "502", "503", "504", "EOF", "Broken pipe", "下载文件为空")
+    return any(n in text for n in needles)
+
+
+def cleanup_temp_artifacts(max_age_hours=24):
+    """清理崩溃 / 断电留下的临时分片与过期 HLS 缓存，避免越积越大。"""
+    removed = 0
+    cutoff = time.time() - max(1.0, float(max_age_hours)) * 3600.0
+    targets = []
+    try:
+        targets.append(get_download_dir())
+    except Exception:
+        pass
+    try:
+        targets.append(os.path.join(_internal_dir(), "hls_cache"))
+    except Exception:
+        pass
+    for base in targets:
+        if not base or not os.path.isdir(base):
+            continue
+        is_hls_root = os.path.basename(base) == "hls_cache"
+        try:
+            entries = os.listdir(base)
+        except Exception:
+            continue
+        for name in entries:
+            path = os.path.join(base, name)
+            low = name.lower()
+            try:
+                if is_hls_root:
+                    if os.path.isdir(path) and os.path.getmtime(path) < cutoff:
+                        shutil.rmtree(path, ignore_errors=True)
+                        removed += 1
+                    continue
+                if os.path.isfile(path) and (low.endswith((".part", ".ytdl", ".tmp"))
+                                             or re.search(r"\.part\d+$", low)):
+                    if os.path.getmtime(path) < cutoff:
+                        os.remove(path)
+                        removed += 1
+            except Exception:
+                continue
+    return removed
+
+
+def _multi_connection_count(total):
+    if total >= 200 * 1024 * 1024:
+        return 8
+    if total >= 50 * 1024 * 1024:
+        return 6
+    if total >= 8 * 1024 * 1024:
+        return 4
+    return 2
+
+
 def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
-                       connections=_MULTI_CONNECTIONS):
+                       connections=0):
     """多连接分段下载；返回 True 表示完成，False 表示应退回单连接。
 
-    只在服务端明确支持 Range（206）时启动。任何一个分段失败都会停掉其余
-    连接并返回 False，由调用方用 `_http_stream` 从头续传，避免下出残缺文件。
+    只在服务端明确支持 Range（206）时启动。每个分段自身支持断点续传与重试，
+    分段失败时才停掉其余连接并返回 False，由调用方用 `_http_stream` 续传。
     """
     try:
         total, ranges = _probe_ranges(url, headers)
@@ -3472,7 +3607,13 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
         return False
     if not ranges or total < _MULTI_MIN_BYTES:
         return False
-    count = max(2, min(int(connections or 4), 8))
+    try:
+        _ensure_free_space(dest, total)
+    except Exception:
+        # 空间不足时直接走调用方的单连接路径？不行：单连接同样会失败，
+        # 这里返回 False 后 `_http_stream` 会再次检查并抛出明确错误。
+        return False
+    count = max(2, min(int(connections or _multi_connection_count(total)), 8))
     part_paths = [dest + ".part%d" % i for i in range(count)]
     for p in part_paths:
         try:
@@ -3516,34 +3657,60 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
 
     def worker(index, start, end):
         path = dest + ".part%d" % index
-        hdrs = {"User-Agent": UA, "Accept": "*/*"}
+        hdrs_base = {"User-Agent": UA, "Accept": "*/*"}
         if headers:
-            hdrs.update(headers)
-        hdrs["Range"] = "bytes=%d-%d" % (start, end)
+            hdrs_base.update(headers)
         try:
-            _wait_if_paused(tid)
-            _check_abort(tid)
-            req = urllib.request.Request(url, headers=hdrs)
-            with urllib.request.urlopen(req, timeout=30) as r:
-                if getattr(r, "status", 200) != 206:
-                    raise Exception("服务器未返回分段数据")
-                cr = r.headers.get("Content-Range") or ""
-                m = re.match(r"bytes\s+(\d+)-", cr)
-                if m and int(m.group(1)) != start:
-                    raise Exception("分段范围不匹配")
-                with open(path, "wb") as f:
-                    while start <= end:
-                        _wait_if_paused(tid)
-                        _check_abort(tid)
-                        piece = r.read(min(256 * 1024, end - start + 1))
-                        if not piece:
-                            break
-                        f.write(piece)
-                        start += len(piece)
-                        report(len(piece))
-                    f.flush()
-            if start <= end:
-                raise Exception("分段未接收完整")
+            with open(path, "wb") as f:
+                cur = start
+                attempts = 0
+                empty_streak = 0
+                while cur <= end:
+                    _wait_if_paused(tid)
+                    _check_abort(tid)
+                    if stop.is_set():
+                        return
+                    hdrs = dict(hdrs_base)
+                    hdrs["Range"] = "bytes=%d-%d" % (cur, end)
+                    got = 0
+                    try:
+                        req = urllib.request.Request(url, headers=hdrs)
+                        with urllib.request.urlopen(req, timeout=30) as r:
+                            if getattr(r, "status", 200) != 206:
+                                raise Exception("服务器未返回分段数据")
+                            cr = r.headers.get("Content-Range") or ""
+                            m = re.match(r"bytes\s+(\d+)-", cr)
+                            if m and int(m.group(1)) != cur:
+                                raise Exception("分段范围不匹配")
+                            while cur <= end:
+                                _wait_if_paused(tid)
+                                _check_abort(tid)
+                                if stop.is_set():
+                                    return
+                                piece = r.read(min(256 * 1024, end - cur + 1))
+                                if not piece:
+                                    break
+                                f.write(piece)
+                                cur += len(piece)
+                                got += len(piece)
+                                report(len(piece))
+                            f.flush()
+                        if cur <= end:
+                            raise Exception("分段未接收完整")
+                        return
+                    except Exception as e:
+                        if stop.is_set():
+                            return
+                        if _fatal_transfer_error(e):
+                            raise
+                        attempts += 1
+                        if got == 0:
+                            empty_streak += 1
+                        else:
+                            empty_streak = 0
+                        if empty_streak >= 4 or attempts >= 8:
+                            raise
+                        time.sleep(min(0.5 * attempts, 3))
         except Exception as e:
             if stop.is_set():
                 return
@@ -3563,10 +3730,17 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
             if fatal[0]:
                 raise errors[0]
             return False
-        with open(dest, "wb") as out:
-            for p in part_paths:
-                with open(p, "rb") as src:
-                    shutil.copyfileobj(src, out, 1024 * 1024)
+        try:
+            with open(dest, "wb") as out:
+                for p in part_paths:
+                    with open(p, "rb") as src:
+                        shutil.copyfileobj(src, out, 1024 * 1024)
+        except Exception:
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+            return False
         if os.path.getsize(dest) != total:
             try:
                 os.remove(dest)
@@ -4186,22 +4360,29 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
         raise Exception("下载已经取消")
 
     report_value(force=True)
-    with open(part, "wb") as f:
-        init_path = os.path.join(segdir, "init.bin")
-        if os.path.exists(init_path):
-            with open(init_path, "rb") as sf:
-                f.write(sf.read())
-        for index in range(total):
-            if not owner_me():
-                raise Exception("下载已经取消")
-            path = os.path.join(segdir, "%06d.bin" % index)
-            if not os.path.exists(path):
-                raise Exception("分片 %d 缺失，下载不完整" % (index + 1))
-            with open(path, "rb") as sf:
-                f.write(sf.read())
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(part, fpath)
+    try:
+        with open(part, "wb") as f:
+            init_path = os.path.join(segdir, "init.bin")
+            if os.path.exists(init_path):
+                with open(init_path, "rb") as sf:
+                    f.write(sf.read())
+            for index in range(total):
+                if not owner_me():
+                    raise Exception("下载已经取消")
+                path = os.path.join(segdir, "%06d.bin" % index)
+                if not os.path.exists(path):
+                    raise Exception("分片 %d 缺失，下载不完整" % (index + 1))
+                with open(path, "rb") as sf:
+                    f.write(sf.read())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, fpath)
+    except Exception:
+        try:
+            os.remove(part)
+        except Exception:
+            pass
+        raise
     if not owner_me():
         try:
             os.remove(fpath)
@@ -4332,6 +4513,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     abort_flags.pop(tid, None)
                     last_activity.pop(tid, None)
             return
+        auto_retry_delay = 0.0
         tmpdir = tempfile.mkdtemp()
         try:
             if format_id.startswith(IMG_PREFIX):
@@ -4478,19 +4660,42 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 if t is not None and t.get("status") == "error" \
                         and t.get("error") == "网络长时间无响应，请重试":
                     t["speed"] = ""
+                elif t is not None and t.get("status") != "error" \
+                        and not cancel_flags.get(tid) and not abort_flags.get(tid):
+                    tries = int(t.get("_autoRetries") or 0)
+                    if tries < _AUTO_RETRY_MAX and _is_transient_download_error(e) \
+                            and t.get("source") != "record":
+                        delay = _AUTO_RETRY_DELAYS[min(tries, len(_AUTO_RETRY_DELAYS) - 1)]
+                        t["_autoRetries"] = tries + 1
+                        t["error"] = ""
+                        t["speed"] = "网络波动，%d 秒后自动重试（%d/%d）…" % (
+                            int(delay), tries + 1, _AUTO_RETRY_MAX)
+                        if not pause_flags.get(tid) and t.get("status") != "paused":
+                            t["status"] = "running"
+                        auto_retry_delay = delay
+                        _write_tasks(_task_snapshot_locked(), True)
+                    else:
+                        t["status"] = "error"
+                        t["error"] = str(e)[:200]
+                        t["speed"] = ""
                 elif t is not None:
-                    t["status"] = "error"
-                    t["error"] = str(e)[:200]
+                    # 已取消 / 看门狗已写错误：只清掉旧速度，不覆盖更准确的状态
                     t["speed"] = ""
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
             _download_slots.release()
+            should_retry = False
             with task_lock:
                 t = tasks.get(tid)
                 # 当前这一轮仍是任务的主人，或任务已被删除：
                 # 都由此线程做最终清理。任务被删除时不能提前清取消标记，
                 # 否则下载线程下一次 wait_if_paused 看不到取消，会继续把整个文件下完。
                 cleanup = t is None or t.get("_worker") is worker_token
+                # 自动重试等待期间保留取消 / 暂停条件变量，交给定时重试线程收尾。
+                if cleanup and auto_retry_delay > 0 and t is not None \
+                        and not cancel_flags.get(tid) and not abort_flags.get(tid):
+                    cleanup = False
+                    should_retry = True
                 # 判断和清理必须同锁完成：如果先解锁再 pop，用户恰好在这中间点「重试」，
                 # 新线程刚建好的 pause_conds 会被旧线程删掉，「继续」就再也唤不醒。
                 if cleanup:
@@ -4500,8 +4705,65 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     cancel_flags.pop(tid, None)
                     abort_flags.pop(tid, None)
                     last_activity.pop(tid, None)
+            if should_retry:
+                threading.Thread(target=_auto_retry_later,
+                                 args=(tid, worker_token, auto_retry_delay,
+                                       url, format_id, title, needs_merge),
+                                 daemon=True).start()
 
     threading.Thread(target=do_download, daemon=True).start()
+
+
+def _auto_retry_cleanup_state(tid, expected_token):
+    with task_lock:
+        t = tasks.get(tid)
+        if t is not None and t.get("_worker") is not expected_token:
+            return
+        ydl_instances.pop(tid, None)
+        pause_flags.pop(tid, None)
+        pause_conds.pop(tid, None)
+        cancel_flags.pop(tid, None)
+        abort_flags.pop(tid, None)
+        last_activity.pop(tid, None)
+
+
+def _auto_retry_later(tid, expected_token, delay, url, format_id, title, needs_merge):
+    """网络抖动后的自动重试：等退避时间结束再重新启动同一任务；取消 / 删除立即生效。"""
+    new_token = None
+    deadline = time.time() + max(0.1, float(delay))
+    while True:
+        with task_lock:
+            t = tasks.get(tid)
+            if t is not None and t.get("_worker") is expected_token \
+                    and t.get("status") != "error" and not cancel_flags.get(tid) \
+                    and not abort_flags.get(tid):
+                if time.time() >= deadline and not pause_flags.get(tid) \
+                        and t.get("status") != "paused":
+                    new_token = object()
+                    t.update(_worker=new_token, status="running", progress=0,
+                             speed="", error="", total=0, downloaded=0)
+                    pause_conds.setdefault(tid, threading.Condition())
+                    last_activity[tid] = time.time()
+                    _write_tasks(_task_snapshot_locked(), True)
+                    break
+                last_activity[tid] = time.time()
+            else:
+                break
+        time.sleep(0.25)
+    if new_token is None:
+        _auto_retry_cleanup_state(tid, expected_token)
+        return
+    try:
+        _start_worker(tid, url, format_id, title, needs_merge, new_token)
+    except Exception:
+        with task_lock:
+            t = tasks.get(tid)
+            if t is not None and t.get("_worker") is new_token:
+                t["status"] = "error"
+                t["error"] = "自动重试失败"
+                t["speed"] = ""
+                _write_tasks(_task_snapshot_locked(), True)
+        _auto_retry_cleanup_state(tid, new_token)
 
 
 def retry_task(task_id):
@@ -4523,7 +4785,7 @@ def retry_task(task_id):
                 return "ok"
             worker_token = object()
             t.update(status="running", progress=0, speed="", filename="", error="",
-                     total=0, downloaded=0, _worker=worker_token)
+                     total=0, downloaded=0, _autoRetries=0, _worker=worker_token)
             cancel_flags[tid] = False
             pause_flags[tid] = False
             pause_conds[tid] = threading.Condition()

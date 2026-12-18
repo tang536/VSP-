@@ -14,6 +14,7 @@
 """
 import json
 import os
+import random
 import sys
 import time
 
@@ -30,6 +31,27 @@ else:
     sys.path.insert(0, HERE)
 
 import vsp  # noqa: E402
+
+
+def init_state(legacy_dir=""):
+    """把引擎状态（任务表 / 控制文件 / 规则）统一放到全局状态目录，不和下载目录混在一起。"""
+    try:
+        state_dir = os.environ.get("VSP_STATE_DIR") or vsp.default_state_dir()
+        vsp.set_state_dir(state_dir)
+        if legacy_dir:
+            # 老版本把任务/控制文件写在下载目录里，迁移到新的状态目录
+            vsp.migrate_state_from(legacy_dir)
+    except Exception:
+        pass
+
+
+def seed_task_counter():
+    """桌面端可能并发启动多个 CLI 进程，任务号随机起点避免控制文件里的任务号互相碰撞。"""
+    try:
+        vsp.task_counter[0] = max(int(vsp.task_counter[0]),
+                                  random.randint(100000, 999999999) * 10)
+    except Exception:
+        pass
 
 
 def install_patient_watchdog():
@@ -86,12 +108,14 @@ def cmd_parse(url, ttl=600, proxy="", cookie_file=""):
 def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
                  name_template="", media_id="", uploader="", source="",
                  proxy="", cookie_file=""):
+    init_state(out_dir or "")
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
     vsp.set_speed_limit(limit_kbps)
     vsp.set_network_options(proxy, cookie_file)
     install_patient_watchdog()
+    seed_task_counter()
     tid = vsp.start_download(page_url, format_id, title or "download",
                              media_id=media_id, uploader=uploader, source=source,
                              name_template=name_template)
@@ -148,11 +172,13 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
 
 def cmd_record(page_url, title, out_dir, proxy="", cookie_file=""):
     """录制 HLS 直播。进程持续输出任务状态，父进程取消时由控制文件让引擎收尾。"""
+    init_state(out_dir or "")
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
     vsp.set_network_options(proxy, cookie_file)
     install_patient_watchdog()
+    seed_task_counter()
     tid = vsp.start_record(page_url, title or "直播录制")
     last_state = None
     started = time.time()
@@ -208,6 +234,7 @@ def cmd_playlist(url, limit=200, proxy="", cookie_file=""):
 
 def cmd_danmaku(url, title, out_dir, name_template="", quality="", uploader="",
                 media_id="", source="bilibili"):
+    init_state(out_dir or "")
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
@@ -224,6 +251,7 @@ def cmd_danmaku(url, title, out_dir, name_template="", quality="", uploader="",
 
 def cmd_subtitles(url, title, lang, out_dir, name_template="", quality="", uploader="",
                   media_id="", source="", proxy="", cookie_file=""):
+    init_state(out_dir or "")
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         vsp.set_private_dir(out_dir)
@@ -253,9 +281,12 @@ def cmd_subtitles_list(url, proxy="", cookie_file=""):
 
 def cmd_control(action, out_dir, value=None):
     """暂停/继续/取消/限速：写控制文件，由正在下载的子进程轮询生效。"""
-    target_dir = out_dir or vsp.get_download_dir()
-    os.makedirs(target_dir, exist_ok=True)
-    path = os.path.join(target_dir, "vsp_control.json")
+    # 引擎统一从状态目录读取控制文件，控制命令也必须写到同一位置
+    init_state(out_dir)
+    path = vsp._control_file() or os.path.join(vsp._internal_dir(), "vsp_control.json")
+    target_dir = os.path.dirname(path)
+    if target_dir:
+        os.makedirs(target_dir, exist_ok=True)
     data = {}
     if os.path.exists(path):
         try:
@@ -297,9 +328,7 @@ def cmd_cookies(import_mode, src, dest=""):
 
 
 def cmd_rules(action, out_dir=None, value=None):
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-        vsp.set_private_dir(out_dir)
+    init_state(out_dir or "")
     if action == "rules":
         emit({"status": "ok", "rules": vsp.describe_rules()})
         return 0
@@ -329,6 +358,7 @@ def main(argv):
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
     cmd = argv[1]
+    init_state()
     if cmd == "parse":
         if len(argv) < 3:
             return 64
