@@ -180,6 +180,13 @@ jobs:
           set -euo pipefail
           python .github/scripts/gitee_sync.py
 
+      - name: Remove old releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: python .github/scripts/prune_releases.py
+
       - name: Remove signing material
         if: always()
         shell: bash

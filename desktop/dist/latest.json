@@ -1,17 +1,17 @@
 {
   "platform": "desktop",
-  "version": "1.7.1",
-  "msi": "dist/Toolbox-Setup-v1.7.1.msi",
+  "version": "1.7.2",
+  "msi": "dist/Toolbox-Setup-v1.7.2.msi",
   "size": 76579836,
   "sha256": "0e17b22641e8c1c7fed1ef12faf658562a83c7ba40724867d4bcf0b06599118d",
-  "notes": "- 安全：代理配置改用 Windows DPAPI 本机加密存储，旧明文配置启动时自动迁移\n- 系统整合：安装包注册 vsp:// 协议与资源管理器右键「用 VSP 解析」；冷启动、单实例转交与剪贴板监听均可识别分享文案中的第一条链接\n- 浏览器扩展与书签小工具：右键页面 / 链接 / 选中文本即可送到 Web 端或 vsp:// 桌面端，无需复制粘贴\n- 发布：工作流自动同步 Gitee Release，并附带 MSI 的 SHA-256 校验值",
+  "notes": "- 安全：更新索引改用 ECDSA P-256（ES256）签名，客户端内置公钥校验，拒绝未签名或篡改索引\n- 安全：更新包继续在下载后与安装前核对 SHA-256，发布工作流生成并签名最新索引\n- 功能：Web 端新增代理 / Cookie 管理、订阅更新、定时下载与 PWA 分享目标\n- 发布：自动同步 Gitee Release / main，并在新版本发布后清理旧版安装包",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.1/Toolbox-Setup-v1.7.1.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.2/Toolbox-Setup-v1.7.2.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.2/Toolbox-Setup-v1.7.2.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.1",
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.2",
   "signature": {
     "alg": "ES256",
-    "value": "MEUCIQCtPOe53VhtUxBvHjn5wGJ1r3Bxda52D1MXKYgoCkVEyAIgUAqp/jnck7mAbLVT5xGdTfJbyp0cHqR3aSPz88qEdeQ="
+    "value": "MEQCICih5s0ZOqeNodRUGqqmCm/K5sf8gVSE5YZFeFpWOFTvAiBh25yL2v1M9RJJ1ohT9lhTS6MUc8pu2xSSbHqUqWJQ8Q=="
   }
 }

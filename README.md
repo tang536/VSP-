@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.8.4**（versionCode 11804）｜桌面 **1.7.1**
+当前版本：Android **1.8.5**（versionCode 11805）｜桌面 **1.7.2**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -188,9 +188,9 @@ CI 分四个 job：Python + Web 构建 / 测试、桌面构建 / xUnit、Android
 2. 打附注 tag。tag 正文会作为 Release 说明；正文为空时自动取上一个同平台 tag 到当前 tag 之间的提交标题：
 
    ```bash
-   git tag -a v1.8.4 -F android-notes.md
-   git tag -a desktop-v1.7.1 -F desktop-notes.md
-   git push origin main v1.8.4 desktop-v1.7.1
+   git tag -a v1.8.5 -F android-notes.md
+   git tag -a desktop-v1.7.2 -F desktop-notes.md
+   git push origin main v1.8.5 desktop-v1.7.2
    ```
 
 3. GitHub Actions 会：
@@ -199,7 +199,8 @@ CI 分四个 job：Python + Web 构建 / 测试、桌面构建 / xUnit、Android
    - 桌面发布必须配置 `VSP_INDEX_PRIVATE_KEY`，重新计算索引后附加 ECDSA P-256（ES256）签名；缺失时发布直接失败；
    - 创建 GitHub Release；
    - 配置了 `GITEE_TOKEN` Secret 时同步创建 / 更新 Gitee Release 并上传 APK / MSI（可重复执行，自动去重并附带 SHA-256 校验值）；
-   - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引；随后通过 Gitee API 同步白名单文件。
+   - 把新的 `apk/dist/latest.json` / `desktop/dist/latest.json` 提交回 `main`，客户端检查更新时读取这两个索引；随后通过 Gitee API 同步白名单文件；
+   - 新 Release 发布完成后删除旧版本 Release（GitHub / Gitee，只保留 `version.json` 中当前 Android / 桌面版本安装包与历史 tag），避免旧安装包继续被下载。
 
 Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp-release.keystore` 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。桌面端 MSI 默认不签 Authenticode；配置 `WINDOWS_CERTIFICATE_BASE64`（PFX 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 后会在打包后自动签名并重新计算索引哈希。桌面更新索引必须配置 `VSP_INDEX_PRIVATE_KEY`（ES256 私钥 PEM，可为本机 `desktop/packaging/index-signing-key.pem` 的内容）；对应公钥已固定在 `desktop/src/VSP.Core/UpdateIndexSignature.cs`，私钥文件被 `.gitignore` 忽略，禁止提交。
 
@@ -215,10 +216,10 @@ Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp
 
 ## 版本
 
-版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。当前 `main` 的后续加固仍沿用 1.8.4 / 1.7.1 版本号，未移动已发布 tag；下一次发版时再统一提升。
+版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。已发布的 tag 不移动、不复用；每次发版成功后自动清理旧版本 Release 安装包，只保留当前 Android / 桌面版本，历史 tag 继续保留。
 
+- 1.8.5 / 1.7.2：Web 增加代理 / Cookie 管理、订阅与定时下载、PWA 分享目标；后端补齐 CSP 等安全头、Bearer / `X-VSP-Token` / HttpOnly Cookie 鉴权、同源 CSRF 校验与登录失败限速；Android 收紧明文流量与备份、处理 dataSync 前台服务超时并保留下载进度；桌面更新索引改用 ECDSA P-256 签名并在客户端验签；Gitee `main` 白名单同步接入发布流程；发布成功后自动清理旧版本 Release 安装包；新增 GitHub Actions CI、Python 跨端测试与桌面 xUnit 测试，Web 后端与前端网络面板拆分
 - 1.8.4 / 1.7.1：更新包增加 SHA-256 下载后与安装前双重校验；Android 支持仅 Wi-Fi / 仅充电 / 低电量暂停下载并自动恢复；代理配置改用 Keystore / DPAPI 本机加密；长按设置标题查看脱敏诊断信息、长按桌面图标直达解析剪贴板 / 下载队列；命名模板支持 `{site}`、`{date}`、`{index}` 与安全子目录；自定义解析规则支持正则 / JSON 路径；Web 后端默认仅监听本机并支持访问令牌；新增浏览器扩展与书签小工具，桌面端注册 `vsp://` 协议、右键「用 VSP 解析」与分享文案提取链接；发布流程支持 Gitee Release 自动同步
-- 1.8.4 / 1.7.1（main 后续加固，未提升版本号）：Web 增加代理 / Cookie 管理、订阅与定时下载、PWA 分享目标；后端补齐 CSP 等安全头、Bearer / `X-VSP-Token` / HttpOnly Cookie 鉴权、同源 CSRF 校验与登录失败限速；Android 收紧明文流量与备份、处理 dataSync 前台服务超时并保留下载进度；桌面更新索引改用 ECDSA P-256 签名并在客户端验签；Gitee `main` 白名单同步接入发布流程；新增 GitHub Actions CI、Python 跨端测试与桌面 xUnit 测试，Web 后端与前端网络面板拆分
 - 1.8.3 / 1.7.0：修复 Android 14 及以下系统更新下载时把多个镜像地址拼成一个地址、导致下载提示「服务器返回 404」的问题；恢复多源测速、断点续传与失败自动切换
 - 1.8.2 / 1.7.0：桌面新增剪贴板链接监听与全局快捷键，Android 新增画中画与播放器亮度 / 音量 / 进度手势；下载增强（多连接直链、仅音频、合集 / 播放列表 / 频道整表入队、B 站多 P、弹幕 ASS 与在线字幕、HLS 直播录制）；Android 远控桌面改用低延迟 H.264 流；远程音频（桌面 WASAPI 回环 + Opus，手机低延迟播放与独立静音）；Android 输入法桥接桌面远控文字输入；站点字幕自动发现、多语言选择与优先语言自动保存；Web 端补齐历史与下载队列持久化、PWA 离线外壳、拖拽 / 批量粘贴、合集频道入队与移动端布局；已配对设备间同步解析历史、收藏与安全设置（深浅主题、强调色、自动字幕），不传代理 / Cookie / 路径等本机配置；修复 Android 下载完成的文件不出现在系统相册及启动崩溃，Android APK 与桌面安装包大幅瘦身
 - 1.7.0 / 1.6.0：远控新增手机硬件 H.264 编码与桌面 Media Foundation 解码、自适应码率、MJPEG 自动回退；局域网互传 / 远控改用配对会话密钥并限速配对申请；桌面下载队列持久化、等待任务排序与失败任务批量重试；历史记录支持搜索、收藏与 CSV 导出；Android 支持单 / 多链接分享、ACTION_SEND_MULTIPLE 批量导入与后台下载服务

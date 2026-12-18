@@ -99,9 +99,12 @@ public class UpdateIndexSignatureTests
     {
         var path = Path.Combine(RepoRoot(), "desktop", "dist", "latest.json");
         var raw = File.ReadAllText(path);
+        using var indexDoc = JsonDocument.Parse(raw);
+        var version = indexDoc.RootElement.GetProperty("version").GetString()!;
+        var msiName = $"Toolbox-Setup-v{version}.msi";
         var parsed = UpdateService.Parse(GiteeIndex, raw);
         Assert.NotNull(parsed);
-        Assert.Equal("1.7.1", parsed!.Version);
+        Assert.Equal(version, parsed!.Version);
         Assert.Contains(".msi", parsed.DownloadUrl, StringComparison.OrdinalIgnoreCase);
         Assert.NotNull(parsed.Sha256);
 
@@ -111,7 +114,7 @@ public class UpdateIndexSignatureTests
         var unsigned = raw.Replace("\"signature\"", "\"signature_disabled\"");
         Assert.Null(UpdateService.Parse(GiteeIndex, unsigned));
 
-        var tampered = raw.Replace("Toolbox-Setup-v1.7.1.msi", "Toolbox-Setup-v9.9.9.msi");
+        var tampered = raw.Replace(msiName, "Toolbox-Setup-v9.9.9.msi");
         Assert.NotEqual(raw, tampered);
         Assert.Null(UpdateService.Parse(GithubIndex, tampered));
     }
