@@ -69,8 +69,11 @@
 - 解析历史、收藏、并发数与字幕自动保存设置持久化在本机，下载队列与合集 / 字幕选择与 App 共用同一套引擎
 - 「我的」页新增「网络与 Cookie」：代理地址失焦 / 回车即保存（支持 http / https / socks5），Cookie 可从文件或剪贴板导入 Netscape cookies.txt / 浏览器 JSON；只显示条数、过期数与域名分布，不回显值，可一键清除
 - 「订阅更新」可添加频道 / 合集 / 视频链接，设置 15 分钟到 7 天的检查间隔；后台每 30 秒检查到期项，按已见链接去重后自动入队，也可手动检查、启停或删除
-- 「定时下载」按本机时间一次性执行，支持视频 / 音频与删除；到期任务由后台轮询执行，也可手动触发到期检查
-- 后端默认只监听 `127.0.0.1`；需要局域网 / 容器访问时设置 `VSP_WEB_HOST=0.0.0.0`，并强烈建议同时设置 `VSP_WEB_TOKEN`（或旧变量 `VSP_WEB_PASSWORD`）。启用后 `/api/*` 只接受 `Authorization: Bearer`、`X-VSP-Token` 或首次校验后写入的 HttpOnly、SameSite=Strict Cookie；不接受 `?token=` 查询参数，避免令牌进入历史与访问日志。前端从 `#token=` 片段读取后只放内存，遇到 401 会弹框输入；失败 10 次锁定 5 分钟（429）
+- 「定时下载」支持单次（本机时间）与 5 段 `cron` 循环（可带 `timezone`，默认 `Asia/Shanghai`），视频 / 音频均可；到期任务（包括停机后恢复时已到期）由后台轮询自动执行并补跑一次，也可手动触发到期检查
+- 「通知与 RSS」：订阅发现新条目时可按 `webhook`、`ntfy`、`bark`、`telegram`、`wecom` 渠道推送并发送测试通知；开启 RSS 输出后提供带随机路径令牌的 `/feed/{token}.xml`（可轮换使旧地址失效）
+- 「OpenAPI 与 API 令牌」：`/api/openapi.json` 提供接口描述；可创建 `read` / `write` 权限的 API 令牌，明文仅创建时返回一次，服务端只保存 SHA-256 哈希；只读令牌调用状态变更接口返回 403
+- 后端默认只监听 `127.0.0.1`；需要局域网 / 容器访问时设置 `VSP_WEB_HOST=0.0.0.0`，并强烈建议同时设置 `VSP_WEB_TOKEN`（或旧变量 `VSP_WEB_PASSWORD`）。主令牌可用 `Authorization: Bearer`、`X-VSP-Token` 或首次校验后写入的 HttpOnly、SameSite=Strict Cookie，API 令牌走 `Authorization: Bearer` 或 `X-VSP-Token`；不接受 `?token=` 查询参数，避免令牌进入历史与访问日志。前端从 `#token=` 片段读取后只放内存，遇到 401 会弹框输入；未配置主令牌且未携带令牌时保持本机免密，显式携带无效令牌返回 401；失败 10 次锁定 5 分钟（429）
+- 可选 HTTPS：设置 `VSP_WEB_CERT_PFX` 与 `VSP_WEB_CERT_PASSWORD`，或 `VSP_WEB_CERT_PEM` 与 `VSP_WEB_CERT_KEY` 时同时监听 HTTPS（默认端口 8443，可用 `VSP_WEB_HTTPS_PORT` 修改）
 - 后端启用 CSP、nosniff、DENY、Referrer-Policy、Permissions-Policy 等安全头，不开放 CORS；所有状态变更请求和 `/api/open-folder` 都校验同源 / Fetch Metadata，跨站请求直接 403
 - 「我的」页支持跨设备同步：Web 端只主动发现 / 配对附近已开启互传的桌面或手机（也可手动输入 IP），配对后合并历史、收藏与主题 / 强调色 / 自动字幕设置，不开放局域网监听端口
 - 浏览器扩展 `browser-extension/`（Chrome / Edge 开发者模式加载）与 `bookmarklet.html`：右键页面 / 链接 / 选中文本即可送到 Web 端或桌面端 `vsp://`，不用新开按钮；扩展令牌只存 `chrome.storage.local`，通过 URL 片段 `#token=` 传给前端
@@ -162,6 +165,7 @@ dotnet run --project back.csproj -- --port 8080
 
 - 后端默认监听 `127.0.0.1:80`，端口可用 `--port` / `VSP_PORT` 指定；`VSP_DATA_DIR` 可改数据目录
 - 需要局域网访问时设置 `VSP_WEB_HOST=0.0.0.0`，并同时设置 `VSP_WEB_TOKEN` 或 `VSP_WEB_PASSWORD`
+- 需要 HTTPS 时设置 `VSP_WEB_CERT_PFX` + `VSP_WEB_CERT_PASSWORD` 或 `VSP_WEB_CERT_PEM` + `VSP_WEB_CERT_KEY`（默认 8443，可用 `VSP_WEB_HTTPS_PORT` 修改）
 - 后端会自动寻找带 `yt-dlp` 的 Python，也可用 `VSP_PYTHON` 指定；测试前先构建后端 DLL
 
 ### 测试

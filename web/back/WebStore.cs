@@ -33,6 +33,15 @@ partial class WebStore
         public string ProxyUrl { get; set; } = "";
         public List<SubscriptionEntry> Subscriptions { get; set; } = new();
         public List<ScheduledDownloadEntry> ScheduledDownloads { get; set; } = new();
+        // 通知 / RSS / API 令牌等本机自动化配置，不参与跨设备同步。
+        public string NotifyKind { get; set; } = "off";
+        public string NotifyUrl { get; set; } = "";
+        public bool FeedEnabled { get; set; }
+        public string FeedToken { get; set; } = "";
+        public List<FeedItem> FeedItems { get; set; } = new();
+        public List<ApiTokenEntry> ApiTokens { get; set; } = new();
+        public long LastNotifyAt { get; set; }
+        public string LastNotifyError { get; set; } = "";
     }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -59,6 +68,7 @@ partial class WebStore
         _data.ScheduledDownloads ??= new List<ScheduledDownloadEntry>();
         _data.ProxyUrl = NormalizeStoredProxy(_data.ProxyUrl);
         NormalizeSubscriptionsLocked();
+        NormalizeAutomationLocked();
         _data.MaxConcurrentDownloads = Math.Clamp(_data.MaxConcurrentDownloads, 1, 6);
         _data.Theme = SyncRules.NormalizeTheme(_data.Theme);
         _data.AccentTheme = SyncRules.NormalizeAccent(_data.AccentTheme);

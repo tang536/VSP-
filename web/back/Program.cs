@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -39,7 +40,40 @@ var urlHost = bindHost.Contains(':') && !bindHost.StartsWith('[') ? $"[{bindHost
 if (string.IsNullOrWhiteSpace(presetUrls))
 {
     port = FirstFreePort(port);
-    builder.WebHost.UseUrls($"http://{urlHost}:{port}");
+    // 可选 HTTPS：提供 PFX（VSP_WEB_CERT_PFX + VSP_WEB_CERT_PASSWORD）或
+    // PEM 证书与私钥（VSP_WEB_CERT_PEM + VSP_WEB_CERT_KEY）时同时监听 HTTPS。
+    X509Certificate2? httpsCert = null;
+    var certPfx = (Environment.GetEnvironmentVariable("VSP_WEB_CERT_PFX") ?? "").Trim();
+    var certPfxPassword = Environment.GetEnvironmentVariable("VSP_WEB_CERT_PASSWORD") ?? "";
+    var certPem = (Environment.GetEnvironmentVariable("VSP_WEB_CERT_PEM") ?? "").Trim();
+    var certKey = (Environment.GetEnvironmentVariable("VSP_WEB_CERT_KEY") ?? "").Trim();
+    try
+    {
+        if (certPfx.Length > 0 && File.Exists(certPfx))
+            httpsCert = X509CertificateLoader.LoadPkcs12FromFile(certPfx, certPfxPassword, X509KeyStorageFlags.EphemeralKeySet);
+        else if (certPem.Length > 0 && certKey.Length > 0 && File.Exists(certPem) && File.Exists(certKey))
+            httpsCert = X509Certificate2.CreateFromPemFile(certPem, certKey);
+        else if (certPfx.Length > 0 || certPem.Length > 0)
+            Console.Error.WriteLine("已配置 HTTPS 证书环境变量，但证书文件不存在，继续仅监听 HTTP。");
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"加载 HTTPS 证书失败，继续仅监听 HTTP：{ex.GetType().Name}");
+        httpsCert = null;
+    }
+    if (httpsCert is not null)
+    {
+        var httpsPort = 8443;
+        var httpsPortEnv = Environment.GetEnvironmentVariable("VSP_WEB_HTTPS_PORT");
+        if (int.TryParse(httpsPortEnv, out var hp) && hp > 0 && hp <= 65535) httpsPort = hp;
+        builder.WebHost.ConfigureKestrel(o =>
+            o.ConfigureHttpsDefaults(h => h.ServerCertificate = httpsCert));
+        builder.WebHost.UseUrls($"http://{urlHost}:{port};https://{urlHost}:{httpsPort}");
+    }
+    else
+    {
+        builder.WebHost.UseUrls($"http://{urlHost}:{port}");
+    }
 }
 
 // 可选访问令牌：设置后所有 /api/* 请求都必须携带令牌（静态前端仍可访问，供前端弹出令牌输入框）。
@@ -179,62 +213,76 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// 可选访问令牌：只接受 Authorization: Bearer、X-VSP-Token 或首次校验后写入的
-// HttpOnly Cookie（值为令牌 SHA-256）。不再接受 ?token= 查询参数，避免令牌进入
+// 可选访问令牌与分权限 API 令牌：只接受 Authorization: Bearer、X-VSP-Token 或首次校验后
+// 写入的 HttpOnly Cookie（值为主令牌 SHA-256）。不接受 ?token= 查询参数，避免令牌进入
 // 浏览器历史、代理日志与 Referer；前端从地址栏片段读取后仅保存在内存中。
-AuthFailureLimiter? authLimiter = webToken.Length > 0 ? new AuthFailureLimiter() : null;
-if (webToken.Length > 0)
+// API 令牌（/api/api-tokens 创建）哈希存储，仅用于脚本 / 扩展；read 令牌只能读，write 可写。
+var authLimiter = new AuthFailureLimiter();
+app.Use(async (context, next) =>
 {
-    app.Use(async (context, next) =>
+    if (!context.Request.Path.StartsWithSegments("/api"))
     {
-        if (!context.Request.Path.StartsWithSegments("/api"))
-        {
-            await next();
-            return;
-        }
-
-        var clientKey = WebSecurity.ClientKey(context);
-        if (authLimiter!.IsBlocked(clientKey, out var retryAfter))
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-            context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
-            await context.Response.WriteAsJsonAsync(new { error = "令牌尝试过于频繁，请稍后再试" });
-            return;
-        }
-
-        string supplied = "";
-        var auth = context.Request.Headers.Authorization.ToString();
-        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) supplied = auth[7..].Trim();
-        if (supplied.Length == 0) supplied = context.Request.Headers["X-VSP-Token"].ToString().Trim();
-        bool ok = supplied.Length > 0 && TokenMatches(webToken, supplied);
-        if (!ok && supplied.Length > 0) authLimiter.RecordFailure(clientKey);
-        if (!ok)
-        {
-            var cookie = context.Request.Cookies["vsp_token"];
-            ok = !string.IsNullOrEmpty(cookie)
-                && string.Equals(cookie, webTokenHash, StringComparison.OrdinalIgnoreCase);
-        }
-        if (!ok)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new { error = "需要访问令牌", authRequired = true });
-            return;
-        }
-        authLimiter.RecordSuccess(clientKey);
-        if (!string.Equals(context.Request.Cookies["vsp_token"], webTokenHash, StringComparison.OrdinalIgnoreCase))
-        {
-            context.Response.Cookies.Append("vsp_token", webTokenHash, new CookieOptions
-            {
-                HttpOnly = true,
-                SameSite = SameSiteMode.Strict,
-                Secure = context.Request.IsHttps,
-                Path = "/",
-                MaxAge = TimeSpan.FromDays(30),
-            });
-        }
         await next();
-    });
-}
+        return;
+    }
+
+    var clientKey = WebSecurity.ClientKey(context);
+    if (authLimiter.IsBlocked(clientKey, out var retryAfter))
+    {
+        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+        await context.Response.WriteAsJsonAsync(new { error = "令牌尝试过于频繁，请稍后再试" });
+        return;
+    }
+
+    string supplied = "";
+    var authHeader = context.Request.Headers.Authorization.ToString();
+    if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) supplied = authHeader[7..].Trim();
+    if (supplied.Length == 0) supplied = context.Request.Headers["X-VSP-Token"].ToString().Trim();
+
+    bool hasMaster = webToken.Length > 0;
+    bool masterOk = hasMaster && supplied.Length > 0 && TokenMatches(webToken, supplied);
+    if (hasMaster && !masterOk)
+    {
+        var cookie = context.Request.Cookies["vsp_token"];
+        masterOk = !string.IsNullOrEmpty(cookie)
+            && string.Equals(cookie, webTokenHash, StringComparison.OrdinalIgnoreCase);
+    }
+    bool apiOk = false;
+    var apiScope = "";
+    if (!masterOk && supplied.Length > 0)
+        apiOk = store.MatchApiToken(supplied, out apiScope);
+    // 未配置主令牌时保持本机免密访问；但如果显式带了无效令牌则拒绝，避免误以为已鉴权。
+    bool openLocal = !hasMaster && supplied.Length == 0;
+    if (!masterOk && !apiOk && !openLocal)
+    {
+        if (supplied.Length > 0) authLimiter.RecordFailure(clientKey);
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await context.Response.WriteAsJsonAsync(new { error = "需要访问令牌", authRequired = true });
+        return;
+    }
+    if (apiOk && !string.Equals(apiScope, "write", StringComparison.Ordinal)
+        && WebSecurity.IsStateChangingRequest(context))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { error = "该 API 令牌只有只读权限" });
+        return;
+    }
+    authLimiter.RecordSuccess(clientKey);
+    if (masterOk && hasMaster
+        && !string.Equals(context.Request.Cookies["vsp_token"], webTokenHash, StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Cookies.Append("vsp_token", webTokenHash, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Strict,
+            Secure = context.Request.IsHttps,
+            Path = "/",
+            MaxAge = TimeSpan.FromDays(30),
+        });
+    }
+    await next();
+});
 
 // ---------------- API ----------------
 
@@ -686,6 +734,160 @@ app.MapDelete("/api/schedules/{id}", (string id, WebStore webStore) =>
 
 app.MapPost("/api/schedules/run", async (SubscriptionService svc) =>
     Results.Ok(new { ran = await svc.RunSchedulesAsync() }));
+
+// ---------------- 通知 / RSS / OpenAPI / API 令牌 ----------------
+
+app.MapGet("/api/notifications", (WebStore webStore) => Results.Ok(webStore.GetNotificationSettings()));
+
+app.MapPost("/api/notifications", (NotificationUpdateReq req, WebStore webStore) =>
+{
+    try
+    {
+        return Results.Ok(webStore.UpdateNotificationSettings(req));
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
+});
+
+app.MapPost("/api/notifications/test", async (WebStore webStore) =>
+{
+    var kind = webStore.GetNotifyKind();
+    var url = webStore.GetNotifyUrl();
+    if (kind == "off" || string.IsNullOrWhiteSpace(url))
+        return Results.BadRequest(new { detail = "请先启用并保存通知渠道" });
+    var result = await NotificationSender.SendAsync(kind, url, "VSP 测试通知", "通知配置可用", "");
+    webStore.SetNotifyResult(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), result.Ok ? "" : result.Error);
+    return result.Ok
+        ? Results.Ok(new { ok = true })
+        : Results.BadRequest(new { detail = $"发送失败：{result.Error}" });
+});
+
+app.MapGet("/api/api-tokens", (WebStore webStore) => Results.Ok(webStore.ListApiTokens()));
+
+app.MapPost("/api/api-tokens", (TokenCreateReq req, WebStore webStore) =>
+{
+    try
+    {
+        var created = webStore.CreateApiToken(req.Name, req.Scope);
+        return Results.Ok(new
+        {
+            token = created.Token,
+            entry = new
+            {
+                id = created.Entry.Id,
+                name = created.Entry.Name,
+                scope = created.Entry.Scope,
+                createdAt = created.Entry.CreatedAt,
+                lastUsedAt = created.Entry.LastUsedAt,
+            },
+        });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
+});
+
+app.MapDelete("/api/api-tokens/{id}", (string id, WebStore webStore) =>
+    webStore.RemoveApiToken(id)
+        ? Results.Ok(new { ok = true })
+        : Results.NotFound(new { detail = "API 令牌不存在" }));
+
+app.MapGet("/api/openapi.json", () => Results.Json(new
+{
+    openapi = "3.0.3",
+    info = new
+    {
+        title = "VSP 解析 Web API",
+        version = versions.Desktop,
+        description = "本机 Web 服务 API。可使用页面访问令牌（Authorization: Bearer）或分权限 API 令牌（read 只读 / write 可写）。",
+    },
+    components = new
+    {
+        securitySchemes = new
+        {
+            bearerAuth = new { type = "http", scheme = "bearer", bearerFormat = "VSP-Token" },
+        },
+    },
+    security = new[] { new Dictionary<string, string[]> { ["bearerAuth"] = Array.Empty<string>() } },
+    paths = new Dictionary<string, object>
+    {
+        ["/api/config"] = new
+        {
+            get = new { summary = "读取配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "更新配置（代理 / 并发 / 同步开关等）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/parse"] = new
+        {
+            post = new { summary = "解析链接", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/playlist"] = new
+        {
+            post = new { summary = "读取合集 / 频道", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/quick-download"] = new
+        {
+            post = new { summary = "一键入队下载", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/tasks"] = new
+        {
+            get = new { summary = "下载队列", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/history"] = new
+        {
+            get = new { summary = "解析历史", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/subscriptions"] = new
+        {
+            get = new { summary = "订阅列表", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "新增 / 更新订阅", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/subscriptions/run"] = new
+        {
+            post = new { summary = "立即检查订阅", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/schedules"] = new
+        {
+            get = new { summary = "定时任务列表", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "新增定时下载（runAt 或 cron + timezone）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/schedules/run"] = new
+        {
+            post = new { summary = "执行到期定时任务（含停机后补跑）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/notifications"] = new
+        {
+            get = new { summary = "通知与 RSS 配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "更新通知 / RSS 配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/notifications/test"] = new
+        {
+            post = new { summary = "发送测试通知", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/api-tokens"] = new
+        {
+            get = new { summary = "API 令牌列表（不返回明文）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "创建 API 令牌（read / write）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/api-tokens/{id}"] = new
+        {
+            delete = new { summary = "删除 API 令牌", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+    },
+}));
+
+app.MapGet("/feed/{token}.xml", (string token, WebStore webStore) =>
+{
+    var expected = webStore.GetFeedToken();
+    var tokenBytes = Encoding.UTF8.GetBytes(token ?? "");
+    var expectedBytes = Encoding.UTF8.GetBytes(expected);
+    if (expectedBytes.Length == 0 || tokenBytes.Length != expectedBytes.Length
+        || !CryptographicOperations.FixedTimeEquals(tokenBytes, expectedBytes))
+        return Results.NotFound();
+    return Results.Text(RssFeed.Build(webStore, expected), "application/rss+xml; charset=utf-8");
+});
 
 // 一键入队：不先解析格式，直接把链接（频道 / 合集 / 播放列表自动展开）按最佳画质加入下载队列。
 // 引擎下载 "best" 时会自己解析并在拿到真实标题后更新任务标题，前端无需等待解析返回。

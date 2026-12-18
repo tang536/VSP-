@@ -379,6 +379,111 @@ class WebSecurityTests(unittest.TestCase):
         status, _, raw = self.request("GET", "/api/subscriptions", token=TOKEN)
         self.assertEqual(self.json_body(raw), [])
 
+    def test_09_automation_cron_feed_tokens_openapi(self):
+        status, _, raw = self.request("GET", "/api/notifications", token=TOKEN)
+        self.assertEqual(status, 200, raw[:200])
+        notify = self.json_body(raw)
+        self.assertEqual(notify.get("kind"), "off")
+        self.assertEqual(notify.get("feedEnabled"), False)
+        self.assertEqual(notify.get("feedPath"), "")
+
+        status, _, _ = self.request(
+            "POST", "/api/notifications",
+            body={"kind": "webhook", "url": "ftp://bad.example/hook"}, token=TOKEN,
+        )
+        self.assertEqual(status, 400)
+        status, _, raw = self.request(
+            "POST", "/api/notifications",
+            body={"kind": "wecom", "url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=demo", "feedEnabled": True},
+            token=TOKEN,
+        )
+        self.assertEqual(status, 200, raw[:300])
+        notify = self.json_body(raw)
+        self.assertEqual(notify.get("kind"), "wecom")
+        self.assertEqual(notify.get("feedEnabled"), True)
+        feed_path = notify.get("feedPath", "")
+        self.assertRegex(feed_path, r"^/feed/[0-9a-f]{48}\.xml$")
+
+        status, headers, raw = self.request("GET", feed_path)
+        self.assertEqual(status, 200, raw[:200])
+        self.assertIn("application/rss+xml", headers.get("content-type", [""])[0])
+        self.assertIn(b"<rss", raw)
+        status, _, _ = self.request("GET", "/feed/" + "0" * 48 + ".xml")
+        self.assertEqual(status, 404)
+
+        # 分权限 API 令牌：只读不能写，write 可写；明文只在创建时返回一次。
+        status, _, raw = self.request(
+            "POST", "/api/api-tokens", body={"name": "reader", "scope": "read"}, token=TOKEN
+        )
+        self.assertEqual(status, 200, raw[:300])
+        created_read = self.json_body(raw)
+        read_token = created_read.get("token", "")
+        self.assertTrue(read_token.startswith("vsp_"))
+        self.assertEqual(created_read.get("entry", {}).get("scope"), "read")
+
+        status, _, raw = self.request("GET", "/api/config", token=read_token)
+        self.assertEqual(status, 200, raw[:200])
+        status, _, raw = self.request(
+            "POST", "/api/config", body={"maxConcurrentDownloads": 2}, token=read_token
+        )
+        self.assertEqual(status, 403, raw[:200])
+
+        status, _, raw = self.request(
+            "POST", "/api/api-tokens", body={"name": "writer", "scope": "write"}, token=TOKEN
+        )
+        self.assertEqual(status, 200, raw[:300])
+        write_token = self.json_body(raw).get("token", "")
+        status, _, raw = self.request(
+            "POST", "/api/config", body={"maxConcurrentDownloads": 2}, token=write_token
+        )
+        self.assertEqual(status, 200, raw[:200])
+
+        status, _, raw = self.request("GET", "/api/api-tokens", token=TOKEN)
+        self.assertEqual(status, 200)
+        tokens = self.json_body(raw)
+        self.assertEqual(len(tokens), 2)
+        dumped = json.dumps(tokens)
+        self.assertNotIn(read_token, dumped)
+        self.assertNotIn(write_token, dumped)
+        self.assertNotIn("hash", dumped.lower())
+        for entry in tokens:
+            status, _, _ = self.request("DELETE", f"/api/api-tokens/{entry['id']}", token=TOKEN)
+            self.assertEqual(status, 200)
+        status, _, _ = self.request("GET", "/api/config", token=read_token)
+        self.assertEqual(status, 401)
+
+        # cron 定时任务：校验表达式与时区，计算下一次执行时间。
+        now_ms = int(time.time() * 1000)
+        status, _, raw = self.request(
+            "POST", "/api/schedules",
+            body={"url": "https://www.youtube.com/@vsp-demo", "title": "cron", "cron": "*/5 * * * *", "timezone": "Asia/Shanghai"},
+            token=TOKEN,
+        )
+        self.assertEqual(status, 200, raw[:300])
+        cron_entry = self.json_body(raw)
+        self.assertEqual(cron_entry.get("cron"), "*/5 * * * *")
+        self.assertEqual(cron_entry.get("timezone"), "Asia/Shanghai")
+        self.assertGreater(cron_entry.get("runAt", 0), now_ms)
+        status, _, _ = self.request(
+            "POST", "/api/schedules", body={"url": "https://example.com/v", "cron": "bad cron"}, token=TOKEN
+        )
+        self.assertEqual(status, 400)
+        status, _, _ = self.request(
+            "POST", "/api/schedules",
+            body={"url": "https://example.com/v", "cron": "0 3 * * *", "timezone": "No/Such_Zone"},
+            token=TOKEN,
+        )
+        self.assertEqual(status, 400)
+        status, _, _ = self.request("DELETE", f"/api/schedules/{cron_entry['id']}", token=TOKEN)
+        self.assertEqual(status, 200)
+
+        status, _, raw = self.request("GET", "/api/openapi.json", token=TOKEN)
+        self.assertEqual(status, 200, raw[:200])
+        spec = self.json_body(raw)
+        self.assertEqual(spec.get("openapi"), "3.0.3")
+        self.assertIn("/api/quick-download", spec.get("paths", {}))
+        self.assertIn("bearerAuth", spec.get("components", {}).get("securitySchemes", {}))
+
     def test_99_failed_auth_rate_limited(self):
         for i in range(10):
             status, _, _ = self.request("GET", "/api/config", token=f"bad-{i}")

@@ -54,6 +54,8 @@ class ScheduledDownloadEntry
     public string SaveDir { get; set; } = "";
     public long RunAt { get; set; }
     public long CreatedAt { get; set; }
+    public string Cron { get; set; } = "";
+    public string Timezone { get; set; } = "";
     public string Status { get; set; } = "pending";
     public string TaskId { get; set; } = "";
     public string Error { get; set; } = "";
@@ -67,6 +69,8 @@ class ScheduledDownloadEntry
         SaveDir = SaveDir,
         RunAt = RunAt,
         CreatedAt = CreatedAt,
+        Cron = Cron,
+        Timezone = Timezone,
         Status = Status,
         TaskId = TaskId,
         Error = Error,
@@ -97,6 +101,8 @@ class ScheduleReq
     public string? Kind { get; set; }
     public string? SaveDir { get; set; }
     public long RunAt { get; set; }
+    public string? Cron { get; set; }
+    public string? Timezone { get; set; }
 }
 
 static class PlaylistUrls
@@ -214,6 +220,8 @@ partial class WebStore
             if (s.Title.Length > 200) s.Title = s.Title[..200];
             s.Kind = NormalizeKind(s.Kind);
             s.SaveDir = (s.SaveDir ?? "").Trim();
+            s.Cron = (s.Cron ?? "").Trim();
+            s.Timezone = (s.Timezone ?? "").Trim();
             if (string.IsNullOrEmpty(s.Status)) s.Status = "pending";
             s.TaskId ??= "";
             s.Error ??= "";
@@ -292,13 +300,26 @@ partial class WebStore
         var url = (req.Url ?? "").Trim();
         if (!IsHttpUrl(url)) throw new ArgumentException("请输入有效的 http(s) 链接");
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (req.RunAt <= 0) throw new ArgumentException("需要提供执行时间 runAt（毫秒时间戳）");
-        if (req.RunAt > now + 365L * 86400000L) throw new ArgumentException("定时时间不能超过一年");
         var kind = NormalizeKind(req.Kind);
         var title = (req.Title ?? "").Trim();
         if (title.Length > 200) title = title[..200];
         var saveDir = (req.SaveDir ?? "").Trim();
         if (saveDir.Length > 512) throw new ArgumentException("保存目录过长");
+        var cron = (req.Cron ?? "").Trim();
+        var timezone = (req.Timezone ?? "").Trim();
+        long runAt;
+        if (cron.Length > 0)
+        {
+            if (timezone.Length == 0) timezone = "Asia/Shanghai";
+            if (!CronSchedule.TryNext(cron, timezone, now, out runAt, out var cronError))
+                throw new ArgumentException(cronError);
+        }
+        else
+        {
+            if (req.RunAt <= 0) throw new ArgumentException("需要提供执行时间 runAt（毫秒时间戳）或 cron 表达式");
+            if (req.RunAt > now + 365L * 86400000L) throw new ArgumentException("定时时间不能超过一年");
+            runAt = Math.Max(req.RunAt, now);
+        }
 
         lock (_gate)
         {
@@ -311,8 +332,10 @@ partial class WebStore
                 Title = title,
                 Kind = kind,
                 SaveDir = saveDir,
-                RunAt = Math.Max(req.RunAt, now),
+                RunAt = runAt,
                 CreatedAt = now,
+                Cron = cron,
+                Timezone = timezone,
                 Status = "pending",
                 TaskId = "",
                 Error = "",
@@ -320,6 +343,19 @@ partial class WebStore
             _data.ScheduledDownloads.Add(entry);
             SaveLocked();
             return entry.Clone();
+        }
+    }
+
+    internal void RescheduleRecurringSchedule(string id, long nextRunAt, string error)
+    {
+        lock (_gate)
+        {
+            var entry = _data.ScheduledDownloads.FirstOrDefault(s => s.Id == id);
+            if (entry is null) return;
+            entry.Status = "pending";
+            entry.RunAt = nextRunAt;
+            entry.Error = string.IsNullOrEmpty(error) ? "" : error[..Math.Min(error.Length, 300)];
+            SaveLocked();
         }
     }
 
@@ -497,6 +533,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
 
                 int added = 0, skipped = 0, failed = 0;
                 var newlySeen = new List<string>();
+                var newItems = new List<FeedItem>();
                 if (string.IsNullOrEmpty(error))
                 {
                     try { Directory.CreateDirectory(dir); }
@@ -522,6 +559,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
                             var title = string.IsNullOrWhiteSpace(item.Title)
                                 ? (string.IsNullOrWhiteSpace(sub.Title) ? "订阅更新" : sub.Title)
                                 : item.Title.Trim();
+                            var source = string.IsNullOrWhiteSpace(item.Source) ? "subscription" : item.Source;
                             _mgr.Enqueue(new DownloadReq
                             {
                                 Url = u,
@@ -529,9 +567,16 @@ sealed class SubscriptionService : IHostedService, IDisposable
                                 Kind = kind,
                                 Title = title,
                                 SaveDir = dir,
-                                Source = string.IsNullOrWhiteSpace(item.Source) ? "subscription" : item.Source,
+                                Source = source,
                             }, dir);
                             newlySeen.Add(u);
+                            newItems.Add(new FeedItem
+                            {
+                                Title = title,
+                                Url = u,
+                                Source = string.IsNullOrWhiteSpace(sub.Title) ? source : sub.Title,
+                                Time = now,
+                            });
                             added++;
                         }
                         catch (Exception ex)
@@ -546,6 +591,11 @@ sealed class SubscriptionService : IHostedService, IDisposable
                     ? (added > 0 ? "ok" : "idle")
                     : "error";
                 _store.RecordSubscriptionRun(sub.Id, now, added, status, error ?? "", newlySeen);
+                if (newItems.Count > 0)
+                {
+                    _store.AddFeedItems(sub.Title, newItems);
+                    try { await NotificationSender.SendSubscriptionAsync(_store, sub, newItems); } catch { }
+                }
                 results.Add(new
                 {
                     id = sub.Id,
@@ -592,7 +642,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
                     Directory.CreateDirectory(dir);
                     if (_mgr.HasActiveUrl(sched.Url, fmt))
                     {
-                        _store.UpdateScheduleResult(sched.Id, "done", "", "相同链接已在队列中");
+                        FinishSchedule(sched, now, "done", "", "相同链接已在队列中");
                         continue;
                     }
                     var task = _mgr.Enqueue(new DownloadReq
@@ -604,12 +654,12 @@ sealed class SubscriptionService : IHostedService, IDisposable
                         SaveDir = dir,
                         Source = "schedule",
                     }, dir);
-                    _store.UpdateScheduleResult(sched.Id, "done", task.TaskId, "");
+                    FinishSchedule(sched, now, "done", task.TaskId, "");
                     ran++;
                 }
                 catch (Exception ex)
                 {
-                    _store.UpdateScheduleResult(sched.Id, "error", "", ex.Message);
+                    FinishSchedule(sched, now, "error", "", ex.Message);
                 }
             }
             return ran;
@@ -618,5 +668,19 @@ sealed class SubscriptionService : IHostedService, IDisposable
         {
             _runGate.Release();
         }
+    }
+
+    private void FinishSchedule(ScheduledDownloadEntry sched, long now, string status, string taskId, string error)
+    {
+        if (!string.IsNullOrWhiteSpace(sched.Cron))
+        {
+            if (CronSchedule.TryNext(sched.Cron, sched.Timezone, now, out var nextRunAt, out var cronError))
+            {
+                _store.RescheduleRecurringSchedule(sched.Id, nextRunAt, error);
+                return;
+            }
+            error = string.IsNullOrEmpty(error) ? cronError : $"{error}；{cronError}";
+        }
+        _store.UpdateScheduleResult(sched.Id, status, taskId, error);
     }
 }

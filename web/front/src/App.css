@@ -583,6 +583,12 @@ button { font-family: inherit; touch-action: manipulation; }
 .sub-item { align-items: flex-start; }
 .sub-item .sync-actions { flex-wrap: wrap; justify-content: flex-end; }
 .sub-card .sync-device-sub { line-height: 1.5; word-break: break-word; }
+.token-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+  line-height: 1.6;
+}
+a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 .me-footer {
   text-align: center;

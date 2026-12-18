@@ -53,9 +53,39 @@ type ScheduledEntry = {
   saveDir: string
   runAt: number
   createdAt: number
+  cron: string
+  timezone: string
   status: string
   taskId: string
   error: string
+}
+
+type NotificationSettings = {
+  kind: string
+  url: string
+  feedEnabled: boolean
+  feedToken: string
+  feedPath: string
+  lastNotifyAt: number
+  lastNotifyError: string
+}
+
+type ApiTokenEntry = {
+  id: string
+  name: string
+  scope: 'read' | 'write' | string
+  createdAt: number
+  lastUsedAt: number
+}
+
+const EMPTY_NOTIFY: NotificationSettings = {
+  kind: 'off',
+  url: '',
+  feedEnabled: false,
+  feedToken: '',
+  feedPath: '',
+  lastNotifyAt: 0,
+  lastNotifyError: '',
 }
 
 const EMPTY_COOKIE_STATS: CookieStats = {
@@ -97,7 +127,20 @@ export default function MeNetworkPanel({
   const [schedTitle, setSchedTitle] = useState('')
   const [schedKind, setSchedKind] = useState<'video' | 'audio'>('video')
   const [schedAt, setSchedAt] = useState(() => toLocalDateTimeInput(Date.now() + 3600_000))
+  const [schedMode, setSchedMode] = useState<'once' | 'cron'>('once')
+  const [schedCron, setSchedCron] = useState('0 3 * * *')
+  const [schedTimezone, setSchedTimezone] = useState('Asia/Shanghai')
   const [schedError, setSchedError] = useState('')
+  const [notify, setNotify] = useState<NotificationSettings>(EMPTY_NOTIFY)
+  const [notifyKind, setNotifyKind] = useState('off')
+  const [notifyUrl, setNotifyUrl] = useState('')
+  const [notifyBusy, setNotifyBusy] = useState('')
+  const [notifyError, setNotifyError] = useState('')
+  const [tokens, setTokens] = useState<ApiTokenEntry[]>([])
+  const [tokenName, setTokenName] = useState('')
+  const [tokenScope, setTokenScope] = useState<'read' | 'write'>('read')
+  const [newToken, setNewToken] = useState('')
+  const [tokenBusy, setTokenBusy] = useState('')
 
   const refreshConfig = () => {
     return fetch(`${API}/api/config`)
@@ -144,11 +187,35 @@ export default function MeNetworkPanel({
       .catch(() => {})
   }
 
+  const refreshNotify = () => {
+    return fetch(`${API}/api/notifications`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: NotificationSettings | null) => {
+        if (d && typeof d.kind === 'string') {
+          setNotify({ ...EMPTY_NOTIFY, ...d })
+          setNotifyKind(d.kind)
+          setNotifyUrl(d.url || '')
+        }
+      })
+      .catch(() => {})
+  }
+
+  const refreshTokens = () => {
+    return fetch(`${API}/api/api-tokens`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: ApiTokenEntry[] | null) => {
+        if (Array.isArray(d)) setTokens(d)
+      })
+      .catch(() => {})
+  }
+
   useEffect(() => {
     refreshConfig()
     refreshCookieStats()
     refreshSubscriptions()
     refreshSchedules()
+    refreshNotify()
+    refreshTokens()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -394,8 +461,12 @@ export default function MeNetworkPanel({
       return
     }
     const runMs = new Date(schedAt).getTime()
-    if (!Number.isFinite(runMs) || runMs <= 0) {
+    if (schedMode === 'once' && (!Number.isFinite(runMs) || runMs <= 0)) {
       setSchedError('请选择执行时间')
+      return
+    }
+    if (schedMode === 'cron' && !schedCron.trim()) {
+      setSchedError('请输入 cron 表达式')
       return
     }
     if (subBusy) return
@@ -409,7 +480,9 @@ export default function MeNetworkPanel({
           url: target,
           title: schedTitle.trim(),
           kind: schedKind,
-          runAt: runMs,
+          runAt: schedMode === 'once' ? runMs : 0,
+          cron: schedMode === 'cron' ? schedCron.trim() : '',
+          timezone: schedMode === 'cron' ? schedTimezone.trim() : '',
         }),
       })
       const data = await readJson(r)
@@ -417,12 +490,160 @@ export default function MeNetworkPanel({
       setSchedUrl('')
       setSchedTitle('')
       setSchedAt(toLocalDateTimeInput(Date.now() + 3600_000))
-      setToast('已添加定时下载')
+      setToast(schedMode === 'cron' ? '已添加循环定时下载' : '已添加定时下载')
       await refreshSchedules()
     } catch (e: any) {
       setSchedError(e?.message || '添加定时任务失败')
     } finally {
       setSubBusy('')
+    }
+  }
+
+  async function onSaveNotify(patch?: Partial<NotificationSettings>) {
+    if (notifyBusy) return
+    setNotifyBusy('save')
+    setNotifyError('')
+    try {
+      const body: any = {
+        kind: patch?.kind ?? notifyKind,
+        url: patch?.url ?? notifyUrl,
+      }
+      if (patch?.feedEnabled !== undefined) body.feedEnabled = patch.feedEnabled
+      const r = await fetch(`${API}/api/notifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存通知配置失败')
+      setNotify({ ...EMPTY_NOTIFY, ...data })
+      setNotifyKind(data.kind || 'off')
+      setNotifyUrl(data.url || '')
+      setToast('通知配置已保存')
+    } catch (e: any) {
+      setNotifyError(e?.message || '保存通知配置失败')
+    } finally {
+      setNotifyBusy('')
+    }
+  }
+
+  async function onTestNotify() {
+    if (notifyBusy) return
+    setNotifyBusy('test')
+    setNotifyError('')
+    try {
+      const r = await fetch(`${API}/api/notifications/test`, { method: 'POST' })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '测试通知发送失败')
+      setToast('测试通知已发送')
+      await refreshNotify()
+    } catch (e: any) {
+      setNotifyError(e?.message || '测试通知发送失败')
+    } finally {
+      setNotifyBusy('')
+    }
+  }
+
+  async function onToggleFeed() {
+    if (notifyBusy) return
+    setNotifyBusy('feed')
+    setNotifyError('')
+    try {
+      const r = await fetch(`${API}/api/notifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feedEnabled: !notify.feedEnabled }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '更新 RSS 失败')
+      setNotify({ ...EMPTY_NOTIFY, ...data })
+      setToast(data.feedEnabled ? '已开启 RSS 输出' : '已关闭 RSS 输出')
+    } catch (e: any) {
+      setNotifyError(e?.message || '更新 RSS 失败')
+    } finally {
+      setNotifyBusy('')
+    }
+  }
+
+  async function onRotateFeed() {
+    if (notifyBusy) return
+    if (!window.confirm('重新生成后旧 RSS 地址会立即失效，继续？')) return
+    setNotifyBusy('rotate')
+    setNotifyError('')
+    try {
+      const r = await fetch(`${API}/api/notifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rotateFeedToken: true }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '生成新地址失败')
+      setNotify({ ...EMPTY_NOTIFY, ...data })
+      setToast('已生成新的 RSS 地址')
+    } catch (e: any) {
+      setNotifyError(e?.message || '生成新地址失败')
+    } finally {
+      setNotifyBusy('')
+    }
+  }
+
+  async function onCreateToken() {
+    if (tokenBusy) return
+    setTokenBusy('create')
+    try {
+      const r = await fetch(`${API}/api/api-tokens`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tokenName.trim(), scope: tokenScope }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '创建 API 令牌失败')
+      setNewToken(String(data?.token || ''))
+      setTokenName('')
+      setToast('API 令牌已创建，请立即复制保存')
+      await refreshTokens()
+    } catch (e: any) {
+      setNotifyError(e?.message || '创建 API 令牌失败')
+    } finally {
+      setTokenBusy('')
+    }
+  }
+
+  async function onDeleteToken(entry: ApiTokenEntry) {
+    if (tokenBusy) return
+    if (!window.confirm(`删除 API 令牌「${entry.name || entry.id}」？`)) return
+    setTokenBusy(`del:${entry.id}`)
+    try {
+      const r = await fetch(`${API}/api/api-tokens/${encodeURIComponent(entry.id)}`, { method: 'DELETE' })
+      if (r.status === 404) {
+        await refreshTokens()
+        return
+      }
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '删除失败')
+      setTokens(prev => prev.filter(t => t.id !== entry.id))
+      setToast('API 令牌已删除')
+    } catch (e: any) {
+      setNotifyError(e?.message || '删除失败')
+    } finally {
+      setTokenBusy('')
+    }
+  }
+
+  function copyText(text: string, message: string) {
+    const fallback = () => {
+      const area = document.createElement('textarea')
+      area.value = text
+      document.body.appendChild(area)
+      area.select()
+      try { document.execCommand('copy') } catch { /* ignore */ }
+      document.body.removeChild(area)
+      setToast(message)
+    }
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => setToast(message)).catch(fallback)
+    } else {
+      fallback()
     }
   }
 
@@ -666,23 +887,56 @@ export default function MeNetworkPanel({
             <option value="video">视频</option>
             <option value="audio">音频</option>
           </select>
-          <input
-            className="sync-input sched-time-input"
-            type="datetime-local"
-            value={schedAt}
-            onChange={e => setSchedAt(e.target.value)}
-            aria-label="执行时间"
-          />
+          <select
+            className="setting-select"
+            value={schedMode}
+            onChange={e => setSchedMode(e.target.value === 'cron' ? 'cron' : 'once')}
+            aria-label="定时方式"
+          >
+            <option value="once">单次</option>
+            <option value="cron">循环 cron</option>
+          </select>
+          {schedMode === 'once' ? (
+            <input
+              className="sync-input sched-time-input"
+              type="datetime-local"
+              value={schedAt}
+              onChange={e => setSchedAt(e.target.value)}
+              aria-label="执行时间"
+            />
+          ) : (
+            <>
+              <input
+                className="sync-input sched-time-input"
+                placeholder="cron 分 时 日 月 周，如 0 3 * * *"
+                value={schedCron}
+                onChange={e => setSchedCron(e.target.value)}
+                aria-label="cron 表达式"
+              />
+              <input
+                className="sync-input sched-time-input"
+                placeholder="时区，如 Asia/Shanghai"
+                value={schedTimezone}
+                onChange={e => setSchedTimezone(e.target.value)}
+                aria-label="时区"
+              />
+            </>
+          )}
           <button
             className="primary-btn small"
-            disabled={subBusy === 'schedule-add' || !schedUrl.trim() || !schedAt}
+            disabled={
+              subBusy === 'schedule-add'
+              || !schedUrl.trim()
+              || (schedMode === 'once' ? !schedAt : !schedCron.trim())
+            }
             onClick={onAddSchedule}
           >
             {subBusy === 'schedule-add' ? '添加中…' : '添加定时'}
           </button>
         </div>
         <div className="sync-hint">
-          到点后自动加入下载队列；关闭页面或重启后端后仍会按保存的时间执行。
+          支持单次与 5 段 cron 循环（分 时 日 月 周，带时区）；到点后自动加入下载队列，
+          停机期间错过的到期任务会在恢复后补跑一次。
         </div>
         {schedules.length === 0 && <div className="sync-empty">尚未添加定时下载。</div>}
         {schedules.length > 0 && (
@@ -694,9 +948,15 @@ export default function MeNetworkPanel({
                     {item.title || item.url}
                   </div>
                   <div className="sync-device-sub">
-                    {item.kind === 'audio' ? '音频' : '视频'} · {item.status === 'pending'
-                      ? `计划 ${fmtDateTime(item.runAt)}`
-                      : `${item.status === 'done' ? '已入队' : item.status === 'error' ? '失败' : item.status} · ${fmtDateTime(item.runAt)}`}
+                    {item.kind === 'audio' ? '音频' : '视频'} ·{' '}
+                    {item.cron
+                      ? `循环 cron ${item.cron}${item.timezone ? `（${item.timezone}）` : ''}`
+                      : item.status === 'pending'
+                        ? '单次'
+                        : item.status === 'done' ? '已入队' : item.status === 'error' ? '失败' : item.status} ·{' '}
+                    {item.status === 'pending'
+                      ? `下次 ${fmtDateTime(item.runAt)}`
+                      : `${fmtDateTime(item.runAt)}`}
                     {item.error ? ` · ${item.error}` : ''}
                   </div>
                 </div>
@@ -714,6 +974,167 @@ export default function MeNetworkPanel({
           </div>
         )}
         {schedError && <div className="sync-error">{schedError}</div>}
+      </div>
+    </section>
+
+    <section className="me-section">
+      <div className="section-head">
+        <h2 className="me-title">通知与 RSS</h2>
+        <div className="toolbar">
+          <button className="ghost-btn small" disabled={!!notifyBusy} onClick={onTestNotify}>
+            {notifyBusy === 'test' ? '发送中…' : '发送测试通知'}
+          </button>
+        </div>
+      </div>
+      <div className="sync-card sub-card">
+        <div className="sub-form">
+          <select
+            className="setting-select"
+            value={notifyKind}
+            onChange={e => setNotifyKind(e.target.value)}
+            aria-label="通知渠道"
+          >
+            <option value="off">关闭通知</option>
+            <option value="ntfy">ntfy</option>
+            <option value="bark">Bark</option>
+            <option value="telegram">Telegram</option>
+            <option value="wecom">企业微信机器人</option>
+            <option value="webhook">Webhook</option>
+          </select>
+          <input
+            className="sync-input"
+            placeholder={
+              notifyKind === 'telegram'
+                ? 'https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>'
+                : '通知地址（支持 http/https）'
+            }
+            value={notifyUrl}
+            onChange={e => setNotifyUrl(e.target.value)}
+            aria-label="通知地址"
+          />
+          <button className="primary-btn small" disabled={!!notifyBusy} onClick={() => onSaveNotify()}>
+            {notifyBusy === 'save' ? '保存中…' : '保存通知'}
+          </button>
+        </div>
+        <div className="sync-hint">
+          订阅发现新条目时发送通知。ntfy / Bark / Telegram / 企业微信 / Webhook（带签名事件体的 JSON）
+          均可用；通知地址含密钥，不会随跨设备同步发送。
+        </div>
+        {notify.lastNotifyError && <div className="sync-error">最近通知失败：{notify.lastNotifyError}</div>}
+        <div className="sync-manual" style={{ marginTop: 10 }}>
+          <button className="ghost-btn small" disabled={!!notifyBusy} onClick={onToggleFeed}>
+            {notify.feedEnabled ? '关闭 RSS 输出' : '开启 RSS 输出'}
+          </button>
+          {notify.feedEnabled && (
+            <>
+              <button
+                className="ghost-btn small"
+                onClick={() => copyText(`${window.location.origin}${notify.feedPath}`, '已复制 RSS 地址')}
+              >
+                复制 RSS 地址
+              </button>
+              <button className="ghost-btn small" disabled={!!notifyBusy} onClick={onRotateFeed}>
+                重新生成地址
+              </button>
+              <a
+                className="ghost-btn small"
+                href={notify.feedPath}
+                target="_blank"
+                rel="noreferrer"
+              >
+                打开 RSS
+              </a>
+            </>
+          )}
+        </div>
+        {notify.feedEnabled && notify.feedPath && (
+          <div className="sync-hint token-mono">
+            RSS：{window.location.origin}
+            {notify.feedPath}
+          </div>
+        )}
+        {notifyError && <div className="sync-error">{notifyError}</div>}
+      </div>
+    </section>
+
+    <section className="me-section">
+      <div className="section-head">
+        <h2 className="me-title">OpenAPI 与 API 令牌 <span className="me-count">{tokens.length}</span></h2>
+        <div className="toolbar">
+          <a className="ghost-btn small" href={`${API}/api/openapi.json`} target="_blank" rel="noreferrer">
+            查看 OpenAPI
+          </a>
+        </div>
+      </div>
+      <div className="sync-card sub-card">
+        <div className="sub-form">
+          <input
+            className="sync-input"
+            placeholder="令牌备注名（可选）"
+            value={tokenName}
+            onChange={e => setTokenName(e.target.value)}
+            aria-label="令牌名称"
+          />
+          <select
+            className="setting-select"
+            value={tokenScope}
+            onChange={e => setTokenScope(e.target.value === 'write' ? 'write' : 'read')}
+            aria-label="令牌权限"
+          >
+            <option value="read">只读 read</option>
+            <option value="write">读写 write</option>
+          </select>
+          <button
+            className="primary-btn small"
+            disabled={!!tokenBusy}
+            onClick={onCreateToken}
+          >
+            {tokenBusy === 'create' ? '创建中…' : '创建令牌'}
+          </button>
+        </div>
+        <div className="sync-hint">
+          供脚本 / 浏览器扩展调用 /api/*；请求头使用 Authorization: Bearer &lt;令牌&gt;。
+          只读令牌只能 GET，写令牌可调用解析、下载、订阅等接口；明文仅创建时显示一次。
+        </div>
+        {newToken && (
+          <div className="sync-hint token-mono">
+            新令牌：{newToken}{' '}
+            <button
+              className="ghost-btn small"
+              onClick={() => copyText(newToken, '已复制 API 令牌')}
+            >
+              复制
+            </button>
+            <button className="ghost-btn small" onClick={() => setNewToken('')}>
+              隐藏
+            </button>
+          </div>
+        )}
+        {tokens.length === 0 && <div className="sync-empty">尚未创建 API 令牌。</div>}
+        {tokens.length > 0 && (
+          <div className="sync-device-list">
+            {tokens.map(entry => (
+              <div className="sync-device sub-item" key={entry.id}>
+                <div className="sync-device-main">
+                  <div className="sync-device-name">{entry.name || 'API Token'}</div>
+                  <div className="sync-device-sub">
+                    {entry.scope === 'write' ? '读写 write' : '只读 read'} · 创建 {fmtDateTime(entry.createdAt)}
+                    {entry.lastUsedAt ? ` · 最近使用 ${fmtDateTime(entry.lastUsedAt)}` : ' · 未使用'}
+                  </div>
+                </div>
+                <div className="sync-actions">
+                  <button
+                    className="ghost-btn small"
+                    disabled={!!tokenBusy}
+                    onClick={() => onDeleteToken(entry)}
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </section>
 
