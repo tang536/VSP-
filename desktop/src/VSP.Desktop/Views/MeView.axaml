@@ -36,18 +36,39 @@
                 <!-- 下载：入口行，具体任务在新页面 -->
                 <TextBlock Text="下载" Classes="h2" Margin="2,18,0,8" />
                 <Border Classes="card">
-                    <Button Classes="row" Command="{Binding ShowQueueCommand}">
-                        <Grid ColumnDefinitions="Auto,*,Auto">
-                            <PathIcon Grid.Column="0" Data="{StaticResource IconQueue}"
-                                      Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="下载队列" Classes="rowLabel" />
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding TaskSummary}" Classes="rowValue" />
-                                <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
-                                          Classes="rowArrow" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
+                    <StackPanel>
+                        <Button Classes="row" Command="{Binding ShowQueueCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconQueue}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="下载队列" Classes="rowLabel" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TaskSummary}" Classes="rowValue" />
+                                    <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                              Classes="rowArrow" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
+                        <Button Classes="row" Command="{Binding ShowAutomationCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconRefresh}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="订阅与定时下载" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="频道 / 合集自动追更、定时下载，后台每 30 秒检查一次"
+                                               Classes="sub" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AutomationSummary}" Classes="rowValue" />
+                                    <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                              Classes="rowArrow" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                    </StackPanel>
                 </Border>
 
                 <!-- 设置 -->

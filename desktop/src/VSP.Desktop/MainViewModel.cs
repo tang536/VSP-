@@ -630,6 +630,24 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
+    /// <summary>“我的”页订阅/定时入口右侧的摘要；由 AutomationService 的后台轮询更新。</summary>
+    public string AutomationSummary
+    {
+        get
+        {
+            var automation = _services.Automation;
+            var subs = automation.SubscriptionCount;
+            var schedules = automation.ScheduleCount;
+            if (subs == 0 && schedules == 0) return "未设置";
+            var parts = new List<string>();
+            if (subs > 0) parts.Add($"{subs} 个订阅");
+            if (schedules > 0) parts.Add($"{schedules} 个定时");
+            var pending = automation.PendingJobCount;
+            if (pending > 0) parts.Add($"{pending} 待处理");
+            return string.Join(" · ", parts);
+        }
+    }
+
     // 存储管理（对应 App 端存储页）
     public string StorageDiskText { get => _storageDisk; private set => Set(ref _storageDisk, value); }
     private string _storageDisk = "";
@@ -693,6 +711,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand ChangeAvatarCommand { get; }
     public ICommand ResetAvatarCommand { get; }
     public ICommand ShowDownloadSettingsCommand { get; }
+    public ICommand ShowAutomationCommand { get; }
 
     // ---------------- 局域网互传与远控 ----------------
     private LanService? _lan;
@@ -1185,6 +1204,7 @@ public sealed class MainViewModel : BindableBase
         ChangeAvatarCommand = new RelayCommand(() => _ = ChangeAvatarAsync());
         ResetAvatarCommand = new RelayCommand(ResetAvatar);
         ShowDownloadSettingsCommand = new RelayCommand(() => _ = ShowDownloadSettingsAsync());
+        ShowAutomationCommand = new RelayCommand(() => _ = ShowAutomationAsync());
         LoadAvatar();
 
         // 局域网互传与远控
@@ -1256,6 +1276,7 @@ public sealed class MainViewModel : BindableBase
             Raise(nameof(HasNoTasks));
             Raise(nameof(TaskSummary));
         };
+        _services.Automation.Changed += () => Dispatch(() => Raise(nameof(AutomationSummary)));
         RebuildTasks();
         RebuildRecent();
         RebuildHistory();
@@ -2564,6 +2585,25 @@ public sealed class MainViewModel : BindableBase
         _services.Settings.ProxyUrl = dialog.ResultProxy;
         _services.Settings.CookieFile = dialog.ResultCookieFile;
         Status = "下载与解析设置已保存";
+    }
+
+    /// <summary>订阅 / 定时下载管理：数据由 AutomationService 与 App/Web 共用的引擎维护。</summary>
+    private async Task ShowAutomationAsync()
+    {
+        var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var owner = lifetime?.MainWindow;
+        if (owner is null) return;
+        try
+        {
+            var dialog = new Views.AutomationWindow(_services.Automation, DownloadDir);
+            await dialog.ShowDialog(owner);
+            Raise(nameof(AutomationSummary));
+            if (dialog.HadChanges) Status = "订阅与定时已更新";
+        }
+        catch (Exception ex)
+        {
+            Status = "打开订阅与定时失败：" + ex.Message;
+        }
     }
 
     // ---------------- 局域网互传与远控实现 ----------------

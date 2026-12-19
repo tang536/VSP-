@@ -36,6 +36,8 @@ public sealed class DownloadTaskInfo : BindableBase
     public DateTime StartedAt { get; } = DateTime.Now;
     /// <summary>解析引擎内部任务 ID，用于跨进程 pause / resume / cancel。</summary>
     public string EngineTaskId { get; set; } = "";
+    /// <summary>由订阅/定时任务创建的下载任务记录来源 jobId，完成/失败/取消后回传给引擎 ack。</summary>
+    public string AutomationJobId { get; init; } = "";
 
     private string _status = "queued";
     public string Status
@@ -83,7 +85,7 @@ public sealed class DownloadTaskInfo : BindableBase
 
 public sealed record DownloadRequest(
     string Url, string FormatId, string DirectUrl, string Title, string Kind, string SaveDir,
-    string MediaId = "", string Uploader = "", string Source = "");
+    string MediaId = "", string Uploader = "", string Source = "", string AutomationJobId = "");
 
 public sealed class DownloadManager
 {
@@ -128,6 +130,7 @@ public sealed class DownloadManager
             Url = request.Url, FormatId = request.FormatId, DirectUrl = request.DirectUrl,
             Title = request.Title, Kind = request.Kind, SaveDir = request.SaveDir,
             MediaId = request.MediaId, Uploader = request.Uploader, Source = request.Source,
+            AutomationJobId = request.AutomationJobId ?? "",
             Status = "queued",
         };
         Track(task);
@@ -314,6 +317,7 @@ public sealed class DownloadManager
         public string MediaId { get; set; } = "";
         public string Uploader { get; set; } = "";
         public string Source { get; set; } = "";
+        public string AutomationJobId { get; set; } = "";
         public string Status { get; set; } = "";
         public string Filename { get; set; } = "";
         public string Error { get; set; } = "";
@@ -345,8 +349,8 @@ public sealed class DownloadManager
             {
                 TaskId = t.TaskId, Url = t.Url, FormatId = t.FormatId, DirectUrl = t.DirectUrl,
                 Kind = t.Kind, SaveDir = t.SaveDir, Title = t.Title, MediaId = t.MediaId,
-                Uploader = t.Uploader, Source = t.Source, Status = t.Status,
-                Filename = t.Filename, Error = t.Error, Progress = t.Progress,
+                Uploader = t.Uploader, Source = t.Source, AutomationJobId = t.AutomationJobId,
+                Status = t.Status, Filename = t.Filename, Error = t.Error, Progress = t.Progress,
                 TotalBytes = t.TotalBytes, DownloadedBytes = t.DownloadedBytes,
             }).ToList();
         }
@@ -391,6 +395,7 @@ public sealed class DownloadManager
                         ? _settings.DownloadDir : item.SaveDir,
                     Title = item.Title, MediaId = item.MediaId,
                     Uploader = item.Uploader, Source = item.Source,
+                    AutomationJobId = item.AutomationJobId ?? "",
                     Status = status, Filename = item.Filename, Error = error,
                     Progress = item.Progress,
                     TotalBytes = (long)item.TotalBytes,
@@ -401,7 +406,8 @@ public sealed class DownloadManager
                 if (status == "queued")
                 {
                     var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl,
-                        task.Title, task.Kind, task.SaveDir, task.MediaId, task.Uploader, task.Source);
+                        task.Title, task.Kind, task.SaveDir, task.MediaId, task.Uploader, task.Source,
+                        task.AutomationJobId);
                     restored.Add(new QueueItem(task, request, new CancellationTokenSource()));
                 }
             }
@@ -483,7 +489,7 @@ public sealed class DownloadManager
         if (task is null || task.Status is "queued" or "running" or "paused") return;
         var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl, task.Title,
                                           task.Kind, task.SaveDir, task.MediaId,
-                                          task.Uploader, task.Source);
+                                          task.Uploader, task.Source, task.AutomationJobId);
         task.Status = "queued"; task.Error = ""; task.Progress = 0; task.Speed = "";
         task.DownloadedBytes = 0; task.TotalBytes = 0; task.EngineTaskId = "";
         lock (_queueLock)
@@ -528,6 +534,12 @@ public sealed class DownloadManager
             var index = _pending.FindIndex(p => p.Task.TaskId == taskId);
             return index < 0 ? 0 : index + 1;
         }
+    }
+
+    /// <summary>线程安全地取一份任务列表快照，供后台轮询/自动化服务读取。</summary>
+    public List<DownloadTaskInfo> SnapshotTasks()
+    {
+        lock (_queueLock) return Tasks.ToList();
     }
 
     public bool CanMove(string taskId, int delta)

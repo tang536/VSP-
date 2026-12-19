@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using VSP.Core;
 
 namespace VSP.Desktop;
@@ -8,6 +9,7 @@ public sealed class AppServices : IDisposable
     public SettingsService Settings { get; }
     public PythonEngine Engine { get; }
     public DownloadManager Downloads { get; }
+    public AutomationService Automation { get; }
     public PreviewProxy Preview { get; }
     public UpdateService Updates { get; }
     public LocalLibrary Local { get; }
@@ -22,6 +24,11 @@ public sealed class AppServices : IDisposable
         Engine = new PythonEngine(AppContext.BaseDirectory);
         Metadata = new MetadataService(Settings);
         Downloads = new DownloadManager(Engine, Settings, Metadata.PostProcessAsync);
+        // 自动化轮询在后台线程运行；下载队列绑定了 UI 集合，入队必须切回 UI 线程。
+        Automation = new AutomationService(Engine, Downloads, Settings, request =>
+            Dispatcher.UIThread.CheckAccess()
+                ? Downloads.Start(request)
+                : Dispatcher.UIThread.Invoke(() => Downloads.Start(request)));
         Preview = new PreviewProxy();
         Updates = new UpdateService();
         Local = new LocalLibrary();
@@ -29,5 +36,9 @@ public sealed class AppServices : IDisposable
         Playback = new PlaybackStore();
     }
 
-    public void Dispose() => Preview.Dispose();
+    public void Dispose()
+    {
+        try { Automation.Dispose(); } catch { }
+        Preview.Dispose();
+    }
 }

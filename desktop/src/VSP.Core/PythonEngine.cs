@@ -145,6 +145,54 @@ public sealed class PythonEngine
         RunJsonCommandAsync(["subtitles", url, title, lang, dir, nameTemplate, quality,
                              uploader, mediaId, source], ct, 90);
 
+    // ---------------- 订阅 / 定时下载自动化（与 Web 端共用 vsp_cli.py） ----------------
+
+    private static string Base64Arg(string raw)
+    {
+        var bytes = Encoding.UTF8.GetBytes(raw ?? "");
+        return Convert.ToBase64String(bytes);
+    }
+
+    public Task<string> GetSubscriptionsAsync(CancellationToken ct = default) =>
+        RunJsonCommandAsync(["subs"], ct, 30);
+
+    public Task<string> UpsertSubscriptionAsync(string payloadJson, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["sub-upsert", Base64Arg(payloadJson)], ct, 30);
+
+    public Task<string> RemoveSubscriptionAsync(string id, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["sub-remove", id ?? ""], ct, 30);
+
+    public Task<string> GetSchedulesAsync(CancellationToken ct = default) =>
+        RunJsonCommandAsync(["schedules"], ct, 30);
+
+    public Task<string> AddScheduleAsync(string payloadJson, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["schedule-add", Base64Arg(payloadJson)], ct, 30);
+
+    public Task<string> RemoveScheduleAsync(string id, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["schedule-remove", id ?? ""], ct, 30);
+
+    public Task<string> ListPendingJobsAsync(CancellationToken ct = default) =>
+        RunJsonCommandAsync(["jobs"], ct, 30);
+
+    public Task<string> AckJobAsync(string payloadJson, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["job-ack", Base64Arg(payloadJson)], ct, 30);
+
+    /// <summary>检查到期的订阅/定时任务并返回 {"jobs":[...],"results":[...]}。</summary>
+    public Task<string> PollAutomationAsync(string activeJson, string defaultDir, string forceSubId,
+                                            long nowMs, string proxy, string cookieFile,
+                                            CancellationToken ct = default) =>
+        RunJsonCommandAsync(["poll", Base64Arg(activeJson), defaultDir ?? "", forceSubId ?? "",
+                             nowMs > 0 ? nowMs.ToString() : "", proxy ?? "", cookieFile ?? ""],
+                            ct, 180);
+
+    public Task<string> CronNextAsync(string expression, string timezone, long afterMs,
+                                      CancellationToken ct = default) =>
+        RunJsonCommandAsync(["cron-next", expression ?? "", timezone ?? "",
+                             afterMs > 0 ? afterMs.ToString() : ""], ct, 30);
+
+    public Task<string> CronValidateAsync(string expression, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["cron-validate", expression ?? ""], ct, 30);
+
     private async Task<string> RunJsonCommandAsync(string[] args, CancellationToken ct, int timeoutSeconds)
     {
         var psi = CreatePsi();
@@ -162,8 +210,10 @@ public sealed class PythonEngine
             if (finished == timeout)
             {
                 Kill(proc);
+                ct.ThrowIfCancellationRequested();
                 throw new Exception("操作超时，请检查网络后重试");
             }
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             var text = (await stdout).Trim();
             var err = (await stderr).Trim();
             if (!text.StartsWith('{') && !text.StartsWith('['))

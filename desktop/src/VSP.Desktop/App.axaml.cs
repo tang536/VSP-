@@ -148,6 +148,7 @@ public partial class App : Application
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {
+                try { Services.Automation.Dispose(); } catch { }
                 try { Services.Downloads.FlushQueue(); } catch { }
                 Services.Dispose();
                 IconTheme.SwapOnExit();
@@ -155,6 +156,7 @@ public partial class App : Application
 
             SetupTray(desktop, window);
             SetupIntegration(window, vm);
+            try { Services.Automation.Start(); } catch { }
             // 冷启动进场动画：先显示 Splash，播完后再显示主窗口。
             var splash = new SplashWindow();
             splash.Show();
