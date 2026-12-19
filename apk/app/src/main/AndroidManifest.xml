@@ -27,6 +27,8 @@
         tools:ignore="ForegroundServiceType" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
         tools:ignore="ForegroundServiceType" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        tools:ignore="ForegroundServiceType" />
     <!-- Android 14+ MediaProjection 必须运行在 mediaProjection 类型的前台服务中 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
         tools:ignore="ForegroundServiceType" />
@@ -177,6 +179,18 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- 后台音频 / 视频播放：锁屏、通知栏、耳机与蓝牙媒体控制 -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 睡眠定时到点：由 AlarmManager 唤醒后暂停播放 -->
+        <receiver
+            android:name=".SleepTimerReceiver"
+            android:exported="false" />
 
         <!-- 局域网远控被控端：无障碍注入点击/滑动/系统按键 -->
         <service

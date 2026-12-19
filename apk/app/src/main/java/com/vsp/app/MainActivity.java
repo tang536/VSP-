@@ -2,6 +2,7 @@ package com.vsp.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.DownloadManager;
@@ -665,6 +666,51 @@ public class MainActivity extends Activity {
     private String watchImageSource = "";
     private static final float[] SPEEDS = {0.5f, 1.0f, 1.25f, 1.5f, 2.0f};
     private int speedIndex = 1;
+    /** 音频焦点临时压低（导航播报等），与一键静音独立叠加 */
+    private boolean focusDucked = false;
+
+    // 播放队列（视频 / 音频）：解析合集、频道、播放列表与本地扫描结果共用
+    private static final int QUEUE_ORDER = 0, QUEUE_LOOP_ALL = 1, QUEUE_LOOP_ONE = 2;
+    private int queueMode = QUEUE_ORDER;
+
+    private static final class PlayQueueItem {
+        String source;
+        String title;
+        String pageUrl;
+        String formatId;
+        int type;
+        boolean local;
+        boolean unresolved;
+        JSONObject fmt;
+        List<MediaItem> siblings;
+        int siblingIndex = -1;
+
+        PlayQueueItem(String source, String title, int type, boolean local) {
+            this.source = source == null ? "" : source;
+            this.title = title == null ? "" : title;
+            this.type = type;
+            this.local = local;
+        }
+    }
+
+    private final List<PlayQueueItem> playQueue = new ArrayList<>();
+    private int playQueueIndex = -1;
+    private int queueResolveToken = 0;
+    private boolean keepQueueOnOpen = false;
+
+    // 睡眠定时
+    private static final int REQ_SLEEP_ALARM = 2201;
+    private boolean sleepTimerActive = false;
+    private long sleepTimerEndAt = 0L;
+    private boolean sleepStopAfterCurrent = false;
+    private ImageButton playerQueueBtn, playerSleepBtn;
+
+    // 字幕延迟 / 样式（持久化到 prefs，后续跨端同步复用同一组 key）
+    private int subtitleDelayMs = 0;
+    private float subtitleFontScale = 1f;
+    private boolean subtitleStroke = true;
+    private boolean subtitleBg = true;
+    private int subtitleBottomPct = 46;
 
     // 多选
     private boolean selectionMode = false;
@@ -715,6 +761,86 @@ public class MainActivity extends Activity {
     /** 控制条 3 秒无操作自动收起（顶部标题栏与返回键一起收，不挡画面） */
     private final Runnable hideOverlay = () -> hidePlayerOverlay();
 
+    private final Runnable sleepTimerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!sleepTimerActive) return;
+            long left = sleepTimerEndAt - System.currentTimeMillis();
+            if (left <= 0) {
+                onSleepTimerExpired();
+            } else {
+                ui.postDelayed(this, Math.min(left, 1000L));
+            }
+        }
+    };
+
+    /** 系统媒体入口（通知栏 / 锁屏 / 耳机 / 蓝牙）回到 Activity 主线程执行 */
+    private final PlaybackService.Controller playbackController = new PlaybackService.Controller() {
+        @Override
+        public void onMediaPlay() {
+            if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE
+                    || playerType == TYPE_IMAGE) return;
+            resumePlaybackFromControl();
+        }
+
+        @Override
+        public void onMediaPause() {
+            if (playerPanel == null || playerType == TYPE_IMAGE) return;
+            pausePlaybackForFocus();
+        }
+
+        @Override
+        public void onMediaToggle() {
+            if (playerPanel == null || playerType == TYPE_IMAGE) return;
+            togglePlay();
+            showPlayerOverlay();
+        }
+
+        @Override
+        public void onMediaPrevious() {
+            stepPlayQueue(-1, true);
+        }
+
+        @Override
+        public void onMediaNext() {
+            stepPlayQueue(1, true);
+        }
+
+        @Override
+        public void onMediaSeek(long positionMs) {
+            seekPlaybackTo(positionMs);
+        }
+
+        @Override
+        public void onMediaStop() {
+            if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+                exitWatch();
+            } else {
+                stopPlayer();
+            }
+        }
+
+        @Override
+        public void onAudioFocusDuck(boolean duck) {
+            setFocusDucked(duck);
+        }
+
+        @Override
+        public void onAudioFocusPause() {
+            pausePlaybackForFocus();
+        }
+
+        @Override
+        public void onAudioFocusResume() {
+            resumePlaybackForFocus();
+        }
+
+        @Override
+        public void onSleepTimerExpired() {
+            MainActivity.this.onSleepTimerExpired();
+        }
+    };
+
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
@@ -740,6 +866,7 @@ public class MainActivity extends Activity {
             }
             updateSubtitleText(pos);
             if (playerType != TYPE_IMAGE && watchSource != null && !watchSource.isEmpty()) {
+                PlaybackService.updateProgress(pos, dur);
                 long now = System.currentTimeMillis();
                 if (now - lastPlaybackSave >= 5000) {
                     lastPlaybackSave = now;
@@ -797,6 +924,9 @@ public class MainActivity extends Activity {
                 ui.removeCallbacks(progressTick);
                 savePlaybackPosition(exoSource, 0, 0, watchTitle, playerType, watchLocal);
                 renderRecentPlayedRow();
+                // 不在 Player 回调里直接释放 ExoPlayer，交给主线程队列处理
+                final String endedSource = exoSource;
+                ui.post(() -> handlePlaybackCompleted(endedSource));
             }
         }
 
@@ -805,6 +935,7 @@ public class MainActivity extends Activity {
             if (!exoActive) return;
             playerAudioToggle.setImageResource(isPlaying
                     ? R.drawable.ic_pause : R.drawable.ic_resume);
+            syncPlaybackService();
         }
 
         @Override
@@ -947,6 +1078,12 @@ public class MainActivity extends Activity {
             customIconBitmap = loadCustomIcon();
             installLauncherShortcuts();
             silentMode = prefs.getBoolean("silent_mode", false);
+            queueMode = playbackPrefs.getInt("queue_mode", QUEUE_ORDER);
+            subtitleDelayMs = clampInt(prefs.getInt("subtitle_delay_ms", 0), -30000, 30000);
+            subtitleFontScale = clampFloat(prefs.getFloat("subtitle_font_scale", 1f), 0.7f, 1.8f);
+            subtitleStroke = prefs.getBoolean("subtitle_stroke", true);
+            subtitleBg = prefs.getBoolean("subtitle_bg", true);
+            subtitleBottomPct = clampInt(prefs.getInt("subtitle_bottom_pct", 46), 0, 100);
             parseProxy = SecretPrefs.loadProxy(prefs, this);
             parseCookiePath = prefs.getString("parse_cookie", "");
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
@@ -1009,6 +1146,7 @@ public class MainActivity extends Activity {
             bindLan();
             bindPlayer();
             bindGlobal();
+            PlaybackService.bindController(playbackController);
 
             applyTheme();
             switchPage(PAGE_HOME);
@@ -1508,7 +1646,7 @@ public class MainActivity extends Activity {
         saveAllImages = pageHome.findViewById(R.id.save_all_images);
         saveAllImages.setOnClickListener(v -> downloadAllImages());
         actionAudio.setOnClickListener(v -> enqueueAudioOnly());
-        actionPlaylist.setOnClickListener(v -> confirmPlaylistDownload());
+        actionPlaylist.setOnClickListener(v -> showPlaylistActions());
         actionRecord.setOnClickListener(v -> startLiveRecord());
         actionDanmaku.setOnClickListener(v -> downloadDanmaku());
         actionSubtitles.setOnClickListener(v -> downloadSubtitles());
@@ -7258,6 +7396,16 @@ public class MainActivity extends Activity {
         playerSubtitleText = playerPanel.findViewById(R.id.player_subtitle_text);
         playerSubtitleBtn = playerPanel.findViewById(R.id.player_subtitle);
         playerSubtitleBtn.setOnClickListener(v -> showSubtitleDialog());
+        playerQueueBtn = playerPanel.findViewById(R.id.player_queue);
+        if (playerQueueBtn != null) {
+            playerQueueBtn.setOnClickListener(v -> showQueueDialog());
+        }
+        playerSleepBtn = playerPanel.findViewById(R.id.player_sleep);
+        if (playerSleepBtn != null) {
+            playerSleepBtn.setOnClickListener(v -> showSleepTimerDialog());
+        }
+        applySubtitleStyle();
+        updateSleepButtonState();
         playerImgBar = playerPanel.findViewById(R.id.player_img_bar);
         playerThumbs = playerPanel.findViewById(R.id.player_thumbs);
         playerThumbsScroll = playerPanel.findViewById(R.id.player_thumbs_scroll);
@@ -7291,6 +7439,7 @@ public class MainActivity extends Activity {
                             }
                         }
                     }
+                    PlaybackService.updateProgress(progress, currentPlaybackDuration());
                 }
             }
 
@@ -7777,13 +7926,13 @@ public class MainActivity extends Activity {
         Toast.makeText(this, on ? "已开启一键静音：VSP 始终静音" : "已关闭一键静音", Toast.LENGTH_SHORT).show();
     }
 
-    /** 实际生效音量：静音模式恒为 0，否则用播放器音量条的值 */
+    /** 实际生效音量：静音模式恒为 0；被其它应用临时压低（duck）时降到 25% */
     private float effectiveVolume() {
-        return silentMode ? 0f : playVolume;
+        if (silentMode) return 0f;
+        return focusDucked ? playVolume * 0.25f : playVolume;
     }
 
-    /** 把静音状态应用到当前所有播放器 + 浏览器网页视频 + 音量条 UI */
-    private void applySilentNow() {
+    private void applyPlayerVolumeNow() {
         float v = effectiveVolume();
         try {
             if (exoActive && exoPlayer != null) exoPlayer.setVolume(v);
@@ -7794,9 +7943,20 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         try {
-            if (audioPlayer != null) audioPlayer.setVolume(v, v);
+            if (audioPlayer != null && audioPlayer != currentMp) audioPlayer.setVolume(v, v);
         } catch (Throwable ignored) {
         }
+    }
+
+    private void setFocusDucked(boolean duck) {
+        if (focusDucked == duck) return;
+        focusDucked = duck;
+        applyPlayerVolumeNow();
+    }
+
+    /** 把静音状态应用到当前所有播放器 + 浏览器网页视频 + 音量条 UI */
+    private void applySilentNow() {
+        applyPlayerVolumeNow();
         // 音量条：静音时归零并禁用；恢复时回到之前的 playVolume
         if (playerVolume != null) {
             int pct = silentMode ? 0 : Math.round(playVolume * 100);
@@ -10908,6 +11068,8 @@ public class MainActivity extends Activity {
             if (audioPlayer != null && audioPlayer.isPlaying()) audioPlayer.pause();
         } catch (Throwable ignored) {
         }
+        // 图片过渡期间先把媒体通知收掉，不能让锁屏一直显示上一段视频在播放
+        PlaybackService.stopPlayback(this);
     }
 
     /** 图片已经画出来了：这时候才收掉播放层，整个切换过程屏幕上一直有内容 */
@@ -11028,6 +11190,7 @@ public class MainActivity extends Activity {
         watchLocal = local;
         watchSiblings = siblings;
         watchIndex = index;
+        installQueueForOpen(source, type, title, local, siblings, index, fmt);
         exoResumeAppliedFor = "";
         pendingPlayerSeek = -1;
         lastPlaybackSave = System.currentTimeMillis();
@@ -11039,6 +11202,12 @@ public class MainActivity extends Activity {
         }
         if (playerSubtitleBtn != null) {
             playerSubtitleBtn.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
+        }
+        if (playerQueueBtn != null) {
+            playerQueueBtn.setVisibility(type == TYPE_IMAGE ? View.GONE : View.VISIBLE);
+        }
+        if (playerSleepBtn != null) {
+            playerSleepBtn.setVisibility(type == TYPE_IMAGE ? View.GONE : View.VISIBLE);
         }
         if (playerPip != null) {
             playerPip.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
@@ -11172,6 +11341,7 @@ public class MainActivity extends Activity {
                     playerVideo.postDelayed(this::hideStageCover, 90);
                     ui.removeCallbacks(progressTick);
                     ui.post(progressTick);
+                    syncPlaybackService();
                 });
                 playerVideo.setOnInfoListener((mp, what, extra) -> {
                     if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) hideStageCover();
@@ -11187,6 +11357,7 @@ public class MainActivity extends Activity {
                     ui.removeCallbacks(progressTick);
                     savePlaybackPosition(source, 0, 0, watchTitle, playerType, watchLocal);
                     renderRecentPlayedRow();
+                    ui.post(() -> handlePlaybackCompleted(source));
                 });
                 playerVideo.start();
             }
@@ -11232,6 +11403,7 @@ public class MainActivity extends Activity {
             setInlineBarVisible(false);
             showImageChrome();
         }
+        if (type != TYPE_IMAGE) syncPlaybackService();
     }
 
     // ---------------- 网络视频预览（ExoPlayer） ----------------
@@ -11283,7 +11455,7 @@ public class MainActivity extends Activity {
                 exoPlayer.setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(), true);
+                        .build(), false);
             } catch (Throwable ignored) {
             }
             MediaSource video = buildMediaSource(
@@ -12640,6 +12812,19 @@ public class MainActivity extends Activity {
                         enterFullPlay(); return true;
                     case KeyEvent.KEYCODE_S:
                         saveSnapshot(); return true;
+                    case KeyEvent.KEYCODE_MEDIA_PLAY:
+                        resumePlaybackFromControl(); return true;
+                    case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                        pausePlaybackForFocus(); return true;
+                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    case KeyEvent.KEYCODE_HEADSETHOOK:
+                        togglePlay(); return true;
+                    case KeyEvent.KEYCODE_MEDIA_NEXT:
+                        stepPlayQueue(1, true); return true;
+                    case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                        stepPlayQueue(-1, true); return true;
+                    case KeyEvent.KEYCODE_MEDIA_STOP:
+                        exitWatch(); return true;
                 }
             } catch (Throwable ignored) { }
         }
@@ -13214,6 +13399,11 @@ public class MainActivity extends Activity {
         if (playerPanel == null) return;
         try {
             hideStageCoverNow();
+            // 先清掉定时和队列，再停播放器，避免停止过程中又被同步成“正在播放”
+            cancelSleepTimer(false);
+            playQueue.clear();
+            playQueueIndex = -1;
+            queueResolveToken++;
             stopPlayer();
             hidePlayerOverlay();
             fullscreen = false;
@@ -13334,6 +13524,7 @@ public class MainActivity extends Activity {
                 playerDuration.setText(fmtTime(m.getDuration()));
                 ui.removeCallbacks(progressTick);
                 ui.post(progressTick);
+                syncPlaybackService();
             });
             mp.setOnCompletionListener(m -> {
                 audioPlaying = false;
@@ -13341,6 +13532,7 @@ public class MainActivity extends Activity {
                 ui.removeCallbacks(progressTick);
                 savePlaybackPosition(source, 0, 0, watchTitle, playerType, watchLocal);
                 renderRecentPlayedRow();
+                ui.post(() -> handlePlaybackCompleted(source));
             });
             mp.setOnErrorListener((m, what, extra) -> {
                 if (local) {
@@ -13381,6 +13573,7 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 Toast.makeText(this, "播放控制失败", Toast.LENGTH_SHORT).show();
             }
+            syncPlaybackService();
             return;
         }
         MediaPlayer mp = currentMp;
@@ -13406,6 +13599,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "播放控制失败", Toast.LENGTH_SHORT).show();
         }
+        syncPlaybackService();
     }
 
     /** 音量作用于播放器自身，不影响系统媒体音量；倍速从 API 23 起支持。 */
@@ -13657,6 +13851,7 @@ public class MainActivity extends Activity {
             }
         }
         Toast.makeText(this, "倍速 " + speedLabel(), Toast.LENGTH_SHORT).show();
+        syncPlaybackService();
     }
 
     private String speedLabel() {
@@ -13665,6 +13860,599 @@ public class MainActivity extends Activity {
                 ? String.format(Locale.getDefault(), "%.1f", s)
                 : String.format(Locale.getDefault(), "%.2f", s);
         return v + "x";
+    }
+
+    // ---------------- 后台播放服务 / 音频焦点 ----------------
+
+    private void syncPlaybackService() {
+        if (playerPanel == null || playerType == TYPE_IMAGE) return;
+        if (watchSource == null || watchSource.isEmpty()) return;
+        try {
+            String title = watchTitle == null || watchTitle.isEmpty()
+                    ? mediaNameFromUrl(watchSource) : watchTitle;
+            StringBuilder sub = new StringBuilder(playerType == TYPE_AUDIO ? "音频" : "视频");
+            if (!playQueue.isEmpty() && playQueueIndex >= 0 && playQueue.size() > 1) {
+                sub.append(" · ").append(playQueueIndex + 1).append("/").append(playQueue.size());
+            }
+            if (sleepTimerActive) {
+                sub.append(" · 睡眠定时");
+            } else if (sleepStopAfterCurrent) {
+                sub.append(" · 播完当前停止");
+            }
+            boolean playing = isWatchPlaying();
+            int pos = currentPlaybackPosition();
+            int dur = currentPlaybackDuration();
+            float speed = SPEEDS[clampInt(speedIndex, 0, SPEEDS.length - 1)];
+            PlaybackService.update(this, title, sub.toString(), playing,
+                    canPrevQueue(), canNextQueue(), pos, dur, speed);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void pausePlaybackForFocus() {
+        try {
+            if (exoActive && exoPlayer != null) {
+                if (exoPlayer.isPlaying()) exoPlayer.pause();
+            } else if (currentMp != null) {
+                if (currentMp.isPlaying()) currentMp.pause();
+            } else if (playerVideo != null && playerVideo.isPlaying()) {
+                playerVideo.pause();
+            }
+        } catch (Throwable ignored) {
+        }
+        audioPlaying = false;
+        if (playerAudioToggle != null) playerAudioToggle.setImageResource(R.drawable.ic_resume);
+        syncPlaybackService();
+    }
+
+    private void resumePlaybackFromControl() {
+        if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) return;
+        if (playerType == TYPE_IMAGE || watchSource == null || watchSource.isEmpty()) return;
+        if (isWatchPlaying()) return;
+        try {
+            if (exoActive && exoPlayer != null) {
+                if (exoPlayer.getPlaybackState() == Player.STATE_ENDED) exoPlayer.seekTo(0);
+                exoPlayer.play();
+                audioPlaying = true;
+            } else if (currentMp != null) {
+                currentMp.start();
+                audioPlaying = true;
+            } else {
+                return;
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        applyPlaybackSettings(exoActive ? null : currentMp);
+        if (playerAudioToggle != null) playerAudioToggle.setImageResource(R.drawable.ic_pause);
+        ui.removeCallbacks(progressTick);
+        ui.post(progressTick);
+        syncPlaybackService();
+    }
+
+    private void resumePlaybackForFocus() {
+        if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) return;
+        if (playerType == TYPE_IMAGE) return;
+        if (isWatchPlaying()) return;
+        resumePlaybackFromControl();
+    }
+
+    private void seekPlaybackTo(long positionMs) {
+        try {
+            long target = Math.max(0L, positionMs);
+            if (exoActive && exoPlayer != null) {
+                exoPlayer.seekTo(target);
+            } else if (currentMp != null) {
+                int dur = currentPlaybackDuration();
+                if (dur > 0) target = Math.min(target, dur);
+                currentMp.seekTo((int) target);
+            } else if (playerType == TYPE_VIDEO && playerVideo != null) {
+                int dur = currentPlaybackDuration();
+                if (dur > 0) target = Math.min(target, dur);
+                playerVideo.seekTo((int) target);
+            }
+            updateSubtitleText((int) target);
+            PlaybackService.updateProgress(target, currentPlaybackDuration());
+            showPlayerOverlay();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- 睡眠定时 ----------------
+
+    private void updateSleepButtonState() {
+        if (playerSleepBtn == null) return;
+        boolean active = sleepTimerActive || sleepStopAfterCurrent;
+        playerSleepBtn.setAlpha(active ? 1f : 0.55f);
+        playerSleepBtn.setSelected(active);
+    }
+
+    private String sleepTimerRemainingLabel() {
+        long left = Math.max(0L, sleepTimerEndAt - System.currentTimeMillis());
+        long min = (left + 59999L) / 60000L;
+        if (min <= 0) return "即将结束";
+        return min + " 分钟";
+    }
+
+    private void showSleepTimerDialog() {
+        String title = sleepTimerActive
+                ? "睡眠定时 · 剩余 " + sleepTimerRemainingLabel()
+                : sleepStopAfterCurrent ? "睡眠定时 · 播完当前停止" : "睡眠定时";
+        String[] items = {
+                "关闭定时",
+                "15 分钟后暂停播放",
+                "30 分钟后暂停播放",
+                "60 分钟后暂停播放",
+                "90 分钟后暂停播放",
+                "播完当前内容后停止"
+        };
+        dialogBuilder()
+                .setTitle(title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        cancelSleepTimer(true);
+                        if (playerPanel != null && playerPanel.getVisibility() == View.VISIBLE) {
+                            syncPlaybackService();
+                        }
+                    } else if (which == 1) startSleepTimer(15);
+                    else if (which == 2) startSleepTimer(30);
+                    else if (which == 3) startSleepTimer(60);
+                    else if (which == 4) startSleepTimer(90);
+                    else if (which == 5) startSleepAfterCurrent();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startSleepTimer(int minutes) {
+        long delay = Math.max(1, minutes) * 60_000L;
+        sleepStopAfterCurrent = false;
+        sleepTimerActive = true;
+        sleepTimerEndAt = System.currentTimeMillis() + delay;
+        scheduleSleepAlarm(sleepTimerEndAt);
+        ui.removeCallbacks(sleepTimerRunnable);
+        ui.postDelayed(sleepTimerRunnable, delay);
+        updateSleepButtonState();
+        syncPlaybackService();
+        Toast.makeText(this, "睡眠定时：" + minutes + " 分钟后暂停播放", Toast.LENGTH_SHORT).show();
+    }
+
+    private void startSleepAfterCurrent() {
+        cancelSleepAlarm();
+        ui.removeCallbacks(sleepTimerRunnable);
+        sleepTimerActive = false;
+        sleepTimerEndAt = 0L;
+        sleepStopAfterCurrent = true;
+        updateSleepButtonState();
+        syncPlaybackService();
+        Toast.makeText(this, "播完当前内容后自动停止", Toast.LENGTH_SHORT).show();
+    }
+
+    private void cancelSleepTimer(boolean toast) {
+        boolean had = sleepTimerActive || sleepStopAfterCurrent;
+        sleepTimerActive = false;
+        sleepTimerEndAt = 0L;
+        sleepStopAfterCurrent = false;
+        ui.removeCallbacks(sleepTimerRunnable);
+        cancelSleepAlarm();
+        updateSleepButtonState();
+        if (toast && had) Toast.makeText(this, "已关闭睡眠定时", Toast.LENGTH_SHORT).show();
+    }
+
+    private void scheduleSleepAlarm(long triggerAtMs) {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(this, SleepTimerReceiver.class);
+            i.setAction(SleepTimerReceiver.ACTION_SLEEP_TIMER);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getBroadcast(this, REQ_SLEEP_ALARM, i, flags);
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void cancelSleepAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(this, SleepTimerReceiver.class);
+            i.setAction(SleepTimerReceiver.ACTION_SLEEP_TIMER);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getBroadcast(this, REQ_SLEEP_ALARM, i, flags);
+            am.cancel(pi);
+            pi.cancel();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void onSleepTimerExpired() {
+        if (!sleepTimerActive && !sleepStopAfterCurrent) return;
+        sleepTimerActive = false;
+        sleepTimerEndAt = 0L;
+        sleepStopAfterCurrent = false;
+        ui.removeCallbacks(sleepTimerRunnable);
+        cancelSleepAlarm();
+        updateSleepButtonState();
+        pausePlaybackForSleep();
+        Toast.makeText(this, "睡眠定时已到，已暂停播放", Toast.LENGTH_SHORT).show();
+    }
+
+    private void pausePlaybackForSleep() {
+        try {
+            if (exoActive && exoPlayer != null) {
+                if (exoPlayer.isPlaying()) exoPlayer.pause();
+            } else if (currentMp != null) {
+                if (currentMp.isPlaying()) currentMp.pause();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (playerVideo != null && playerVideo.isPlaying()) playerVideo.pause();
+        } catch (Throwable ignored) {
+        }
+        audioPlaying = false;
+        if (playerAudioToggle != null) playerAudioToggle.setImageResource(R.drawable.ic_resume);
+        ui.removeCallbacks(progressTick);
+        saveCurrentPlaybackNow();
+        syncPlaybackService();
+    }
+
+    // ---------------- 播放队列 ----------------
+
+    private void installQueueForOpen(String source, int type, String title, boolean local,
+                                     List<MediaItem> siblings, int index, JSONObject fmt) {
+        if (keepQueueOnOpen) return;
+        if (type == TYPE_IMAGE) {
+            playQueue.clear();
+            playQueueIndex = -1;
+            return;
+        }
+        if (siblings != null && !siblings.isEmpty() && index >= 0) {
+            List<PlayQueueItem> built = new ArrayList<>();
+            int current = -1;
+            for (int i = 0; i < siblings.size(); i++) {
+                MediaItem m = siblings.get(i);
+                if (m == null) continue;
+                int mt = m.type >= 0 ? m.type : guessType(m.name);
+                if (mt == TYPE_IMAGE) continue;
+                if (i == index || (current < 0 && source != null && source.equals(m.source))) {
+                    current = built.size();
+                }
+                PlayQueueItem qi = new PlayQueueItem(m.source, m.name, mt, true);
+                qi.siblings = siblings;
+                qi.siblingIndex = i;
+                built.add(qi);
+            }
+            if (current < 0 && type != TYPE_IMAGE) {
+                PlayQueueItem self = new PlayQueueItem(source, title, type, local);
+                self.siblings = siblings;
+                self.siblingIndex = index;
+                current = built.size();
+                built.add(self);
+            }
+            playQueue.clear();
+            playQueue.addAll(built);
+            playQueueIndex = current >= 0 ? current : (built.isEmpty() ? -1 : 0);
+            return;
+        }
+        playQueue.clear();
+        PlayQueueItem one = new PlayQueueItem(source, title, type, local);
+        if (!local && source != null && !source.startsWith("content://")) {
+            one.pageUrl = previewPageUrl == null ? "" : previewPageUrl;
+            one.formatId = previewFormatId == null ? "" : previewFormatId;
+            one.fmt = fmt;
+        }
+        playQueue.add(one);
+        playQueueIndex = 0;
+    }
+
+    private void showPlaylistActions() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        dialogBuilder()
+                .setTitle("合集 / 播放列表")
+                .setItems(new String[]{"播放合集（按顺序连播）", "下载合集（选择条目）"}, (d, which) -> {
+                    if (which == 0) startPlaylistQueue();
+                    else confirmPlaylistDownload();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startPlaylistQueue() {
+        if (parsedData == null || !pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        Toast.makeText(this, "正在读取合集…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            JSONArray items = null;
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("playlist_entries_json", pageUrl, 100).toString();
+                items = new JSONArray(raw);
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final JSONArray list = items;
+            final String error = why;
+            ui.post(() -> {
+                if (list == null || list.length() == 0) {
+                    Toast.makeText(this, "合集读取失败：" + (error.isEmpty() ? "没有条目" : error), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                playPlaylistEntries(list);
+            });
+        }, "vsp-playlist-play").start();
+    }
+
+    private void playPlaylistEntries(JSONArray entries) {
+        if (entries == null || entries.length() == 0) return;
+        List<PlayQueueItem> built = new ArrayList<>();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject o = entries.optJSONObject(i);
+            if (o == null) continue;
+            String url = o.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            String t = o.optString("title", "").trim();
+            PlayQueueItem qi = new PlayQueueItem(url,
+                    t.isEmpty() ? ("第 " + (built.size() + 1) + " 集") : t, TYPE_VIDEO, false);
+            qi.pageUrl = url;
+            qi.unresolved = true;
+            built.add(qi);
+        }
+        if (built.isEmpty()) {
+            Toast.makeText(this, "合集里没有可播放的条目", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        playQueue.clear();
+        playQueue.addAll(built);
+        playQueueIndex = 0;
+        Toast.makeText(this, "已加入播放队列：" + built.size() + " 集", Toast.LENGTH_SHORT).show();
+        playQueueIndex(0);
+    }
+
+    private void playQueueIndex(int idx) {
+        if (idx < 0 || idx >= playQueue.size()) return;
+        playQueueIndex = idx;
+        final PlayQueueItem item = playQueue.get(idx);
+        if (item.unresolved) {
+            if (!pyReady) {
+                Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final int token = ++queueResolveToken;
+            Toast.makeText(this, "正在解析：" + shortQueueTitle(item.title), Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String raw = "";
+                String why = "";
+                try {
+                    raw = py.getModule("vsp")
+                            .callAttr("get_preview_info",
+                                    item.pageUrl == null ? item.source : item.pageUrl,
+                                    item.formatId == null ? "" : item.formatId, "", false)
+                            .toString();
+                } catch (Exception e) {
+                    why = friendlyError(e);
+                }
+                final String json = raw == null ? "" : raw;
+                final String error = why;
+                ui.post(() -> {
+                    if (token != queueResolveToken) return;
+                    if (idx != playQueueIndex) return;
+                    JSONObject info = null;
+                    try {
+                        info = new JSONObject(json);
+                    } catch (Throwable ignored) {
+                    }
+                    String url = info == null ? "" : info.optString("url", "");
+                    String err = info == null ? "" : info.optString("error", "");
+                    if (url.isEmpty()) {
+                        Toast.makeText(this, "第 " + (idx + 1) + " 集解析失败："
+                                + (err.isEmpty() ? (error.isEmpty() ? "没有可用直链" : error) : err),
+                                Toast.LENGTH_LONG).show();
+                        syncPlaybackService();
+                        return;
+                    }
+                    try {
+                        JSONObject built = new JSONObject();
+                        built.put("formatId", item.formatId == null ? "" : item.formatId);
+                        built.put("url", url);
+                        built.put("kind", info.optString("kind", ""));
+                        String audio = info.optString("audioUrl", "");
+                        built.put("audioUrl", audio);
+                        built.put("needsMerge", !audio.isEmpty());
+                        built.put("ext", info.optString("ext", ""));
+                        item.fmt = built;
+                    } catch (Throwable ignored) {
+                    }
+                    item.source = url;
+                    item.unresolved = false;
+                    openQueueItemNow(idx);
+                });
+            }, "vsp-queue-resolve").start();
+            return;
+        }
+        openQueueItemNow(idx);
+    }
+
+    private void openQueueItemNow(int idx) {
+        if (idx < 0 || idx >= playQueue.size()) return;
+        PlayQueueItem item = playQueue.get(idx);
+        keepQueueOnOpen = true;
+        try {
+            if (item.local) {
+                previewPageUrl = "";
+                previewFormatId = "";
+            } else {
+                previewPageUrl = item.pageUrl == null ? "" : item.pageUrl;
+                previewFormatId = item.formatId == null ? "" : item.formatId;
+            }
+            openPlayer(item.source, item.type, item.title, item.local,
+                    item.siblings, item.siblingIndex, item.fmt);
+        } finally {
+            keepQueueOnOpen = false;
+        }
+    }
+
+    private void handlePlaybackCompleted(String completedSource) {
+        // 播放器已切到新内容时，旧播放器的完成回调不能再去推进新队列
+        if (completedSource == null || !completedSource.equals(watchSource)) return;
+        handlePlaybackCompleted();
+    }
+
+    private void handlePlaybackCompleted() {
+        if (playerType == TYPE_IMAGE) return;
+        if (sleepStopAfterCurrent) {
+            onSleepTimerExpired();
+            return;
+        }
+        if (playQueue.isEmpty() || playQueueIndex < 0 || playQueueIndex >= playQueue.size()) {
+            syncPlaybackService();
+            return;
+        }
+        if (queueMode == QUEUE_LOOP_ONE) {
+            replayCurrentQueueItem();
+            return;
+        }
+        int next = playQueueIndex + 1;
+        if (next >= playQueue.size()) {
+            if (queueMode == QUEUE_LOOP_ALL) next = 0;
+            else {
+                syncPlaybackService();
+                return;
+            }
+        }
+        if (next == playQueueIndex) {
+            replayCurrentQueueItem();
+            return;
+        }
+        final int target = next;
+        Toast.makeText(this, "自动播放：" + shortQueueTitle(playQueue.get(target).title),
+                Toast.LENGTH_SHORT).show();
+        playQueueIndex(target);
+    }
+
+    private void replayCurrentQueueItem() {
+        try {
+            if (exoActive && exoPlayer != null) {
+                exoPlayer.seekTo(0);
+                exoPlayer.play();
+            } else if (currentMp != null) {
+                currentMp.seekTo(0);
+                currentMp.start();
+            } else {
+                return;
+            }
+            audioPlaying = true;
+            if (playerAudioToggle != null) playerAudioToggle.setImageResource(R.drawable.ic_pause);
+            ui.removeCallbacks(progressTick);
+            ui.post(progressTick);
+            syncPlaybackService();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stepPlayQueue(int dir, boolean manual) {
+        if (playQueue.isEmpty()) {
+            Toast.makeText(this, "当前没有播放列表", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (playQueue.size() <= 1) {
+            Toast.makeText(this, "队列只有 1 条", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int next = playQueueIndex + dir;
+        if (next < 0) {
+            if (queueMode != QUEUE_ORDER) next = playQueue.size() - 1;
+            else {
+                Toast.makeText(this, "已经是第一集", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else if (next >= playQueue.size()) {
+            if (queueMode != QUEUE_ORDER) next = 0;
+            else {
+                Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        playQueueIndex(next);
+    }
+
+    private void showQueueDialog() {
+        if (playQueue.isEmpty()) {
+            dialogBuilder()
+                    .setTitle("播放队列")
+                    .setMessage(playerType == TYPE_IMAGE ? "图片浏览不进入播放队列" : "当前没有播放队列")
+                    .setPositiveButton("好", null)
+                    .show();
+            return;
+        }
+        List<String> labels = new ArrayList<>();
+        labels.add("⏮ 上一条");
+        labels.add("⏭ 下一条");
+        labels.add("循环模式：" + queueModeLabel() + "（点击切换）");
+        int shown = Math.min(playQueue.size(), 200);
+        for (int i = 0; i < shown; i++) {
+            PlayQueueItem it = playQueue.get(i);
+            String base = it.title == null || it.title.trim().isEmpty()
+                    ? (it.local ? mediaNameFromUrl(it.source) : "未命名") : it.title;
+            String prefix = i == playQueueIndex ? "▶ " : (i + 1) + ". ";
+            labels.add(prefix + shortQueueTitle(base));
+        }
+        dialogBuilder()
+                .setTitle("播放队列 " + (playQueueIndex + 1) + "/" + playQueue.size())
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which == 0) {
+                        stepPlayQueue(-1, true);
+                    } else if (which == 1) {
+                        stepPlayQueue(1, true);
+                    } else if (which == 2) {
+                        queueMode = (queueMode + 1) % 3;
+                        if (playbackPrefs != null) playbackPrefs.edit().putInt("queue_mode", queueMode).apply();
+                        Toast.makeText(this, "循环模式：" + queueModeLabel(), Toast.LENGTH_SHORT).show();
+                        syncPlaybackService();
+                        showQueueDialog();
+                    } else {
+                        int target = which - 3;
+                        if (target != playQueueIndex) playQueueIndex(target);
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private String queueModeLabel() {
+        if (queueMode == QUEUE_LOOP_ALL) return "列表循环";
+        if (queueMode == QUEUE_LOOP_ONE) return "单集循环";
+        return "顺序播放";
+    }
+
+    private boolean canPrevQueue() {
+        if (playQueue.size() <= 1) return false;
+        return playQueueIndex > 0 || queueMode != QUEUE_ORDER;
+    }
+
+    private boolean canNextQueue() {
+        if (playQueue.size() <= 1) return false;
+        return playQueueIndex < playQueue.size() - 1 || queueMode != QUEUE_ORDER;
+    }
+
+    private String shortQueueTitle(String title) {
+        String t = title == null ? "" : title.trim();
+        if (t.isEmpty()) return "未命名";
+        return t.length() > 28 ? t.substring(0, 28) + "…" : t;
     }
 
     private void stopPlayer() {
@@ -13694,10 +14482,12 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(progressTick);
         audioPrepared = false;
         audioPlaying = false;
+        focusDucked = false;
         if (playerAudioToggle != null) playerAudioToggle.setImageResource(R.drawable.ic_resume);
         if (playerTime != null) playerTime.setText("00:00");
         if (playerDuration != null) playerDuration.setText("00:00");
         if (playerAudioSeek != null) playerAudioSeek.setProgress(0);
+        PlaybackService.stopPlayback(this);
     }
 
     // ---------------- 播放进度 / 最近播放 / 字幕 ----------------
@@ -13884,12 +14674,56 @@ public class MainActivity extends Activity {
             playerSubtitleText.setVisibility(View.GONE);
             return;
         }
-        String text = SubtitleUtil.textAt(watchSubtitles, Math.max(0, pos));
+        int queryPos = Math.max(0, pos - subtitleDelayMs);
+        String text = SubtitleUtil.textAt(watchSubtitles, queryPos);
         if (text == null || text.isEmpty()) {
             playerSubtitleText.setVisibility(View.GONE);
         } else {
             if (!text.contentEquals(playerSubtitleText.getText())) playerSubtitleText.setText(text);
             playerSubtitleText.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** 字幕字号 / 描边 / 背景 / 垂直位置，立即生效并写入偏好 */
+    private void applySubtitleStyle() {
+        if (playerSubtitleText == null) return;
+        try {
+            playerSubtitleText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    Math.max(8f, 15f * subtitleFontScale));
+            if (subtitleStroke) {
+                playerSubtitleText.setShadowLayer(4f, 0f, 0f, Color.BLACK);
+            } else {
+                playerSubtitleText.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
+            }
+            if (subtitleBg) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#A6000000"));
+                bg.setCornerRadius(dp(6));
+                playerSubtitleText.setBackground(bg);
+            } else {
+                playerSubtitleText.setBackground(null);
+            }
+            ViewGroup.LayoutParams raw = playerSubtitleText.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                lp.bottomMargin = Math.max(dp(12), dp(16) + Math.round(subtitleBottomPct / 100f * dp(220)));
+                playerSubtitleText.setLayoutParams(lp);
+            }
+            playerSubtitleText.setPadding(dp(14), dp(7), dp(14), dp(7));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveSubtitlePrefs() {
+        try {
+            prefs.edit()
+                    .putInt("subtitle_delay_ms", subtitleDelayMs)
+                    .putFloat("subtitle_font_scale", subtitleFontScale)
+                    .putBoolean("subtitle_stroke", subtitleStroke)
+                    .putBoolean("subtitle_bg", subtitleBg)
+                    .putInt("subtitle_bottom_pct", subtitleBottomPct)
+                    .apply();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -13914,6 +14748,10 @@ public class MainActivity extends Activity {
         }
         labels.add("选择字幕文件…");
         actions.add(3);
+        labels.add("字幕延迟：" + subtitleDelayLabel());
+        actions.add(4);
+        labels.add("字幕样式与位置…");
+        actions.add(5);
 
         final String sidecarPath = sidecar;
         dialogBuilder()
@@ -13933,9 +14771,149 @@ public class MainActivity extends Activity {
                         } catch (Throwable t) {
                             Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
                         }
+                    } else if (action == 4) {
+                        showSubtitleDelayDialog();
+                    } else if (action == 5) {
+                        showSubtitleStyleDialog();
                     }
                 })
                 .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String subtitleDelayLabel() {
+        if (subtitleDelayMs == 0) return "0 秒（同步）";
+        float sec = subtitleDelayMs / 1000f;
+        String v = Math.abs(sec) == (int) Math.abs(sec)
+                ? String.format(Locale.getDefault(), "%.0f", Math.abs(sec))
+                : String.format(Locale.getDefault(), "%.1f", Math.abs(sec));
+        return subtitleDelayMs > 0 ? v + " 秒后出现" : v + " 秒提前";
+    }
+
+    private void showSubtitleDelayDialog() {
+        final int[] steps = {-1000, -500, 500, 1000};
+        final String[] labels = {
+                "提前 1 秒 ( -1.0s )",
+                "提前 0.5 秒 ( -0.5s )",
+                "延后 0.5 秒 ( +0.5s )",
+                "延后 1 秒 ( +1.0s )",
+                "重置延迟（0 秒）"
+        };
+        dialogBuilder()
+                .setTitle("字幕延迟 · 当前 " + subtitleDelayLabel())
+                .setItems(labels, (d, which) -> {
+                    if (which >= 0 && which < steps.length) {
+                        subtitleDelayMs = clampInt(subtitleDelayMs + steps[which], -30000, 30000);
+                    } else {
+                        subtitleDelayMs = 0;
+                    }
+                    saveSubtitlePrefs();
+                    updateSubtitleText(currentPlaybackPosition());
+                    Toast.makeText(this, "字幕延迟 " + subtitleDelayLabel(), Toast.LENGTH_SHORT).show();
+                    showSubtitleDelayDialog();
+                })
+                .setNegativeButton("完成", null)
+                .show();
+    }
+
+    private void showSubtitleStyleDialog() {
+        final LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        final float oldFontScale = subtitleFontScale;
+        final boolean oldStroke = subtitleStroke;
+        final boolean oldBg = subtitleBg;
+        final int oldBottomPct = subtitleBottomPct;
+
+        final TextView sizeLabel = new TextView(this);
+        sizeLabel.setTextColor(P.text);
+        sizeLabel.setTextSize(13);
+        sizeLabel.setText("字号：" + Math.round(subtitleFontScale * 100) + "%");
+        panel.addView(sizeLabel);
+        final SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMax(100);
+        sizeBar.setProgress(Math.round((subtitleFontScale - 0.7f) / 1.1f * 100f));
+        panel.addView(sizeBar);
+
+        final TextView posLabel = new TextView(this);
+        posLabel.setTextColor(P.text);
+        posLabel.setTextSize(13);
+        posLabel.setText("垂直位置：" + subtitleBottomPct + "%（越大越靠上）");
+        panel.addView(posLabel);
+        final SeekBar posBar = new SeekBar(this);
+        posBar.setMax(100);
+        posBar.setProgress(subtitleBottomPct);
+        panel.addView(posBar);
+
+        final CheckBox strokeBox = new CheckBox(this);
+        strokeBox.setText("文字描边 / 阴影");
+        strokeBox.setTextColor(P.text);
+        strokeBox.setChecked(subtitleStroke);
+        panel.addView(strokeBox);
+
+        final CheckBox bgBox = new CheckBox(this);
+        bgBox.setText("半透明背景条");
+        bgBox.setTextColor(P.text);
+        bgBox.setChecked(subtitleBg);
+        panel.addView(bgBox);
+
+        final Runnable preview = () -> {
+            applySubtitleStyle();
+            updateSubtitleText(currentPlaybackPosition());
+        };
+        final Runnable restore = () -> {
+            subtitleFontScale = oldFontScale;
+            subtitleStroke = oldStroke;
+            subtitleBg = oldBg;
+            subtitleBottomPct = oldBottomPct;
+            preview.run();
+        };
+
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                subtitleFontScale = 0.7f + progress / 100f * 1.1f;
+                sizeLabel.setText("字号：" + Math.round(subtitleFontScale * 100) + "%");
+                if (fromUser) preview.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        posBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                subtitleBottomPct = progress;
+                posLabel.setText("垂直位置：" + subtitleBottomPct + "%（越大越靠上）");
+                if (fromUser) preview.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        strokeBox.setOnCheckedChangeListener((b, checked) -> {
+            subtitleStroke = checked;
+            preview.run();
+        });
+        bgBox.setOnCheckedChangeListener((b, checked) -> {
+            subtitleBg = checked;
+            preview.run();
+        });
+
+        dialogBuilder()
+                .setTitle("字幕样式")
+                .setView(panel)
+                .setPositiveButton("保存", (d, w) -> {
+                    saveSubtitlePrefs();
+                    preview.run();
+                })
+                .setNeutralButton("重置", (d, w) -> {
+                    subtitleFontScale = 1f;
+                    subtitleStroke = true;
+                    subtitleBg = true;
+                    subtitleBottomPct = 46;
+                    saveSubtitlePrefs();
+                    preview.run();
+                })
+                .setNegativeButton("取消", (d, w) -> restore.run())
+                .setOnCancelListener(d -> restore.run())
                 .show();
     }
 
@@ -17570,6 +18548,14 @@ public class MainActivity extends Activity {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
 
+    private static int clampInt(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static float clampFloat(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
     /** 画中画：系统小窗继续播放，离开应用也不打断。 */
     private void enterWatchPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -17746,6 +18732,8 @@ public class MainActivity extends Activity {
         stopLanControl(false);
         if (lanControlDialog != null) { try { lanControlDialog.dismiss(); } catch (Throwable ignored) { } lanControlDialog = null; }
         if (lan != null) { try { lan.stop(); } catch (Throwable ignored) { } lan = null; }
+        PlaybackService.unbindController(playbackController);
+        cancelSleepTimer(false);
         ui.removeCallbacksAndMessages(null);
         stopPlayer();
     }

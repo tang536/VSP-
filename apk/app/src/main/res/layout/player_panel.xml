@@ -452,11 +452,35 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- 播放队列：上一条 / 下一条、顺序 / 列表循环 / 单集循环 -->
+        <ImageButton
+            android:id="@+id/player_queue"
+            android:layout_width="38dp"
+            android:layout_height="44dp"
+            android:src="@drawable/ic_queue"
+            android:tag="overlay_icon"
+            android:scaleType="fitCenter"
+            android:padding="8dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="播放队列" />
+
+        <!-- 睡眠定时：15 / 30 / 60 / 90 分钟或播完当前停止 -->
+        <ImageButton
+            android:id="@+id/player_sleep"
+            android:layout_width="38dp"
+            android:layout_height="44dp"
+            android:src="@drawable/ic_timer"
+            android:tag="overlay_icon"
+            android:scaleType="fitCenter"
+            android:padding="8dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="睡眠定时" />
+
         <TextView
             android:id="@+id/player_kind"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="4dp"
             android:textColor="#FFFFFF"
             android:tag="overlay_text"
             android:textSize="11sp"
