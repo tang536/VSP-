@@ -168,6 +168,11 @@ public class MainActivity extends Activity {
     private static final int TYPE_AUDIO = 1;
     private static final int TYPE_IMAGE = 2;
 
+    private static final int LOCAL_GROUP_NONE = 0;
+    private static final int LOCAL_GROUP_FOLDER = 1;
+    private static final int LOCAL_GROUP_ALBUM = 2;
+    private static final int LOCAL_GROUP_ARTIST = 3;
+
     private static final int REQ_AVATAR = 1001;
     private static final int REQ_SCAN_TREE = 1002;
     private static final int REQ_MEDIA_PERM = 1003;
@@ -509,8 +514,10 @@ public class MainActivity extends Activity {
     /** 本地媒体搜索 / 分类状态：query 为空、type 为 -1 表示全部 */
     private EditText localSearch;
     private View localFilters;
+    private View localGroups;
     private String localQuery = "";
     private int localType = -1;
+    private int localGroup = LOCAL_GROUP_NONE;
     private MediaAdapter localAdapter, videoAdapter;
     private FileAdapter fileAdapter;
     private FormatAdapter formatAdapter;
@@ -1035,6 +1042,8 @@ public class MainActivity extends Activity {
         final int type;
         final long id;
         final long duration;
+        String title = "", artist = "", album = "", folder = "", coverPath = "";
+        long albumId = -1;
 
         MediaItem(String source, String name, long size, long time) {
             this(source, name, size, time, guessType(name), -1, 0);
@@ -1042,13 +1051,77 @@ public class MainActivity extends Activity {
 
         MediaItem(String source, String name, long size, long time, int type, long id, long duration) {
             this.source = source;
-            this.name = name;
+            this.name = name == null ? "" : name;
             this.size = size;
             this.time = time;
             this.type = type;
             this.id = id;
             this.duration = duration;
+            this.folder = folderFromSource(source);
         }
+
+        String displayTitle() {
+            String t = title == null ? "" : title.trim();
+            if (!t.isEmpty()) return t;
+            String n = name == null ? "" : name;
+            int dot = n.lastIndexOf('.');
+            return dot > 0 ? n.substring(0, dot) : n;
+        }
+
+        String metaLine() {
+            StringBuilder sb = new StringBuilder();
+            if (artist != null && !artist.trim().isEmpty()) sb.append(artist.trim());
+            if (album != null && !album.trim().isEmpty()) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(album.trim());
+            }
+            if (sb.length() == 0 && folder != null && !folder.trim().isEmpty()) {
+                sb.append(folderLabel(folder));
+            }
+            return sb.toString();
+        }
+    }
+
+    private static String folderFromSource(String source) {
+        if (source == null || source.isEmpty()) return "";
+        if (source.startsWith("content://")) return "";
+        try {
+            File parent = new File(source).getParentFile();
+            return parent == null ? "" : parent.getAbsolutePath();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String folderLabel(String folder) {
+        String s = folder == null ? "" : folder.trim().replace('\\', '/');
+        if (s.startsWith("primary:")) s = s.substring("primary:".length());
+        while (s.startsWith("/")) s = s.substring(1);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty()) return "其他";
+        int last = s.lastIndexOf('/');
+        if (last < 0) return s;
+        String tail = s.substring(last + 1);
+        int prev = s.lastIndexOf('/', last - 1);
+        String parent = prev >= 0 ? s.substring(prev + 1, last) : s.substring(0, last);
+        // 常见根目录前缀太长时只保留末两级，避免标题栏被整条路径撑爆
+        return parent.isEmpty() ? tail : parent + "/" + tail;
+    }
+
+    private static String cleanMetaTag(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (t.isEmpty() || "<unknown>".equalsIgnoreCase(t) || "unknown".equalsIgnoreCase(t)) return "";
+        return t;
+    }
+
+    private static String folderFromDocumentId(String docId) {
+        String s = docId == null ? "" : docId;
+        int colon = s.indexOf(':');
+        if (colon >= 0) s = s.substring(colon + 1);
+        while (s.startsWith("/")) s = s.substring(1);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
     }
 
     @Override
@@ -2728,7 +2801,14 @@ public class MainActivity extends Activity {
         localSummary = pageLocal.findViewById(R.id.local_summary);
         localEmptyTitle = pageLocal.findViewById(R.id.local_empty_title);
         localEmptySub = pageLocal.findViewById(R.id.local_empty_sub);
-        localGrid.setLayoutManager(new GridLayoutManager(this, 3));
+        GridLayoutManager localLm = new GridLayoutManager(this, 3);
+        localLm.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override
+            public int getSpanSize(int position) {
+                return localAdapter != null && localAdapter.isHeaderPosition(position) ? 3 : 1;
+            }
+        });
+        localGrid.setLayoutManager(localLm);
         localAdapter = new MediaAdapter(new ArrayList<>(), false);
         localGrid.setAdapter(localAdapter);
         localEmpty.setVisibility(View.VISIBLE);
@@ -2741,6 +2821,9 @@ public class MainActivity extends Activity {
 
         localSearch = pageLocal.findViewById(R.id.local_search);
         localFilters = pageLocal.findViewById(R.id.local_filters);
+        localGroups = pageLocal.findViewById(R.id.local_groups);
+        localGroup = prefs.getInt("local_group_mode", LOCAL_GROUP_NONE);
+        if (localGroup < LOCAL_GROUP_NONE || localGroup > LOCAL_GROUP_ARTIST) localGroup = LOCAL_GROUP_NONE;
         View clearSearch = pageLocal.findViewById(R.id.local_search_clear);
         if (localSearch != null) {
             localSearch.addTextChangedListener(new android.text.TextWatcher() {
@@ -2773,6 +2856,20 @@ public class MainActivity extends Activity {
                 });
             }
         }
+        int[] groupIds = {R.id.local_group_none, R.id.local_group_folder,
+                R.id.local_group_album, R.id.local_group_artist};
+        for (int i = 0; i < groupIds.length; i++) {
+            final int group = i;
+            View tab = pageLocal.findViewById(groupIds[i]);
+            if (tab != null) {
+                tab.setOnClickListener(v -> {
+                    localGroup = group;
+                    prefs.edit().putInt("local_group_mode", group).apply();
+                    refreshLocalFilterColors();
+                    renderLocal();
+                });
+            }
+        }
     }
 
     private void refreshLocalFilterColors() {
@@ -2782,6 +2879,16 @@ public class MainActivity extends Activity {
             TextView tab = pageLocal.findViewById(tabIds[i]);
             if (tab == null) continue;
             boolean on = localType == tabTypes[i];
+            tab.setTextColor(on ? P.accentInk : P.dim);
+            tab.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            tab.setBackground(on ? softPill() : null);
+        }
+        int[] groupIds = {R.id.local_group_none, R.id.local_group_folder,
+                R.id.local_group_album, R.id.local_group_artist};
+        for (int i = 0; i < groupIds.length; i++) {
+            TextView tab = pageLocal.findViewById(groupIds[i]);
+            if (tab == null) continue;
+            boolean on = localGroup == i;
             tab.setTextColor(on ? P.accentInk : P.dim);
             tab.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
             tab.setBackground(on ? softPill() : null);
@@ -9005,7 +9112,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 本地媒体缩略图：视频取首帧，图片取样解码，音频用音符图标 */
+    /** 本地媒体缩略图：视频取首帧，图片取样解码，音频读专辑封面/内嵌封面，没有则音符图标 */
     private void loadMediaThumb(ImageView iv, MediaItem m) {
         if (iv == null) return;
         // 网络图集的缩略图不能走本地文件解码，直接复用封面加载器。
@@ -9019,11 +9126,7 @@ public class MainActivity extends Activity {
         // key，异步回来时对不上就直接丢弃，否则旧图的缩略图会贴到新条目上。
         boolean same = key.equals(iv.getTag(R.id.thumb_url));
         iv.setTag(R.id.thumb_url, key);
-        if (m.type == TYPE_AUDIO) {
-            iv.setImageResource(R.drawable.ic_music);
-            iv.setColorFilter(P.icon);
-            return;
-        }
+        final boolean audio = m.type == TYPE_AUDIO;
         Bitmap cached;
         synchronized (thumbCache) {
             cached = thumbCache.get(key);
@@ -9035,7 +9138,8 @@ public class MainActivity extends Activity {
         }
         // 同一个条目重新绑定时不要退回占位图，避免整屏闪烁
         if (!same) {
-            iv.setImageResource(m.type == TYPE_IMAGE ? R.drawable.ic_image : R.drawable.ic_video);
+            iv.setImageResource(audio ? R.drawable.ic_music
+                    : m.type == TYPE_IMAGE ? R.drawable.ic_image : R.drawable.ic_video);
             iv.setColorFilter(P.icon);
         }
         thumbPool.execute(() -> {
@@ -9043,6 +9147,8 @@ public class MainActivity extends Activity {
             try {
                 if (bmp != null) {
                     // 命中磁盘缓存
+                } else if (audio) {
+                    bmp = audioCover(m);
                 } else if (m.type == TYPE_IMAGE) {
                     bmp = decodeLocalThumb(m.source);
                 } else {
@@ -9072,6 +9178,73 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** 音频封面：MediaStore 专辑封面或 MediaMetadataRetriever 内嵌图片，失败返回 null */
+    private Bitmap audioCover(MediaItem m) {
+        if (m == null) return null;
+        try {
+            if (m.coverPath != null && !m.coverPath.isEmpty()) {
+                Bitmap b = decodeCoverUri(Uri.parse(m.coverPath), 360);
+                if (b != null) return b;
+            }
+            if (m.albumId > 0) {
+                Uri art = ContentUris.withAppendedId(
+                        Uri.parse("content://media/external/audio/albumart"), m.albumId);
+                Bitmap b = decodeCoverUri(art, 360);
+                if (b != null) return b;
+            }
+            if (m.source == null || m.source.isEmpty()) return null;
+            android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+            try {
+                if (m.source.startsWith("content://")) r.setDataSource(MainActivity.this, Uri.parse(m.source));
+                else r.setDataSource(m.source);
+                byte[] pic = r.getEmbeddedPicture();
+                if (pic == null || pic.length == 0) return null;
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(pic, 0, pic.length, bounds);
+                BitmapFactory.Options opt = new BitmapFactory.Options();
+                opt.inSampleSize = sampleFor(bounds, 360);
+                return BitmapFactory.decodeByteArray(pic, 0, pic.length, opt);
+            } finally {
+                try {
+                    r.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private Bitmap decodeCoverUri(Uri uri, int targetPx) {
+        InputStream in = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, bounds);
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+            in = null;
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            BitmapFactory.Options opt = new BitmapFactory.Options();
+            opt.inSampleSize = sampleFor(bounds, targetPx);
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            return BitmapFactory.decodeStream(in, null, opt);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private Bitmap videoThumb(MediaItem m) {
@@ -11364,6 +11537,14 @@ public class MainActivity extends Activity {
         } else if (type == TYPE_AUDIO) {
             playerAudioTitle.setText(title);
             playerAudioTime.setText("音频播放");
+            MediaItem audioItem = currentWatchItem();
+            if (playerAudioCover != null) {
+                playerAudioCover.setImageResource(R.drawable.ic_music);
+                playerAudioCover.setColorFilter(P.icon);
+                if (audioItem != null && audioItem.type == TYPE_AUDIO) {
+                    loadMediaThumb(playerAudioCover, audioItem);
+                }
+            }
             prepareAudio(source, local);
             // 音频没有画面，盖板留一下就走
             ui.postDelayed(this::hideStageCover, 220);
@@ -15017,7 +15198,8 @@ public class MainActivity extends Activity {
             try {
                 if ("tree".equals(mode) && !tree.isEmpty()) {
                     Uri rootUri = Uri.parse(tree);
-                    collectFromTree(rootUri, DocumentsContract.getTreeDocumentId(rootUri),
+                    String rootId = DocumentsContract.getTreeDocumentId(rootUri);
+                    collectFromTree(rootUri, rootId, folderFromDocumentId(rootId),
                             found, seen, 0, wantVideo, wantAudio, wantImage);
                 } else if ("path".equals(mode) && !path.isEmpty()) {
                     collectMedia(new File(path), found, seen, 0, wantVideo, wantAudio, wantImage);
@@ -15027,6 +15209,9 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 Log.w("VSP", "扫描失败", t);
                 failed = true;
+            }
+            for (MediaItem m : found) {
+                if (m.type == TYPE_AUDIO) enrichAudioMeta(m);
             }
             found.sort((a, b) -> Long.compare(b.time, a.time));
             if (found.size() > SCAN_MAX) found = new ArrayList<>(found.subList(0, SCAN_MAX));
@@ -15120,6 +15305,12 @@ public class MainActivity extends Activity {
                 o.put("y", m.type);
                 o.put("i", m.id);
                 o.put("d", m.duration);
+                o.put("ti", m.title == null ? "" : m.title);
+                o.put("ar", m.artist == null ? "" : m.artist);
+                o.put("al", m.album == null ? "" : m.album);
+                o.put("fo", m.folder == null ? "" : m.folder);
+                o.put("ai", m.albumId);
+                o.put("cp", m.coverPath == null ? "" : m.coverPath);
                 arr.put(o);
             }
             JSONObject root = new JSONObject();
@@ -15147,9 +15338,17 @@ public class MainActivity extends Activity {
                 if (o == null) continue;
                 String src = o.optString("s", "");
                 if (src.isEmpty()) continue;
-                list.add(new MediaItem(src, o.optString("n", "未知文件"),
+                MediaItem m = new MediaItem(src, o.optString("n", "未知文件"),
                         o.optLong("z", 0), o.optLong("t", 0), o.optInt("y", TYPE_VIDEO),
-                        o.optLong("i", -1), o.optLong("d", 0)));
+                        o.optLong("i", -1), o.optLong("d", 0));
+                m.title = o.optString("ti", "");
+                m.artist = o.optString("ar", "");
+                m.album = o.optString("al", "");
+                String fo = o.optString("fo", "");
+                if (!fo.isEmpty()) m.folder = fo;
+                m.albumId = o.optLong("ai", -1);
+                m.coverPath = o.optString("cp", "");
+                list.add(m);
             }
             if (list.isEmpty()) return;
             localFiles = list;
@@ -15165,6 +15364,40 @@ public class MainActivity extends Activity {
                         + (ts > 0 ? " · " + relativeTime(ts) : ""));
             }
             if (btnScanStart != null) btnScanStart.setText("重新扫描");
+            // 旧版缓存没有音频标签：后台补读一次，立刻刷新列表和缓存
+            final List<MediaItem> needTags = new ArrayList<>();
+            for (MediaItem m : list) {
+                if (m.type == TYPE_AUDIO
+                        && (m.title == null || m.title.isEmpty())
+                        && (m.artist == null || m.artist.isEmpty())
+                        && (m.album == null || m.album.isEmpty())) {
+                    needTags.add(m);
+                }
+            }
+            if (!needTags.isEmpty()) {
+                new Thread(() -> {
+                    boolean any = false;
+                    for (MediaItem m : needTags) {
+                        String ot = m.title == null ? "" : m.title;
+                        String oa = m.artist == null ? "" : m.artist;
+                        String oal = m.album == null ? "" : m.album;
+                        enrichAudioMeta(m, true);
+                        if (!ot.equals(m.title == null ? "" : m.title)
+                                || !oa.equals(m.artist == null ? "" : m.artist)
+                                || !oal.equals(m.album == null ? "" : m.album)) {
+                            any = true;
+                        }
+                    }
+                    if (any) {
+                        ui.post(() -> {
+                            if (localFiles == list) {
+                                saveScanCache(list);
+                                renderLocal();
+                            }
+                        });
+                    }
+                }, "vsp-scan-tags").start();
+            }
         } catch (Throwable t) {
             Log.w("VSP", "恢复扫描结果失败", t);
         }
@@ -15237,17 +15470,32 @@ public class MainActivity extends Activity {
     }
 
     private void queryMedia(Uri base, int type, List<MediaItem> out, boolean hasDuration, Set<String> seen) {
+        boolean audio = type == TYPE_AUDIO;
+        boolean relPath = Build.VERSION.SDK_INT >= 29;
         List<String> cols = new ArrayList<>();
         cols.add(MediaStore.MediaColumns._ID);
         cols.add(MediaStore.MediaColumns.DISPLAY_NAME);
         cols.add(MediaStore.MediaColumns.SIZE);
         cols.add(MediaStore.MediaColumns.DATE_MODIFIED);
         if (hasDuration) cols.add(MediaStore.MediaColumns.DURATION);
+        String pathCol = relPath ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA;
+        cols.add(pathCol);
+        if (audio) {
+            cols.add(MediaStore.Audio.Media.TITLE);
+            cols.add(MediaStore.Audio.Media.ARTIST);
+            cols.add(MediaStore.Audio.Media.ALBUM);
+            cols.add(MediaStore.Audio.Media.ALBUM_ID);
+        }
         Cursor c = null;
         try {
             c = getContentResolver().query(base, cols.toArray(new String[0]),
                     null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
             if (c == null) return;
+            int pathIdx = c.getColumnIndex(pathCol);
+            int titleIdx = audio ? c.getColumnIndex(MediaStore.Audio.Media.TITLE) : -1;
+            int artistIdx = audio ? c.getColumnIndex(MediaStore.Audio.Media.ARTIST) : -1;
+            int albumIdx = audio ? c.getColumnIndex(MediaStore.Audio.Media.ALBUM) : -1;
+            int albumIdIdx = audio ? c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID) : -1;
             while (c.moveToNext() && out.size() < SCAN_MAX) {
                 long id = c.getLong(0);
                 String name = c.getString(1);
@@ -15258,7 +15506,25 @@ public class MainActivity extends Activity {
                 if (name == null) name = "未知文件";
                 Uri item = ContentUris.withAppendedId(base, id);
                 if (seen != null && !seen.add(item.toString())) continue;
-                out.add(new MediaItem(item.toString(), name, size, sec * 1000, type, id, dur));
+                MediaItem m = new MediaItem(item.toString(), name, size, sec * 1000, type, id, dur);
+                if (pathIdx >= 0 && !c.isNull(pathIdx)) {
+                    String p = c.getString(pathIdx);
+                    if (p != null && !p.trim().isEmpty()) {
+                        String pp = p.trim();
+                        m.folder = relPath ? pp : folderFromSource(pp);
+                    }
+                }
+                if (audio) {
+                    if (titleIdx >= 0 && !c.isNull(titleIdx)) m.title = cleanMetaTag(c.getString(titleIdx));
+                    if (artistIdx >= 0 && !c.isNull(artistIdx)) m.artist = cleanMetaTag(c.getString(artistIdx));
+                    if (albumIdx >= 0 && !c.isNull(albumIdx)) m.album = cleanMetaTag(c.getString(albumIdx));
+                    long albumId = albumIdIdx >= 0 && !c.isNull(albumIdIdx) ? c.getLong(albumIdIdx) : -1;
+                    if (albumId > 0) {
+                        m.albumId = albumId;
+                        m.coverPath = "content://media/external/audio/albumart/" + albumId;
+                    }
+                }
+                out.add(m);
             }
         } catch (Throwable t) {
             Log.w("VSP", "扫描媒体库失败 " + base, t);
@@ -15267,8 +15533,49 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 读取音频文件标签：优先 MediaStore 字段，其余用 MediaMetadataRetriever（SAF / 本地文件）。 */
+    private void enrichAudioMeta(MediaItem m) {
+        enrichAudioMeta(m, false);
+    }
+
+    private void enrichAudioMeta(MediaItem m, boolean force) {
+        if (m == null || m.type != TYPE_AUDIO || m.source == null) return;
+        if (!force && m.id > 0 && m.source.startsWith("content://")) return;
+        boolean full = m.title != null && !m.title.isEmpty()
+                && m.artist != null && !m.artist.isEmpty()
+                && m.album != null && !m.album.isEmpty();
+        if (full) return;
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            if (m.source.startsWith("content://")) r.setDataSource(MainActivity.this, Uri.parse(m.source));
+            else r.setDataSource(m.source);
+            if (m.title == null || m.title.isEmpty()) {
+                m.title = cleanMetaTag(r.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_TITLE));
+            }
+            if (m.artist == null || m.artist.isEmpty()) {
+                m.artist = cleanMetaTag(r.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST));
+                if (m.artist.isEmpty()) {
+                    m.artist = cleanMetaTag(r.extractMetadata(
+                            android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST));
+                }
+            }
+            if (m.album == null || m.album.isEmpty()) {
+                m.album = cleanMetaTag(r.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM));
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                r.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** 通过 SAF 目录树递归遍历，无需额外存储权限；Android 11+ 也能扫到真实目录 */
-    private void collectFromTree(Uri tree, String parentId, List<MediaItem> out,
+    private void collectFromTree(Uri tree, String parentId, String folder, List<MediaItem> out,
                                  Set<String> seen, int depth,
                                  boolean wantVideo, boolean wantAudio, boolean wantImage) {
         if (depth > 3 || out.size() >= SCAN_MAX) return;
@@ -15291,7 +15598,10 @@ public class MainActivity extends Activity {
                 long time = c.isNull(4) ? 0 : c.getLong(4);
                 if (id == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    collectFromTree(tree, id, out, seen, depth + 1, wantVideo, wantAudio, wantImage);
+                    String childFolder = folder == null || folder.isEmpty()
+                            ? (name == null ? "" : name) : folder + "/" + (name == null ? "" : name);
+                    collectFromTree(tree, id, childFolder, out, seen, depth + 1,
+                            wantVideo, wantAudio, wantImage);
                 } else if (name != null && out.size() < SCAN_MAX) {
                     int t = guessType(name);
                     if ((t == TYPE_VIDEO && !wantVideo)
@@ -15299,7 +15609,9 @@ public class MainActivity extends Activity {
                             || (t == TYPE_IMAGE && !wantImage)) continue;
                     Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                     if (seen.add(doc.toString())) {
-                        out.add(new MediaItem(doc.toString(), name, size, time, t, -1, 0));
+                        MediaItem m = new MediaItem(doc.toString(), name, size, time, t, -1, 0);
+                        m.folder = folder == null ? "" : folder;
+                        out.add(m);
                     }
                 }
             }
@@ -15330,22 +15642,36 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 按当前搜索词与分类过滤后的媒体列表 */
+    /** 按当前搜索词与分类过滤后的媒体列表；音频标签优先于文件名参与搜索 */
     private List<MediaItem> filteredLocal() {
         List<MediaItem> out = new ArrayList<>();
         for (MediaItem m : localFiles) {
             if (localType >= 0 && m.type != localType) continue;
-            if (!localQuery.isEmpty()
-                    && (m.name == null || !m.name.toLowerCase().contains(localQuery))) continue;
+            if (!localQuery.isEmpty() && !localMatches(m, localQuery)) continue;
             out.add(m);
         }
         return out;
+    }
+
+    private static boolean localMatches(MediaItem m, String q) {
+        if (q == null || q.isEmpty()) return true;
+        return containsFold(m.name, q) || containsFold(m.title, q)
+                || containsFold(m.artist, q) || containsFold(m.album, q)
+                || containsFold(folderLabel(m.folder), q);
+    }
+
+    private static boolean containsFold(String s, String q) {
+        if (s == null || s.isEmpty()) return false;
+        return s.toLowerCase(java.util.Locale.ROOT).contains(q);
     }
 
     private void renderLocal() {
         if (localFilters != null) {
             localFilters.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
             refreshLocalFilterColors();
+        }
+        if (localGroups != null) {
+            localGroups.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
         }
         List<MediaItem> shown = filteredLocal();
         boolean filtering = localType >= 0 || !localQuery.isEmpty();
@@ -15363,8 +15689,17 @@ public class MainActivity extends Activity {
                     + countType(localFiles, TYPE_AUDIO) + " / 图片 "
                     + countType(localFiles, TYPE_IMAGE));
         }
-        if (localAdapter != null && syncList(localAdapter.data, shown)) {
-            localAdapter.notifyDataSetChanged();
+        if (localAdapter != null) {
+            boolean changed = syncList(localAdapter.data, shown);
+            boolean modeChanged = localAdapter.getGroupMode() != localGroup;
+            if (changed || modeChanged) {
+                localAdapter.setGroupMode(localGroup);
+                localAdapter.rebuildRows();
+                localAdapter.notifyDataSetChanged();
+            } else if (localAdapter.rows.isEmpty() && !shown.isEmpty()) {
+                localAdapter.rebuildRows();
+                localAdapter.notifyDataSetChanged();
+            }
         }
     }
 
@@ -15414,7 +15749,13 @@ public class MainActivity extends Activity {
             scope.add(m);
             idx = 0;
         }
-        openPlayer(m.source, type, m.name, true, scope, idx);
+        String label = m.name;
+        if (type == TYPE_AUDIO) {
+            String head = m.displayTitle();
+            String artistName = m.artist == null ? "" : m.artist.trim();
+            label = artistName.isEmpty() ? head : head + " - " + artistName;
+        }
+        openPlayer(m.source, type, label, true, scope, idx);
     }
 
     /** 提取配乐：把视频里的音轨原样导出成 m4a，放在下载目录 */
@@ -18262,33 +18603,154 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 本地媒体网格：三列，视频/图片显示缩略图，音频显示音符 */
+    /** 本地媒体网格：三列，视频/图片显示缩略图，音频显示封面、标题与标签；可按文件夹/专辑/艺术家分组 */
     class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
         final List<MediaItem> data;
         final boolean videoPage;
+        final List<LocalRow> rows = new ArrayList<>();
+        int groupMode = LOCAL_GROUP_NONE;
+        static final int TYPE_HEADER = 0;
+        static final int TYPE_MEDIA = 1;
+
+        static class LocalRow {
+            final boolean header;
+            final String title;
+            final MediaItem item;
+
+            LocalRow(String title) {
+                this.header = true;
+                this.title = title == null ? "" : title;
+                this.item = null;
+            }
+
+            LocalRow(MediaItem item) {
+                this.header = false;
+                this.title = "";
+                this.item = item;
+            }
+        }
 
         MediaAdapter(List<MediaItem> d, boolean videoPage) {
             data = d;
             this.videoPage = videoPage;
         }
 
+        int getGroupMode() {
+            return groupMode;
+        }
+
+        void setGroupMode(int mode) {
+            groupMode = mode >= LOCAL_GROUP_NONE && mode <= LOCAL_GROUP_ARTIST
+                    ? mode : LOCAL_GROUP_NONE;
+        }
+
+        boolean isHeaderPosition(int position) {
+            return position >= 0 && position < rows.size() && rows.get(position).header;
+        }
+
+        void rebuildRows() {
+            rows.clear();
+            if (videoPage || groupMode == LOCAL_GROUP_NONE || data.isEmpty()) {
+                for (MediaItem m : data) rows.add(new LocalRow(m));
+                return;
+            }
+            // LinkedHashMap 保留分组首次出现顺序，组内沿用当前排序
+            java.util.LinkedHashMap<String, List<MediaItem>> groups = new java.util.LinkedHashMap<>();
+            java.util.LinkedHashMap<String, String> titles = new java.util.LinkedHashMap<>();
+            for (MediaItem m : data) {
+                String key;
+                String title;
+                if (m.type == TYPE_AUDIO) {
+                    if (groupMode == LOCAL_GROUP_FOLDER) {
+                        String f = m.folder == null ? "" : m.folder.trim();
+                        key = "f:" + f;
+                        title = folderLabel(f);
+                    } else if (groupMode == LOCAL_GROUP_ALBUM) {
+                        String al = m.album == null ? "" : m.album.trim();
+                        key = "al:" + al;
+                        title = al.isEmpty() ? "未知专辑" : al;
+                    } else {
+                        String ar = m.artist == null ? "" : m.artist.trim();
+                        key = "ar:" + ar;
+                        title = ar.isEmpty() ? "未知艺术家" : ar;
+                    }
+                } else if (groupMode == LOCAL_GROUP_FOLDER) {
+                    String f = m.folder == null ? "" : m.folder.trim();
+                    key = "f:" + f;
+                    title = folderLabel(f);
+                } else {
+                    key = m.type == TYPE_VIDEO ? "kind:v" : "kind:i";
+                    title = m.type == TYPE_VIDEO ? "视频" : "图片";
+                }
+                List<MediaItem> bucket = groups.get(key);
+                if (bucket == null) {
+                    bucket = new ArrayList<>();
+                    groups.put(key, bucket);
+                    titles.put(key, title);
+                }
+                bucket.add(m);
+            }
+            for (java.util.Map.Entry<String, List<MediaItem>> e : groups.entrySet()) {
+                List<MediaItem> bucket = e.getValue();
+                rows.add(new LocalRow(titles.get(e.getKey()) + "  ·  " + bucket.size()));
+                for (MediaItem m : bucket) rows.add(new LocalRow(m));
+            }
+        }
+
         @Override
-        public VH onCreateViewHolder(ViewGroup p, int t) {
+        public int getItemViewType(int position) {
+            return position >= 0 && position < rows.size() && rows.get(position).header
+                    ? TYPE_HEADER : TYPE_MEDIA;
+        }
+
+        @Override
+        public VH onCreateViewHolder(ViewGroup p, int viewType) {
+            if (viewType == TYPE_HEADER) {
+                TextView tv = new TextView(MainActivity.this);
+                tv.setLayoutParams(new RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                tv.setPadding(dp(6), dp(10), dp(6), dp(6));
+                tv.setTextSize(13);
+                tv.setTypeface(null, android.graphics.Typeface.BOLD);
+                tv.setTextColor(P.text);
+                return new VH(tv);
+            }
             return new VH(getLayoutInflater().inflate(
                     videoPage ? R.layout.item_video : R.layout.item_local, p, false));
         }
 
         @Override
         public void onBindViewHolder(VH h, int i) {
-            final MediaItem m = data.get(i);
+            if (i < 0 || i >= rows.size()) return;
+            LocalRow row = rows.get(i);
+            if (row.header) {
+                TextView tv = (TextView) h.itemView;
+                tv.setText(row.title);
+                tv.setTextColor(P.text);
+                return;
+            }
+            final MediaItem m = row.item;
             final boolean missing = m.source != null && !m.source.startsWith("content://")
                     && !new File(m.source).exists();
             h.itemView.setAlpha(missing ? 0.45f : 1f);
-            // 卡片只留封面本身，时长放在封面右下角，和系统相册一致，不在封面外面再挂一行文字
-            if (h.name != null) h.name.setVisibility(View.GONE);
+            // 视频/图片保持纯封面卡片；音频额外展示标签标题与「艺术家 · 专辑」
+            if (h.name != null) {
+                if (m.type == TYPE_AUDIO) {
+                    h.name.setText(m.displayTitle());
+                    h.name.setVisibility(View.VISIBLE);
+                } else {
+                    h.name.setVisibility(View.GONE);
+                }
+            }
             if (h.meta != null) {
-                h.meta.setText("");
-                h.meta.setVisibility(View.GONE);
+                if (m.type == TYPE_AUDIO) {
+                    String meta = m.metaLine();
+                    h.meta.setText(meta);
+                    h.meta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+                } else {
+                    h.meta.setText("");
+                    h.meta.setVisibility(View.GONE);
+                }
             }
             if (h.dur != null) {
                 if (m.duration > 0) {
@@ -18328,7 +18790,7 @@ public class MainActivity extends Activity {
 
         @Override
         public int getItemCount() {
-            return data.size();
+            return rows.size();
         }
 
         class VH extends RecyclerView.ViewHolder {

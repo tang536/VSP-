@@ -62,7 +62,7 @@
                 android:id="@+id/local_search"
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:hint="搜索文件名"
+                android:hint="搜索标题 / 艺术家 / 专辑 / 文件名"
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
@@ -174,6 +174,64 @@
             android:maxLines="2"
             android:gravity="end"
             android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- 分组切换：音频标签 / 文件夹；只在有媒体时显示 -->
+    <LinearLayout
+        android:id="@+id/local_groups"
+        android:layout_width="wrap_content"
+        android:layout_height="32dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginTop="8dp"
+        android:background="#f1f1ee"
+        android:orientation="horizontal"
+        android:padding="3dp"
+        android:tag="segmented"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/local_group_none"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:tag="local_group_tab"
+            android:text="不分组"
+            android:textColor="#75756f"
+            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/local_group_folder"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:tag="local_group_tab"
+            android:text="文件夹"
+            android:textColor="#75756f"
+            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/local_group_album"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:tag="local_group_tab"
+            android:text="专辑"
+            android:textColor="#75756f"
+            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/local_group_artist"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:tag="local_group_tab"
+            android:text="艺术家"
+            android:textColor="#75756f"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <FrameLayout
