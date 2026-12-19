@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新建定时下载：单次日期时间选择 / cron + 时区 -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="10dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="新建定时下载"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="下载链接"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="16dp" />
+
+        <EditText
+            android:id="@+id/auto_sched_url"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="https://…（视频 / 合集 / 播放列表）"
+            android:inputType="textUri"
+            android:singleLine="true"
+            android:imeOptions="actionNext"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="8dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="显示标题"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="16dp" />
+
+        <EditText
+            android:id="@+id/auto_sched_title"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="可选"
+            android:inputType="text"
+            android:singleLine="true"
+            android:imeOptions="actionNext"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="8dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="下载类型"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="16dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="#f1f1ee"
+            android:tag="segmented"
+            android:padding="3dp"
+            android:layout_marginTop="8dp">
+            <TextView
+                android:id="@+id/auto_sched_kind_video"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="视频"
+                android:textSize="13sp" />
+            <TextView
+                android:id="@+id/auto_sched_kind_audio"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="仅音频"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="触发方式"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="16dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="#f1f1ee"
+            android:tag="segmented"
+            android:padding="3dp"
+            android:layout_marginTop="8dp">
+            <TextView
+                android:id="@+id/auto_sched_mode_once"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="单次"
+                android:textSize="13sp" />
+            <TextView
+                android:id="@+id/auto_sched_mode_cron"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="重复（cron）"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/auto_sched_once_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="执行时间（本机时区）"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="14sp"
+                android:layout_marginTop="14dp" />
+
+            <TextView
+                android:id="@+id/auto_sched_time_value"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:textColor="#e8eaed"
+                android:tag="input"
+                android:textSize="14sp"
+                android:gravity="center_vertical"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:background="#171a21"
+                android:clickable="true"
+                android:focusable="true"
+                android:layout_marginTop="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="点击选择日期与时间；过去的时间会按立即执行处理，最长可设一年内。"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="11sp"
+                android:lineSpacingExtra="2dp"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/auto_sched_cron_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="cron 表达式（分 时 日 月 周）"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="14sp"
+                android:layout_marginTop="14dp" />
+
+            <EditText
+                android:id="@+id/auto_sched_cron"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:textColor="#e8eaed"
+                android:textSize="13sp"
+                android:hint="0 20 * * *"
+                android:inputType="textNoSuggestions"
+                android:singleLine="true"
+                android:importantForAutofill="no"
+                android:background="#171a21"
+                android:tag="input"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:layout_marginTop="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="例如 0 20 * * * 表示每天 20:00；*/30 * * * * 表示每 30 分钟；0 9 * * 1-5 表示工作日 9:00。"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="11sp"
+                android:lineSpacingExtra="2dp"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="时区"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="14sp"
+                android:layout_marginTop="12dp" />
+
+            <EditText
+                android:id="@+id/auto_sched_timezone"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="Asia/Shanghai"
+                android:textColor="#e8eaed"
+                android:textSize="13sp"
+                android:hint="Asia/Shanghai"
+                android:inputType="textNoSuggestions"
+                android:singleLine="true"
+                android:importantForAutofill="no"
+                android:background="#171a21"
+                android:tag="input"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:layout_marginTop="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="IANA 时区名，如 Asia/Shanghai；也支持 UTC、UTC+8 或 Windows 时区名。"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="11sp"
+                android:lineSpacingExtra="2dp"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/auto_sched_cron_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="输入 cron 后自动预览下次执行时间"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12sp"
+                android:lineSpacingExtra="2dp"
+                android:layout_marginTop="10dp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="下载文件统一保存到应用默认下载目录。"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:layout_marginTop="12dp" />
+
+        <TextView
+            android:id="@+id/auto_sched_error"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#b42336"
+            android:tag="error"
+            android:textSize="12sp"
+            android:lineSpacingExtra="2dp"
+            android:layout_marginTop="12dp"
+            android:visibility="gone" />
+    </LinearLayout>
+</ScrollView>

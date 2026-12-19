@@ -1,0 +1,636 @@
+package com.vsp.app;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Android 端订阅更新 / 定时下载宿主。
+ *
+ * 状态由共享 Python 引擎持久化（vsp_automation.json），这里只负责：
+ * 1) 所有 Python 调用放到单线程后台队列，避免和 UI 线程 / 下载轮询并发卡顿；
+ * 2) 到期任务收集、按「URL + formatId」去重入队、ack 引擎 job；
+ * 3) 根据下一次到期时间设置 AlarmManager 唤醒（可用时用精确闹钟，否则退回 Doze 允许的唤醒）；
+ * 4) 给订阅 / 定时管理界面提供 CRUD 与 cron 预览封装。
+ */
+final class Automation {
+    static final String ACTION_CHECK_DUE = "com.vsp.app.action.AUTOMATION_CHECK_DUE";
+    private static final int ALARM_REQUEST_CODE = 0x56535001;
+    private static final long RETRY_PENDING_JOB_MS = 5000L;
+    private static final long MIN_ALARM_DELAY_MS = 300L;
+    private static final String DEFAULT_TIMEZONE = "Asia/Shanghai";
+
+    private static final Object ALARM_LOCK = new Object();
+    private static final AtomicBoolean CHECK_QUEUED = new AtomicBoolean(false);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vsp-automation");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private Automation() {
+    }
+
+    interface Task {
+        void run() throws Exception;
+    }
+
+    interface Done {
+        void onDone(String error);
+    }
+
+    interface CheckCallback {
+        void onDone(CheckSummary summary, String error);
+    }
+
+    static final class Sub {
+        String id = "";
+        String url = "";
+        String title = "";
+        String kind = "video";
+        String saveDir = "";
+        String lastStatus = "";
+        String lastError = "";
+        int intervalMinutes = 360;
+        int lastAdded = 0;
+        boolean enabled = true;
+        long createdAt = 0L;
+        long nextRunAt = 0L;
+        long lastRunAt = 0L;
+
+        static Sub from(JSONObject o) {
+            Sub s = new Sub();
+            if (o == null) return s;
+            s.id = o.optString("id", "");
+            s.url = o.optString("url", "");
+            s.title = o.optString("title", "");
+            s.kind = "audio".equalsIgnoreCase(o.optString("kind", "video")) ? "audio" : "video";
+            s.saveDir = o.optString("saveDir", "");
+            s.lastStatus = o.optString("lastStatus", "");
+            s.lastError = o.optString("lastError", "");
+            s.intervalMinutes = o.optInt("intervalMinutes", 360);
+            s.lastAdded = o.optInt("lastAdded", 0);
+            s.enabled = o.optBoolean("enabled", true);
+            s.createdAt = o.optLong("createdAt", 0L);
+            s.nextRunAt = o.optLong("nextRunAt", 0L);
+            s.lastRunAt = o.optLong("lastRunAt", 0L);
+            return s;
+        }
+
+        String displayTitle() {
+            String t = title == null ? "" : title.trim();
+            return t.isEmpty() ? url : t;
+        }
+    }
+
+    static final class Sched {
+        String id = "";
+        String url = "";
+        String title = "";
+        String kind = "video";
+        String saveDir = "";
+        String cron = "";
+        String timezone = "";
+        String status = "pending";
+        String taskId = "";
+        String error = "";
+        long runAt = 0L;
+        long createdAt = 0L;
+
+        static Sched from(JSONObject o) {
+            Sched s = new Sched();
+            if (o == null) return s;
+            s.id = o.optString("id", "");
+            s.url = o.optString("url", "");
+            s.title = o.optString("title", "");
+            s.kind = "audio".equalsIgnoreCase(o.optString("kind", "video")) ? "audio" : "video";
+            s.saveDir = o.optString("saveDir", "");
+            s.cron = o.optString("cron", "");
+            s.timezone = o.optString("timezone", "");
+            s.status = o.optString("status", "pending");
+            s.taskId = o.optString("taskId", "");
+            s.error = o.optString("error", "");
+            s.runAt = o.optLong("runAt", 0L);
+            s.createdAt = o.optLong("createdAt", 0L);
+            return s;
+        }
+
+        String displayTitle() {
+            String t = title == null ? "" : title.trim();
+            return t.isEmpty() ? url : t;
+        }
+    }
+
+    static final class CronInfo {
+        boolean ok;
+        long nextRunAt;
+        String error = "";
+    }
+
+    static final class CheckSummary {
+        int started;
+        int deduped;
+        int failed;
+        int dueCount;
+        int dueErrors;
+        String dueError = "";
+        boolean forcedFound;
+        String forcedStatus = "";
+        String forcedError = "";
+        int forcedAdded;
+        int forcedSkipped;
+    }
+
+    // ---- 后台任务调度 ------------------------------------------------------------
+
+    static void run(final Task task, final Done done) {
+        WORKER.execute(() -> {
+            String error = null;
+            try {
+                task.run();
+            } catch (Throwable t) {
+                error = friendlyError(t);
+            }
+            final String err = error;
+            if (done != null) MAIN.post(() -> done.onDone(err));
+        });
+    }
+
+    static void run(Task task) {
+        run(task, null);
+    }
+
+    /** 界面的「立即检查」：在后台执行一次到期收集，主线程回调。 */
+    static void runCheck(Context context, final CheckCallback cb) {
+        final Context app = appContext(context);
+        WORKER.execute(() -> {
+            CheckSummary summary = null;
+            String error = null;
+            try {
+                summary = checkDueNow(app, "");
+            } catch (Throwable t) {
+                error = friendlyError(t);
+            }
+            final CheckSummary s = summary;
+            final String e = error;
+            if (cb != null) MAIN.post(() -> cb.onDone(s, e));
+        });
+    }
+
+    /** 订阅行「立即运行」：强制按 subscription id 检查一次（不依赖是否启用 / nextRunAt）。 */
+    static void runSubscriptionNow(Context context, String subId, final CheckCallback cb) {
+        final Context app = appContext(context);
+        final String sid = subId == null ? "" : subId;
+        WORKER.execute(() -> {
+            CheckSummary summary = null;
+            String error = null;
+            try {
+                summary = checkDueNow(app, sid);
+            } catch (Throwable t) {
+                error = friendlyError(t);
+            }
+            final CheckSummary s = summary;
+            final String e = error;
+            if (cb != null) MAIN.post(() -> cb.onDone(s, e));
+        });
+    }
+
+    /** 下载服务轮询时的节流触发：已有检查排队就跳过，避免堆积。 */
+    static void requestCheck(Context context) {
+        if (!EngineRuntime.isReady()) return;
+        if (!CHECK_QUEUED.compareAndSet(false, true)) return;
+        final Context app = appContext(context);
+        WORKER.execute(() -> {
+            try {
+                checkDueNow(app, "");
+            } catch (Throwable ignored) {
+            } finally {
+                CHECK_QUEUED.set(false);
+            }
+        });
+    }
+
+    /** Alarm / 开机 Receiver 使用：跑完到期检查后回调（goAsync 的 PendingResult.finish）。 */
+    static void runDueCheckAsync(Context context, final Runnable onComplete) {
+        final Context app = appContext(context);
+        WORKER.execute(() -> {
+            try {
+                checkDueNow(app, "");
+            } catch (Throwable ignored) {
+            } finally {
+                if (onComplete != null) {
+                    try {
+                        onComplete.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    /** 引擎首次就绪时补跑一次到期任务并安排下一次唤醒。 */
+    static void onEngineReady(Context context) {
+        final Context app = appContext(context);
+        WORKER.execute(() -> {
+            try {
+                checkDueNow(app, "");
+            } catch (Throwable ignored) {
+                try {
+                    scheduleNextAlarm(app);
+                } catch (Throwable ignored2) {
+                }
+            }
+        });
+    }
+
+    // ---- 引擎访问 ----------------------------------------------------------------
+
+    private static Context appContext(Context context) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        return app != null ? app : context;
+    }
+
+    private static PyObject ensureEngine(Context context) throws Exception {
+        Context app = appContext(context);
+        if (!EngineRuntime.isReady()) {
+            if (app == null || !EngineRuntime.ensureStarted(app)) {
+                String err = EngineRuntime.getInitError();
+                throw new Exception(err.isEmpty() ? "Python 引擎尚未就绪" : err);
+            }
+        }
+        return Python.getInstance().getModule("vsp");
+    }
+
+    private static String pairKey(String url, String formatId) {
+        return (url == null ? "" : url.trim()) + "\u0000"
+                + (formatId == null ? "" : formatId.trim());
+    }
+
+    private static void ackJob(PyObject vsp, String jobId, String taskId, String status, String error) {
+        if (vsp == null || jobId == null || jobId.isEmpty()) return;
+        try {
+            vsp.callAttr("ack_job", jobId,
+                    taskId == null ? "" : taskId,
+                    status == null ? "done" : status,
+                    error == null ? "" : error);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static String friendlyError(Throwable e) {
+        if (e == null) return "未知错误";
+        String msg = e.getMessage();
+        if (msg == null) msg = e.toString();
+        int idx = msg.lastIndexOf("Exception: ");
+        if (idx >= 0) msg = msg.substring(idx + 11);
+        msg = msg.trim();
+        if (msg.isEmpty()) msg = "未知错误";
+        if (msg.length() > 300) msg = msg.substring(0, 300) + "…";
+        return msg;
+    }
+
+    // ---- 列表 / CRUD -------------------------------------------------------------
+
+    static List<Sub> listSubscriptions(Context context) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONArray arr = new JSONArray(vsp.callAttr("get_subscriptions").toString());
+        List<Sub> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null) out.add(Sub.from(o));
+        }
+        return out;
+    }
+
+    static List<Sched> listSchedules(Context context) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONArray arr = new JSONArray(vsp.callAttr("get_schedules").toString());
+        List<Sched> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null) out.add(Sched.from(o));
+        }
+        return out;
+    }
+
+    static int pendingJobCount(Context context) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONArray arr = new JSONArray(vsp.callAttr("list_pending_jobs").toString());
+        return arr.length();
+    }
+
+    /**
+     * 保存订阅。引擎按 URL 小写去重；编辑时改了 URL 的话，
+     * 必须先成功写入新 URL，再删除旧 id，写入失败时旧订阅保持不动。
+     */
+    static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
+                                String saveDir, int intervalMinutes, boolean enabled,
+                                boolean runNow) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONObject req = new JSONObject();
+        req.put("url", url == null ? "" : url.trim());
+        req.put("title", title == null ? "" : title.trim());
+        req.put("kind", "audio".equalsIgnoreCase(kind) ? "audio" : "video");
+        req.put("saveDir", saveDir == null ? "" : saveDir.trim());
+        req.put("intervalMinutes", Math.max(15, Math.min(10080, intervalMinutes)));
+        req.put("enabled", enabled);
+        req.put("runNow", runNow);
+        req.put("nowMs", System.currentTimeMillis());
+        Sub saved = Sub.from(new JSONObject(
+                vsp.callAttr("upsert_subscription", req.toString()).toString()));
+        if (old != null && !old.id.isEmpty() && !old.id.equals(saved.id)
+                && !old.url.equalsIgnoreCase(saved.url)) {
+            try {
+                vsp.callAttr("remove_subscription", old.id);
+            } catch (Throwable ignored) {
+            }
+        }
+        return saved;
+    }
+
+    /** 启停复用 upsert 同 URL；未改动的字段沿用原值，避免误把音频订阅重置成视频。 */
+    static Sub setSubscriptionEnabled(Context context, Sub sub, boolean enabled) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONObject req = new JSONObject();
+        req.put("url", sub.url);
+        req.put("title", sub.title);
+        req.put("kind", sub.kind);
+        req.put("saveDir", sub.saveDir);
+        req.put("intervalMinutes", sub.intervalMinutes);
+        req.put("enabled", enabled);
+        req.put("runNow", false);
+        req.put("nowMs", System.currentTimeMillis());
+        return Sub.from(new JSONObject(
+                vsp.callAttr("upsert_subscription", req.toString()).toString()));
+    }
+
+    static boolean removeSubscription(Context context, String id) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("remove_subscription", id == null ? "" : id));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
+    static Sched addSchedule(Context context, String url, String title, String kind,
+                             long runAtMs, String cron, String timezone) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONObject req = new JSONObject();
+        req.put("url", url == null ? "" : url.trim());
+        req.put("title", title == null ? "" : title.trim());
+        req.put("kind", "audio".equalsIgnoreCase(kind) ? "audio" : "video");
+        req.put("saveDir", "");
+        req.put("nowMs", System.currentTimeMillis());
+        String c = cron == null ? "" : cron.trim();
+        if (!c.isEmpty()) {
+            String tz = timezone == null || timezone.trim().isEmpty()
+                    ? DEFAULT_TIMEZONE : timezone.trim();
+            req.put("cron", c);
+            req.put("timezone", tz);
+        } else {
+            req.put("runAt", runAtMs);
+        }
+        return Sched.from(new JSONObject(
+                vsp.callAttr("add_schedule", req.toString()).toString()));
+    }
+
+    static boolean removeSchedule(Context context, String id) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("remove_schedule", id == null ? "" : id));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
+    static CronInfo cronNext(Context context, String expression, String timezone,
+                             long afterMs) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String tz = timezone == null || timezone.trim().isEmpty()
+                ? DEFAULT_TIMEZONE : timezone.trim();
+        long after = afterMs > 0 ? afterMs : System.currentTimeMillis();
+        JSONObject o = new JSONObject(String.valueOf(vsp.callAttr("cron_next_json",
+                expression == null ? "" : expression.trim(), tz, after)));
+        CronInfo info = new CronInfo();
+        info.ok = o.optBoolean("ok", false);
+        info.nextRunAt = o.optLong("nextRunAt", 0L);
+        info.error = o.optString("error", "");
+        return info;
+    }
+
+    // ---- 到期收集 / 入队 / ack ----------------------------------------------------
+
+    private static CheckSummary checkDueNow(Context context, String forceSubId) throws Exception {
+        final Context app = appContext(context);
+        final CheckSummary summary = new CheckSummary();
+        final String forced = forceSubId == null ? "" : forceSubId.trim();
+        try {
+            PyObject vsp = ensureEngine(app);
+            String tasksJson = vsp.callAttr("get_tasks").toString();
+            JSONArray tasks = new JSONArray(tasksJson);
+            JSONArray activeJson = new JSONArray();
+            Map<String, String> activeMap = new LinkedHashMap<>();
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null) continue;
+                String st = t.optString("status", "");
+                if (!"running".equals(st) && !"paused".equals(st)) continue;
+                String url = t.optString("url", "").trim();
+                String fmt = t.optString("formatId", "").trim();
+                if (url.isEmpty() || fmt.isEmpty()) continue;
+                JSONObject pair = new JSONObject();
+                pair.put("url", url);
+                pair.put("formatId", fmt);
+                activeJson.put(pair);
+                String key = pairKey(url, fmt);
+                if (!activeMap.containsKey(key)) {
+                    activeMap.put(key, t.optString("taskId", ""));
+                }
+            }
+
+            String resultJson = vsp.callAttr("collect_due_jobs",
+                    activeJson.toString(),
+                    EngineRuntime.getSaveDir(),
+                    forced,
+                    System.currentTimeMillis()).toString();
+            JSONObject collected = new JSONObject(resultJson);
+            JSONArray jobs = collected.optJSONArray("jobs");
+            if (jobs == null) jobs = new JSONArray();
+            JSONArray results = collected.optJSONArray("results");
+            if (results == null) results = new JSONArray();
+            summary.dueCount = results.length();
+
+            SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
+            String nameTemplate = prefs.getString("name_template", "{title} [{quality}]");
+
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject job = jobs.optJSONObject(i);
+                if (job == null) continue;
+                String jobId = job.optString("jobId", "").trim();
+                String url = job.optString("url", "").trim();
+                String fmt = job.optString("formatId", "best").trim();
+                if (fmt.isEmpty()) fmt = "best";
+                if (jobId.isEmpty() || url.isEmpty()) continue;
+                String key = pairKey(url, fmt);
+                String existingTask = activeMap.get(key);
+                if (existingTask != null) {
+                    ackJob(vsp, jobId, existingTask, "done", "");
+                    summary.deduped++;
+                    continue;
+                }
+                String title = job.optString("title", "").trim();
+                if (title.isEmpty()) title = "自动化下载";
+                String source = job.optString("source", "").trim();
+                if (source.isEmpty()) source = "automation";
+                try {
+                    String taskId = String.valueOf(vsp.callAttr("start_download",
+                            url, fmt, title, "", false, "", "", source, nameTemplate));
+                    if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
+                        throw new Exception("下载引擎没有返回任务编号");
+                    }
+                    activeMap.put(key, taskId);
+                    ackJob(vsp, jobId, taskId, "done", "");
+                    summary.started++;
+                } catch (Throwable t) {
+                    String msg = friendlyError(t);
+                    summary.failed++;
+                    ackJob(vsp, jobId, "", "error", msg);
+                }
+            }
+
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String status = r.optString("status", "");
+                String err = r.optString("error", "").trim();
+                if ("error".equals(status)) {
+                    summary.dueErrors++;
+                    if (summary.dueError.isEmpty() && !err.isEmpty()) summary.dueError = err;
+                }
+                if (!forced.isEmpty()
+                        && "subscription".equals(r.optString("type", ""))
+                        && forced.equals(r.optString("id", ""))) {
+                    summary.forcedFound = true;
+                    summary.forcedStatus = status;
+                    summary.forcedError = err;
+                    summary.forcedAdded = r.optInt("added", 0);
+                    summary.forcedSkipped = r.optInt("skipped", 0);
+                }
+            }
+        } finally {
+            try {
+                scheduleNextAlarm(app);
+            } catch (Throwable ignored) {
+            }
+            if (summary.started > 0) {
+                try {
+                    DownloadService.ensureStarted(app);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return summary;
+    }
+
+    // ---- Alarm 调度 --------------------------------------------------------------
+
+    private static PendingIntent alarmPendingIntent(Context app) {
+        Intent intent = new Intent(app, AutomationReceiver.class);
+        intent.setAction(ACTION_CHECK_DUE);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(app, ALARM_REQUEST_CODE, intent, flags);
+    }
+
+    /**
+     * 根据 enabled 订阅的 nextRunAt、pending 定时任务的 runAt 以及待处理 job 重算下一次唤醒。
+     * 没有到期项时取消闹钟；到点后 Receiver 会重新跑一遍收集并再次调用本方法。
+     */
+    static void scheduleNextAlarm(Context context) throws Exception {
+        final Context app = appContext(context);
+        if (app == null || !EngineRuntime.isReady()) return;
+        synchronized (ALARM_LOCK) {
+            long now = System.currentTimeMillis();
+            long next = Long.MAX_VALUE;
+            PyObject vsp = Python.getInstance().getModule("vsp");
+
+            JSONArray subs = new JSONArray(vsp.callAttr("get_subscriptions").toString());
+            for (int i = 0; i < subs.length(); i++) {
+                JSONObject s = subs.optJSONObject(i);
+                if (s == null || !s.optBoolean("enabled", false)) continue;
+                long t = s.optLong("nextRunAt", 0L);
+                if (t <= 0L) continue;
+                long candidate = t <= now ? now : t;
+                if (candidate < next) next = candidate;
+            }
+
+            JSONArray scheds = new JSONArray(vsp.callAttr("get_schedules").toString());
+            for (int i = 0; i < scheds.length(); i++) {
+                JSONObject s = scheds.optJSONObject(i);
+                if (s == null || !"pending".equals(s.optString("status", ""))) continue;
+                long t = s.optLong("runAt", 0L);
+                if (t <= 0L) continue;
+                long candidate = t <= now ? now : t;
+                if (candidate < next) next = candidate;
+            }
+
+            JSONArray jobs = new JSONArray(vsp.callAttr("list_pending_jobs").toString());
+            if (jobs.length() > 0) {
+                long retry = now + RETRY_PENDING_JOB_MS;
+                if (retry < next) next = retry;
+            }
+
+            AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = alarmPendingIntent(app);
+            if (next == Long.MAX_VALUE) {
+                try {
+                    am.cancel(pi);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    pi.cancel();
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            long triggerAt = Math.max(next, now + MIN_ALARM_DELAY_MS);
+            boolean exact;
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    exact = am.canScheduleExactAlarms();
+                } catch (Throwable t) {
+                    exact = false;
+                }
+            } else {
+                exact = true;
+            }
+            if (exact) {
+                try {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

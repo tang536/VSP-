@@ -127,6 +127,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -155,7 +156,8 @@ public class MainActivity extends Activity {
     private static final int PAGE_LAN = 9;
     private static final int PAGE_LAN_DEVICE = 10;
     private static final int PAGE_SETTINGS = 11;
-    private static final int PAGE_COUNT = 12;
+    private static final int PAGE_AUTOMATION = 12;
+    private static final int PAGE_COUNT = 13;
 
     // 多选归属：首页=批量下载；下载中 / 已完成两段队列各自独立选择
     private static final int SEL_ACTIVE = 10;
@@ -271,7 +273,7 @@ public class MainActivity extends Activity {
     /** 软键盘弹起时隐藏底部标签，避免三个标签被顶到键盘上方。 */
     private boolean keyboardVisible;
 
-    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings;
+    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings, pageAutomation;
     private View topBar, btnHistory, btnMore, btnSettings, btnLanRefresh, btnLanSettings, bottomTab, selectionBar, playerPanel;
 
     // 局域网互传与远控
@@ -488,6 +490,18 @@ public class MainActivity extends Activity {
     private RecyclerView downloadingList, taskList;
     private TaskAdapter downloadingAdapter, finishedAdapter;
     private TextView dlCount, dlClear, dlSelectAll, queueEmpty, queueActiveTitle, queueDoneTitle;
+
+    // 订阅与定时下载（「我的」下的子页面，复用共享 Python 引擎的自动化状态）
+    private View autoSubsPanel, autoSchedsPanel;
+    private RecyclerView autoSubList, autoSchedList;
+    private TextView autoSubsEmpty, autoSchedsEmpty, autoTabSubs, autoTabSched, autoCheck, autoCount;
+    private AutoSubAdapter autoSubAdapter;
+    private AutoSchedAdapter autoSchedAdapter;
+    private List<Automation.Sub> autoSubs = new ArrayList<>();
+    private List<Automation.Sched> autoScheds = new ArrayList<>();
+    private int autoTab = 0;
+    private boolean autoLoading, autoRefreshPending;
+    private int autoPendingJobs = 0;
 
     // 本地 / 视频 / 扫描 / 文件
     private RecyclerView localGrid, videoGrid, filesList;
@@ -956,6 +970,7 @@ public class MainActivity extends Activity {
             pageLan = getLayoutInflater().inflate(R.layout.page_lan, content, false);
             pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, content, false);
             pageSettings = getLayoutInflater().inflate(R.layout.page_settings, content, false);
+            pageAutomation = getLayoutInflater().inflate(R.layout.page_automation, content, false);
             content.addView(pageHome);
             content.addView(pageMe);
             content.addView(pageQueue);
@@ -968,6 +983,7 @@ public class MainActivity extends Activity {
             content.addView(pageLan);
             content.addView(pageLanDevice);
             content.addView(pageSettings);
+            content.addView(pageAutomation);
             topBar = findViewById(R.id.top_bar);
             btnHistory = findViewById(R.id.btn_history);
             btnMore = findViewById(R.id.btn_more);
@@ -982,6 +998,7 @@ public class MainActivity extends Activity {
 
             bindHome();
             bindMe();
+            bindAutomation();
             bindQueue();
             bindLocal();
             bindVideos();
@@ -1005,30 +1022,27 @@ public class MainActivity extends Activity {
 
             new Thread(() -> {
                 try {
-                    if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
+                    if (!EngineRuntime.ensureStarted(getApplicationContext())) {
+                        String err = EngineRuntime.getInitError();
+                        throw new RuntimeException(err.isEmpty() ? "Python 引擎初始化失败" : err);
+                    }
                     py = Python.getInstance();
-                    File external = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                    File base = (external != null) ? external : getFilesDir();
-                    File privateDir = new File(base, "VSP解析");
-                    privateDir.mkdirs();
-                    py.getModule("vsp").callAttr("set_private_dir", privateDir.getAbsolutePath());
                     // 老版本可能把任务表写进公共下载目录；Python 在分区存储下删不掉，
                     // 这里用 MediaStore 再清一次（只删引擎自己的两个内部文件）。
                     cleanupLegacyEngineFiles();
-                    py.getModule("vsp").callAttr("set_parse_ttl", prefs.getInt("parse_ttl", 600));
-                    py.getModule("vsp").callAttr("set_network_options", parseProxy, parseCookiePath);
-                    downloadDir = py.getModule("vsp").callAttr("get_save_dir").toString();
-                    pyReady = true;
-                    // 恢复上次退出前的下载队列；浏览器内下载走的也是同一套任务表
-                    py.getModule("vsp").callAttr("restore_tasks");
+                    downloadDir = EngineRuntime.getSaveDir();
                     // 后台把预览转发服务先拉起来，别等用户点预览时在 UI 线程里启动
                     try {
                         py.getModule("vsp").callAttr("warm_proxy");
                     } catch (Throwable ignored) {
                     }
+                    pyReady = true;
+                    // 到期任务补跑 + 安排下一次闹钟（与闹钟 / 前台服务共用同一个引擎入口）
+                    Automation.onEngineReady(getApplicationContext());
                     startTaskPolling();
                     ui.post(this::refreshStorage);
                     ui.post(this::consumePendingIntent);
+                    ui.post(this::refreshAutomation);
                     if (pendingReparse) {
                         pendingReparse = false;
                         ui.post(this::doParse);
@@ -1537,6 +1551,8 @@ public class MainActivity extends Activity {
         queueSummary = pageMe.findViewById(R.id.queue_summary);
 
         pageMe.findViewById(R.id.row_queue).setOnClickListener(v -> switchPage(PAGE_QUEUE));
+        View rowAutomation = pageMe.findViewById(R.id.row_automation);
+        if (rowAutomation != null) rowAutomation.setOnClickListener(v -> switchPage(PAGE_AUTOMATION));
         pageMe.findViewById(R.id.row_browser).setOnClickListener(v -> switchPage(PAGE_BROWSER));
         pageMe.findViewById(R.id.row_files).setOnClickListener(v -> switchPage(PAGE_FILES));
         pageMe.findViewById(R.id.row_local).setOnClickListener(v -> switchPage(PAGE_LOCAL));
@@ -1877,6 +1893,695 @@ public class MainActivity extends Activity {
         taskList.setAdapter(finishedAdapter);
         pageQueue.findViewById(R.id.dl_back).setOnClickListener(v -> switchPage(PAGE_ME));
         if (dlClear != null) dlClear.setOnClickListener(v -> confirmClearFinished());
+    }
+
+    // ---------------- 订阅与定时下载 ----------------
+
+    private void bindAutomation() {
+        if (pageAutomation == null) return;
+        autoSubsPanel = pageAutomation.findViewById(R.id.auto_subs_panel);
+        autoSchedsPanel = pageAutomation.findViewById(R.id.auto_scheds_panel);
+        autoSubsEmpty = pageAutomation.findViewById(R.id.auto_subs_empty);
+        autoSchedsEmpty = pageAutomation.findViewById(R.id.auto_scheds_empty);
+        autoTabSubs = pageAutomation.findViewById(R.id.auto_tab_subs);
+        autoTabSched = pageAutomation.findViewById(R.id.auto_tab_sched);
+        autoCheck = pageAutomation.findViewById(R.id.auto_check);
+        autoCount = pageAutomation.findViewById(R.id.auto_count);
+        autoSubList = pageAutomation.findViewById(R.id.auto_sub_list);
+        autoSchedList = pageAutomation.findViewById(R.id.auto_sched_list);
+        autoSubList.setLayoutManager(new LinearLayoutManager(this));
+        autoSchedList.setLayoutManager(new LinearLayoutManager(this));
+        autoSubAdapter = new AutoSubAdapter(new ArrayList<>());
+        autoSchedAdapter = new AutoSchedAdapter(new ArrayList<>());
+        autoSubList.setAdapter(autoSubAdapter);
+        autoSchedList.setAdapter(autoSchedAdapter);
+        pageAutomation.findViewById(R.id.auto_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        pageAutomation.findViewById(R.id.auto_add_sub).setOnClickListener(v -> showSubscriptionDialog(null));
+        pageAutomation.findViewById(R.id.auto_add_sched).setOnClickListener(v -> showScheduleDialog());
+        autoTabSubs.setOnClickListener(v -> selectAutoTab(0));
+        autoTabSched.setOnClickListener(v -> selectAutoTab(1));
+        if (autoCheck != null) autoCheck.setOnClickListener(v -> runAutomationCheck());
+        refreshAutoTabColors();
+    }
+
+    private void selectAutoTab(int tab) {
+        autoTab = tab;
+        renderAutomation();
+    }
+
+    private void refreshAutoTabColors() {
+        if (autoTabSubs == null || autoTabSched == null || P == null) return;
+        boolean subs = autoTab == 0;
+        autoTabSubs.setTextColor(subs ? P.accentInk : P.dim);
+        autoTabSubs.setTypeface(null, subs ? Typeface.BOLD : Typeface.NORMAL);
+        autoTabSubs.setBackground(subs ? softPill() : null);
+        autoTabSched.setTextColor(subs ? P.dim : P.accentInk);
+        autoTabSched.setTypeface(null, subs ? Typeface.NORMAL : Typeface.BOLD);
+        autoTabSched.setBackground(subs ? null : softPill());
+    }
+
+    private boolean ensureAutomationReady() {
+        if (EngineRuntime.isReady()) return true;
+        Toast.makeText(this, "Python 引擎正在初始化，请稍候", Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    private void refreshAutomation() {
+        if (pageAutomation == null) return;
+        if (!EngineRuntime.isReady()) {
+            if (autoCount != null) autoCount.setText("");
+            return;
+        }
+        if (autoLoading) {
+            autoRefreshPending = true;
+            return;
+        }
+        autoLoading = true;
+        final java.util.concurrent.atomic.AtomicReference<List<Automation.Sub>> subsRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<List<Automation.Sched>> schedRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final int[] pending = {0};
+        Automation.run(() -> {
+            subsRef.set(Automation.listSubscriptions(this));
+            schedRef.set(Automation.listSchedules(this));
+            pending[0] = Automation.pendingJobCount(this);
+        }, error -> {
+            autoLoading = false;
+            if (error != null) {
+                if (currentPage == PAGE_AUTOMATION) {
+                    Toast.makeText(this, "读取订阅失败：" + error, Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                List<Automation.Sub> subs = subsRef.get();
+                List<Automation.Sched> scheds = schedRef.get();
+                autoSubs = subs == null ? new ArrayList<>() : subs;
+                autoScheds = scheds == null ? new ArrayList<>() : scheds;
+                autoPendingJobs = pending[0];
+                renderAutomation();
+            }
+            if (autoRefreshPending) {
+                autoRefreshPending = false;
+                refreshAutomation();
+            }
+        });
+    }
+
+    private void renderAutomation() {
+        if (pageAutomation == null || autoSubAdapter == null || autoSchedAdapter == null) return;
+        syncList(autoSubAdapter.data, autoSubs);
+        syncList(autoSchedAdapter.data, autoScheds);
+        autoSubAdapter.notifyDataSetChanged();
+        autoSchedAdapter.notifyDataSetChanged();
+        boolean subsTab = autoTab == 0;
+        if (autoSubsPanel != null) autoSubsPanel.setVisibility(subsTab ? View.VISIBLE : View.GONE);
+        if (autoSchedsPanel != null) autoSchedsPanel.setVisibility(subsTab ? View.GONE : View.VISIBLE);
+        if (autoSubsEmpty != null) autoSubsEmpty.setVisibility(autoSubs.isEmpty() ? View.VISIBLE : View.GONE);
+        if (autoSchedsEmpty != null) autoSchedsEmpty.setVisibility(autoScheds.isEmpty() ? View.VISIBLE : View.GONE);
+        if (autoSubList != null) autoSubList.setVisibility(autoSubs.isEmpty() ? View.GONE : View.VISIBLE);
+        if (autoSchedList != null) autoSchedList.setVisibility(autoScheds.isEmpty() ? View.GONE : View.VISIBLE);
+        if (autoCount != null) {
+            String text = autoSubs.size() + " 订阅 · " + autoScheds.size() + " 定时";
+            if (autoPendingJobs > 0) text += " · 待处理 " + autoPendingJobs;
+            autoCount.setText(text);
+        }
+        refreshAutoTabColors();
+    }
+
+    private void runAutomationCheck() {
+        if (!ensureAutomationReady()) return;
+        if (autoCheck != null) autoCheck.setEnabled(false);
+        Automation.runCheck(this, (summary, error) -> {
+            if (autoCheck != null) autoCheck.setEnabled(true);
+            if (error != null) {
+                Toast.makeText(this, "检查失败：" + error, Toast.LENGTH_SHORT).show();
+            } else if (summary != null) {
+                StringBuilder sb = new StringBuilder("检查完成");
+                if (summary.started > 0) sb.append("，新入队 ").append(summary.started).append(" 个");
+                if (summary.deduped > 0) sb.append("，跳过重复 ").append(summary.deduped).append(" 个");
+                if (summary.failed > 0) sb.append("，入队失败 ").append(summary.failed).append(" 个");
+                if (summary.dueErrors > 0) {
+                    sb.append("，").append(summary.dueErrors).append(" 个检查失败");
+                    if (!summary.dueError.isEmpty()) sb.append("：").append(summary.dueError);
+                }
+                if (summary.dueCount == 0 && summary.started == 0
+                        && summary.deduped == 0 && summary.failed == 0) {
+                    sb.append("，没有到期任务");
+                }
+                Toast.makeText(this, sb.toString(), Toast.LENGTH_LONG).show();
+            }
+            refreshAutomation();
+        });
+    }
+
+    private void runSubscriptionNow(final Automation.Sub sub) {
+        if (sub == null || sub.id == null || sub.id.isEmpty()) return;
+        if (!ensureAutomationReady()) return;
+        Automation.runSubscriptionNow(this, sub.id, (summary, error) -> {
+            if (error != null) {
+                Toast.makeText(this, "检查失败：" + error, Toast.LENGTH_SHORT).show();
+            } else if (summary == null || !summary.forcedFound) {
+                Toast.makeText(this, "订阅不存在或已被删除", Toast.LENGTH_SHORT).show();
+            } else if ("error".equals(summary.forcedStatus)) {
+                Toast.makeText(this, "订阅检查失败："
+                        + (summary.forcedError.isEmpty() ? "未知错误" : summary.forcedError), Toast.LENGTH_LONG).show();
+            } else {
+                StringBuilder sb = new StringBuilder();
+                if (summary.forcedAdded > 0) sb.append("发现 ").append(summary.forcedAdded).append(" 条新内容");
+                else sb.append("没有发现新内容");
+                if (summary.forcedSkipped > 0) sb.append("（跳过 ").append(summary.forcedSkipped).append(" 条）");
+                if (summary.failed > 0) sb.append("，入队失败 ").append(summary.failed).append(" 个");
+                Toast.makeText(this, sb.toString(), Toast.LENGTH_LONG).show();
+            }
+            refreshAutomation();
+        });
+    }
+
+    private void toggleSubscription(final Automation.Sub sub, final boolean enabled, final Switch sw) {
+        if (sub == null) return;
+        if (!ensureAutomationReady()) {
+            if (autoSubAdapter != null) autoSubAdapter.notifyDataSetChanged();
+            return;
+        }
+        if (sw != null) sw.setEnabled(false);
+        Automation.run(() -> Automation.setSubscriptionEnabled(this, sub, enabled), error -> {
+            if (error != null) {
+                Toast.makeText(this, "操作失败：" + error, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, enabled ? "订阅已启用" : "订阅已停用", Toast.LENGTH_SHORT).show();
+                if (enabled) Automation.requestCheck(this);
+            }
+            refreshAutomation();
+        });
+    }
+
+    private void confirmRemoveSubscription(final Automation.Sub sub) {
+        if (sub == null) return;
+        if (!ensureAutomationReady()) return;
+        dialogBuilder()
+                .setTitle("删除订阅")
+                .setMessage("确定删除订阅「" + autoSubTitle(sub) + "」吗？\n" + sub.url
+                        + "\n\n已记录的已下载条目也会一并清除，之后再次添加会重新入队。")
+                .setPositiveButton("删除", (d, w) -> {
+                    if (!ensureAutomationReady()) return;
+                    Automation.run(() -> {
+                        if (!Automation.removeSubscription(this, sub.id)) {
+                            throw new Exception("订阅不存在或已被删除");
+                        }
+                    }, error -> {
+                        if (error != null) {
+                            Toast.makeText(this, "删除失败：" + error, Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "订阅已删除", Toast.LENGTH_SHORT).show();
+                        }
+                        refreshAutomation();
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmRemoveSchedule(final Automation.Sched sched) {
+        if (sched == null) return;
+        if (!ensureAutomationReady()) return;
+        dialogBuilder()
+                .setTitle("删除定时任务")
+                .setMessage("确定删除定时任务「" + autoSchedTitle(sched) + "」吗？\n" + sched.url
+                        + "\n\n删除后不会再按计划下载。")
+                .setPositiveButton("删除", (d, w) -> {
+                    if (!ensureAutomationReady()) return;
+                    Automation.run(() -> {
+                        if (!Automation.removeSchedule(this, sched.id)) {
+                            throw new Exception("定时任务不存在或已被删除");
+                        }
+                    }, error -> {
+                        if (error != null) {
+                            Toast.makeText(this, "删除失败：" + error, Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "定时任务已删除", Toast.LENGTH_SHORT).show();
+                        }
+                        refreshAutomation();
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showSubscriptionDialog(final Automation.Sub editing) {
+        if (!ensureAutomationReady()) return;
+        final View view = getLayoutInflater().inflate(R.layout.dialog_automation_sub, null);
+        applyThemeToTree(view);
+        final EditText urlBox = view.findViewById(R.id.auto_sub_url);
+        final EditText titleBox = view.findViewById(R.id.auto_sub_title);
+        final EditText intervalBox = view.findViewById(R.id.auto_sub_interval);
+        final Switch enabledSw = view.findViewById(R.id.auto_sub_enabled);
+        final Switch runNowSw = view.findViewById(R.id.auto_sub_run_now);
+        final TextView errText = view.findViewById(R.id.auto_sub_error);
+        final TextView dialogTitle = view.findViewById(R.id.auto_sub_dialog_title);
+        final TextView kindVideo = view.findViewById(R.id.auto_sub_kind_video);
+        final TextView kindAudio = view.findViewById(R.id.auto_sub_kind_audio);
+        final TextView[] kindTabs = {kindVideo, kindAudio};
+        final int[] kindIdx = {0};
+        styleAutoSwitch(enabledSw);
+        styleAutoSwitch(runNowSw);
+        styleDialogTabs(kindTabs, 0);
+        kindVideo.setOnClickListener(v -> {
+            kindIdx[0] = 0;
+            styleDialogTabs(kindTabs, 0);
+        });
+        kindAudio.setOnClickListener(v -> {
+            kindIdx[0] = 1;
+            styleDialogTabs(kindTabs, 1);
+        });
+        final boolean wasEdit = editing != null;
+        if (wasEdit) {
+            if (dialogTitle != null) dialogTitle.setText("编辑订阅");
+            urlBox.setText(editing.url == null ? "" : editing.url);
+            titleBox.setText(editing.title == null ? "" : editing.title);
+            intervalBox.setText(String.valueOf(editing.intervalMinutes));
+            enabledSw.setChecked(editing.enabled);
+            runNowSw.setChecked(false);
+            if ("audio".equalsIgnoreCase(editing.kind)) {
+                kindIdx[0] = 1;
+                styleDialogTabs(kindTabs, 1);
+            }
+        } else {
+            intervalBox.setText("360");
+            enabledSw.setChecked(true);
+            runNowSw.setChecked(false);
+        }
+        final AlertDialog dialog = dialogBuilder()
+                .setView(view)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        Button saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        final boolean[] saving = {false};
+        if (saveBtn != null) {
+            saveBtn.setOnClickListener(v -> {
+                if (saving[0]) return;
+                showDialogError(errText, "");
+                String url = urlBox.getText().toString().trim();
+                if (!isHttpUrl(url)) {
+                    showDialogError(errText, "请输入有效的 http(s) 链接");
+                    return;
+                }
+                String intervalText = intervalBox.getText().toString().trim();
+                int interval;
+                if (intervalText.isEmpty()) {
+                    interval = 360;
+                } else {
+                    try {
+                        interval = Integer.parseInt(intervalText);
+                    } catch (Throwable t) {
+                        interval = -1;
+                    }
+                }
+                if (interval < 15 || interval > 10080) {
+                    showDialogError(errText, "检查间隔需在 15–10080 分钟之间");
+                    return;
+                }
+                final String finalUrl = url;
+                final String finalTitle = titleBox.getText().toString().trim();
+                final String finalKind = kindIdx[0] == 1 ? "audio" : "video";
+                final int finalInterval = interval;
+                final boolean enabled = enabledSw.isChecked();
+                final boolean runNow = runNowSw.isChecked();
+                final java.util.concurrent.atomic.AtomicReference<Automation.Sub> savedRef =
+                        new java.util.concurrent.atomic.AtomicReference<>();
+                saving[0] = true;
+                saveBtn.setEnabled(false);
+                Automation.run(() -> savedRef.set(Automation.saveSubscription(
+                        this, editing, finalUrl, finalTitle, finalKind,
+                        editing == null ? "" : editing.saveDir,
+                        finalInterval, enabled, runNow)), error -> {
+                    saving[0] = false;
+                    saveBtn.setEnabled(true);
+                    if (error != null) {
+                        showDialogError(errText, error);
+                        return;
+                    }
+                    dialog.dismiss();
+                    refreshAutomation();
+                    Automation.Sub saved = savedRef.get();
+                    if (runNow && saved != null) {
+                        Toast.makeText(this, "订阅已保存，正在检查…", Toast.LENGTH_SHORT).show();
+                        runSubscriptionNow(saved);
+                    } else {
+                        Toast.makeText(this, wasEdit ? "订阅已保存" : "订阅已添加", Toast.LENGTH_SHORT).show();
+                        Automation.requestCheck(this);
+                    }
+                });
+            });
+        }
+    }
+
+    private void showScheduleDialog() {
+        if (!ensureAutomationReady()) return;
+        final View view = getLayoutInflater().inflate(R.layout.dialog_automation_schedule, null);
+        applyThemeToTree(view);
+        final EditText urlBox = view.findViewById(R.id.auto_sched_url);
+        final EditText titleBox = view.findViewById(R.id.auto_sched_title);
+        final TextView kindVideo = view.findViewById(R.id.auto_sched_kind_video);
+        final TextView kindAudio = view.findViewById(R.id.auto_sched_kind_audio);
+        final TextView modeOnce = view.findViewById(R.id.auto_sched_mode_once);
+        final TextView modeCron = view.findViewById(R.id.auto_sched_mode_cron);
+        final View oncePanel = view.findViewById(R.id.auto_sched_once_panel);
+        final View cronPanel = view.findViewById(R.id.auto_sched_cron_panel);
+        final TextView timeValue = view.findViewById(R.id.auto_sched_time_value);
+        final EditText cronBox = view.findViewById(R.id.auto_sched_cron);
+        final EditText tzBox = view.findViewById(R.id.auto_sched_timezone);
+        final TextView preview = view.findViewById(R.id.auto_sched_cron_preview);
+        final TextView errText = view.findViewById(R.id.auto_sched_error);
+        final TextView[] kindTabs = {kindVideo, kindAudio};
+        final int[] kindIdx = {0};
+        final TextView[] modeTabs = {modeOnce, modeCron};
+        final int[] modeIdx = {0};
+        styleDialogTabs(kindTabs, 0);
+        styleDialogTabs(modeTabs, 0);
+        kindVideo.setOnClickListener(v -> {
+            kindIdx[0] = 0;
+            styleDialogTabs(kindTabs, 0);
+        });
+        kindAudio.setOnClickListener(v -> {
+            kindIdx[0] = 1;
+            styleDialogTabs(kindTabs, 1);
+        });
+
+        final Calendar selected = Calendar.getInstance();
+        selected.add(Calendar.HOUR_OF_DAY, 1);
+        selected.set(Calendar.SECOND, 0);
+        selected.set(Calendar.MILLISECOND, 0);
+        timeValue.setText(formatAutoTime(selected.getTimeInMillis()));
+        timeValue.setOnClickListener(v -> new android.app.DatePickerDialog(this,
+                darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
+                (dp, y, m, d) -> {
+                    selected.set(Calendar.YEAR, y);
+                    selected.set(Calendar.MONTH, m);
+                    selected.set(Calendar.DAY_OF_MONTH, d);
+                    new android.app.TimePickerDialog(this,
+                            darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
+                            (tp, hh, mm) -> {
+                                selected.set(Calendar.HOUR_OF_DAY, hh);
+                                selected.set(Calendar.MINUTE, mm);
+                                selected.set(Calendar.SECOND, 0);
+                                selected.set(Calendar.MILLISECOND, 0);
+                                timeValue.setText(formatAutoTime(selected.getTimeInMillis()));
+                            }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show();
+                }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH),
+                selected.get(Calendar.DAY_OF_MONTH)).show());
+
+        final int[] previewGen = {0};
+        final Runnable[] previewRun = new Runnable[1];
+        previewRun[0] = () -> {
+            String expr = cronBox.getText().toString().trim();
+            String tz = tzBox.getText().toString().trim();
+            final int gen = ++previewGen[0];
+            if (expr.isEmpty()) {
+                preview.setText("输入 cron 后自动预览下次执行时间");
+                return;
+            }
+            if (tz.isEmpty()) tz = "Asia/Shanghai";
+            final String finalTz = tz;
+            preview.setText("正在校验 cron 表达式…");
+            final java.util.concurrent.atomic.AtomicReference<Automation.CronInfo> infoRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            Automation.run(() -> infoRef.set(Automation.cronNext(this, expr, finalTz, 0)), error -> {
+                if (gen != previewGen[0]) return;
+                if (error != null) {
+                    preview.setText("表达式无效：" + error);
+                    return;
+                }
+                Automation.CronInfo info = infoRef.get();
+                if (info != null && info.ok && info.nextRunAt > 0) {
+                    preview.setText("表达式有效 · 下次执行（本机时间）：" + formatAutoTime(info.nextRunAt));
+                } else {
+                    String msg = info == null ? "" : info.error;
+                    preview.setText("表达式无效：" + (msg == null || msg.isEmpty() ? "未知错误" : msg));
+                }
+            });
+        };
+        android.text.TextWatcher cronWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                previewGen[0]++;
+                ui.removeCallbacks(previewRun[0]);
+                ui.postDelayed(previewRun[0], 450);
+            }
+        };
+        cronBox.addTextChangedListener(cronWatcher);
+        tzBox.addTextChangedListener(cronWatcher);
+        final Runnable[] applyMode = new Runnable[1];
+        applyMode[0] = () -> {
+            boolean cronMode = modeIdx[0] == 1;
+            styleDialogTabs(modeTabs, modeIdx[0]);
+            oncePanel.setVisibility(cronMode ? View.GONE : View.VISIBLE);
+            cronPanel.setVisibility(cronMode ? View.VISIBLE : View.GONE);
+            ui.removeCallbacks(previewRun[0]);
+            previewGen[0]++;
+            if (cronMode) previewRun[0].run();
+        };
+        modeOnce.setOnClickListener(v -> {
+            modeIdx[0] = 0;
+            applyMode[0].run();
+        });
+        modeCron.setOnClickListener(v -> {
+            modeIdx[0] = 1;
+            applyMode[0].run();
+        });
+        applyMode[0].run();
+
+        final AlertDialog dialog = dialogBuilder()
+                .setView(view)
+                .setPositiveButton("添加", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        Button saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        final boolean[] saving = {false};
+        if (saveBtn != null) {
+            saveBtn.setOnClickListener(v -> {
+                if (saving[0]) return;
+                showDialogError(errText, "");
+                String url = urlBox.getText().toString().trim();
+                if (!isHttpUrl(url)) {
+                    showDialogError(errText, "请输入有效的 http(s) 链接");
+                    return;
+                }
+                final boolean cronMode = modeIdx[0] == 1;
+                final String cron = cronBox.getText().toString().trim();
+                String tz = tzBox.getText().toString().trim();
+                if (cronMode && cron.isEmpty()) {
+                    showDialogError(errText, "请填写 cron 表达式（分 时 日 月 周）");
+                    return;
+                }
+                if (cronMode && cron.length() > 200) {
+                    showDialogError(errText, "cron 表达式过长");
+                    return;
+                }
+                final String finalTz = tz.isEmpty() ? "Asia/Shanghai" : tz;
+                final long runAt = selected.getTimeInMillis();
+                final long now = System.currentTimeMillis();
+                if (!cronMode && runAt > now + 365L * 86400000L) {
+                    showDialogError(errText, "定时时间不能超过一年");
+                    return;
+                }
+                final String finalTitle = titleBox.getText().toString().trim();
+                final String finalKind = kindIdx[0] == 1 ? "audio" : "video";
+                saving[0] = true;
+                saveBtn.setEnabled(false);
+                Automation.run(() -> {
+                    if (cronMode) {
+                        Automation.CronInfo info = Automation.cronNext(this, cron, finalTz, now);
+                        if (!info.ok) {
+                            throw new Exception("cron 表达式无效："
+                                    + (info.error == null || info.error.isEmpty() ? "未知错误" : info.error));
+                        }
+                    }
+                    Automation.addSchedule(this, url, finalTitle, finalKind,
+                            runAt, cronMode ? cron : "", cronMode ? finalTz : "");
+                }, error -> {
+                    saving[0] = false;
+                    saveBtn.setEnabled(true);
+                    if (error != null) {
+                        showDialogError(errText, error);
+                        return;
+                    }
+                    dialog.dismiss();
+                    refreshAutomation();
+                    Toast.makeText(this, cronMode
+                            ? "定时任务已添加，将按 cron 计划自动执行"
+                            : "定时任务已添加，到期后自动加入下载队列", Toast.LENGTH_SHORT).show();
+                    Automation.requestCheck(this);
+                });
+            });
+        }
+    }
+
+    private void styleAutoSwitch(Switch sw) {
+        if (sw == null) return;
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                sw.setThumbTintList(ColorStateList.valueOf(P.accent));
+                sw.setTrackTintList(ColorStateList.valueOf(P.divider));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void styleDialogTabs(TextView[] tabs, int selected) {
+        if (tabs == null || P == null) return;
+        for (int i = 0; i < tabs.length; i++) {
+            TextView t = tabs[i];
+            if (t == null) continue;
+            boolean on = i == selected;
+            t.setTextColor(on ? P.accentInk : P.dim);
+            t.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+            t.setBackground(on ? softPill() : null);
+        }
+    }
+
+    private void showDialogError(TextView err, String msg) {
+        if (err == null) return;
+        if (msg == null || msg.trim().isEmpty()) {
+            err.setText("");
+            err.setVisibility(View.GONE);
+            return;
+        }
+        err.setText(msg);
+        err.setVisibility(View.VISIBLE);
+    }
+
+    private static boolean isHttpUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim();
+        if (u.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(u);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null && !host.isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String formatAutoTime(long ms) {
+        if (ms <= 0) return "—";
+        try {
+            return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(new java.util.Date(ms));
+        } catch (Throwable t) {
+            return "—";
+        }
+    }
+
+    private static String formatAutoInterval(int minutes) {
+        if (minutes <= 0) minutes = 360;
+        if (minutes % 1440 == 0) return (minutes / 1440) + " 天";
+        if (minutes % 60 == 0) return (minutes / 60) + " 小时";
+        if (minutes > 60) return (minutes / 60) + " 小时 " + (minutes % 60) + " 分钟";
+        return minutes + " 分钟";
+    }
+
+    private static String autoSubTitle(Automation.Sub s) {
+        String t = s == null || s.title == null ? "" : s.title.trim();
+        return t.isEmpty() ? (s == null || s.url == null ? "" : s.url) : t;
+    }
+
+    private static String autoSchedTitle(Automation.Sched s) {
+        String t = s == null || s.title == null ? "" : s.title.trim();
+        return t.isEmpty() ? "定时下载" : t;
+    }
+
+    private static String autoSubMetaText(Automation.Sub s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("audio".equalsIgnoreCase(s.kind) ? "仅音频" : "视频")
+                .append(" · 每 ").append(formatAutoInterval(s.intervalMinutes));
+        if (!s.enabled) sb.append(" · 已停用");
+        else if (s.nextRunAt > 0) sb.append(" · 下次 ").append(formatAutoTime(s.nextRunAt));
+        return sb.toString();
+    }
+
+    private static String autoSubStatusText(Automation.Sub s) {
+        if (s.lastRunAt <= 0) return "尚未运行";
+        String st = s.lastStatus == null ? "" : s.lastStatus.toLowerCase(Locale.ROOT);
+        String label;
+        switch (st) {
+            case "ok": label = "成功"; break;
+            case "idle": label = "无更新"; break;
+            case "error": label = "失败"; break;
+            case "": label = "已运行"; break;
+            default: label = s.lastStatus; break;
+        }
+        StringBuilder sb = new StringBuilder("上次 ").append(formatAutoTime(s.lastRunAt))
+                .append(" · ").append(label);
+        if (s.lastAdded > 0) sb.append(" · 新增 ").append(s.lastAdded).append(" 条");
+        if (s.lastError != null && !s.lastError.trim().isEmpty()) {
+            sb.append(" · ").append(s.lastError.trim());
+        }
+        return sb.toString();
+    }
+
+    private static String autoSchedStatusLabel(String status) {
+        String st = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        switch (st) {
+            case "pending": return "待执行";
+            case "queued": return "已入队";
+            case "done": return "已完成";
+            case "error": return "失败";
+            case "": return "待执行";
+            default: return status;
+        }
+    }
+
+    private static String autoSchedMetaText(Automation.Sched s) {
+        String kind = "audio".equalsIgnoreCase(s.kind) ? "仅音频" : "视频";
+        String st = s.status == null ? "" : s.status.toLowerCase(Locale.ROOT);
+        String cron = s.cron == null ? "" : s.cron.trim();
+        String tz = s.timezone == null || s.timezone.trim().isEmpty()
+                ? "Asia/Shanghai" : s.timezone.trim();
+        String time;
+        if (!cron.isEmpty()) {
+            if ("queued".equals(st)) {
+                time = "cron " + cron + "（" + tz + "）· 已入队 " + formatAutoTime(s.runAt);
+            } else if ("error".equals(st)) {
+                time = "cron " + cron + "（" + tz + "）· 上次执行 " + formatAutoTime(s.runAt);
+            } else if ("pending".equals(st)) {
+                time = "cron " + cron + "（" + tz + "）· 下次 " + formatAutoTime(s.runAt);
+            } else {
+                time = "cron " + cron + "（" + tz + "）· " + formatAutoTime(s.runAt);
+            }
+        } else if ("queued".equals(st)) {
+            time = "单次 · " + formatAutoTime(s.runAt) + " · 已入队";
+        } else if ("done".equals(st)) {
+            time = "单次 · " + formatAutoTime(s.runAt) + " · 已完成";
+        } else if ("error".equals(st)) {
+            time = "单次 · " + formatAutoTime(s.runAt) + " · 执行失败";
+        } else {
+            time = "单次 · " + formatAutoTime(s.runAt)
+                    + (s.runAt > 0 && s.runAt <= System.currentTimeMillis() ? "（即将执行）" : "");
+        }
+        return kind + " · " + time;
+    }
+
+    private static String autoSchedDetail(Automation.Sched s) {
+        String st = s.status == null ? "" : s.status.toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder();
+        if (s.taskId != null && !s.taskId.trim().isEmpty()) {
+            sb.append("下载任务：").append(s.taskId.trim());
+        }
+        String err = s.error == null ? "" : s.error.trim();
+        if (!err.isEmpty()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("error".equals(st) ? err : "备注：" + err);
+        }
+        return sb.toString();
     }
 
     private void bindLocal() {
@@ -7216,6 +7921,9 @@ public class MainActivity extends Activity {
         refreshTabColors();
         refreshFormatTabColors();
         refreshBrowserNav();
+        refreshAutoTabColors();
+        if (autoSubAdapter != null) autoSubAdapter.notifyDataSetChanged();
+        if (autoSchedAdapter != null) autoSchedAdapter.notifyDataSetChanged();
         loadAvatar();
         updateSelectionBar();
     }
@@ -7480,6 +8188,7 @@ public class MainActivity extends Activity {
         pageLan.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
         pageLanDevice.setVisibility(page == PAGE_LAN_DEVICE ? View.VISIBLE : View.GONE);
         pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
+        pageAutomation.setVisibility(page == PAGE_AUTOMATION ? View.VISIBLE : View.GONE);
         // 打开互传与远控页面时，只有开关已打开才启动发现；两个都关就什么都不做
         if (page == PAGE_LAN && lanAnyEnabled()) {
             ensureLan();
@@ -7503,6 +8212,7 @@ public class MainActivity extends Activity {
         refreshTabColors();
         // 扫描只由用户主动触发（扫描页 / 切换扫描区域），切页不重扫，结果一直复用
         if (page == PAGE_STORAGE) refreshStorage();
+        if (page == PAGE_AUTOMATION) refreshAutomation();
         if (page == PAGE_FILES) refreshFilesPage();
         if (page == PAGE_VIDEOS) renderVideos();
         if (page == PAGE_SCAN && !scanning && localFiles.isEmpty()) {
@@ -7575,7 +8285,8 @@ public class MainActivity extends Activity {
             switchPage(PAGE_HOME);
             return;
         }
-        if (currentPage == PAGE_QUEUE || currentPage == PAGE_STORAGE) {
+        if (currentPage == PAGE_QUEUE || currentPage == PAGE_STORAGE
+                || currentPage == PAGE_AUTOMATION) {
             switchPage(PAGE_ME);
             return;
         }
@@ -16742,6 +17453,119 @@ public class MainActivity extends Activity {
         }
     }
 
+    class AutoSubAdapter extends RecyclerView.Adapter<AutoSubAdapter.VH> {
+        final List<Automation.Sub> data;
+
+        AutoSubAdapter(List<Automation.Sub> d) {
+            data = d;
+        }
+
+        @Override
+        public VH onCreateViewHolder(ViewGroup p, int t) {
+            return new VH(getLayoutInflater().inflate(R.layout.item_automation_sub, p, false));
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int i) {
+            final Automation.Sub s = data.get(i);
+            h.title.setText(autoSubTitle(s));
+            h.meta.setText(autoSubMetaText(s));
+            h.url.setText(s.url == null ? "" : s.url);
+            h.status.setText(autoSubStatusText(s));
+            h.status.setVisibility(h.status.getText().length() == 0 ? View.GONE : View.VISIBLE);
+            styleAutoSwitch(h.toggle);
+            h.toggle.setEnabled(true);
+            h.toggle.setOnCheckedChangeListener(null);
+            h.toggle.setChecked(s.enabled);
+            h.toggle.setOnCheckedChangeListener((b, checked) -> {
+                if (checked == s.enabled) return;
+                toggleSubscription(s, checked, h.toggle);
+            });
+            h.run.setOnClickListener(v -> runSubscriptionNow(s));
+            h.edit.setOnClickListener(v -> showSubscriptionDialog(s));
+            h.delete.setOnClickListener(v -> confirmRemoveSubscription(s));
+            applyThemeToTree(h.itemView);
+            h.status.setTextColor("error".equalsIgnoreCase(s.lastStatus) ? P.danger : P.dim);
+        }
+
+        @Override
+        public int getItemCount() {
+            return data.size();
+        }
+
+        class VH extends RecyclerView.ViewHolder {
+            TextView title, meta, url, status, run, edit, delete;
+            Switch toggle;
+
+            VH(View v) {
+                super(v);
+                title = v.findViewById(R.id.as_title);
+                meta = v.findViewById(R.id.as_meta);
+                url = v.findViewById(R.id.as_url);
+                status = v.findViewById(R.id.as_status);
+                run = v.findViewById(R.id.as_run);
+                edit = v.findViewById(R.id.as_edit);
+                delete = v.findViewById(R.id.as_delete);
+                toggle = v.findViewById(R.id.as_switch);
+            }
+        }
+    }
+
+    class AutoSchedAdapter extends RecyclerView.Adapter<AutoSchedAdapter.VH> {
+        final List<Automation.Sched> data;
+
+        AutoSchedAdapter(List<Automation.Sched> d) {
+            data = d;
+        }
+
+        @Override
+        public VH onCreateViewHolder(ViewGroup p, int t) {
+            return new VH(getLayoutInflater().inflate(R.layout.item_automation_sched, p, false));
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int i) {
+            final Automation.Sched s = data.get(i);
+            String st = s.status == null ? "" : s.status.toLowerCase(Locale.ROOT);
+            h.title.setText(autoSchedTitle(s));
+            h.status.setText(autoSchedStatusLabel(s.status));
+            h.meta.setText(autoSchedMetaText(s));
+            h.url.setText(s.url == null ? "" : s.url);
+            String detail = autoSchedDetail(s);
+            h.error.setText(detail);
+            h.error.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+            h.delete.setOnClickListener(v -> confirmRemoveSchedule(s));
+            applyThemeToTree(h.itemView);
+            if ("error".equals(st)) {
+                roundBg(h.status, P.errorBg, 7, false);
+                h.status.setTextColor(P.errorText);
+                h.error.setTextColor(P.danger);
+            } else {
+                h.status.setTextColor(P.text);
+                h.error.setTextColor(P.dim);
+            }
+        }
+
+        @Override
+        public int getItemCount() {
+            return data.size();
+        }
+
+        class VH extends RecyclerView.ViewHolder {
+            TextView title, status, meta, url, error, delete;
+
+            VH(View v) {
+                super(v);
+                title = v.findViewById(R.id.asc_title);
+                status = v.findViewById(R.id.asc_status);
+                meta = v.findViewById(R.id.asc_meta);
+                url = v.findViewById(R.id.asc_url);
+                error = v.findViewById(R.id.asc_error);
+                delete = v.findViewById(R.id.asc_delete);
+            }
+        }
+    }
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
@@ -16844,6 +17668,7 @@ public class MainActivity extends Activity {
                     : "无障碍服务仍未开启，目前只能查看屏幕", Toast.LENGTH_LONG).show();
         }
         checkClipboardLink();
+        if (currentPage == PAGE_AUTOMATION) refreshAutomation();
     }
 
     private String lastClipboardUrl = "";

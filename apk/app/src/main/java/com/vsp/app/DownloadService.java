@@ -69,6 +69,8 @@ public class DownloadService extends Service {
     private BroadcastReceiver conditionReceiver;
     private int sessionDone;
     private int sessionFailed;
+    private long lastAutomationCheck;
+    private static final long AUTOMATION_CHECK_INTERVAL_MS = 12_000L;
 
     /** Activity 只负责在有任务时把服务拉起来；停止由服务自己轮询任务表决定。 */
     public static void sync(Context context, int activeCount) {
@@ -301,9 +303,18 @@ public class DownloadService extends Service {
      * 避免把服务启动前就已完成的记录算进本次下载结果。
      */
     private void pollOnce() {
-        if (!Python.isStarted()) {
+        if (!EngineRuntime.isReady() || !Python.isStarted()) {
             idleStop();
             return;
+        }
+        // 下载服务在跑时顺带触发到期检查（单线程队列 + 节流，避免和闹钟 / 界面检查并发堆积）。
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastAutomationCheck >= AUTOMATION_CHECK_INTERVAL_MS) {
+            lastAutomationCheck = nowMs;
+            try {
+                Automation.requestCheck(getApplicationContext());
+            } catch (Throwable ignored) {
+            }
         }
         String json;
         Python py = Python.getInstance();

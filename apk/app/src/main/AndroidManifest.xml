@@ -31,6 +31,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
         tools:ignore="ForegroundServiceType" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 订阅更新 / 定时下载：重启后恢复闹钟，以及到点允许唤醒设备 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:allowBackup="false"
@@ -162,6 +165,18 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 订阅更新 / 定时下载：闹钟到点、开机、应用更新、时间/时区变化时补跑 -->
+        <receiver
+            android:name=".AutomationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 局域网远控被控端：无障碍注入点击/滑动/系统按键 -->
         <service
