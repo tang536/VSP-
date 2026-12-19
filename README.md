@@ -31,6 +31,7 @@
 - Android 可在「下载与解析设置」开启仅 Wi-Fi / 仅充电 / 低电量暂停下载，条件恢复自动继续（不影响手动暂停的任务）
 - 自定义解析规则支持正则 `regex` 与 JSON 路径 `json`（可用 `urlTemplate` 拼直链、自定义 Referer），规则保存在引擎私有目录，不写进下载目录
 - 批量下载、下载目录管理、视频一键提取配乐
+- Android「我的 → 订阅与定时下载」支持订阅合集 / 主页 / 播放列表定期检查新内容，以及单次 / cron 定时下载（可选时区）；闹钟、开机 / 时间变化广播与下载服务轮询会补跑到期任务并提示下次执行时间
 
 ### 观看
 
@@ -108,7 +109,7 @@ VSP解析/
 │   └── workflows/                CI、Android / 桌面发布、Gitee main 同步
 ├── apk/                          Android 工程（Gradle + Java + Chaquopy）
 │   └── app/src/main/
-│       ├── java/com/vsp/app/     MainActivity（页面切换与观看层）、UpdateService、MediaUtil
+│       ├── java/com/vsp/app/     MainActivity（页面切换与观看层）、Automation / EngineRuntime（订阅与定时下载）、UpdateService、MediaUtil
 │       ├── python/               vsp.py 解析核心、server.py 内置服务
 │       └── res/                  布局 / 图标 / 主题色 / 网络安全与备份规则
 ├── desktop/                      Avalonia (.NET 10)
