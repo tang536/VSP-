@@ -7667,6 +7667,10 @@ public class MainActivity extends Activity {
         if (playerSleepBtn != null) {
             playerSleepBtn.setOnClickListener(v -> showSleepTimerDialog());
         }
+        ImageButton playerCastBtn = playerPanel.findViewById(R.id.player_cast);
+        if (playerCastBtn != null) {
+            playerCastBtn.setOnClickListener(v -> showCastDialog());
+        }
         applySubtitleStyle();
         updateSleepButtonState();
         playerImgBar = playerPanel.findViewById(R.id.player_img_bar);
@@ -12346,6 +12350,7 @@ public class MainActivity extends Activity {
                             List<MediaItem> siblings, int index, JSONObject fmt) {
         // 解析输入框还带着焦点时直接进观看层，软键盘会把窗口顶起来：
         // 观看层被压扁、底部进度条跑到屏幕外，只能退出 app 重进才恢复。先进来先收键盘。
+        stopDlnaCast(true);
         dismissKeyboard();
         final int prevType = playerType;
         // 视频 / 音频切到图片：图片解码要几十到几百毫秒，这期间不能先把画面收了，
@@ -14584,12 +14589,147 @@ public class MainActivity extends Activity {
 
     // ---------------- 观看 / 退出 ----------------
 
+    // ---------------- DLNA 投屏 ----------------
+
+    private DlnaCast.MediaServer castMediaServer;
+    private DlnaCast.Controller castController;
+    private String castDeviceName = "";
+    private int castSeq;
+
+    private String castMimeHint(String source) {
+        if (playerType == TYPE_AUDIO) return "audio/mpeg";
+        if (source != null && source.startsWith("content://")) {
+            try {
+                String type = getContentResolver().getType(Uri.parse(source));
+                if (type != null && !type.isEmpty()) return type;
+            } catch (Throwable ignored) { }
+        }
+        return "";
+    }
+
+    private void stopDlnaCast(boolean sendStop) {
+        castSeq++;
+        final DlnaCast.Controller old = castController;
+        castController = null;
+        castDeviceName = "";
+        if (castMediaServer != null) {
+            try { castMediaServer.stop(); } catch (Throwable ignored) { }
+            castMediaServer = null;
+        }
+        if (sendStop && old != null) {
+            new Thread(() -> { try { old.stop(); } catch (Throwable ignored) { } }, "vsp-dlna-stop").start();
+        }
+    }
+
+    private void showCastDialog() {
+        final String source = watchSource;
+        if (source == null || source.trim().isEmpty()) {
+            Toast.makeText(this, "当前没有可投屏的媒体", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (playerType == TYPE_IMAGE) {
+            Toast.makeText(this, "目前仅支持视频和音频投屏", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.app.AlertDialog progress = dialogBuilder()
+                .setTitle("投屏")
+                .setMessage("正在搜索局域网 DLNA 投屏设备…")
+                .setNegativeButton("取消", null)
+                .create();
+        progress.show();
+        DlnaCast.discover(this, (devices, error) -> ui.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            try { if (progress.isShowing()) progress.dismiss(); } catch (Throwable ignored) { }
+            if ((devices == null || devices.isEmpty()) && (castController == null)) {
+                String msg = error != null && !error.isEmpty()
+                        ? "搜索失败：" + error
+                        : "未找到投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启 DLNA 投屏";
+                dialogBuilder().setTitle("投屏").setMessage(msg)
+                        .setPositiveButton("知道了", null).show();
+                return;
+            }
+            List<DlnaCast.Renderer> list = devices == null ? new ArrayList<>() : devices;
+            List<String> labels = new ArrayList<>();
+            if (castController != null) labels.add("停止投屏（当前：" + castDeviceName + "）");
+            for (DlnaCast.Renderer r : list) labels.add(r.name + " · " + r.host);
+            final int offset = castController != null ? 1 : 0;
+            dialogBuilder().setTitle("投屏到…")
+                    .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                        if (which < offset) {
+                            stopDlnaCast(true);
+                            Toast.makeText(MainActivity.this, "已停止投屏", Toast.LENGTH_SHORT).show();
+                        } else {
+                            startDlnaCast(list.get(which - offset), source);
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        }));
+    }
+
+    private void startDlnaCast(DlnaCast.Renderer renderer, String source) {
+        if (renderer == null) return;
+        stopDlnaCast(true);
+        final int seq = ++castSeq;
+        final String title = watchTitle == null || watchTitle.isEmpty() ? "VSP" : watchTitle;
+        final String referer = previewPageUrl != null && previewPageUrl.startsWith("http")
+                ? previewPageUrl : "";
+        final String mime = castMimeHint(source);
+        Toast.makeText(this, "正在连接 " + renderer.name + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            DlnaCast.MediaServer server = null;
+            try {
+                server = DlnaCast.MediaServer.start(MainActivity.this, source, referer, mime);
+                DlnaCast.Controller controller = new DlnaCast.Controller(renderer);
+                boolean ok = controller.cast(server.url(), title, server.contentType());
+                if (!ok) {
+                    try { server.stop(); } catch (Throwable ignored) { }
+                }
+                final DlnaCast.MediaServer readyServer = ok ? server : null;
+                final DlnaCast.Controller readyController = ok ? controller : null;
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed() || castSeq != seq
+                            || playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) {
+                        if (readyController != null) {
+                            final DlnaCast.Controller c = readyController;
+                            new Thread(() -> { try { c.stop(); } catch (Throwable ignored) { } },
+                                    "vsp-dlna-stop").start();
+                        }
+                        if (readyServer != null) readyServer.stop();
+                        return;
+                    }
+                    if (readyController == null) {
+                        Toast.makeText(MainActivity.this,
+                                "投屏失败：设备不支持或网络不可达", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    castMediaServer = readyServer;
+                    castController = readyController;
+                    castDeviceName = renderer.name;
+                    pausePlaybackForFocus();
+                    Toast.makeText(MainActivity.this,
+                            "正在投屏到 " + renderer.name, Toast.LENGTH_SHORT).show();
+                });
+            } catch (Throwable t) {
+                if (server != null) {
+                    try { server.stop(); } catch (Throwable ignored) { }
+                }
+                final String msg = t.getMessage() == null ? "投屏失败" : t.getMessage();
+                ui.post(() -> {
+                    if (castSeq == seq) Toast.makeText(MainActivity.this,
+                            "投屏失败：" + msg, Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "vsp-dlna-cast").start();
+    }
+
     /** 退出观看：停播、还原方向与系统栏、收起观看层 */
     private void exitWatch() {
         if (playerPanel == null) return;
         try {
             hideStageCoverNow();
             // 先清掉定时和队列，再停播放器，避免停止过程中又被同步成“正在播放”
+            stopDlnaCast(true);
             cancelSleepTimer(false);
             playQueue.clear();
             playQueueIndex = -1;
