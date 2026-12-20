@@ -2774,6 +2774,8 @@ public sealed class MainViewModel : BindableBase
                 LanStatus = $"收到文本，已复制到剪贴板：{shown}";
                 LanNotification?.Invoke($"收到文本：{shown}", null);
             });
+            _lan.EnqueueRequested += req => Dispatch(() =>
+                _ = EnqueueFromLanAsync(req.Url, req.Title));
             _lan.Start();
             StartLanStatsTimer();
             Dispatch(() => { Raise(nameof(LanLocalIp)); LanStatus = "正在发现附近设备…"; });
@@ -2781,6 +2783,58 @@ public sealed class MainViewModel : BindableBase
         catch (Exception ex)
         {
             Dispatch(() => LanStatus = "局域网服务启动失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>手机端发来的下载入队：解析链接后把最佳格式直接加入下载队列。</summary>
+    private async Task EnqueueFromLanAsync(string rawUrl, string titleHint)
+    {
+        var url = (rawUrl ?? "").Trim();
+        var shownTitle = string.IsNullOrWhiteSpace(titleHint) ? url : titleHint.Trim();
+        if (url.Length < 8) return;
+        Status = $"收到手机入队请求，正在解析：{shownTitle}";
+        LanStatus = $"正在处理入队请求：{shownTitle}";
+        try
+        {
+            var json = await _services.Engine.ParseAsync(url, CancellationToken.None,
+                _services.Settings.ParseTtlSeconds,
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+            var result = ParseResult.Parse(json);
+            if (result.IsEmpty)
+                throw new Exception(string.IsNullOrEmpty(result.Error) ? "没有找到可下载内容" : result.Error);
+            var formats = BatchFormats(result);
+            if (formats.Count == 0) throw new Exception("没有可下载内容");
+            int added = 0, duplicate = 0;
+            foreach (var format in formats)
+            {
+                if (HasActiveTask(url, format.FormatId)) { duplicate++; continue; }
+                var title = string.IsNullOrWhiteSpace(result.Title) ? url : result.Title;
+                if (format.IsImage && !string.IsNullOrWhiteSpace(format.Quality)
+                    && !string.Equals(format.Quality, "封面", StringComparison.Ordinal))
+                    title += " " + format.Quality;
+                _services.Downloads.Start(new DownloadRequest(
+                    url, format.FormatId, format.Url, MediaUtil.SafeFileName(title),
+                    format.IsImage ? "image" : "video", DownloadDir,
+                    result.Id, result.Uploader, result.Source));
+                added++;
+            }
+            Url = url;
+            ApplyResult(result);
+            RebuildTasks();
+            FormatTasksChanged?.Invoke();
+            var msg = added > 0
+                ? $"手机入队：{result.Title} · 已加入 {added} 个任务"
+                : $"手机入队：{result.Title} · 已在队列中";
+            if (duplicate > 0 && added > 0) msg += $"（{duplicate} 个重复）";
+            Status = msg;
+            LanStatus = msg;
+            LanNotification?.Invoke(msg, null);
+        }
+        catch (Exception ex)
+        {
+            Status = "手机入队失败：" + ex.Message;
+            LanStatus = "入队失败：" + ex.Message;
+            LanNotification?.Invoke("入队失败：" + ex.Message, null);
         }
     }
 

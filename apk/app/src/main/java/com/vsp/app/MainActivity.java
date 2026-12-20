@@ -5086,6 +5086,7 @@ public class MainActivity extends Activity {
             if (hadPeer) showLanToast(local ? "已断开连接" : (droppedName + " 已断开连接"));
             resetLanStatus();
         }
+        if (formatAdapter != null) formatAdapter.notifyDataSetChanged();
     }
 
     /** 断开前确认，避免误触后直接丢失连接。 */
@@ -11955,6 +11956,31 @@ public class MainActivity extends Activity {
                 ui.post(() -> Toast.makeText(this, "下载失败: " + friendlyError(e), Toast.LENGTH_SHORT).show());
             }
         }).start();
+    }
+
+    /** 解析页格式行「发送到电脑」：把当前页面链接发给已连接的桌面端，由对方解析入队。 */
+    private void sendFormatToDesktop(JSONObject fmt) {
+        final LanCore core = lan;
+        if (core == null || !core.hasConnectedDesktop()) {
+            Toast.makeText(this, "请先在「我的 → 局域网互传」连接电脑", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String pageUrl = currentUrl;
+        if (pageUrl == null || pageUrl.trim().isEmpty()) {
+            Toast.makeText(this, "当前没有可发送的链接", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String title = resultTitle == null ? "" : resultTitle.getText().toString();
+        final LanCore.Device peer = core.getConnectedDevice();
+        final String peerName = peer == null ? "电脑" : peer.name;
+        Toast.makeText(this, "正在发送到 " + peerName + " 入队…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = core.enqueueOnDesktop(pageUrl, title);
+            ui.post(() -> Toast.makeText(MainActivity.this,
+                    ok ? "已发送到电脑，对方解析后自动加入下载队列"
+                       : "发送失败，请确认电脑端在线且已开启互传",
+                    Toast.LENGTH_SHORT).show());
+        }, "lan-enqueue").start();
     }
 
     /** 解析页预览：直接进入完整播放器，不再经过「竖屏预览 + 全屏播放按钮」。 */
@@ -19458,6 +19484,10 @@ public class MainActivity extends Activity {
                 h.btnDownload.setContentDescription(downloaded ? "重新下载" : "下载");
             }
 
+            boolean desktopOnline = lan != null && lan.hasConnectedDesktop();
+            h.btnEnqueue.setVisibility(desktopOnline && !choosing ? View.VISIBLE : View.GONE);
+            h.btnEnqueue.setOnClickListener(v -> sendFormatToDesktop(f));
+
             h.btnDownload.setOnClickListener(v -> {
                 if (choosing) toggleSelect(key);
                 else if (isFormatDownloading(formatTask(f))) {
@@ -19541,7 +19571,7 @@ public class MainActivity extends Activity {
 
         class VH extends RecyclerView.ViewHolder {
             TextView quality, meta, size, badge;
-            ImageView icon, btnDownload;
+            ImageView icon, btnDownload, btnEnqueue;
             DownloadProgressView downloadProgress;
             CheckBox check;
 
@@ -19553,6 +19583,7 @@ public class MainActivity extends Activity {
                 badge = v.findViewById(R.id.f_badge);
                 icon = v.findViewById(R.id.f_icon);
                 btnDownload = v.findViewById(R.id.btn_download);
+                btnEnqueue = v.findViewById(R.id.btn_desktop_enqueue);
                 downloadProgress = v.findViewById(R.id.f_download_progress);
                 check = v.findViewById(R.id.f_check);
             }

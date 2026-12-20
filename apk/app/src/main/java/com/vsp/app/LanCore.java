@@ -345,6 +345,31 @@ public final class LanCore {
         }
     }
 
+    /** 把链接发送到已连接的电脑端下载队列：对方解析后自动入队。 */
+    public boolean enqueueOnDesktop(String url, String title) {
+        Device d = connectedPeer;
+        if (d == null || d.isAndroid()) return false;
+        if (url == null) return false;
+        String u = url.trim();
+        if (u.length() < 8 || u.length() > 4096) return false;
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return false;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("url", u);
+            o.put("title", title == null ? "" : title);
+            byte[] body = o.toString().getBytes(StandardCharsets.UTF_8);
+            return httpPostUrl(signedUrl(d, "/enqueue", null, "POST", body), body);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 当前是否已连接电脑端设备（用于显示发送到桌面入队入口）。 */
+    public boolean hasConnectedDesktop() {
+        Device d = connectedPeer;
+        return d != null && !d.isAndroid();
+    }
+
     /** 被控端当前焦点是否在可编辑输入框里；用于远程键盘提示。 */
     public boolean isRemoteTextFocused(Device d) {
         if (d == null) return false;

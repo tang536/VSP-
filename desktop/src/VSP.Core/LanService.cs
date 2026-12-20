@@ -84,6 +84,9 @@ public sealed class LanControlRequest
 /// <summary>主控端发起远控后的返回值：Cid 用于轮询，Result 为 ok / wait / busy。</summary>
 public sealed record LanControlStart(string Cid, string Result);
 
+/// <summary>手机端发来的下载入队请求：桌面端解析链接后加入下载队列。</summary>
+public sealed record LanEnqueueRequest(string Url, string Title);
+
 /// <summary>被控端屏幕流的实时性能快照，用于判断卡在采集、编码、发送还是主控端。</summary>
 public sealed record LanScreenStats(
     double CaptureFps,
@@ -306,6 +309,7 @@ public sealed class LanService : IDisposable
     public event Action<string, long>? FileReceived;
     /// <summary>收到对方发来的文本 / 剪贴板内容。</summary>
     public event Action<string>? TextReceived;
+    public event Action<LanEnqueueRequest>? EnqueueRequested;
     /// <summary>收到一台设备发起的连接申请，UI 应弹窗让用户选择同意/拒绝。</summary>
     public event Action<LanPairRequest>? PairRequested;
     /// <summary>收到远程控制申请，UI 必须弹窗让用户选择，不能默认允许。</summary>
@@ -826,6 +830,34 @@ public sealed class LanService : IDisposable
                         { Respond(stream, 403, "not connected"); break; }
                         var text = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 200_000));
                         try { TextReceived?.Invoke(text); } catch { }
+                        Respond(stream, 200, "ok");
+                        break;
+                    }
+                case "/enqueue":
+                    {
+                        // 手机端把解析页链接发来入队：只接受已连接设备，JSON 最大 16 KB。
+                        if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
+                        { Respond(stream, 403, "not connected"); break; }
+                        if (body.Length == 0 || body.Length > 16_384)
+                        { Respond(stream, 400, "bad request"); break; }
+                        string url = "", title = "";
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(body);
+                            var root = doc.RootElement;
+                            if (root.ValueKind != JsonValueKind.Object) { Respond(stream, 400, "bad request"); break; }
+                            url = root.TryGetProperty("url", out var uv) && uv.ValueKind == JsonValueKind.String
+                                ? uv.GetString()?.Trim() ?? "" : "";
+                            title = root.TryGetProperty("title", out var tv) && tv.ValueKind == JsonValueKind.String
+                                ? tv.GetString()?.Trim() ?? "" : "";
+                        }
+                        catch { Respond(stream, 400, "bad request"); break; }
+                        if (url.Length < 8 || url.Length > 4096 ||
+                            (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                             !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                        { Respond(stream, 400, "bad request"); break; }
+                        if (title.Length > 300) title = title[..300];
+                        try { EnqueueRequested?.Invoke(new LanEnqueueRequest(url, title)); } catch { }
                         Respond(stream, 200, "ok");
                         break;
                     }
