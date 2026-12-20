@@ -198,8 +198,8 @@
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconDownload}"
                                           Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="下载与解析设置" FontSize="14" Foreground="{DynamicResource Ink}" />
-                                    <TextBlock Text="命名模板、解析缓存有效期（含说明）" Classes="sub" />
+                                    <TextBlock Text="下载、字幕与播放设置" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="命名模板、解析缓存、字幕样式与连播队列模式（含说明）" Classes="sub" />
                                 </StackPanel>
                                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevron}" Width="12" Height="12"
                                           Classes="rowArrow" />
@@ -330,6 +330,42 @@
                                     <PathIcon Data="{StaticResource IconChevron}" Width="12" Height="12"
                                               Classes="rowArrow" />
                                 </StackPanel>
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- 配置备份：与同步快照同格式，不含本机私有项 -->
+                <TextBlock Text="配置备份" Classes="h2" Margin="2,24,0,8" />
+                <Border Classes="card">
+                    <StackPanel>
+                        <Button Classes="row" Command="{Binding ExportConfigCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconDownload}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="导出配置备份" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="安全设置、历史收藏、播放进度、订阅、定时与规则；不含 Cookie / 代理 / 令牌"
+                                               Classes="sub" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                </StackPanel>
+                                <PathIcon Grid.Column="2" Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                          Classes="rowArrow" />
+                            </Grid>
+                        </Button>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
+                        <Button Classes="row" Command="{Binding ImportConfigCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconUpload}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="导入配置备份" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="按合并导入，不覆盖较新的本机设置，保留下载路径与任务运行态"
+                                               Classes="sub" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                </StackPanel>
+                                <PathIcon Grid.Column="2" Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                          Classes="rowArrow" />
                             </Grid>
                         </Button>
                     </StackPanel>

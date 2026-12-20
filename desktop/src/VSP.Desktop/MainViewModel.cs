@@ -445,6 +445,36 @@ public sealed class MainViewModel : BindableBase
         get => _services.Settings.ParseTtlSeconds;
         set { _services.Settings.ParseTtlSeconds = value; Raise(nameof(ParseTtlSeconds)); }
     }
+    public int SubtitleDelayMs
+    {
+        get => _services.Settings.SubtitleDelayMs;
+        set { _services.Settings.SubtitleDelayMs = value; Raise(nameof(SubtitleDelayMs)); }
+    }
+    public int SubtitleFontScalePct
+    {
+        get => _services.Settings.SubtitleFontScalePct;
+        set { _services.Settings.SubtitleFontScalePct = value; Raise(nameof(SubtitleFontScalePct)); }
+    }
+    public bool SubtitleStroke
+    {
+        get => _services.Settings.SubtitleStroke;
+        set { _services.Settings.SubtitleStroke = value; Raise(nameof(SubtitleStroke)); }
+    }
+    public bool SubtitleBg
+    {
+        get => _services.Settings.SubtitleBg;
+        set { _services.Settings.SubtitleBg = value; Raise(nameof(SubtitleBg)); }
+    }
+    public int SubtitleBottomPct
+    {
+        get => _services.Settings.SubtitleBottomPct;
+        set { _services.Settings.SubtitleBottomPct = value; Raise(nameof(SubtitleBottomPct)); }
+    }
+    public int QueueMode
+    {
+        get => _services.Settings.QueueMode;
+        set { _services.Settings.QueueMode = value; Raise(nameof(QueueMode)); }
+    }
 
     /// <summary>监听系统剪贴板：复制链接后自动填进输入框，不自动解析。</summary>
     public bool ClipboardWatch
@@ -712,6 +742,8 @@ public sealed class MainViewModel : BindableBase
     public ICommand ResetAvatarCommand { get; }
     public ICommand ShowDownloadSettingsCommand { get; }
     public ICommand ShowAutomationCommand { get; }
+    public ICommand ExportConfigCommand { get; }
+    public ICommand ImportConfigCommand { get; }
 
     // ---------------- 局域网互传与远控 ----------------
     private LanService? _lan;
@@ -1205,6 +1237,8 @@ public sealed class MainViewModel : BindableBase
         ResetAvatarCommand = new RelayCommand(ResetAvatar);
         ShowDownloadSettingsCommand = new RelayCommand(() => _ = ShowDownloadSettingsAsync());
         ShowAutomationCommand = new RelayCommand(() => _ = ShowAutomationAsync());
+        ExportConfigCommand = new RelayCommand(() => _ = ExportConfigAsync());
+        ImportConfigCommand = new RelayCommand(() => _ = ImportConfigAsync());
         LoadAvatar();
 
         // 局域网互传与远控
@@ -2577,14 +2611,79 @@ public sealed class MainViewModel : BindableBase
         var owner = lifetime?.MainWindow;
         if (owner is null) return;
         var dialog = new Views.DownloadSettingsWindow(NameTemplate, ParseTtlSeconds,
-            _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+            _services.Settings.ProxyUrl, _services.Settings.CookieFile,
+            SubtitleDelayMs, SubtitleFontScalePct, SubtitleStroke, SubtitleBg,
+            SubtitleBottomPct, QueueMode);
         var saved = await dialog.ShowDialog<bool>(owner);
         if (!saved) return;
         NameTemplate = dialog.ResultTemplate;
         ParseTtlSeconds = dialog.ResultTtl;
         _services.Settings.ProxyUrl = dialog.ResultProxy;
         _services.Settings.CookieFile = dialog.ResultCookieFile;
-        Status = "下载与解析设置已保存";
+        SubtitleDelayMs = dialog.ResultSubtitleDelayMs;
+        SubtitleFontScalePct = dialog.ResultSubtitleFontScalePct;
+        SubtitleStroke = dialog.ResultSubtitleStroke;
+        SubtitleBg = dialog.ResultSubtitleBg;
+        SubtitleBottomPct = dialog.ResultSubtitleBottomPct;
+        QueueMode = dialog.ResultQueueMode;
+        Status = "下载、字幕与播放设置已保存";
+    }
+
+    /// <summary>导出配置备份：与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项。</summary>
+    private async Task ExportConfigAsync()
+    {
+        var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var storage = lifetime?.MainWindow?.StorageProvider;
+        if (storage is null) return;
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "导出配置备份",
+                SuggestedFileName = $"VSP配置-{DateTime.Now:yyyyMMdd}.json",
+                DefaultExtension = "json",
+                FileTypeChoices = [new FilePickerFileType("JSON 配置") { Patterns = ["*.json"] }],
+            });
+            var path = file?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            await File.WriteAllTextAsync(path, _services.Settings.ExportConfigJson(), new UTF8Encoding(false));
+            Status = "配置备份已导出（不含 Cookie / 代理 / 令牌）";
+        }
+        catch (Exception ex)
+        {
+            Status = "导出配置备份失败：" + ex.Message;
+        }
+    }
+
+    /// <summary>导入配置备份：按合并处理，不覆盖较新的本机设置，保留本机下载路径与任务运行态。</summary>
+    private async Task ImportConfigAsync()
+    {
+        var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var storage = lifetime?.MainWindow?.StorageProvider;
+        if (storage is null) return;
+        try
+        {
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "导入配置备份",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("JSON 配置") { Patterns = ["*.json"] }],
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var json = await File.ReadAllTextAsync(path);
+            if (json.Length > 4 * 1024 * 1024) throw new Exception("配置文件过大");
+            var merged = _services.Settings.ImportConfigJson(json);
+            ApplySyncedSettingsUi();
+            Raise(nameof(AutomationSummary));
+            _services.Automation.RequestCheck();
+            Status = $"已导入配置备份：历史 {merged.History?.Count ?? 0} 条，进度 {merged.Progress?.Count ?? 0} 条，"
+                + $"订阅 {merged.Subscriptions?.Count ?? 0} 条，定时 {merged.Schedules?.Count ?? 0} 条";
+        }
+        catch (Exception ex)
+        {
+            Status = "导入配置备份失败：" + ex.Message;
+        }
     }
 
     /// <summary>订阅 / 定时下载管理：数据由 AutomationService 与 App/Web 共用的引擎维护。</summary>
@@ -2916,6 +3015,14 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(ThemeIcon));
         Raise(nameof(IsPinkAccent));
         Raise(nameof(IsAmberAccent));
+        Raise(nameof(NameTemplate));
+        Raise(nameof(ParseTtlSeconds));
+        Raise(nameof(SubtitleDelayMs));
+        Raise(nameof(SubtitleFontScalePct));
+        Raise(nameof(SubtitleStroke));
+        Raise(nameof(SubtitleBg));
+        Raise(nameof(SubtitleBottomPct));
+        Raise(nameof(QueueMode));
         RebuildRecent();
         RebuildHistory();
     }

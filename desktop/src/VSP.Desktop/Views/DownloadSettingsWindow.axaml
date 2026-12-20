@@ -1,9 +1,9 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSP.Desktop.Views.DownloadSettingsWindow"
-        Title="下载与解析设置"
-        Width="520" Height="600"
-        MinWidth="420" MinHeight="520"
+        Title="下载、字幕与播放设置"
+        Width="520" Height="660"
+        MinWidth="420" MinHeight="560"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}">
     <Grid Margin="24,20" RowDefinitions="*,Auto">
@@ -22,6 +22,32 @@
                                HorizontalAlignment="Left" Minimum="0" Maximum="864000"
                                Increment="60" />
 
+                <TextBlock Text="字幕样式与播放队列" Classes="h2" Margin="0,16,0,0" />
+                <TextBlock Classes="sub" TextWrapping="Wrap"
+                           Text="字幕延迟为正值时画面字幕延后出现、负值提前；字号按百分比缩放（70%–180%）；播放队列模式用于连播时的切曲行为。这些设置会随跨设备同步。" />
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="字幕延迟（毫秒）" Classes="rowLabel" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="0" Grid.Column="1" x:Name="SubtitleDelayBox" Classes="setting" Width="180"
+                                   HorizontalAlignment="Left" Minimum="-30000" Maximum="30000" Increment="100" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="字幕字号（%）" Classes="rowLabel" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="1" Grid.Column="1" x:Name="SubtitleScaleBox" Classes="setting" Width="180"
+                                   HorizontalAlignment="Left" Minimum="70" Maximum="180" Increment="5" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="字幕底部位置（%）" Classes="rowLabel" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="2" Grid.Column="1" x:Name="SubtitleBottomBox" Classes="setting" Width="180"
+                                   HorizontalAlignment="Left" Minimum="0" Maximum="100" Increment="1" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="播放队列模式" Classes="rowLabel" VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="3" Grid.Column="1" x:Name="QueueModeBox" Classes="setting" Width="180"
+                              HorizontalAlignment="Left">
+                        <ComboBoxItem Content="顺序播完停止" />
+                        <ComboBoxItem Content="列表循环" />
+                        <ComboBoxItem Content="单曲循环" />
+                    </ComboBox>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="20">
+                    <CheckBox x:Name="SubtitleStrokeBox" Content="字幕描边" Foreground="{DynamicResource Ink}" />
+                    <CheckBox x:Name="SubtitleBgBox" Content="字幕半透明底" Foreground="{DynamicResource Ink}" />
+                </StackPanel>
+
                 <TextBlock Text="解析代理" Classes="h2" Margin="0,16,0,0" />
                 <TextBlock Classes="sub" TextWrapping="Wrap"
                            Text="需要科学上网或局域网代理时填写，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。留空表示直连。" />
@@ -39,7 +65,7 @@
                 </Grid>
 
                 <TextBlock Classes="dim" TextWrapping="Wrap" Margin="0,14,0,0"
-                           Text="提示：修改只影响之后发起的下载和解析，不会重命名已经下载好的文件。" />
+                           Text="提示：修改只影响之后发起的下载、解析与播放，不会重命名已经下载好的文件。代理与 Cookie 仅保存在本机，不随跨设备同步。" />
             </StackPanel>
         </ScrollViewer>
 

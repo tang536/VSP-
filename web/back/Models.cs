@@ -94,6 +94,14 @@ class ConfigUpdateReq
     public string? AccentTheme { get; set; }
     public bool? SyncEnabled { get; set; }
     public string? ProxyUrl { get; set; }
+    public string? NameTemplate { get; set; }
+    public int? ParseTtlSeconds { get; set; }
+    public int? SubtitleDelayMs { get; set; }
+    public int? SubtitleFontScalePct { get; set; }
+    public bool? SubtitleStroke { get; set; }
+    public bool? SubtitleBg { get; set; }
+    public int? SubtitleBottomPct { get; set; }
+    public int? QueueMode { get; set; }
 }
 
 class SyncHostReq

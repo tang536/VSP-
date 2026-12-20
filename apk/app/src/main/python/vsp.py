@@ -5507,6 +5507,8 @@ def _normalize_subscription(entry):
     e["enabled"] = True if enabled is None else bool(enabled)
     for key in ("createdAt", "nextRunAt", "lastRunAt"):
         e[key] = _as_int(e.get(key), 0)
+    updated_at = _as_int(e.get("updatedAt"), 0)
+    e["updatedAt"] = updated_at if updated_at > 0 else e["createdAt"]
     e["lastStatus"] = str(e.get("lastStatus") or "")[:40]
     e["lastError"] = str(e.get("lastError") or "")[:300]
     e["lastAdded"] = max(0, _as_int(e.get("lastAdded"), 0))
@@ -5536,6 +5538,8 @@ def _normalize_schedule(entry):
     e["saveDir"] = str(e.get("saveDir") or "").strip()[:512]
     e["runAt"] = _as_int(e.get("runAt"), 0)
     e["createdAt"] = _as_int(e.get("createdAt"), 0)
+    updated_at = _as_int(e.get("updatedAt"), 0)
+    e["updatedAt"] = updated_at if updated_at > 0 else e["createdAt"]
     e["cron"] = str(e.get("cron") or "").strip()
     e["timezone"] = str(e.get("timezone") or "").strip()[:100]
     status = str(e.get("status") or "").strip()
@@ -5953,11 +5957,13 @@ def upsert_subscription(req):
                 "intervalMinutes": interval,
                 "enabled": True if enabled is None else enabled,
                 "createdAt": now,
+                "updatedAt": now,
                 "nextRunAt": now if run_now else now + interval * 60000,
                 "seenUrls": [],
             })
             subs.append(entry)
         else:
+            entry["updatedAt"] = max(now, _as_int(entry.get("updatedAt"), 0) + 1)
             entry["kind"] = kind
             if title or not entry.get("title"):
                 entry["title"] = title
@@ -6048,6 +6054,7 @@ def add_schedule(req):
             "saveDir": save_dir,
             "runAt": run_at,
             "createdAt": now,
+            "updatedAt": now,
             "cron": cron,
             "timezone": timezone,
             "status": "pending",
@@ -6484,3 +6491,365 @@ def ack_job(job_id, task_id="", status="done", error=""):
                         sched["error"] = err
         _save_automation_state(state)
     return json.dumps({"acked": True, "jobId": jid}, ensure_ascii=False)
+
+
+# ---- 跨设备同步：订阅 / 定时 / 自定义规则定义 --------------------------------
+
+_SYNC_RULE_MAX = 100
+_SYNC_SUB_MAX = _SUBSCRIPTION_MAX_COUNT
+_SYNC_SCHED_MAX = _SCHEDULE_MAX_PENDING
+
+
+def _sync_ascii_lower(text):
+    out = []
+    for ch in str(text or ""):
+        code = ord(ch)
+        out.append(chr(code + 32) if 65 <= code <= 90 else ch)
+    return "".join(out)
+
+
+def _sync_u16(text):
+    return str(text or "").encode("utf-16-be")
+
+
+def _sync_cmp_text(a, b):
+    ua, ub = _sync_u16(a), _sync_u16(b)
+    return (ua > ub) - (ua < ub)
+
+
+def _normalize_sync_subscription(item):
+    if not isinstance(item, dict):
+        return None
+    url = str(item.get("url") or "").strip()
+    if not url or len(url) > 2048:
+        return None
+    created = max(0, _as_int(item.get("createdAt"), 0))
+    updated = max(0, _as_int(item.get("updatedAt"), 0))
+    if updated <= 0:
+        updated = created
+    enabled = item.get("enabled")
+    if enabled is None:
+        enabled = True
+    else:
+        enabled = _truthy(enabled)
+    return {
+        "url": url,
+        "title": str(item.get("title") or "").strip()[:200],
+        "kind": _normalize_kind(item.get("kind")),
+        "intervalMinutes": _normalize_interval(item.get("intervalMinutes")),
+        "enabled": enabled,
+        "createdAt": created,
+        "updatedAt": updated,
+    }
+
+
+def _sync_cmp_subscription(a, b):
+    for key in ("url", "title", "kind"):
+        c = _sync_cmp_text(a.get(key), b.get(key))
+        if c:
+            return c
+    for key in ("intervalMinutes", "createdAt", "updatedAt"):
+        av, bv = _as_int(a.get(key), 0), _as_int(b.get(key), 0)
+        if av != bv:
+            return 1 if av > bv else -1
+    ae, be = bool(a.get("enabled")), bool(b.get("enabled"))
+    if ae != be:
+        return 1 if ae else -1
+    return 0
+
+
+def _pick_sync_entry(existing, candidate, cmp_fn):
+    if existing is None:
+        return candidate
+    et = _as_int(existing.get("updatedAt"), 0)
+    ct = _as_int(candidate.get("updatedAt"), 0)
+    if ct > et:
+        return candidate
+    if et > ct:
+        return existing
+    return candidate if cmp_fn(candidate, existing) > 0 else existing
+
+
+def _merge_sync_subscriptions(left, right):
+    merged = {}
+    for arr in (left, right):
+        if not isinstance(arr, list):
+            continue
+        for raw in arr:
+            item = _normalize_sync_subscription(raw)
+            if item is None:
+                continue
+            key = _sync_ascii_lower(item["url"])
+            merged[key] = _pick_sync_entry(merged.get(key), item, _sync_cmp_subscription)
+    keys = sorted(merged.keys(), key=_sync_u16)[:_SYNC_SUB_MAX]
+    return [merged[k] for k in keys]
+
+
+def _normalize_sync_schedule(item):
+    if not isinstance(item, dict):
+        return None
+    url = str(item.get("url") or "").strip()
+    if not url or len(url) > 2048:
+        return None
+    created = max(0, _as_int(item.get("createdAt"), 0))
+    updated = max(0, _as_int(item.get("updatedAt"), 0))
+    if updated <= 0:
+        updated = created
+    return {
+        "url": url,
+        "title": str(item.get("title") or "").strip()[:200],
+        "kind": _normalize_kind(item.get("kind")),
+        "runAt": max(0, _as_int(item.get("runAt"), 0)),
+        "createdAt": created,
+        "cron": str(item.get("cron") or "").strip()[:200],
+        "timezone": str(item.get("timezone") or "").strip()[:100],
+        "updatedAt": updated,
+    }
+
+
+def _sync_schedule_key(item):
+    base = _sync_ascii_lower(item.get("url")) + "|" + str(item.get("kind") or "video")
+    cron = str(item.get("cron") or "")
+    if cron:
+        return base + "|cron|" + cron + "|" + str(item.get("timezone") or "")
+    return base + "|at|" + str(_as_int(item.get("runAt"), 0))
+
+
+def _sync_cmp_schedule(a, b):
+    for key in ("url", "title", "kind"):
+        c = _sync_cmp_text(a.get(key), b.get(key))
+        if c:
+            return c
+    for key in ("runAt", "createdAt", "updatedAt"):
+        av, bv = _as_int(a.get(key), 0), _as_int(b.get(key), 0)
+        if av != bv:
+            return 1 if av > bv else -1
+    for key in ("cron", "timezone"):
+        c = _sync_cmp_text(a.get(key), b.get(key))
+        if c:
+            return c
+    return 0
+
+
+def _merge_sync_schedules(left, right):
+    merged = {}
+    for arr in (left, right):
+        if not isinstance(arr, list):
+            continue
+        for raw in arr:
+            item = _normalize_sync_schedule(raw)
+            if item is None:
+                continue
+            key = _sync_schedule_key(item)
+            merged[key] = _pick_sync_entry(merged.get(key), item, _sync_cmp_schedule)
+    keys = sorted(merged.keys(), key=_sync_u16)[:_SYNC_SCHED_MAX]
+    return [merged[k] for k in keys]
+
+
+def _normalize_sync_rule(rule):
+    out = _normalize_user_rule(rule)
+    if out is None:
+        return None
+    hosts = sorted(out.get("hosts") or [], key=_sync_u16)
+    out = dict(out)
+    out["hosts"] = hosts
+    return out
+
+
+def _sync_rule_canonical(rule):
+    parts = []
+
+    def add_text(label, value):
+        text = str(value or "")
+        parts.append("%s=%d:%s" % (label, len(_sync_u16(text)) // 2, text))
+
+    add_text("name", rule.get("name"))
+    add_text("hosts", ",".join(rule.get("hosts") or []))
+    add_text("kind", rule.get("kind"))
+    for key in ("pattern", "referer", "urlTemplate"):
+        if rule.get(key) not in (None, ""):
+            add_text(key, rule.get(key))
+    if rule.get("group") is not None:
+        group = rule.get("group")
+        if isinstance(group, bool):
+            group = 1 if group else 0
+        if isinstance(group, int):
+            parts.append("group=i:%d" % group)
+        else:
+            add_text("group", group)
+    return ";".join(parts)
+
+
+def _merge_sync_rules(left, right):
+    seen = {}
+    for arr in (left, right):
+        if not isinstance(arr, list):
+            continue
+        for raw in arr:
+            rule = _normalize_sync_rule(raw)
+            if rule is None:
+                continue
+            canon = _sync_rule_canonical(rule)
+            if canon not in seen:
+                seen[canon] = rule
+    keys = sorted(seen.keys(), key=_sync_u16)[:_SYNC_RULE_MAX]
+    return [seen[k] for k in keys]
+
+
+def sync_defs_export():
+    with _AutomationFileLock():
+        state = _load_automation_state()
+    subs_raw = [
+        {k: s.get(k) for k in ("url", "title", "kind", "intervalMinutes", "enabled",
+                               "createdAt", "updatedAt")}
+        for s in state["subscriptions"]
+    ]
+    sched_raw = [
+        {k: s.get(k) for k in ("url", "title", "kind", "runAt", "createdAt", "cron",
+                               "timezone", "updatedAt")}
+        for s in state["schedules"]
+        if str(s.get("status") or "pending") in ("pending", "queued")
+    ]
+    return {
+        "subscriptions": _merge_sync_subscriptions(subs_raw, []),
+        "schedules": _merge_sync_schedules(sched_raw, []),
+        "rules": _merge_sync_rules(_load_user_rules(), []),
+    }
+
+
+def _decode_sync_defs(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def sync_defs_merge(left, right):
+    local = _decode_sync_defs(left)
+    remote = _decode_sync_defs(right)
+    return {
+        "subscriptions": _merge_sync_subscriptions(
+            local.get("subscriptions") or [], remote.get("subscriptions") or []),
+        "schedules": _merge_sync_schedules(
+            local.get("schedules") or [], remote.get("schedules") or []),
+        "rules": _merge_sync_rules(local.get("rules") or [], remote.get("rules") or []),
+    }
+
+
+def sync_defs_apply(merged):
+    data = _decode_sync_defs(merged)
+    if not data and not isinstance(merged, dict) and merged not in ("{}", "", None):
+        raise Exception("参数格式不正确")
+    incoming_subs = _merge_sync_subscriptions(data.get("subscriptions") or [], [])
+    incoming_scheds = _merge_sync_schedules(data.get("schedules") or [], [])
+    incoming_rules = _merge_sync_rules(data.get("rules") or [], [])
+    now = _now_ms()
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        sub_by_key = {_sync_ascii_lower(s.get("url")): s for s in state["subscriptions"]}
+        for item in incoming_subs:
+            key = _sync_ascii_lower(item["url"])
+            cur = sub_by_key.get(key)
+            if cur is None:
+                if len(state["subscriptions"]) >= _SUBSCRIPTION_MAX_COUNT:
+                    continue
+                cur = _normalize_subscription({
+                    "id": _new_short_id(),
+                    "url": item["url"],
+                    "title": item["title"],
+                    "kind": item["kind"],
+                    "saveDir": "",
+                    "intervalMinutes": item["intervalMinutes"],
+                    "enabled": item["enabled"],
+                    "createdAt": item["createdAt"] or now,
+                    "updatedAt": item["updatedAt"] or now,
+                    "nextRunAt": 0,
+                    "lastRunAt": 0,
+                    "lastStatus": "",
+                    "lastError": "",
+                    "lastAdded": 0,
+                    "seenUrls": [],
+                })
+                if cur["enabled"]:
+                    cur["nextRunAt"] = max(now, cur["createdAt"]) + cur["intervalMinutes"] * 60000
+                state["subscriptions"].append(cur)
+                sub_by_key[key] = cur
+            else:
+                local_norm = _normalize_sync_subscription(cur)
+                winner = _pick_sync_entry(local_norm, item, _sync_cmp_subscription)
+                if winner is not item:
+                    continue
+                cur["url"] = item["url"]
+                cur["title"] = item["title"]
+                cur["kind"] = item["kind"]
+                cur["intervalMinutes"] = item["intervalMinutes"]
+                cur["enabled"] = item["enabled"]
+                if item["createdAt"] > 0:
+                    cur["createdAt"] = item["createdAt"]
+                cur["updatedAt"] = max(_as_int(cur.get("updatedAt"), 0), item["updatedAt"])
+                if not cur["enabled"]:
+                    cur["nextRunAt"] = 0
+                elif _as_int(cur.get("nextRunAt"), 0) <= 0:
+                    cur["nextRunAt"] = now + cur["intervalMinutes"] * 60000
+                else:
+                    cur["nextRunAt"] = min(_as_int(cur.get("nextRunAt"), 0),
+                                           now + cur["intervalMinutes"] * 60000)
+
+        active_scheds = {}
+        active_count = 0
+        for s in state["schedules"]:
+            if str(s.get("status") or "pending") in ("pending", "queued"):
+                active_count += 1
+                norm = _normalize_sync_schedule(s)
+                if norm is not None:
+                    active_scheds[_sync_schedule_key(norm)] = s
+        for item in incoming_scheds:
+            key = _sync_schedule_key(item)
+            cur = active_scheds.get(key)
+            if cur is None:
+                if active_count >= _SCHEDULE_MAX_PENDING:
+                    continue
+                cur = _normalize_schedule({
+                    "id": _new_short_id(),
+                    "url": item["url"],
+                    "title": item["title"],
+                    "kind": item["kind"],
+                    "saveDir": "",
+                    "runAt": item["runAt"],
+                    "createdAt": item["createdAt"] or now,
+                    "updatedAt": item["updatedAt"] or now,
+                    "cron": item["cron"],
+                    "timezone": item["timezone"],
+                    "status": "pending",
+                    "taskId": "",
+                    "error": "",
+                })
+                state["schedules"].append(cur)
+                active_scheds[key] = cur
+                active_count += 1
+            else:
+                local_norm = _normalize_sync_schedule(cur)
+                winner = _pick_sync_entry(local_norm, item, _sync_cmp_schedule)
+                if winner is not item:
+                    continue
+                cur["url"] = item["url"]
+                cur["title"] = item["title"]
+                cur["kind"] = item["kind"]
+                cur["runAt"] = item["runAt"]
+                if item["createdAt"] > 0:
+                    cur["createdAt"] = item["createdAt"]
+                cur["updatedAt"] = max(_as_int(cur.get("updatedAt"), 0), item["updatedAt"])
+                cur["cron"] = item["cron"]
+                cur["timezone"] = item["timezone"]
+        _save_automation_state(state)
+    merged_rules = _merge_sync_rules(_load_user_rules(), incoming_rules)
+    save_user_rules(merged_rules)
+    return {
+        "subscriptions": _merge_sync_subscriptions(state["subscriptions"], []),
+        "schedules": _merge_sync_schedules(
+            [s for s in state["schedules"]
+             if str(s.get("status") or "pending") in ("pending", "queued")], []),
+        "rules": merged_rules,
+    }

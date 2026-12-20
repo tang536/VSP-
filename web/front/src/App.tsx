@@ -305,6 +305,15 @@ function App() {
   const [subtitleLoading, setSubtitleLoading] = useState(false)
   const [subtitleDownloading, setSubtitleDownloading] = useState(false)
   const [autoSubtitles, setAutoSubtitles] = useState(true)
+  // 跨端同步的安全设置：命名模板 / 解析缓存 / 字幕样式 / 播放队列
+  const [nameTemplate, setNameTemplate] = useState('{title} [{quality}]')
+  const [parseTtlSeconds, setParseTtlSeconds] = useState(600)
+  const [subtitleDelayMs, setSubtitleDelayMs] = useState(0)
+  const [subtitleFontScalePct, setSubtitleFontScalePct] = useState(100)
+  const [subtitleStroke, setSubtitleStroke] = useState(true)
+  const [subtitleBg, setSubtitleBg] = useState(true)
+  const [subtitleBottomPct, setSubtitleBottomPct] = useState(46)
+  const [queueMode, setQueueMode] = useState(0)
   // 批量链接 / 一键入队 / 批量粘贴 / 拖拽导入 / PWA 离线与安装
   const [batchLinks, setBatchLinks] = useState<string[]>([])
   const [batchChecked, setBatchChecked] = useState<boolean[]>([])
@@ -363,6 +372,14 @@ function App() {
     if (typeof d.theme === 'string') setDark(d.theme === 'dark')
     if (d.accentTheme === 'pink' || d.accentTheme === 'amber') setAccentTheme(d.accentTheme)
     if (typeof d.syncEnabled === 'boolean') setSyncEnabled(d.syncEnabled)
+    if (typeof d.nameTemplate === 'string') setNameTemplate(d.nameTemplate)
+    if (typeof d.parseTtlSeconds === 'number') setParseTtlSeconds(d.parseTtlSeconds)
+    if (typeof d.subtitleDelayMs === 'number') setSubtitleDelayMs(d.subtitleDelayMs)
+    if (typeof d.subtitleFontScalePct === 'number') setSubtitleFontScalePct(d.subtitleFontScalePct)
+    if (typeof d.subtitleStroke === 'boolean') setSubtitleStroke(d.subtitleStroke)
+    if (typeof d.subtitleBg === 'boolean') setSubtitleBg(d.subtitleBg)
+    if (typeof d.subtitleBottomPct === 'number') setSubtitleBottomPct(d.subtitleBottomPct)
+    if (typeof d.queueMode === 'number') setQueueMode(d.queueMode)
     if (typeof d.androidVersion === 'string') setAndroidVersion(d.androidVersion)
     if (typeof d.androidVersionCode === 'number') setAndroidVersionCode(d.androidVersionCode)
   }
@@ -1213,6 +1230,37 @@ function App() {
     }
   }
 
+  async function saveSafeConfig(patch: Record<string, unknown>, okText: string) {
+    try {
+      const r = await fetch(`${API}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存失败')
+      applyConfig(data)
+      setToast(okText)
+    } catch (e: any) {
+      setToast(`保存失败：${e?.message || '请重试'}`)
+      refreshConfig()
+    }
+  }
+
+  function onToggleSubtitleOption(key: 'subtitleStroke' | 'subtitleBg') {
+    const next = key === 'subtitleStroke' ? !subtitleStroke : !subtitleBg
+    if (key === 'subtitleStroke') setSubtitleStroke(next)
+    else setSubtitleBg(next)
+    saveSafeConfig({ [key]: next }, next ? '字幕样式已开启' : '字幕样式已关闭')
+  }
+
+  function onConfigImported() {
+    refreshConfig()
+    refreshHistory()
+    refreshSyncStatus()
+    refreshTasks()
+  }
+
   async function onSyncDiscover() {
     if (syncBusy) return
     setSyncBusy('discover')
@@ -2000,6 +2048,98 @@ function App() {
               <span className="setting-label">随视频自动保存字幕</span>
               <span className="setting-value">{autoSubtitles ? '已开启' : '已关闭'}</span>
             </div>
+            <div className="setting-row static">
+              <span className="setting-label">文件命名模板</span>
+              <input
+                className="sync-input setting-input"
+                value={nameTemplate}
+                onChange={e => setNameTemplate(e.target.value)}
+                onBlur={() => saveSafeConfig({ nameTemplate }, '命名模板已保存')}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                aria-label="文件命名模板"
+              />
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">解析缓存（秒）</span>
+              <input
+                className="sync-input setting-input compact"
+                type="number"
+                min={0}
+                max={86400}
+                step={60}
+                value={parseTtlSeconds}
+                onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setParseTtlSeconds(n) }}
+                onBlur={() => saveSafeConfig({ parseTtlSeconds }, '解析缓存已保存')}
+                aria-label="解析缓存秒数"
+              />
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">字幕延迟（毫秒）</span>
+              <input
+                className="sync-input setting-input compact"
+                type="number"
+                min={-30000}
+                max={30000}
+                step={100}
+                value={subtitleDelayMs}
+                onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setSubtitleDelayMs(n) }}
+                onBlur={() => saveSafeConfig({ subtitleDelayMs }, '字幕延迟已保存')}
+                aria-label="字幕延迟毫秒"
+              />
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">字幕字号（%）</span>
+              <input
+                className="sync-input setting-input compact"
+                type="number"
+                min={70}
+                max={180}
+                step={5}
+                value={subtitleFontScalePct}
+                onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setSubtitleFontScalePct(n) }}
+                onBlur={() => saveSafeConfig({ subtitleFontScalePct }, '字幕字号已保存')}
+                aria-label="字幕字号百分比"
+              />
+            </div>
+            <div className="setting-row" onClick={() => onToggleSubtitleOption('subtitleStroke')}>
+              <span className="setting-label">字幕描边</span>
+              <span className="setting-value">{subtitleStroke ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row" onClick={() => onToggleSubtitleOption('subtitleBg')}>
+              <span className="setting-label">字幕半透明底</span>
+              <span className="setting-value">{subtitleBg ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">字幕底部位置（%）</span>
+              <input
+                className="sync-input setting-input compact"
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={subtitleBottomPct}
+                onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setSubtitleBottomPct(n) }}
+                onBlur={() => saveSafeConfig({ subtitleBottomPct }, '字幕位置已保存')}
+                aria-label="字幕底部位置百分比"
+              />
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">播放队列模式</span>
+              <select
+                className="setting-select"
+                value={queueMode}
+                onChange={e => {
+                  const next = Number(e.target.value)
+                  setQueueMode(next)
+                  saveSafeConfig({ queueMode: next }, '播放队列模式已保存')
+                }}
+                aria-label="播放队列模式"
+              >
+                <option value={0}>顺序播完停止</option>
+                <option value={1}>列表循环</option>
+                <option value={2}>单曲循环</option>
+              </select>
+            </div>
             {!isStandalone && (
               <div className="setting-row" onClick={onInstallClick}>
                 <span className="setting-icon">{Icon.install}</span>
@@ -2009,7 +2149,12 @@ function App() {
             )}
           </section>
 
-          <MeNetworkPanel setToast={setToast} iconBolt={Icon.bolt} iconClose={Icon.close} />
+          <MeNetworkPanel
+            setToast={setToast}
+            iconBolt={Icon.bolt}
+            iconClose={Icon.close}
+            onConfigImported={onConfigImported}
+          />
 
           <section className="me-section">
             <div className="section-head">
@@ -2031,8 +2176,8 @@ function App() {
             </div>
             <div className="sync-card">
               <div className="sync-hint">
-                Web 端只主动连接附近设备；仅同步解析历史、收藏、外观主题、主题色与自动字幕，
-                不同步代理、Cookie、下载路径、图标、快捷键等本机设置。
+                Web 端只主动连接附近设备；同步解析历史、收藏、安全设置（主题、命名模板、解析缓存、字幕样式、队列模式）、
+                播放进度、订阅与定时任务；不同步代理、Cookie、令牌、下载路径与通知配置等本机设置。
               </div>
               {syncStatus?.paired ? (
                 <div className="sync-paired">

@@ -540,6 +540,21 @@ button { font-family: inherit; touch-action: manipulation; }
   padding: 5px 9px;
   font-size: 12px;
 }
+.setting-input.compact {
+  flex: 0 0 112px;
+  min-width: 96px;
+}
+.config-backup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.config-backup-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .cookie-row {
   padding: 0;
   background: transparent;

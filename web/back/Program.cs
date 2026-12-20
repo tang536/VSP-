@@ -295,6 +295,14 @@ app.MapGet("/api/config", (WebStore webStore) => Results.Ok(new
     accentTheme = webStore.AccentTheme,
     syncEnabled = webStore.SyncEnabled,
     proxyUrl = webStore.ProxyUrl,
+    nameTemplate = webStore.NameTemplate,
+    parseTtlSeconds = webStore.ParseTtlSeconds,
+    subtitleDelayMs = webStore.SubtitleDelayMs,
+    subtitleFontScalePct = webStore.SubtitleFontScalePct,
+    subtitleStroke = webStore.SubtitleStroke,
+    subtitleBg = webStore.SubtitleBg,
+    subtitleBottomPct = webStore.SubtitleBottomPct,
+    queueMode = webStore.QueueMode,
     cookieCount = webStore.GetCookieStats().Count,
     androidVersion = versions.Android,
     androidVersionCode = versions.AndroidCode,
@@ -318,6 +326,14 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
     if (!string.IsNullOrWhiteSpace(req.Theme)) webStore.Theme = req.Theme!;
     if (!string.IsNullOrWhiteSpace(req.AccentTheme)) webStore.AccentTheme = req.AccentTheme!;
     if (req.SyncEnabled is bool syncEnabled) webStore.SyncEnabled = syncEnabled;
+    if (req.NameTemplate is not null) webStore.NameTemplate = req.NameTemplate;
+    if (req.ParseTtlSeconds is int parseTtl) webStore.ParseTtlSeconds = parseTtl;
+    if (req.SubtitleDelayMs is int subDelay) webStore.SubtitleDelayMs = subDelay;
+    if (req.SubtitleFontScalePct is int subScale) webStore.SubtitleFontScalePct = subScale;
+    if (req.SubtitleStroke is bool subStroke) webStore.SubtitleStroke = subStroke;
+    if (req.SubtitleBg is bool subBg) webStore.SubtitleBg = subBg;
+    if (req.SubtitleBottomPct is int subBottom) webStore.SubtitleBottomPct = subBottom;
+    if (req.QueueMode is int queueMode) webStore.QueueMode = queueMode;
     return Results.Ok(new
     {
         ok = true,
@@ -327,8 +343,52 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
         accentTheme = webStore.AccentTheme,
         syncEnabled = webStore.SyncEnabled,
         proxyUrl = webStore.ProxyUrl,
+        nameTemplate = webStore.NameTemplate,
+        parseTtlSeconds = webStore.ParseTtlSeconds,
+        subtitleDelayMs = webStore.SubtitleDelayMs,
+        subtitleFontScalePct = webStore.SubtitleFontScalePct,
+        subtitleStroke = webStore.SubtitleStroke,
+        subtitleBg = webStore.SubtitleBg,
+        subtitleBottomPct = webStore.SubtitleBottomPct,
+        queueMode = webStore.QueueMode,
         cookieCount = webStore.GetCookieStats().Count,
     });
+});
+
+// 配置备份导出 / 导入（复用同步快照格式，只含安全字段，导入采用合并而非覆盖）。
+app.MapGet("/api/config/export", (WebStore webStore) =>
+{
+    var bytes = Encoding.UTF8.GetBytes(webStore.ExportConfigJson());
+    return Results.File(bytes, "application/json; charset=utf-8", $"VSP配置-{DateTime.Now:yyyyMMdd}.json");
+});
+
+app.MapPost("/api/config/import", async (HttpRequest request, WebStore webStore) =>
+{
+    try
+    {
+        if (request.ContentLength is > 4 * 1024 * 1024)
+            return Results.BadRequest(new { detail = "配置文件过大" });
+        using var reader = new StreamReader(request.Body, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync();
+        if (body.Length > 4 * 1024 * 1024)
+            return Results.BadRequest(new { detail = "配置文件过大" });
+        var merged = webStore.ImportConfigJson(body);
+        return Results.Ok(new
+        {
+            ok = true,
+            history = merged.History.Count,
+            favorites = merged.History.Count(h => h.Favorite),
+            subscriptions = merged.Subscriptions.Count,
+            schedules = merged.Schedules.Count,
+            rules = merged.Rules.Count,
+            progress = merged.Progress.Count,
+            settingsHash = webStore.SettingsHash,
+        });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
 });
 
 // 打开浏览器默认下载目录（~/Downloads）
@@ -817,7 +877,15 @@ app.MapGet("/api/openapi.json", () => Results.Json(new
         ["/api/config"] = new
         {
             get = new { summary = "读取配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "更新配置（代理 / 并发 / 同步开关等）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "更新配置（代理 / 并发 / 同步开关 / 命名模板 / 解析缓存 / 字幕样式 / 队列模式等）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/config/export"] = new
+        {
+            get = new { summary = "导出配置备份（与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项）", responses = new Dictionary<string, object> { ["200"] = new { description = "JSON 配置备份" } } },
+        },
+        ["/api/config/import"] = new
+        {
+            post = new { summary = "导入配置备份（按合并处理，不覆盖较新本机设置，保留本机下载路径与任务运行态）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "配置格式错误或过大" } } },
         },
         ["/api/parse"] = new
         {

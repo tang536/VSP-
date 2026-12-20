@@ -29,6 +29,12 @@ public sealed class SettingsService
         public string NameTemplate { get; set; } = "{title} [{quality}]";
         public bool ClassifyAfterDownload { get; set; } = true;
         public int ParseTtlSeconds { get; set; } = 600;
+        public int SubtitleDelayMs { get; set; } = 0;
+        public int SubtitleFontScalePct { get; set; } = 100;
+        public bool SubtitleStroke { get; set; } = true;
+        public bool SubtitleBg { get; set; } = true;
+        public int SubtitleBottomPct { get; set; } = 46;
+        public int QueueMode { get; set; } = 0;
         public string ProxyUrl { get; set; } = "";
         public string CookieFile { get; set; } = "";
         public int LocalSort { get; set; } = 0;
@@ -54,9 +60,11 @@ public sealed class SettingsService
     private readonly object _gate = new();
     private SettingsDto _data;
 
-    public SettingsService()
+    public SettingsService(string? dataDir = null)
     {
-        _dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析");
+        _dir = string.IsNullOrWhiteSpace(dataDir)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析")
+            : dataDir!;
         _file = Path.Combine(_dir, "settings.json");
         _data = Load();
         if (string.IsNullOrWhiteSpace(_data.DownloadDir))
@@ -125,7 +133,16 @@ public sealed class SettingsService
     public string NameTemplate
     {
         get { lock (_gate) return _data.NameTemplate; }
-        set { lock (_gate) { _data.NameTemplate = value; SaveLocked(); } }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.NameTemplate = value ?? "";
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
     }
 
     public bool ClassifyAfterDownload
@@ -136,8 +153,107 @@ public sealed class SettingsService
 
     public int ParseTtlSeconds
     {
-        get { lock (_gate) return Math.Max(0, _data.ParseTtlSeconds); }
-        set { lock (_gate) { _data.ParseTtlSeconds = Math.Max(0, value); SaveLocked(); } }
+        get { lock (_gate) return Math.Clamp(_data.ParseTtlSeconds, 0, 86400); }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.ParseTtlSeconds = Math.Clamp(value, 0, 86400);
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public int SubtitleDelayMs
+    {
+        get { lock (_gate) return Math.Clamp(_data.SubtitleDelayMs, -30000, 30000); }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.SubtitleDelayMs = Math.Clamp(value, -30000, 30000);
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public int SubtitleFontScalePct
+    {
+        get { lock (_gate) return Math.Clamp(_data.SubtitleFontScalePct, 70, 180); }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.SubtitleFontScalePct = Math.Clamp(value, 70, 180);
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public bool SubtitleStroke
+    {
+        get { lock (_gate) return _data.SubtitleStroke; }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.SubtitleStroke = value;
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public bool SubtitleBg
+    {
+        get { lock (_gate) return _data.SubtitleBg; }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.SubtitleBg = value;
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public int SubtitleBottomPct
+    {
+        get { lock (_gate) return Math.Clamp(_data.SubtitleBottomPct, 0, 100); }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.SubtitleBottomPct = Math.Clamp(value, 0, 100);
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
+    }
+
+    public int QueueMode
+    {
+        get { lock (_gate) return Math.Clamp(_data.QueueMode, 0, 2); }
+        set
+        {
+            lock (_gate)
+            {
+                var before = SafeHashLocked();
+                _data.QueueMode = Math.Clamp(value, 0, 2);
+                TouchSettingsLocked(before);
+                SaveLocked();
+            }
+        }
     }
 
     /// <summary>解析/下载代理，例如 http://127.0.0.1:7890；空字符串表示直连。</summary>
@@ -259,6 +375,14 @@ public sealed class SettingsService
 
     // ---------------- 跨设备同步 ----------------
 
+    /// <summary>播放进度存储；由 AppServices 注入，参与同步快照。</summary>
+    public PlaybackStore? Playback { get; set; }
+
+    /// <summary>自动化定义导出 / 合并 / 应用桥（由 AppServices 注入 vsp_cli）。</summary>
+    public Func<string>? AutomationDefsExport { get; set; }
+    public Func<string, string, string>? AutomationDefsMerge { get; set; }
+    public Func<string, string>? AutomationDefsApply { get; set; }
+
     /// <summary>本机是否参与局域网同步（只保存在本机，不进同步快照）。</summary>
     public bool SyncEnabled
     {
@@ -369,28 +493,97 @@ public sealed class SettingsService
     /// <summary>导出给局域网对端的安全快照（不含路径 / 代理 / Cookie / 图标 / 互传开关）。</summary>
     public SyncSnapshot CreateSyncSnapshot()
     {
-        lock (_gate) return CreateSyncSnapshotLocked();
+        lock (_gate)
+        {
+            var snapshot = CreateSyncSnapshotLocked();
+            AttachAutomationDefinitionsLocked(snapshot);
+            return snapshot;
+        }
+    }
+
+    private void AttachAutomationDefinitionsLocked(SyncSnapshot snapshot)
+    {
+        var export = AutomationDefsExport;
+        if (export is null) return;
+        try
+        {
+            var defs = JsonSerializer.Deserialize<SyncDefinitions>(export(), SyncRules.JsonOptions);
+            if (defs is null) return;
+            snapshot.Subscriptions = SyncRules.MergeSubscriptions(defs.Subscriptions, null);
+            snapshot.Schedules = SyncRules.MergeSchedules(defs.Schedules, null);
+            snapshot.Rules = SyncRules.MergeRules(defs.Rules, null);
+        }
+        catch { }
+    }
+
+    private static SyncDefinitions DefinitionsOf(SyncSnapshot snapshot) => new()
+    {
+        Subscriptions = snapshot.Subscriptions ?? [],
+        Schedules = snapshot.Schedules ?? [],
+        Rules = snapshot.Rules ?? [],
+    };
+
+    private void ApplyDefinitionsToMergedLocked(SyncSnapshot merged, SyncSnapshot local, SyncSnapshot remote)
+    {
+        var merge = AutomationDefsMerge;
+        var apply = AutomationDefsApply;
+        if (merge is null || apply is null) return;
+        try
+        {
+            var localJson = JsonSerializer.Serialize(DefinitionsOf(local), SyncRules.JsonOptions);
+            var remoteJson = JsonSerializer.Serialize(DefinitionsOf(remote), SyncRules.JsonOptions);
+            var mergedJson = merge(localJson, remoteJson);
+            var appliedJson = apply(mergedJson);
+            var applied = JsonSerializer.Deserialize<SyncDefinitions>(appliedJson, SyncRules.JsonOptions);
+            if (applied is null) return;
+            merged.Subscriptions = SyncRules.MergeSubscriptions(applied.Subscriptions, null);
+            merged.Schedules = SyncRules.MergeSchedules(applied.Schedules, null);
+            merged.Rules = SyncRules.MergeRules(applied.Rules, null);
+        }
+        catch { }
+    }
+
+    private void ApplyDefinitionsToLocalLocked(SyncSnapshot merged, SyncSnapshot remoteSnapshot)
+    {
+        var apply = AutomationDefsApply;
+        if (apply is null) return;
+        try
+        {
+            var json = JsonSerializer.Serialize(DefinitionsOf(remoteSnapshot), SyncRules.JsonOptions);
+            var appliedJson = apply(json);
+            var applied = JsonSerializer.Deserialize<SyncDefinitions>(appliedJson, SyncRules.JsonOptions);
+            if (applied is null) return;
+            merged.Subscriptions = SyncRules.MergeSubscriptions(applied.Subscriptions, null);
+            merged.Schedules = SyncRules.MergeSchedules(applied.Schedules, null);
+            merged.Rules = SyncRules.MergeRules(applied.Rules, null);
+        }
+        catch { }
+    }
+
+    private SyncSnapshot? MergeSnapshotLocked(SyncSnapshot? remote, bool enforceSyncEnabled)
+    {
+        if (remote is null) return null;
+        if (enforceSyncEnabled && !_data.SyncEnabled) return null;
+        try
+        {
+            var local = CreateSyncSnapshotLocked();
+            AttachAutomationDefinitionsLocked(local);
+            var merged = SyncRules.MergeSnapshots(local, remote);
+            ApplyDefinitionsToMergedLocked(merged, local, remote);
+            ApplyMergedLocked(merged);
+            SaveLocked();
+            return merged;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>服务端合并：把对端快照与本地合并并落盘，返回合并后的快照。</summary>
     public SyncSnapshot? MergeSyncSnapshot(SyncSnapshot? remote)
     {
-        lock (_gate)
-        {
-            if (!_data.SyncEnabled || remote is null) return null;
-            try
-            {
-                var local = CreateSyncSnapshotLocked();
-                var merged = SyncRules.MergeSnapshots(local, remote);
-                ApplyMergedLocked(merged);
-                SaveLocked();
-                return merged;
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        lock (_gate) return MergeSnapshotLocked(remote, true);
     }
 
     /// <summary>客户端应用对端返回的合并结果：不重新改时间戳，直接采用合并后的状态。</summary>
@@ -399,8 +592,38 @@ public sealed class SettingsService
         lock (_gate)
         {
             var normalized = SyncRules.MergeSnapshots(merged, merged);
+            ApplyDefinitionsToLocalLocked(normalized, merged);
             ApplyMergedLocked(normalized);
             SaveLocked();
+        }
+    }
+
+    /// <summary>配置导出：与同步快照同格式，不含路径 / 代理 / Cookie 等本机敏感项。</summary>
+    public string ExportConfigJson()
+    {
+        var snapshot = CreateSyncSnapshot();
+        return JsonSerializer.Serialize(snapshot, SyncRules.JsonOptions);
+    }
+
+    /// <summary>配置导入：解析快照并与本地合并（不覆盖较新本机设置，保留本地自动化 id / 运行态）。</summary>
+    public SyncSnapshot ImportConfigJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) throw new ArgumentException("配置文件为空");
+        SyncSnapshot? imported;
+        try
+        {
+            imported = JsonSerializer.Deserialize<SyncSnapshot>(json, SyncRules.JsonOptions);
+        }
+        catch
+        {
+            throw new ArgumentException("配置文件格式不正确");
+        }
+        if (imported is null) throw new ArgumentException("配置文件格式不正确");
+        lock (_gate)
+        {
+            var merged = MergeSnapshotLocked(imported, false);
+            if (merged is null) throw new ArgumentException("配置文件格式不正确");
+            return merged;
         }
     }
 
@@ -422,6 +645,7 @@ public sealed class SettingsService
             Settings = settings,
             SettingsUpdatedAt = _data.SettingsUpdatedAt,
             SettingsHash = hash,
+            Progress = Playback?.GetSyncProgress() ?? [],
         };
     }
 
@@ -441,8 +665,18 @@ public sealed class SettingsService
         _data.Theme = merged.Settings.Theme == "dark" ? "Dark" : "Light";
         _data.AccentTheme = merged.Settings.AccentTheme is "pink" ? "pink" : "amber";
         _data.AutoSubtitles = merged.Settings.AutoSubtitles;
+        _data.NameTemplate = merged.Settings.NameTemplate;
+        _data.ParseTtlSeconds = Math.Clamp(merged.Settings.ParseTtlSeconds, 0, 86400);
+        _data.SubtitleDelayMs = Math.Clamp(merged.Settings.SubtitleDelayMs, -30000, 30000);
+        _data.SubtitleFontScalePct = Math.Clamp(merged.Settings.SubtitleFontScalePct, 70, 180);
+        _data.SubtitleStroke = merged.Settings.SubtitleStroke;
+        _data.SubtitleBg = merged.Settings.SubtitleBg;
+        _data.SubtitleBottomPct = Math.Clamp(merged.Settings.SubtitleBottomPct, 0, 100);
+        _data.QueueMode = Math.Clamp(merged.Settings.QueueMode, 0, 2);
         _data.SettingsUpdatedAt = merged.SettingsUpdatedAt;
-        _data.SettingsHash = merged.SettingsHash;
+        _data.SettingsHash = string.IsNullOrWhiteSpace(merged.SettingsHash)
+            ? SafeHashLocked() : merged.SettingsHash;
+        Playback?.ApplySyncProgress(merged.Progress);
     }
 
     private SyncSettings SafeSettingsLocked() => SyncRules.NormalizeSettings(new SyncSettings
@@ -450,6 +684,14 @@ public sealed class SettingsService
         Theme = string.Equals(_data.Theme, "Dark", StringComparison.OrdinalIgnoreCase) ? "dark" : "light",
         AccentTheme = _data.AccentTheme is "pink" ? "pink" : "amber",
         AutoSubtitles = _data.AutoSubtitles,
+        NameTemplate = _data.NameTemplate,
+        ParseTtlSeconds = _data.ParseTtlSeconds,
+        SubtitleDelayMs = _data.SubtitleDelayMs,
+        SubtitleFontScalePct = _data.SubtitleFontScalePct,
+        SubtitleStroke = _data.SubtitleStroke,
+        SubtitleBg = _data.SubtitleBg,
+        SubtitleBottomPct = _data.SubtitleBottomPct,
+        QueueMode = _data.QueueMode,
     });
 
     private string SafeHashLocked() => SyncRules.HashSettings(SafeSettingsLocked());

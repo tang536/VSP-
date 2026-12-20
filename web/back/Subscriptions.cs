@@ -19,6 +19,7 @@ class SubscriptionEntry
     public int IntervalMinutes { get; set; } = 360;
     public bool Enabled { get; set; } = true;
     public long CreatedAt { get; set; }
+    public long UpdatedAt { get; set; }
     public long NextRunAt { get; set; }
     public long LastRunAt { get; set; }
     public string LastStatus { get; set; } = "";
@@ -36,6 +37,7 @@ class SubscriptionEntry
         IntervalMinutes = IntervalMinutes,
         Enabled = Enabled,
         CreatedAt = CreatedAt,
+        UpdatedAt = UpdatedAt,
         NextRunAt = NextRunAt,
         LastRunAt = LastRunAt,
         LastStatus = LastStatus,
@@ -54,6 +56,7 @@ class ScheduledDownloadEntry
     public string SaveDir { get; set; } = "";
     public long RunAt { get; set; }
     public long CreatedAt { get; set; }
+    public long UpdatedAt { get; set; }
     public string Cron { get; set; } = "";
     public string Timezone { get; set; } = "";
     public string Status { get; set; } = "pending";
@@ -69,6 +72,7 @@ class ScheduledDownloadEntry
         SaveDir = SaveDir,
         RunAt = RunAt,
         CreatedAt = CreatedAt,
+        UpdatedAt = UpdatedAt,
         Cron = Cron,
         Timezone = Timezone,
         Status = Status,
@@ -204,6 +208,7 @@ partial class WebStore
             s.Kind = NormalizeKind(s.Kind);
             s.SaveDir = (s.SaveDir ?? "").Trim();
             s.IntervalMinutes = NormalizeInterval(s.IntervalMinutes);
+            if (s.UpdatedAt <= 0) s.UpdatedAt = s.CreatedAt;
             s.LastStatus ??= "";
             s.LastError ??= "";
             s.SeenUrls ??= new List<string>();
@@ -223,6 +228,7 @@ partial class WebStore
             s.Cron = (s.Cron ?? "").Trim();
             s.Timezone = (s.Timezone ?? "").Trim();
             if (string.IsNullOrEmpty(s.Status)) s.Status = "pending";
+            if (s.UpdatedAt <= 0) s.UpdatedAt = s.CreatedAt;
             s.TaskId ??= "";
             s.Error ??= "";
         }
@@ -259,10 +265,15 @@ partial class WebStore
                     Id = NewShortId(),
                     Url = url,
                     CreatedAt = now,
+                    UpdatedAt = now,
                     Enabled = req.Enabled ?? true,
                     NextRunAt = (req.RunNow == true) ? now : now + interval * 60000L,
                 };
                 _data.Subscriptions.Add(entry);
+            }
+            else
+            {
+                entry.UpdatedAt = Math.Max(now, entry.UpdatedAt + 1);
             }
             entry.Kind = kind;
             if (!string.IsNullOrEmpty(title) || entry.Title.Length == 0) entry.Title = title;
@@ -323,7 +334,7 @@ partial class WebStore
 
         lock (_gate)
         {
-            if (_data.ScheduledDownloads.Count(s => s.Status == "pending") >= 200)
+            if (_data.ScheduledDownloads.Count(s => s.Status is "pending" or "queued") >= 200)
                 throw new ArgumentException("待执行的定时任务过多（上限 200 条）");
             var entry = new ScheduledDownloadEntry
             {
@@ -334,6 +345,7 @@ partial class WebStore
                 SaveDir = saveDir,
                 RunAt = runAt,
                 CreatedAt = now,
+                UpdatedAt = now,
                 Cron = cron,
                 Timezone = timezone,
                 Status = "pending",

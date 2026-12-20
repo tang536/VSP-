@@ -88,6 +88,52 @@ public sealed class PythonEngine
         return psi;
     }
 
+    /// <summary>同步执行 vsp_cli 并读取 JSON（同步定义导出/合并/应用使用）。</summary>
+    private string RunJsonCommandSync(string[] args, int timeoutSeconds, string? stdin = null)
+    {
+        var psi = CreatePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        if (stdin is not null)
+        {
+            psi.RedirectStandardInput = true;
+            psi.StandardInputEncoding = new UTF8Encoding(false);
+        }
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        if (stdin is not null)
+        {
+            proc.StandardInput.Write(stdin);
+            proc.StandardInput.Close();
+        }
+        if (!proc.WaitForExit(timeoutSeconds * 1000))
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("操作超时，请稍后重试");
+        }
+        var stdout = outTask.GetAwaiter().GetResult().Trim();
+        var stderr = errTask.GetAwaiter().GetResult().Trim();
+        if (proc.ExitCode != 0 || (!stdout.StartsWith("{") && !stdout.StartsWith("[")))
+        {
+            var msg = string.IsNullOrWhiteSpace(stderr) ? "引擎没有返回结果" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public string SyncDefsExport() => RunJsonCommandSync(["sync-defs-export"], 60);
+
+    public string SyncDefsMerge(string localJson, string remoteJson)
+    {
+        var payload = JsonSerializer.Serialize(new { local = localJson, remote = remoteJson });
+        return RunJsonCommandSync(["sync-defs-merge"], 60, payload);
+    }
+
+    public string SyncDefsApply(string mergedJson) =>
+        RunJsonCommandSync(["sync-defs-apply-stdin"], 60, mergedJson);
+
     public async Task<string> ParseAsync(string url, CancellationToken ct, int ttlSeconds = 600,
                                          string proxy = "", string cookieFile = "")
     {

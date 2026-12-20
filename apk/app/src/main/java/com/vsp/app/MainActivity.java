@@ -113,6 +113,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
@@ -184,6 +185,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SUBTITLE = 1010;
     private static final int REQ_COOKIE_FILE = 1009;
     private static final int REQ_GALLERY_PERM = 1011;
+    private static final int REQ_CONFIG_EXPORT = 1012;
+    private static final int REQ_CONFIG_IMPORT = 1013;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
@@ -263,6 +266,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs, recentPrefs, historyPrefs, syncPrefs;
     /** 历史 / 收藏 / 安全设置 / 同步元数据的进程内锁，跨同步线程与 UI 线程保护一致性。 */
     private final Object syncLock = new Object();
+    private String pendingConfigExportJson = "";
     private String parseProxy = "";
     private String parseCookiePath = "";
     private TextView networkValue;
@@ -917,6 +921,7 @@ public class MainActivity extends Activity {
                                     Toast.LENGTH_SHORT).show();
                         } else if (saved > 0 && d > 0) {
                             playbackPrefs.edit().remove("pos_" + hashKey(exoSource)).apply();
+                            removeProgressMetaEntry(exoSource);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -1141,9 +1146,9 @@ public class MainActivity extends Activity {
             recentPrefs = getSharedPreferences(RECENT_KEY, MODE_PRIVATE);
             historyPrefs = getSharedPreferences(HISTORY_KEY, MODE_PRIVATE);
             syncPrefs = getSharedPreferences(SYNC_KEY, MODE_PRIVATE);
+            playbackPrefs = getSharedPreferences("vsp_playback", MODE_PRIVATE);
             migrateHistoryIfNeeded();
             ensureSyncBaselineHash();
-            playbackPrefs = getSharedPreferences("vsp_playback", MODE_PRIVATE);
             darkMode = prefs.getBoolean("dark_mode", false);
             pinkTheme = "pink".equals(prefs.getString("accent_theme", "amber"));
             appIconKey = prefs.getString("app_icon", "amber");
@@ -1860,6 +1865,7 @@ public class MainActivity extends Activity {
         networkValue = pageSettings.findViewById(R.id.network_value);
         refreshNetworkSettingText();
         pageSettings.findViewById(R.id.row_network).setOnClickListener(v -> showNetworkSettingsDialog());
+        pageSettings.findViewById(R.id.row_backup).setOnClickListener(v -> showConfigBackupDialog());
 
         pageSettings.findViewById(R.id.row_storage).setOnClickListener(v -> switchPage(PAGE_STORAGE));
         pageSettings.findViewById(R.id.row_update).setOnClickListener(v -> checkUpdate());
@@ -1900,6 +1906,7 @@ public class MainActivity extends Activity {
         } catch (Throwable e) {
             seconds = 600;
         }
+        seconds = clampInt(seconds, 0, 86400);
         boolean wifi = false, charging = false, low = false;
         if (policyView != null) {
             CheckBox w = policyView.findViewById(R.id.download_wifi_only);
@@ -1909,17 +1916,165 @@ public class MainActivity extends Activity {
             charging = c != null && c.isChecked();
             low = l != null && l.isChecked();
         }
-        prefs.edit().putString("name_template", t).putInt("parse_ttl", seconds)
-                .putBoolean(DownloadPolicy.KEY_WIFI_ONLY, wifi)
-                .putBoolean(DownloadPolicy.KEY_CHARGING_ONLY, charging)
-                .putBoolean(DownloadPolicy.KEY_PAUSE_LOW_BATTERY, low)
-                .apply();
+        synchronized (syncLock) {
+            prefs.edit().putString("name_template", t).putInt("parse_ttl", seconds)
+                    .putBoolean(DownloadPolicy.KEY_WIFI_ONLY, wifi)
+                    .putBoolean(DownloadPolicy.KEY_CHARGING_ONLY, charging)
+                    .putBoolean(DownloadPolicy.KEY_PAUSE_LOW_BATTERY, low)
+                    .apply();
+            touchSyncSettingsLocked();
+        }
         // 必须立刻同步到 Python 引擎，原来只在启动时设置一次，改了 TTL 要重启才生效。
         if (pyReady) {
             try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
         }
         DownloadService.recheckConditions();
         Toast.makeText(this, "已保存设置", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 配置备份：与跨端同步快照同格式，不含 Cookie / 代理 / 令牌 / 本机路径。 */
+    private void showConfigBackupDialog() {
+        dialogBuilder()
+                .setTitle("配置备份")
+                .setMessage("备份包含主题、字幕、队列、历史、订阅、定时、规则与播放进度；"
+                        + "不含 Cookie、代理、令牌和本机路径。")
+                .setItems(new CharSequence[]{"导出配置备份", "导入配置备份"}, (d, which) -> {
+                    if (which == 0) startConfigExport();
+                    else startConfigImport();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startConfigExport() {
+        if (!ensureAutomationReady()) return;
+        Toast.makeText(this, "正在准备配置备份…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String payload = null;
+            try {
+                synchronized (syncLock) {
+                    payload = buildSyncSnapshotLocked().toString();
+                }
+            } catch (Throwable ignored) {
+            }
+            final String data = payload;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (data == null || data.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "导出失败：无法生成配置", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                pendingConfigExportJson = data;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/json");
+                    intent.putExtra(Intent.EXTRA_TITLE,
+                            "vsp-config-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                                    .format(new java.util.Date()) + ".json");
+                    startActivityForResult(intent, REQ_CONFIG_EXPORT);
+                } catch (Throwable t) {
+                    pendingConfigExportJson = "";
+                    Toast.makeText(MainActivity.this, "无法打开文件选择器", Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "config-export").start();
+    }
+
+    private void writeConfigBackupUri(final android.net.Uri uri, final String payload) {
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                java.io.OutputStream out = null;
+                try {
+                    out = getContentResolver().openOutputStream(uri, "wt");
+                } catch (Throwable ignored) {
+                }
+                if (out == null) out = getContentResolver().openOutputStream(uri, "w");
+                if (out != null) {
+                    try {
+                        out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        out.flush();
+                        ok = true;
+                    } finally {
+                        out.close();
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            final boolean done = ok;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(MainActivity.this, done ? "配置备份已导出" : "导出失败：无法写入文件",
+                        Toast.LENGTH_LONG).show();
+            });
+        }, "config-export-write").start();
+    }
+
+    private void startConfigImport() {
+        if (!ensureAutomationReady()) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/json", "text/plain", "application/octet-stream"});
+            startActivityForResult(intent, REQ_CONFIG_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static boolean looksLikeConfigSnapshot(JSONObject o) {
+        if (o == null) return false;
+        return o.optJSONObject("settings") != null || o.has("history")
+                || o.has("subscriptions") || o.has("schedules")
+                || o.has("rules") || o.has("progress");
+    }
+
+    private void importConfigBackupUri(final android.net.Uri uri) {
+        new Thread(() -> {
+            JSONObject merged = null;
+            String error = "";
+            try {
+                String text;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Exception("无法读取文件");
+                    text = readStream(in);
+                }
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                JSONObject imported = new JSONObject(text.trim());
+                if (!looksLikeConfigSnapshot(imported)) throw new Exception("配置文件格式不正确");
+                synchronized (syncLock) {
+                    JSONObject local = buildSyncSnapshotLocked();
+                    merged = mergeSyncSnapshots(local, imported);
+                    applySyncDefsToMergedLocked(merged, local, imported);
+                    applyMergedSnapshotLocked(merged);
+                }
+            } catch (Throwable t) {
+                error = t instanceof Exception ? friendlyError((Exception) t)
+                        : (t.getMessage() == null ? "导入失败" : t.getMessage());
+            }
+            final JSONObject mergedFinal = merged;
+            final String errorFinal = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (mergedFinal == null) {
+                    Toast.makeText(MainActivity.this, "导入失败：" + errorFinal, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                applyMergedSnapshotUi(mergedFinal);
+                JSONArray hist = mergedFinal.optJSONArray("history");
+                JSONArray subs = mergedFinal.optJSONArray("subscriptions");
+                JSONArray scheds = mergedFinal.optJSONArray("schedules");
+                int hc = hist == null ? 0 : hist.length();
+                int sc = subs == null ? 0 : subs.length();
+                int dc = scheds == null ? 0 : scheds.length();
+                Toast.makeText(MainActivity.this,
+                        "配置已导入 · 历史 " + hc + " · 订阅 " + sc + " · 定时 " + dc,
+                        Toast.LENGTH_LONG).show();
+            });
+        }, "config-import").start();
     }
 
     /** 诊断信息弹窗：展示最近一次崩溃 / 更新失败摘要，可复制或分享（已脱敏）。 */
@@ -8672,6 +8827,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CONFIG_EXPORT) {
+            final String payload = pendingConfigExportJson;
+            pendingConfigExportJson = "";
+            if (resultCode == RESULT_OK && data != null && data.getData() != null
+                    && payload != null && !payload.isEmpty()) {
+                writeConfigBackupUri(data.getData(), payload);
+            }
+            return;
+        }
+        if (requestCode == REQ_CONFIG_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                importConfigBackupUri(data.getData());
+            }
+            return;
+        }
         if (requestCode == REQ_PICK_ICON) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 saveCustomIcon(data.getData());
@@ -9289,19 +9459,176 @@ public class MainActivity extends Activity {
         return accent != null && "pink".equalsIgnoreCase(accent.trim()) ? "pink" : "amber";
     }
 
-    private static String safeSettingsHash(String theme, String accent, boolean autoSubtitles) {
-        String canonical = "theme=" + normalizeSyncTheme(theme) + "\n"
-                + "accentTheme=" + normalizeSyncAccent(accent) + "\n"
-                + "autoSubtitles=" + (autoSubtitles ? "1" : "0") + "\n";
+    private static final class SyncSettingsValues {
+        String theme = "light";
+        String accent = "amber";
+        boolean autoSubtitles = true;
+        String nameTemplate = "{title} [{quality}]";
+        int parseTtlSeconds = 600;
+        int subtitleDelayMs = 0;
+        int subtitleFontScalePct = 100;
+        boolean subtitleStroke = true;
+        boolean subtitleBg = true;
+        int subtitleBottomPct = 46;
+        int queueMode = 0;
+    }
+
+    private static String syncTrim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String syncTruncate(String text, int max) {
+        if (text == null) text = "";
+        return text.length() <= max ? text : text.substring(0, max);
+    }
+
+    private static String normalizeSyncNameTemplate(String value) {
+        String name = value == null ? "" : value.replace("\r", "").replace("\n", "").trim();
+        name = syncTruncate(name, 200);
+        if (name.isEmpty()) name = "{title} [{quality}]";
+        return name;
+    }
+
+    private static SyncSettingsValues normalizeSyncSettingsValues(SyncSettingsValues raw) {
+        if (raw == null) raw = new SyncSettingsValues();
+        SyncSettingsValues v = new SyncSettingsValues();
+        v.theme = normalizeSyncTheme(raw.theme);
+        v.accent = normalizeSyncAccent(raw.accent);
+        v.autoSubtitles = raw.autoSubtitles;
+        v.nameTemplate = normalizeSyncNameTemplate(raw.nameTemplate);
+        v.parseTtlSeconds = clampInt(raw.parseTtlSeconds, 0, 86400);
+        v.subtitleDelayMs = clampInt(raw.subtitleDelayMs, -30000, 30000);
+        v.subtitleFontScalePct = clampInt(raw.subtitleFontScalePct, 70, 180);
+        v.subtitleStroke = raw.subtitleStroke;
+        v.subtitleBg = raw.subtitleBg;
+        v.subtitleBottomPct = clampInt(raw.subtitleBottomPct, 0, 100);
+        v.queueMode = clampInt(raw.queueMode, 0, 2);
+        return v;
+    }
+
+    private static String syncJsonString(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        Object v = o.opt(key);
+        if (v == null) return def;
+        return v instanceof String ? (String) v : String.valueOf(v);
+    }
+
+    private static boolean syncJsonBool(JSONObject o, String key, boolean def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        Object v = o.opt(key);
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof Number) return ((Number) v).doubleValue() != 0d;
+        if (v instanceof String) {
+            String s = ((String) v).trim().toLowerCase(Locale.ROOT);
+            if (s.isEmpty() || "0".equals(s) || "false".equals(s) || "no".equals(s)
+                    || "off".equals(s) || "none".equals(s) || "null".equals(s)) return false;
+            return true;
+        }
+        return def;
+    }
+
+    private static long syncJsonLong(JSONObject o, String key, long def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        Object v = o.opt(key);
+        if (v instanceof Number) return ((Number) v).longValue();
+        if (v instanceof String) {
+            String s = ((String) v).trim();
+            if (s.isEmpty()) return def;
+            try { return Long.parseLong(s); } catch (Throwable ignored) { }
+            try { return (long) Double.parseDouble(s); } catch (Throwable ignored) { }
+        }
+        return def;
+    }
+
+    private static int syncJsonInt(JSONObject o, String key, int def) {
+        long v = syncJsonLong(o, key, def);
+        if (v > Integer.MAX_VALUE) return Integer.MAX_VALUE;
+        if (v < Integer.MIN_VALUE) return Integer.MIN_VALUE;
+        return (int) v;
+    }
+
+    private static SyncSettingsValues readSyncSettings(JSONObject raw) {
+        SyncSettingsValues v = new SyncSettingsValues();
+        if (raw != null) {
+            v.theme = syncJsonString(raw, "theme", v.theme);
+            v.accent = syncJsonString(raw, "accentTheme", v.accent);
+            v.autoSubtitles = syncJsonBool(raw, "autoSubtitles", v.autoSubtitles);
+            v.nameTemplate = syncJsonString(raw, "nameTemplate", v.nameTemplate);
+            v.parseTtlSeconds = syncJsonInt(raw, "parseTtlSeconds", v.parseTtlSeconds);
+            v.subtitleDelayMs = syncJsonInt(raw, "subtitleDelayMs", v.subtitleDelayMs);
+            v.subtitleFontScalePct = syncJsonInt(raw, "subtitleFontScalePct", v.subtitleFontScalePct);
+            v.subtitleStroke = syncJsonBool(raw, "subtitleStroke", v.subtitleStroke);
+            v.subtitleBg = syncJsonBool(raw, "subtitleBg", v.subtitleBg);
+            v.subtitleBottomPct = syncJsonInt(raw, "subtitleBottomPct", v.subtitleBottomPct);
+            v.queueMode = syncJsonInt(raw, "queueMode", v.queueMode);
+        }
+        return normalizeSyncSettingsValues(v);
+    }
+
+    private SyncSettingsValues currentLocalSyncSettings() {
+        SyncSettingsValues v = new SyncSettingsValues();
+        if (prefs != null) {
+            v.theme = prefs.getBoolean("dark_mode", false) ? "dark" : "light";
+            v.accent = prefs.getString("accent_theme", "amber");
+            v.autoSubtitles = prefs.getBoolean(KEY_AUTO_SUBTITLE, true);
+            v.nameTemplate = prefs.getString("name_template", "{title} [{quality}]");
+            v.parseTtlSeconds = prefs.getInt("parse_ttl", 600);
+            v.subtitleDelayMs = prefs.getInt("subtitle_delay_ms", 0);
+            float scale = clampFloat(prefs.getFloat("subtitle_font_scale", 1f), 0.7f, 1.8f);
+            v.subtitleFontScalePct = clampInt(Math.round(scale * 100f), 70, 180);
+            v.subtitleStroke = prefs.getBoolean("subtitle_stroke", true);
+            v.subtitleBg = prefs.getBoolean("subtitle_bg", true);
+            v.subtitleBottomPct = prefs.getInt("subtitle_bottom_pct", 46);
+        }
+        if (playbackPrefs != null) {
+            v.queueMode = playbackPrefs.getInt("queue_mode", QUEUE_ORDER);
+        }
+        return normalizeSyncSettingsValues(v);
+    }
+
+    private static JSONObject syncSettingsToJson(SyncSettingsValues raw) {
+        SyncSettingsValues v = normalizeSyncSettingsValues(raw);
+        try {
+            return new JSONObject()
+                    .put("theme", v.theme)
+                    .put("accentTheme", v.accent)
+                    .put("autoSubtitles", v.autoSubtitles)
+                    .put("nameTemplate", v.nameTemplate)
+                    .put("parseTtlSeconds", v.parseTtlSeconds)
+                    .put("subtitleDelayMs", v.subtitleDelayMs)
+                    .put("subtitleFontScalePct", v.subtitleFontScalePct)
+                    .put("subtitleStroke", v.subtitleStroke)
+                    .put("subtitleBg", v.subtitleBg)
+                    .put("subtitleBottomPct", v.subtitleBottomPct)
+                    .put("queueMode", v.queueMode);
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
+    }
+
+    private static String safeSettingsHash(SyncSettingsValues raw) {
+        SyncSettingsValues s = normalizeSyncSettingsValues(raw);
+        String canonical = "theme=" + s.theme + "\n"
+                + "accentTheme=" + s.accent + "\n"
+                + "autoSubtitles=" + (s.autoSubtitles ? "1" : "0") + "\n"
+                + "nameTemplate=" + s.nameTemplate + "\n"
+                + "parseTtlSeconds=" + s.parseTtlSeconds + "\n"
+                + "subtitleDelayMs=" + s.subtitleDelayMs + "\n"
+                + "subtitleFontScalePct=" + s.subtitleFontScalePct + "\n"
+                + "subtitleStroke=" + (s.subtitleStroke ? "1" : "0") + "\n"
+                + "subtitleBg=" + (s.subtitleBg ? "1" : "0") + "\n"
+                + "subtitleBottomPct=" + s.subtitleBottomPct + "\n"
+                + "queueMode=" + s.queueMode + "\n";
         return sha256Hex(canonical);
     }
 
     private String currentLocalSyncHash() {
-        String theme = prefs != null && prefs.getBoolean("dark_mode", false) ? "dark" : "light";
-        String accent = prefs != null && "pink".equals(prefs.getString("accent_theme", "amber"))
-                ? "pink" : "amber";
-        boolean auto = autoSubtitleEnabled();
-        return safeSettingsHash(theme, accent, auto);
+        return safeSettingsHash(currentLocalSyncSettings());
+    }
+
+    private void applyParseTtlToPython(int seconds) {
+        if (!pyReady || py == null) return;
+        try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
     }
 
     private void ensureSyncBaselineHash() {
@@ -9524,36 +9851,478 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private static String[] mergeSyncSettings(JSONObject local, JSONObject remote, long[] updatedOut) {
-        JSONObject ls = local.optJSONObject("settings");
-        JSONObject rs = remote.optJSONObject("settings");
-        String lt = normalizeSyncTheme(ls == null ? "light" : ls.optString("theme", "light"));
-        String la = normalizeSyncAccent(ls == null ? "amber" : ls.optString("accentTheme", "amber"));
-        boolean lb = ls == null || ls.optBoolean("autoSubtitles", true);
-        String rt = normalizeSyncTheme(rs == null ? "light" : rs.optString("theme", "light"));
-        String ra = normalizeSyncAccent(rs == null ? "amber" : rs.optString("accentTheme", "amber"));
-        boolean rb = rs == null || rs.optBoolean("autoSubtitles", true);
-        String lh = safeSettingsHash(lt, la, lb), rh = safeSettingsHash(rt, ra, rb);
-        long lu = Math.max(0L, local.optLong("settingsUpdatedAt", 0L));
-        long ru = Math.max(0L, remote.optLong("settingsUpdatedAt", 0L));
+    private static SyncSettingsValues mergeSyncSettings(JSONObject local, JSONObject remote,
+                                                        long[] updatedOut) {
+        SyncSettingsValues l = readSyncSettings(local == null ? null : local.optJSONObject("settings"));
+        SyncSettingsValues r = readSyncSettings(remote == null ? null : remote.optJSONObject("settings"));
+        String lh = safeSettingsHash(l), rh = safeSettingsHash(r);
+        long lu = Math.max(0L, local == null ? 0L : local.optLong("settingsUpdatedAt", 0L));
+        long ru = Math.max(0L, remote == null ? 0L : remote.optLong("settingsUpdatedAt", 0L));
         if (lh.equals(rh)) {
             updatedOut[0] = Math.max(lu, ru);
-            return new String[]{lt, la, lb ? "1" : "0", lh};
+            return l;
         }
         if (lu > ru) {
             updatedOut[0] = lu;
-            return new String[]{lt, la, lb ? "1" : "0", lh};
+            return l;
         }
         if (ru > lu) {
             updatedOut[0] = ru;
-            return new String[]{rt, ra, rb ? "1" : "0", rh};
+            return r;
         }
         if (lh.compareTo(rh) >= 0) {
             updatedOut[0] = lu;
-            return new String[]{lt, la, lb ? "1" : "0", lh};
+            return l;
         }
         updatedOut[0] = ru;
-        return new String[]{rt, ra, rb ? "1" : "0", rh};
+        return r;
+    }
+
+    // ---------------- 同步集合：订阅 / 定时 / 规则 / 进度 ----------------
+
+    private static final class SyncSubscription {
+        String url = "", title = "", kind = "video";
+        int intervalMinutes = 360;
+        boolean enabled = true;
+        long createdAt = 0L, updatedAt = 0L;
+
+        JSONObject toJson() {
+            try {
+                return new JSONObject()
+                        .put("url", url)
+                        .put("title", title)
+                        .put("kind", kind)
+                        .put("intervalMinutes", intervalMinutes)
+                        .put("enabled", enabled)
+                        .put("createdAt", createdAt)
+                        .put("updatedAt", updatedAt);
+            } catch (Throwable t) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    private static final class SyncSchedule {
+        String url = "", title = "", kind = "video", cron = "", timezone = "";
+        long runAt = 0L, createdAt = 0L, updatedAt = 0L;
+
+        JSONObject toJson() {
+            try {
+                return new JSONObject()
+                        .put("url", url)
+                        .put("title", title)
+                        .put("kind", kind)
+                        .put("runAt", runAt)
+                        .put("createdAt", createdAt)
+                        .put("cron", cron)
+                        .put("timezone", timezone)
+                        .put("updatedAt", updatedAt);
+            } catch (Throwable t) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    private static final class SyncRule {
+        String name = "custom", kind = "referer";
+        List<String> hosts = new ArrayList<>();
+        String pattern, referer, urlTemplate;
+        Object group;
+
+        JSONObject toJson() {
+            try {
+                JSONObject out = new JSONObject()
+                        .put("name", name)
+                        .put("hosts", syncStringArray(hosts))
+                        .put("kind", kind);
+                if (pattern != null) out.put("pattern", pattern);
+                if (referer != null) out.put("referer", referer);
+                if (urlTemplate != null) out.put("urlTemplate", urlTemplate);
+                if (group != null) out.put("group", group);
+                return out;
+            } catch (Throwable t) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    private static final class SyncProgress {
+        String key = "", title = "";
+        long positionMs = 0L, durationMs = 0L, updatedAt = 0L;
+
+        JSONObject toJson() {
+            try {
+                return new JSONObject()
+                        .put("key", key)
+                        .put("positionMs", positionMs)
+                        .put("durationMs", durationMs)
+                        .put("title", title)
+                        .put("updatedAt", updatedAt);
+            } catch (Throwable t) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    private static JSONArray syncStringArray(List<String> values) {
+        JSONArray out = new JSONArray();
+        if (values != null) for (String value : values) out.put(value == null ? "" : value);
+        return out;
+    }
+
+    private static String syncAsciiLower(String value) {
+        if (value == null || value.isEmpty()) return "";
+        char[] chars = value.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] >= 'A' && chars[i] <= 'Z') chars[i] = (char) (chars[i] + 32);
+        }
+        return new String(chars);
+    }
+
+    private static int syncCompareText(String a, String b) {
+        return (a == null ? "" : a).compareTo(b == null ? "" : b);
+    }
+
+    private static String syncNormalizeKind(String kind) {
+        return "audio".equals(syncTrim(kind).toLowerCase(Locale.ROOT)) ? "audio" : "video";
+    }
+
+    private static int syncNormalizeInterval(int value) {
+        if (value <= 0) value = 360;
+        return clampInt(value, 15, 10080);
+    }
+
+    private static boolean syncTruthy(JSONObject o, String key, boolean def) {
+        if (o == null || !o.has(key)) return def;
+        Object v = o.opt(key);
+        if (v == null || v == JSONObject.NULL) return def;
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof Number) return ((Number) v).doubleValue() != 0d;
+        if (v instanceof String) {
+            String s = ((String) v).trim().toLowerCase(Locale.ROOT);
+            return "1".equals(s) || "true".equals(s) || "yes".equals(s)
+                    || "on".equals(s) || "y".equals(s);
+        }
+        return def;
+    }
+
+    private static SyncSubscription normalizeSyncSubscription(JSONObject raw) {
+        if (raw == null) return null;
+        String url = syncJsonString(raw, "url", "").trim();
+        if (url.isEmpty() || url.length() > 2048) return null;
+        SyncSubscription item = new SyncSubscription();
+        item.url = url;
+        item.title = syncTruncate(syncJsonString(raw, "title", "").trim(), 200);
+        item.kind = syncNormalizeKind(syncJsonString(raw, "kind", ""));
+        item.intervalMinutes = syncNormalizeInterval(syncJsonInt(raw, "intervalMinutes", 0));
+        item.enabled = syncTruthy(raw, "enabled", true);
+        item.createdAt = Math.max(0L, syncJsonLong(raw, "createdAt", 0L));
+        item.updatedAt = Math.max(0L, syncJsonLong(raw, "updatedAt", 0L));
+        if (item.updatedAt <= 0) item.updatedAt = item.createdAt;
+        return item;
+    }
+
+    private static int compareSyncSubscription(SyncSubscription a, SyncSubscription b) {
+        int c = syncCompareText(a.url, b.url);
+        if (c != 0) return c;
+        c = syncCompareText(a.title, b.title);
+        if (c != 0) return c;
+        c = syncCompareText(a.kind, b.kind);
+        if (c != 0) return c;
+        c = Integer.compare(a.intervalMinutes, b.intervalMinutes);
+        if (c != 0) return c;
+        c = Long.compare(a.createdAt, b.createdAt);
+        if (c != 0) return c;
+        c = Long.compare(a.updatedAt, b.updatedAt);
+        if (c != 0) return c;
+        return Boolean.compare(a.enabled, b.enabled);
+    }
+
+    private static void addSyncSubscriptions(Map<String, SyncSubscription> merged, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            SyncSubscription item = normalizeSyncSubscription(arr.optJSONObject(i));
+            if (item == null) continue;
+            String key = syncAsciiLower(item.url);
+            SyncSubscription existing = merged.get(key);
+            if (existing == null || item.updatedAt > existing.updatedAt
+                    || (item.updatedAt == existing.updatedAt
+                    && compareSyncSubscription(item, existing) > 0)) {
+                merged.put(key, item);
+            }
+        }
+    }
+
+    private static JSONArray mergeSyncSubscriptions(JSONArray left, JSONArray right) {
+        Map<String, SyncSubscription> merged = new LinkedHashMap<>();
+        addSyncSubscriptions(merged, left);
+        addSyncSubscriptions(merged, right);
+        List<String> keys = new ArrayList<>(merged.keySet());
+        Collections.sort(keys);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < keys.size() && i < 200; i++) {
+            out.put(merged.get(keys.get(i)).toJson());
+        }
+        return out;
+    }
+
+    private static SyncSchedule normalizeSyncSchedule(JSONObject raw) {
+        if (raw == null) return null;
+        String url = syncJsonString(raw, "url", "").trim();
+        if (url.isEmpty() || url.length() > 2048) return null;
+        SyncSchedule item = new SyncSchedule();
+        item.url = url;
+        item.title = syncTruncate(syncJsonString(raw, "title", "").trim(), 200);
+        item.kind = syncNormalizeKind(syncJsonString(raw, "kind", ""));
+        item.runAt = Math.max(0L, syncJsonLong(raw, "runAt", 0L));
+        item.createdAt = Math.max(0L, syncJsonLong(raw, "createdAt", 0L));
+        item.updatedAt = Math.max(0L, syncJsonLong(raw, "updatedAt", 0L));
+        if (item.updatedAt <= 0) item.updatedAt = item.createdAt;
+        item.cron = syncTruncate(syncJsonString(raw, "cron", "").trim(), 200);
+        item.timezone = syncTruncate(syncJsonString(raw, "timezone", "").trim(), 100);
+        return item;
+    }
+
+    private static String syncScheduleKey(SyncSchedule item) {
+        String base = syncAsciiLower(item.url) + "|" + item.kind;
+        if (item.cron != null && !item.cron.isEmpty()) {
+            return base + "|cron|" + item.cron + "|" + item.timezone;
+        }
+        return base + "|at|" + item.runAt;
+    }
+
+    private static int compareSyncSchedule(SyncSchedule a, SyncSchedule b) {
+        int c = syncCompareText(a.url, b.url);
+        if (c != 0) return c;
+        c = syncCompareText(a.title, b.title);
+        if (c != 0) return c;
+        c = syncCompareText(a.kind, b.kind);
+        if (c != 0) return c;
+        c = Long.compare(a.runAt, b.runAt);
+        if (c != 0) return c;
+        c = Long.compare(a.createdAt, b.createdAt);
+        if (c != 0) return c;
+        c = Long.compare(a.updatedAt, b.updatedAt);
+        if (c != 0) return c;
+        c = syncCompareText(a.cron, b.cron);
+        if (c != 0) return c;
+        return syncCompareText(a.timezone, b.timezone);
+    }
+
+    private static void addSyncSchedules(Map<String, SyncSchedule> merged, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            SyncSchedule item = normalizeSyncSchedule(arr.optJSONObject(i));
+            if (item == null) continue;
+            String key = syncScheduleKey(item);
+            SyncSchedule existing = merged.get(key);
+            if (existing == null || item.updatedAt > existing.updatedAt
+                    || (item.updatedAt == existing.updatedAt
+                    && compareSyncSchedule(item, existing) > 0)) {
+                merged.put(key, item);
+            }
+        }
+    }
+
+    private static JSONArray mergeSyncSchedules(JSONArray left, JSONArray right) {
+        Map<String, SyncSchedule> merged = new LinkedHashMap<>();
+        addSyncSchedules(merged, left);
+        addSyncSchedules(merged, right);
+        List<String> keys = new ArrayList<>(merged.keySet());
+        Collections.sort(keys);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < keys.size() && i < 200; i++) {
+            out.put(merged.get(keys.get(i)).toJson());
+        }
+        return out;
+    }
+
+    private static void addSyncRuleHost(List<String> hosts, String value) {
+        String host = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        if (host.startsWith("*.")) host = host.substring(2);
+        while (host.startsWith(".")) host = host.substring(1);
+        if (host.isEmpty() || hosts.size() >= 50 || hosts.contains(host)) return;
+        if (!host.matches("[a-z0-9.-]+")) return;
+        hosts.add(host);
+    }
+
+    private static String syncRuleOptionalText(JSONObject raw, String key, int max) {
+        if (raw == null) return null;
+        Object value = raw.opt(key);
+        if (value == null || value == JSONObject.NULL) return null;
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty()) return null;
+        return syncTruncate(text, max);
+    }
+
+    private static Object normalizeSyncRuleGroup(JSONObject raw) {
+        if (raw == null || !raw.has("group")) return null;
+        Object value = raw.opt("group");
+        if (value == null || value == JSONObject.NULL) return "None";
+        if (value instanceof Boolean) return ((Boolean) value) ? 1L : 0L;
+        if (value instanceof Number) return ((Number) value).longValue();
+        if (value instanceof String) {
+            String text = ((String) value).trim();
+            try {
+                return Long.parseLong(text);
+            } catch (Throwable ignored) {
+            }
+            return syncTruncate((String) value, 20);
+        }
+        return syncTruncate(String.valueOf(value), 20);
+    }
+
+    private static SyncRule normalizeSyncRule(JSONObject raw) {
+        if (raw == null) return null;
+        List<String> hosts = new ArrayList<>();
+        Object rawHosts = raw.opt("hosts");
+        if (rawHosts instanceof JSONArray) {
+            JSONArray arr = (JSONArray) rawHosts;
+            for (int i = 0; i < arr.length() && hosts.size() < 50; i++) {
+                if (arr.isNull(i)) continue;
+                addSyncRuleHost(hosts, arr.optString(i, ""));
+            }
+        } else if (rawHosts instanceof String) {
+            addSyncRuleHost(hosts, (String) rawHosts);
+        }
+        if (hosts.isEmpty()) return null;
+        Collections.sort(hosts);
+
+        SyncRule rule = new SyncRule();
+        Object rawName = raw.opt("name");
+        boolean nameFalsey = rawName == null || rawName == JSONObject.NULL
+                || (rawName instanceof Boolean && !((Boolean) rawName))
+                || (rawName instanceof Number && ((Number) rawName).doubleValue() == 0d)
+                || (rawName instanceof String && ((String) rawName).isEmpty());
+        String name = nameFalsey ? "custom" : syncTruncate(String.valueOf(rawName).trim(), 60);
+        if (name.isEmpty()) name = "custom";
+        rule.name = name;
+        rule.hosts = hosts;
+        String kind = syncJsonString(raw, "kind", "referer").trim().toLowerCase(Locale.ROOT);
+        if (!"referer".equals(kind) && !"direct".equals(kind)
+                && !"regex".equals(kind) && !"json".equals(kind)) {
+            kind = "referer";
+        }
+        rule.kind = kind;
+        rule.pattern = syncRuleOptionalText(raw, "pattern", 4000);
+        rule.referer = syncRuleOptionalText(raw, "referer", 1000);
+        rule.urlTemplate = syncRuleOptionalText(raw, "urlTemplate", 1000);
+        rule.group = normalizeSyncRuleGroup(raw);
+        return rule;
+    }
+
+    private static void addSyncRuleText(List<String> parts, String label, String value) {
+        String text = value == null ? "" : value;
+        parts.add(label + "=" + text.length() + ":" + text);
+    }
+
+    private static String syncRuleCanonical(SyncRule rule) {
+        List<String> parts = new ArrayList<>();
+        addSyncRuleText(parts, "name", rule.name);
+        StringBuilder hosts = new StringBuilder();
+        for (int i = 0; i < rule.hosts.size(); i++) {
+            if (i > 0) hosts.append(',');
+            hosts.append(rule.hosts.get(i));
+        }
+        addSyncRuleText(parts, "hosts", hosts.toString());
+        addSyncRuleText(parts, "kind", rule.kind);
+        if (rule.pattern != null && !rule.pattern.isEmpty()) {
+            addSyncRuleText(parts, "pattern", rule.pattern);
+        }
+        if (rule.referer != null && !rule.referer.isEmpty()) {
+            addSyncRuleText(parts, "referer", rule.referer);
+        }
+        if (rule.urlTemplate != null && !rule.urlTemplate.isEmpty()) {
+            addSyncRuleText(parts, "urlTemplate", rule.urlTemplate);
+        }
+        if (rule.group != null) {
+            if (rule.group instanceof Number) {
+                parts.add("group=i:" + ((Number) rule.group).longValue());
+            } else {
+                addSyncRuleText(parts, "group", String.valueOf(rule.group));
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) out.append(';');
+            out.append(parts.get(i));
+        }
+        return out.toString();
+    }
+
+    private static void addSyncRules(Map<String, SyncRule> seen, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            SyncRule rule = normalizeSyncRule(arr.optJSONObject(i));
+            if (rule == null) continue;
+            String canonical = syncRuleCanonical(rule);
+            if (!seen.containsKey(canonical)) seen.put(canonical, rule);
+        }
+    }
+
+    private static JSONArray mergeSyncRules(JSONArray left, JSONArray right) {
+        Map<String, SyncRule> seen = new LinkedHashMap<>();
+        addSyncRules(seen, left);
+        addSyncRules(seen, right);
+        List<String> keys = new ArrayList<>(seen.keySet());
+        Collections.sort(keys);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < keys.size() && i < 100; i++) {
+            out.put(seen.get(keys.get(i)).toJson());
+        }
+        return out;
+    }
+
+    private static SyncProgress normalizeSyncProgress(JSONObject raw) {
+        if (raw == null) return null;
+        String key = syncJsonString(raw, "key", "").trim();
+        if (key.isEmpty() || key.length() > 2048) return null;
+        SyncProgress item = new SyncProgress();
+        item.key = key;
+        item.positionMs = Math.max(0L, syncJsonLong(raw, "positionMs", 0L));
+        item.durationMs = Math.max(0L, syncJsonLong(raw, "durationMs", 0L));
+        item.title = syncTruncate(syncJsonString(raw, "title", "").trim(), 200);
+        item.updatedAt = Math.max(0L, syncJsonLong(raw, "updatedAt", 0L));
+        return item;
+    }
+
+    private static int compareSyncProgress(SyncProgress a, SyncProgress b) {
+        int c = syncCompareText(a.key, b.key);
+        if (c != 0) return c;
+        c = syncCompareText(a.title, b.title);
+        if (c != 0) return c;
+        c = Long.compare(a.positionMs, b.positionMs);
+        if (c != 0) return c;
+        c = Long.compare(a.durationMs, b.durationMs);
+        if (c != 0) return c;
+        return Long.compare(a.updatedAt, b.updatedAt);
+    }
+
+    private static void addSyncProgress(Map<String, SyncProgress> merged, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            SyncProgress item = normalizeSyncProgress(arr.optJSONObject(i));
+            if (item == null) continue;
+            SyncProgress existing = merged.get(item.key);
+            if (existing == null || item.updatedAt > existing.updatedAt
+                    || (item.updatedAt == existing.updatedAt
+                    && compareSyncProgress(item, existing) > 0)) {
+                merged.put(item.key, item);
+            }
+        }
+    }
+
+    private static JSONArray mergeSyncProgress(JSONArray left, JSONArray right) {
+        Map<String, SyncProgress> merged = new LinkedHashMap<>();
+        addSyncProgress(merged, left);
+        addSyncProgress(merged, right);
+        List<String> keys = new ArrayList<>(merged.keySet());
+        Collections.sort(keys);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < keys.size() && i < 200; i++) {
+            out.put(merged.get(keys.get(i)).toJson());
+        }
+        return out;
     }
 
     private static JSONObject mergeSyncSnapshots(JSONObject local, JSONObject remote) throws Exception {
@@ -9561,36 +10330,220 @@ public class MainActivity extends Activity {
         if (remote == null) remote = new JSONObject();
         JSONArray history = mergeHistoryArrays(local.optJSONArray("history"), remote.optJSONArray("history"));
         long[] updated = new long[]{0L};
-        String[] s = mergeSyncSettings(local, remote, updated);
-        JSONObject settings = new JSONObject()
-                .put("theme", s[0])
-                .put("accentTheme", s[1])
-                .put("autoSubtitles", "1".equals(s[2]));
+        SyncSettingsValues settings = mergeSyncSettings(local, remote, updated);
         return new JSONObject()
                 .put("history", history)
-                .put("settings", settings)
+                .put("settings", syncSettingsToJson(settings))
                 .put("settingsUpdatedAt", updated[0])
-                .put("settingsHash", s[3]);
+                .put("settingsHash", safeSettingsHash(settings))
+                .put("subscriptions", mergeSyncSubscriptions(
+                        local.optJSONArray("subscriptions"), remote.optJSONArray("subscriptions")))
+                .put("schedules", mergeSyncSchedules(
+                        local.optJSONArray("schedules"), remote.optJSONArray("schedules")))
+                .put("rules", mergeSyncRules(
+                        local.optJSONArray("rules"), remote.optJSONArray("rules")))
+                .put("progress", mergeSyncProgress(
+                        local.optJSONArray("progress"), remote.optJSONArray("progress")));
+    }
+
+    private static JSONObject syncDefsJsonOf(JSONObject snapshot) {
+        JSONObject defs = new JSONObject();
+        try {
+            JSONArray subs = snapshot == null ? null : snapshot.optJSONArray("subscriptions");
+            JSONArray scheds = snapshot == null ? null : snapshot.optJSONArray("schedules");
+            JSONArray rules = snapshot == null ? null : snapshot.optJSONArray("rules");
+            defs.put("subscriptions", subs == null ? new JSONArray() : subs);
+            defs.put("schedules", scheds == null ? new JSONArray() : scheds);
+            defs.put("rules", rules == null ? new JSONArray() : rules);
+        } catch (Throwable ignored) {
+        }
+        return defs;
+    }
+
+    /** Chaquopy 的 dict 返回值要经 json.dumps 才能变成 Java 能解析的 JSON 文本。 */
+    private JSONObject callPythonSyncDefs(String function, String... args) {
+        if (!pyReady || py == null) return null;
+        try {
+            PyObject result = py.getModule("vsp").callAttr(function, (Object[]) args);
+            String json = py.getModule("json").callAttr("dumps", result).toString();
+            return new JSONObject(json);
+        } catch (Throwable t) {
+            Log.w("VSP", "同步自动化定义失败 " + function, t);
+            return null;
+        }
+    }
+
+    private boolean applySyncDefsToMergedLocked(JSONObject merged, JSONObject local,
+                                                JSONObject remote) {
+        if (merged == null) return false;
+        try {
+            JSONObject mergedDefs = callPythonSyncDefs("sync_defs_merge",
+                    syncDefsJsonOf(local).toString(), syncDefsJsonOf(remote).toString());
+            if (mergedDefs == null) return false;
+            JSONObject applied = callPythonSyncDefs("sync_defs_apply", mergedDefs.toString());
+            if (applied == null) return false;
+            putMergedSyncDefinitions(merged, applied);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private boolean applySyncDefsFromMergedLocked(JSONObject merged) {
+        if (merged == null) return false;
+        JSONObject applied = callPythonSyncDefs("sync_defs_apply", syncDefsJsonOf(merged).toString());
+        if (applied == null) return false;
+        putMergedSyncDefinitions(merged, applied);
+        return true;
+    }
+
+    private static void putMergedSyncDefinitions(JSONObject merged, JSONObject defs) {
+        if (merged == null || defs == null) return;
+        try {
+            merged.put("subscriptions", mergeSyncSubscriptions(
+                    defs.optJSONArray("subscriptions"), null));
+            merged.put("schedules", mergeSyncSchedules(
+                    defs.optJSONArray("schedules"), null));
+            merged.put("rules", mergeSyncRules(defs.optJSONArray("rules"), null));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static JSONObject findRecentProgressInfo(JSONArray recent, String key) {
+        if (recent == null || key == null) return null;
+        for (int i = 0; i < recent.length(); i++) {
+            JSONObject o = recent.optJSONObject(i);
+            if (o != null && key.equals(o.optString("key", "").trim())) return o;
+        }
+        return null;
+    }
+
+    private JSONArray buildSyncProgressLocked() {
+        if (playbackPrefs == null) return new JSONArray();
+        JSONArray meta = loadProgressMeta();
+        JSONArray recent = loadRecentPlayed();
+        JSONArray items = new JSONArray();
+        Set<String> seenKeys = new HashSet<>();
+        for (int i = 0; i < meta.length(); i++) {
+            JSONObject o = meta.optJSONObject(i);
+            if (o == null) continue;
+            String key = o.optString("key", "").trim();
+            if (key.isEmpty()) continue;
+            long pos = playbackPrefs.getLong("pos_" + hashKey(key), 0L);
+            if (pos <= 0) continue;
+            seenKeys.add(key);
+            JSONObject recentItem = findRecentProgressInfo(recent, key);
+            String title = syncJsonString(o, "title", "").trim();
+            if (title.isEmpty() && recentItem != null) {
+                title = recentItem.optString("title", "").trim();
+            }
+            if (title.isEmpty()) title = new File(key).getName();
+            long dur = Math.max(0L, syncJsonLong(o, "durationMs", 0L));
+            if (dur <= 0 && recentItem != null) {
+                dur = Math.max(0L, recentItem.optLong("dur", 0L));
+            }
+            try {
+                items.put(new JSONObject()
+                        .put("key", key)
+                        .put("positionMs", pos)
+                        .put("durationMs", dur)
+                        .put("title", syncTruncate(title, 200))
+                        .put("updatedAt", Math.max(0L, syncJsonLong(o, "updatedAt", 0L))));
+            } catch (Throwable ignored) {
+            }
+        }
+        // 旧版本只写过 pos_ 与最近播放、没有元数据：从最近播放补一份，升级后首次同步不丢进度。
+        for (int i = 0; i < recent.length(); i++) {
+            JSONObject r = recent.optJSONObject(i);
+            if (r == null) continue;
+            String key = r.optString("key", "").trim();
+            if (key.isEmpty() || seenKeys.contains(key)) continue;
+            long pos = playbackPrefs.getLong("pos_" + hashKey(key), 0L);
+            if (pos <= 0) continue;
+            String title = r.optString("title", "").trim();
+            if (title.isEmpty()) title = new File(key).getName();
+            try {
+                items.put(new JSONObject()
+                        .put("key", key)
+                        .put("positionMs", pos)
+                        .put("durationMs", Math.max(0L, r.optLong("dur", 0L)))
+                        .put("title", syncTruncate(title, 200))
+                        .put("updatedAt", Math.max(0L, r.optLong("time", 0L))));
+            } catch (Throwable ignored) {
+            }
+        }
+        return mergeSyncProgress(items, null);
+    }
+
+    /** 应用合并后的进度集合：整表替换位置与元数据，并同步最近播放的进度显示。 */
+    private void applySyncProgressLocked(JSONArray raw) {
+        if (playbackPrefs == null) return;
+        JSONArray normalized = mergeSyncProgress(raw, null);
+        try {
+            Map<String, JSONObject> byKey = new HashMap<>();
+            for (int i = 0; i < normalized.length(); i++) {
+                JSONObject o = normalized.optJSONObject(i);
+                if (o != null) byKey.put(o.optString("key", ""), o);
+            }
+            SharedPreferences.Editor editor = playbackPrefs.edit();
+            for (String k : new ArrayList<>(playbackPrefs.getAll().keySet())) {
+                if (k.startsWith("pos_")) editor.remove(k);
+            }
+            JSONArray meta = new JSONArray();
+            for (int i = 0; i < normalized.length(); i++) {
+                JSONObject o = normalized.optJSONObject(i);
+                if (o == null) continue;
+                String key = o.optString("key", "").trim();
+                if (key.isEmpty()) continue;
+                long pos = Math.max(0L, o.optLong("positionMs", 0L));
+                if (pos > 0) editor.putLong("pos_" + hashKey(key), pos);
+                meta.put(new JSONObject()
+                        .put("key", key)
+                        .put("title", o.optString("title", ""))
+                        .put("positionMs", pos)
+                        .put("durationMs", Math.max(0L, o.optLong("durationMs", 0L)))
+                        .put("updatedAt", Math.max(0L, o.optLong("updatedAt", 0L))));
+            }
+            editor.putString("progress_meta", meta.toString()).apply();
+
+            JSONArray recent = loadRecentPlayed();
+            for (int i = 0; i < recent.length(); i++) {
+                JSONObject r = recent.optJSONObject(i);
+                if (r == null) continue;
+                String key = r.optString("key", "").trim();
+                JSONObject p = byKey.get(key);
+                if (p == null) {
+                    r.put("pos", 0);
+                } else {
+                    r.put("pos", Math.max(0L, p.optLong("positionMs", 0L)));
+                    long dur = Math.max(0L, p.optLong("durationMs", 0L));
+                    if (dur > 0) r.put("dur", dur);
+                }
+            }
+            playbackPrefs.edit().putString("recent", recent.toString()).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 调用方持有 syncLock。 */
     private JSONObject buildSyncSnapshotLocked() throws Exception {
         JSONArray arr = readHistoryLocked();
         JSONArray sorted = mergeHistoryArrays(arr, null);
-        String theme = prefs != null && prefs.getBoolean("dark_mode", false) ? "dark" : "light";
-        String accent = prefs != null && "pink".equals(prefs.getString("accent_theme", "amber"))
-                ? "pink" : "amber";
-        boolean auto = autoSubtitleEnabled();
-        String hash = safeSettingsHash(theme, accent, auto);
-        long updated = syncPrefs == null ? 0L : Math.max(0L, syncPrefs.getLong("settings_updated_at", 0L));
+        SyncSettingsValues settings = currentLocalSyncSettings();
+        JSONObject defs = callPythonSyncDefs("sync_defs_export");
         return new JSONObject()
                 .put("history", sorted)
-                .put("settings", new JSONObject()
-                        .put("theme", theme)
-                        .put("accentTheme", accent)
-                        .put("autoSubtitles", auto))
-                .put("settingsUpdatedAt", updated)
-                .put("settingsHash", hash);
+                .put("settings", syncSettingsToJson(settings))
+                .put("settingsUpdatedAt", syncPrefs == null ? 0L
+                        : Math.max(0L, syncPrefs.getLong("settings_updated_at", 0L)))
+                .put("settingsHash", safeSettingsHash(settings))
+                .put("subscriptions", mergeSyncSubscriptions(
+                        defs == null ? null : defs.optJSONArray("subscriptions"), null))
+                .put("schedules", mergeSyncSchedules(
+                        defs == null ? null : defs.optJSONArray("schedules"), null))
+                .put("rules", mergeSyncRules(
+                        defs == null ? null : defs.optJSONArray("rules"), null))
+                .put("progress", buildSyncProgressLocked());
     }
 
     /** 调用方持有 syncLock：把合并结果落盘为本地状态（不推进本机设置时间戳）。 */
@@ -9602,25 +10555,44 @@ public class MainActivity extends Activity {
             if (historyPrefs != null)
                 historyPrefs.edit().putString("items", hist.toString()).putBoolean("seeded", true).apply();
             rebuildRecentFromHistoryLocked(hist);
-            JSONObject s = merged.optJSONObject("settings");
-            String theme = normalizeSyncTheme(s == null ? "light" : s.optString("theme", "light"));
-            String accent = normalizeSyncAccent(s == null ? "amber" : s.optString("accentTheme", "amber"));
-            boolean auto = s == null || s.optBoolean("autoSubtitles", true);
+
+            SyncSettingsValues s = readSyncSettings(merged.optJSONObject("settings"));
             if (prefs != null) {
                 prefs.edit()
-                        .putBoolean("dark_mode", "dark".equals(theme))
-                        .putString("accent_theme", accent)
-                        .putBoolean(KEY_AUTO_SUBTITLE, auto)
+                        .putBoolean("dark_mode", "dark".equals(s.theme))
+                        .putString("accent_theme", s.accent)
+                        .putBoolean(KEY_AUTO_SUBTITLE, s.autoSubtitles)
+                        .putString("name_template", s.nameTemplate)
+                        .putInt("parse_ttl", s.parseTtlSeconds)
+                        .putInt("subtitle_delay_ms", s.subtitleDelayMs)
+                        .putFloat("subtitle_font_scale", s.subtitleFontScalePct / 100f)
+                        .putBoolean("subtitle_stroke", s.subtitleStroke)
+                        .putBoolean("subtitle_bg", s.subtitleBg)
+                        .putInt("subtitle_bottom_pct", s.subtitleBottomPct)
                         .apply();
             }
+            if (playbackPrefs != null) {
+                playbackPrefs.edit().putInt("queue_mode", s.queueMode).apply();
+            }
+            darkMode = "dark".equals(s.theme);
+            pinkTheme = "pink".equals(s.accent);
+            subtitleDelayMs = s.subtitleDelayMs;
+            subtitleFontScale = s.subtitleFontScalePct / 100f;
+            subtitleStroke = s.subtitleStroke;
+            subtitleBg = s.subtitleBg;
+            subtitleBottomPct = s.subtitleBottomPct;
+            queueMode = s.queueMode;
+
             String hash = merged.optString("settingsHash", "");
-            if (hash == null || hash.isEmpty()) hash = safeSettingsHash(theme, accent, auto);
+            if (hash == null || hash.isEmpty()) hash = safeSettingsHash(s);
             if (syncPrefs != null) {
                 syncPrefs.edit()
                         .putLong("settings_updated_at", Math.max(0L, merged.optLong("settingsUpdatedAt", 0L)))
                         .putString("settings_hash", hash)
                         .apply();
             }
+            applyParseTtlToPython(s.parseTtlSeconds);
+            applySyncProgressLocked(merged.optJSONArray("progress"));
         } catch (Throwable ignored) { }
     }
 
@@ -9650,19 +10622,28 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
     }
 
-    /** 在 UI 线程把同步后的主题 / 强调色 / 列表刷新到界面。 */
+    /** 在 UI 线程把同步后的主题 / 字幕 / 队列 / 列表刷新到界面。 */
     private void applyMergedSnapshotUi(JSONObject merged) {
         if (merged == null) return;
         try {
-            JSONObject s = merged.optJSONObject("settings");
-            if (s != null) {
-                darkMode = "dark".equals(normalizeSyncTheme(s.optString("theme", "light")));
-                pinkTheme = "pink".equals(normalizeSyncAccent(s.optString("accentTheme", "amber")));
-            }
+            SyncSettingsValues s = readSyncSettings(merged.optJSONObject("settings"));
+            darkMode = "dark".equals(s.theme);
+            pinkTheme = "pink".equals(s.accent);
+            subtitleDelayMs = s.subtitleDelayMs;
+            subtitleFontScale = s.subtitleFontScalePct / 100f;
+            subtitleStroke = s.subtitleStroke;
+            subtitleBg = s.subtitleBg;
+            subtitleBottomPct = s.subtitleBottomPct;
+            queueMode = s.queueMode;
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
             applyTheme();
             updateAccentLabel();
             refreshLocalFilterColors();
+            applySubtitleStyle();
+            updateSubtitleText(currentPlaybackPosition());
+            syncPlaybackService();
+            if (currentPage == PAGE_LOCAL) renderRecentPlayedRow();
+            if (currentPage == PAGE_AUTOMATION) refreshAutomation();
         } catch (Throwable ignored) { }
     }
 
@@ -9675,6 +10656,7 @@ public class MainActivity extends Activity {
                 JSONObject remote = new JSONObject(snapshotJson);
                 JSONObject local = buildSyncSnapshotLocked();
                 JSONObject merged = mergeSyncSnapshots(local, remote);
+                applySyncDefsToMergedLocked(merged, local, remote);
                 applyMergedSnapshotLocked(merged);
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -9711,7 +10693,7 @@ public class MainActivity extends Activity {
         final int gen = ++lanSyncGeneration;
         if (manual && lanStatusText != null) {
             lanStatusText.setVisibility(View.VISIBLE);
-            lanStatusText.setText("正在同步收藏、历史与设置…");
+            lanStatusText.setText("正在同步历史、设置与自动化…");
         }
         new Thread(() -> {
             String localJson = null;
@@ -9725,6 +10707,7 @@ public class MainActivity extends Activity {
                     synchronized (syncLock) {
                         JSONObject parsed = new JSONObject(res);
                         merged = mergeSyncSnapshots(parsed, parsed);
+                        applySyncDefsFromMergedLocked(merged);
                         applyMergedSnapshotLocked(merged);
                     }
                 } catch (Throwable ignored) { merged = null; }
@@ -14601,7 +15584,11 @@ public class MainActivity extends Activity {
                         stepPlayQueue(1, true);
                     } else if (which == 2) {
                         queueMode = (queueMode + 1) % 3;
-                        if (playbackPrefs != null) playbackPrefs.edit().putInt("queue_mode", queueMode).apply();
+                        synchronized (syncLock) {
+                            if (playbackPrefs != null)
+                                playbackPrefs.edit().putInt("queue_mode", queueMode).apply();
+                            touchSyncSettingsLocked();
+                        }
                         Toast.makeText(this, "循环模式：" + queueModeLabel(), Toast.LENGTH_SHORT).show();
                         syncPlaybackService();
                         showQueueDialog();
@@ -14683,14 +15670,114 @@ public class MainActivity extends Activity {
                                       int type, boolean local) {
         if (playbackPrefs == null || source == null || source.isEmpty()) return;
         long usablePos = pos;
-        if (dur <= 0 || pos < 5000 || pos >= dur - 5000) {
+        boolean usable = dur > 0 && pos > 5000 && pos < dur - 5000;
+        if (!usable) {
             usablePos = 0;
             playbackPrefs.edit().remove("pos_" + hashKey(source)).apply();
+            removeProgressMetaEntry(source);
         } else {
             playbackPrefs.edit().putLong("pos_" + hashKey(source), pos).apply();
+            upsertProgressMetaEntry(source, title, pos, dur, System.currentTimeMillis());
         }
         if (type != TYPE_IMAGE) {
             touchRecentPlayed(source, title, type, local, (int) usablePos, dur);
+        }
+    }
+
+    private JSONArray loadProgressMeta() {
+        if (playbackPrefs == null) return new JSONArray();
+        try {
+            String raw = playbackPrefs.getString("progress_meta", "");
+            if (raw == null || raw.isEmpty()) return new JSONArray();
+            return new JSONArray(raw);
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveProgressMeta(JSONArray meta) {
+        if (playbackPrefs == null) return;
+        try {
+            playbackPrefs.edit().putString("progress_meta",
+                    meta == null ? "[]" : meta.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void upsertProgressMetaEntry(String source, String title, long posMs,
+                                         long durMs, long updatedAt) {
+        if (playbackPrefs == null || source == null) return;
+        String key = source.trim();
+        if (key.isEmpty()) return;
+        String t = title == null ? "" : title.trim();
+        if (t.isEmpty()) t = mediaNameFromUrl(source);
+        if (t.isEmpty()) {
+            try { t = new File(source).getName(); } catch (Throwable ignored) { }
+        }
+        t = syncTruncate(t, 200);
+        try {
+            JSONArray meta = loadProgressMeta();
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < meta.length(); i++) {
+                JSONObject o = meta.optJSONObject(i);
+                if (o == null) continue;
+                String existing = o.optString("key", "").trim();
+                if (key.equals(existing)) continue;
+                next.put(o);
+            }
+            next.put(new JSONObject()
+                    .put("key", key)
+                    .put("title", t)
+                    .put("positionMs", Math.max(0L, posMs))
+                    .put("durationMs", Math.max(0L, durMs))
+                    .put("updatedAt", Math.max(0L, updatedAt)));
+            saveProgressMeta(next);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void removeProgressMetaEntry(String source) {
+        if (playbackPrefs == null || source == null) return;
+        String key = source.trim();
+        if (key.isEmpty()) return;
+        try {
+            JSONArray meta = loadProgressMeta();
+            JSONArray next = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < meta.length(); i++) {
+                JSONObject o = meta.optJSONObject(i);
+                if (o == null) { changed = true; continue; }
+                String existing = o.optString("key", "").trim();
+                if (key.equals(existing)) { changed = true; continue; }
+                next.put(o);
+            }
+            if (changed) saveProgressMeta(next);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void migrateProgressMetaKey(String oldPath, String newPath) {
+        if (playbackPrefs == null || oldPath == null || newPath == null) return;
+        String oldKey = oldPath.trim();
+        String newKey = newPath.trim();
+        if (oldKey.isEmpty() || newKey.isEmpty()) return;
+        try {
+            JSONArray meta = loadProgressMeta();
+            JSONArray next = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < meta.length(); i++) {
+                JSONObject o = meta.optJSONObject(i);
+                if (o == null) continue;
+                if (oldKey.equals(o.optString("key", "").trim())) {
+                    o.put("key", newKey);
+                    try { o.put("title", syncTruncate(new File(newPath).getName(), 200)); }
+                    catch (Throwable ignored) { }
+                    changed = true;
+                }
+                next.put(o);
+            }
+            if (changed) saveProgressMeta(next);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -14897,13 +15984,16 @@ public class MainActivity extends Activity {
 
     private void saveSubtitlePrefs() {
         try {
-            prefs.edit()
-                    .putInt("subtitle_delay_ms", subtitleDelayMs)
-                    .putFloat("subtitle_font_scale", subtitleFontScale)
-                    .putBoolean("subtitle_stroke", subtitleStroke)
-                    .putBoolean("subtitle_bg", subtitleBg)
-                    .putInt("subtitle_bottom_pct", subtitleBottomPct)
-                    .apply();
+            synchronized (syncLock) {
+                prefs.edit()
+                        .putInt("subtitle_delay_ms", subtitleDelayMs)
+                        .putFloat("subtitle_font_scale", subtitleFontScale)
+                        .putBoolean("subtitle_stroke", subtitleStroke)
+                        .putBoolean("subtitle_bg", subtitleBg)
+                        .putInt("subtitle_bottom_pct", subtitleBottomPct)
+                        .apply();
+                touchSyncSettingsLocked();
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -16241,6 +17331,7 @@ public class MainActivity extends Activity {
 
     private void migratePlaybackKey(String oldPath, String newPath) {
         if (playbackPrefs == null) return;
+        migrateProgressMetaKey(oldPath, newPath);
         try {
             String oldKey = "pos_" + hashKey(oldPath);
             long pos = playbackPrefs.getLong(oldKey, -1);
@@ -16265,6 +17356,7 @@ public class MainActivity extends Activity {
     private void forgetPlaybackKey(String path) {
         if (playbackPrefs == null || path == null) return;
         playbackPrefs.edit().remove("pos_" + hashKey(path)).apply();
+        removeProgressMetaEntry(path);
         try {
             JSONArray recent = loadRecentPlayed();
             JSONArray next = new JSONArray();

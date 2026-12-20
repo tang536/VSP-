@@ -34,6 +34,10 @@ public sealed class AppServices : IDisposable
         Local = new LocalLibrary();
         Storage = new StorageService();
         Playback = new PlaybackStore();
+        Settings.Playback = Playback;
+        Settings.AutomationDefsExport = Engine.SyncDefsExport;
+        Settings.AutomationDefsMerge = Engine.SyncDefsMerge;
+        Settings.AutomationDefsApply = Engine.SyncDefsApply;
     }
 
     public void Dispose()

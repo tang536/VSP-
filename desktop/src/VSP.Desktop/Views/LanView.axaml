@@ -364,8 +364,8 @@
                                 Command="{Binding LanSyncCommand}"
                                 IsEnabled="{Binding !LanSyncing}"
                                 IsVisible="{Binding CanLanSync}"
-                                ToolTip.Tip="同步收藏、历史与安全设置"
-                                AutomationProperties.Name="同步收藏、历史与安全设置">
+                                ToolTip.Tip="同步收藏、历史、安全设置、播放进度与订阅定时规则"
+                                AutomationProperties.Name="同步收藏、历史、安全设置、播放进度与订阅定时规则">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <PathIcon Data="{StaticResource IconRefresh}" Width="13" Height="13" />
                                 <TextBlock Text="同步" VerticalAlignment="Center" />

@@ -102,10 +102,12 @@ export default function MeNetworkPanel({
   setToast,
   iconBolt,
   iconClose,
+  onConfigImported,
 }: {
   setToast: (msg: string) => void
   iconBolt: ReactNode
   iconClose: ReactNode
+  onConfigImported?: () => void
 }) {
   const [activeProxyUrl, setActiveProxyUrl] = useState('')
   const [proxyDraft, setProxyDraft] = useState('')
@@ -141,6 +143,8 @@ export default function MeNetworkPanel({
   const [tokenScope, setTokenScope] = useState<'read' | 'write'>('read')
   const [newToken, setNewToken] = useState('')
   const [tokenBusy, setTokenBusy] = useState('')
+  const [configBusy, setConfigBusy] = useState(false)
+  const [configError, setConfigError] = useState('')
 
   const refreshConfig = () => {
     return fetch(`${API}/api/config`)
@@ -218,6 +222,60 @@ export default function MeNetworkPanel({
     refreshTokens()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  async function onExportConfig() {
+    setConfigBusy(true)
+    setConfigError('')
+    try {
+      const r = await fetch(`${API}/api/config/export`)
+      if (!r.ok) throw new Error('导出失败')
+      const blob = await r.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      const today = new Date()
+      const stamp = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
+      a.download = `VSP配置-${stamp}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setToast('已导出配置备份（不含 Cookie / 代理 / 令牌）')
+    } catch (e: any) {
+      setConfigError(e?.message || '导出失败')
+    } finally {
+      setConfigBusy(false)
+    }
+  }
+
+  async function onImportConfigFile(file: File | null) {
+    if (!file) return
+    setConfigBusy(true)
+    setConfigError('')
+    try {
+      if (file.size > 4 * 1024 * 1024) throw new Error('配置文件过大')
+      const text = await file.text()
+      const r = await fetch(`${API}/api/config/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: text,
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '导入失败')
+      setToast(
+        `已导入配置：历史 ${data.history ?? 0} 条，收藏 ${data.favorites ?? 0} 条，` +
+        `订阅 ${data.subscriptions ?? 0} 条，定时 ${data.schedules ?? 0} 条，进度 ${data.progress ?? 0} 条`,
+      )
+      refreshConfig()
+      refreshSubscriptions()
+      refreshSchedules()
+      onConfigImported?.()
+    } catch (e: any) {
+      setConfigError(e?.message || '导入失败')
+    } finally {
+      setConfigBusy(false)
+    }
+  }
 
   function toLocalDateTimeInput(ms: number): string {
     const d = new Date(ms)
@@ -741,6 +799,36 @@ export default function MeNetworkPanel({
           支持 Netscape cookies.txt（含 #HttpOnly_ 行）或浏览器导出的 Cookie JSON；
           仅保存在本机数据目录，不回显 Cookie 值，也不会随跨设备同步发送。
         </div>
+      </div>
+    </section>
+
+    <section className="me-section">
+      <h2 className="me-title">配置备份</h2>
+      <div className="sync-card">
+        <div className="sync-hint">
+          导出与跨端同步快照同格式：包含安全设置、解析历史与收藏、播放进度、订阅、定时任务与站点规则；
+          不包含 Cookie、代理、通知渠道、API 令牌与下载路径等本机私有项。导入按合并处理，不会覆盖较新的本机设置。
+        </div>
+        <div className="config-backup-actions">
+          <button className="primary-btn small" disabled={configBusy} onClick={onExportConfig}>
+            {configBusy ? '处理中…' : '导出配置'}
+          </button>
+          <label className={`ghost-btn small config-backup-label ${configBusy ? 'disabled' : ''}`}>
+            导入配置
+            <input
+              type="file"
+              accept=".json,application/json"
+              hidden
+              disabled={configBusy}
+              onChange={e => {
+                const file = e.target.files?.[0] || null
+                e.target.value = ''
+                onImportConfigFile(file)
+              }}
+            />
+          </label>
+        </div>
+        {configError && <div className="sync-error">{configError}</div>}
       </div>
     </section>
 

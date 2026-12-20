@@ -471,6 +471,52 @@ def cmd_cron_validate(expression):
     return 0
 
 
+def cmd_sync_defs_export():
+    try:
+        data = vsp.sync_defs_export()
+    except Exception as e:
+        return _command_error(e)
+    emit(data)
+    return 0
+
+
+def cmd_sync_defs_apply(payload_arg):
+    try:
+        payload = _decode_json_payload(payload_arg)
+        data = vsp.sync_defs_apply(payload)
+    except Exception as e:
+        return _command_error(e)
+    emit(data)
+    return 0
+
+
+def _read_stdin_payload():
+    raw = sys.stdin.buffer.read().decode("utf-8-sig")
+    return json.loads(raw) if raw.strip() else {}
+
+
+def cmd_sync_defs_merge():
+    try:
+        data = _read_stdin_payload()
+        if not isinstance(data, dict):
+            raise Exception("参数格式不正确")
+        result = vsp.sync_defs_merge(data.get("local") or {}, data.get("remote") or {})
+    except Exception as e:
+        return _command_error(e)
+    emit(result)
+    return 0
+
+
+def cmd_sync_defs_apply_stdin():
+    try:
+        data = _read_stdin_payload()
+        result = vsp.sync_defs_apply(data)
+    except Exception as e:
+        return _command_error(e)
+    emit(result)
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
@@ -599,6 +645,16 @@ def main(argv):
         if len(argv) < 3:
             return 64
         return cmd_cron_validate(argv[2])
+    if cmd == "sync-defs-export":
+        return cmd_sync_defs_export()
+    if cmd == "sync-defs-apply":
+        if len(argv) < 3:
+            return 64
+        return cmd_sync_defs_apply(argv[2])
+    if cmd == "sync-defs-merge":
+        return cmd_sync_defs_merge()
+    if cmd == "sync-defs-apply-stdin":
+        return cmd_sync_defs_apply_stdin()
     sys.stderr.write("unknown command: %s\n" % cmd)
     return 64
 
