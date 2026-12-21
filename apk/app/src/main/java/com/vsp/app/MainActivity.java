@@ -187,6 +187,8 @@ public class MainActivity extends Activity {
     private static final int REQ_GALLERY_PERM = 1011;
     private static final int REQ_CONFIG_EXPORT = 1012;
     private static final int REQ_CONFIG_IMPORT = 1013;
+    private static final int REQ_M3U_EXPORT = 1014;
+    private static final int REQ_M3U_IMPORT = 1015;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
@@ -537,9 +539,10 @@ public class MainActivity extends Activity {
     private List<MediaItem> videoFiles = new ArrayList<>();
     private List<File> storageFiles = new ArrayList<>();
     // 存储
-    private TextView stCount, stSize, stCache;
+    private TextView stCount, stSize, stCache, stTrash, stRules;
     private ProgressBar clearCacheProgress, clearAllProgress;
     private TextView btnClearCache, btnClearAll;
+    private String pendingM3uExport = "";
 
     // 观看层（视频 / 音频 / 图片共用：全屏、进度、倍速、音量）
     private VideoView playerVideo;
@@ -3296,6 +3299,13 @@ public class MainActivity extends Activity {
         btnClearCache.setOnClickListener(v -> clearCache());
         btnClearAll.setOnClickListener(v -> clearAllDownloads());
         pageStorage.findViewById(R.id.row_files).setOnClickListener(v -> switchPage(PAGE_FILES));
+        stTrash = pageStorage.findViewById(R.id.st_trash);
+        stRules = pageStorage.findViewById(R.id.st_rules);
+        pageStorage.findViewById(R.id.row_trash).setOnClickListener(v -> showTrashDialog());
+        pageStorage.findViewById(R.id.row_stats).setOnClickListener(v -> showStorageStats());
+        pageStorage.findViewById(R.id.row_duplicates).setOnClickListener(v -> scanDuplicates());
+        pageStorage.findViewById(R.id.row_m3u).setOnClickListener(v -> showM3uDialog());
+        pageStorage.findViewById(R.id.row_rules).setOnClickListener(v -> showRulesDialog());
     }
 
     /**
@@ -7857,7 +7867,7 @@ public class MainActivity extends Activity {
         }
         playerQueueBtn = playerPanel.findViewById(R.id.player_queue);
         if (playerQueueBtn != null) {
-            playerQueueBtn.setOnClickListener(v -> showQueueDialog());
+            playerQueueBtn.setOnClickListener(v -> toggleQueueDrawer());
         }
         playerSleepBtn = playerPanel.findViewById(R.id.player_sleep);
         if (playerSleepBtn != null) {
@@ -8034,49 +8044,67 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 按大小预筛 + SHA-256 精确比对下载目录里的重复文件。 */
+    /** 按大小预筛 + SHA-256 流式比对下载目录里的重复文件，结果可一键移入回收站。 */
     private void scanDuplicates() {
         Toast.makeText(this, "正在扫描重复文件…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
+            final List<List<File>> groups = new ArrayList<>();
+            String error = "";
             try {
-                java.util.Map<Long, java.util.List<File>> bySize = new java.util.HashMap<>();
-                File root = new File(downloadDir);
-                java.util.Deque<File> stack = new java.util.ArrayDeque<>();
-                stack.push(root);
-                while (!stack.isEmpty()) {
-                    File f = stack.pop();
-                    File[] children = f.listFiles();
-                    if (children == null) continue;
-                    for (File c : children) {
-                        if (c.isDirectory()) stack.push(c);
-                        else if (c.isFile() && !c.getName().endsWith(".json"))
-                            bySize.computeIfAbsent(c.length(), k -> new java.util.ArrayList<>()).add(c);
+                List<File> all = new ArrayList<>();
+                collectDownloadFilesAll(downloadRootDir(), all);
+                Map<Long, List<File>> bySize = new HashMap<>();
+                for (File f : all) {
+                    if (f.length() <= 0) continue;
+                    bySize.computeIfAbsent(f.length(), k -> new ArrayList<>()).add(f);
+                }
+                for (List<File> sameSize : bySize.values()) {
+                    if (sameSize.size() < 2) continue;
+                    Map<String, List<File>> byHash = new LinkedHashMap<>();
+                    for (File f : sameSize) {
+                        String hash = sha256OfFile(f);
+                        if (hash.isEmpty()) continue;
+                        byHash.computeIfAbsent(hash, k -> new ArrayList<>()).add(f);
+                    }
+                    for (List<File> dup : byHash.values()) {
+                        if (dup.size() > 1) groups.add(dup);
                     }
                 }
-                int groups = 0, files = 0;
-                for (java.util.List<File> list : bySize.values()) {
-                    if (list.size() < 2) continue;
-                    java.util.Map<String, Integer> hashes = new java.util.HashMap<>();
-                    for (File f : list) {
-                        try {
-                            byte[] bytes = readFileBytes(f);
-                            String hash = android.util.Base64.encodeToString(
-                                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
-                                    android.util.Base64.NO_WRAP);
-                            hashes.put(hash, hashes.getOrDefault(hash, 0) + 1);
-                        } catch (Throwable ignored) { }
-                    }
-                    for (int n : hashes.values()) if (n > 1) { groups++; files += n; }
-                }
-                final int g = groups, n = files;
-                ui.post(() -> Toast.makeText(this,
-                        g == 0 ? "未发现重复文件"
-                               : "发现 " + g + " 组重复文件，共 " + n + " 个文件",
-                        Toast.LENGTH_LONG).show());
+                groups.sort((a, b) -> Long.compare(
+                        b.get(0).length() * (b.size() - 1),
+                        a.get(0).length() * (a.size() - 1)));
             } catch (Throwable t) {
-                ui.post(() -> Toast.makeText(this, "扫描失败：" + t.getMessage(), Toast.LENGTH_SHORT).show());
+                error = t.getMessage() == null ? "扫描失败" : t.getMessage();
             }
+            final String err = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!err.isEmpty()) {
+                    Toast.makeText(this, "扫描失败：" + err, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (groups.isEmpty()) {
+                    Toast.makeText(this, "未发现重复文件", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                showDuplicateGroups(groups);
+            });
         }, "vsp-dup-scan").start();
+    }
+
+    private String sha256OfFile(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] d = md.digest();
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     // ---------------- 主题 ----------------
@@ -9040,6 +9068,21 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_CONFIG_IMPORT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 importConfigBackupUri(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_M3U_EXPORT) {
+            final String payload = pendingM3uExport;
+            pendingM3uExport = "";
+            if (resultCode == RESULT_OK && data != null && data.getData() != null
+                    && payload != null && !payload.isEmpty()) {
+                writeTextToUri(data.getData(), payload, "播放列表已导出");
+            }
+            return;
+        }
+        if (requestCode == REQ_M3U_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                readM3uFromUri(data.getData());
             }
             return;
         }
@@ -12959,9 +13002,9 @@ public class MainActivity extends Activity {
                 preloadSwipeNeighbors();
             }
         }
-        // 本地相册模式（图片 / 视频 / 音频）统一走顶部 + 缩略图 + 操作栏；
-        // 网络视频、单个音频等仍用原来的播放器控制条。
-        if (gallery) {
+        // 图片仍走相册 chrome（缩略图 + 分享 / 信息 / 删除）；视频 / 音频不论从哪里进入
+        // 都只显示播放控制条，不再把相册底栏当成控制条收起后的默认状态。
+        if (gallery && type == TYPE_IMAGE) {
             setInlineBarVisible(false);
             showImageChrome();
         } else if (type == TYPE_VIDEO && !playerFull) {
@@ -12976,6 +13019,7 @@ public class MainActivity extends Activity {
             setInlineBarVisible(false);
             showImageChrome();
         }
+        refreshQueueDrawer();
         if (type != TYPE_IMAGE) syncPlaybackService();
     }
 
@@ -13539,24 +13583,33 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "远程文件无法删除，请先下载到本地", Toast.LENGTH_SHORT).show();
             return;
         }
+        final boolean toTrash = !m.source.startsWith("content://")
+                && isUnderDownloadDir(new File(m.source));
         dialogBuilder()
-                .setTitle("删除文件")
-                .setMessage("确定删除「" + m.name + "」？删除后不可恢复。")
+                .setTitle(toTrash ? "移入回收站" : "删除文件")
+                .setMessage(toTrash
+                        ? "确定将「" + m.name + "」移入回收站？可在 存储管理 → 回收站 恢复。"
+                        : "确定删除「" + m.name + "」？删除后不可恢复。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
+                .setPositiveButton(toTrash ? "移入回收站" : "删除", (d, w) -> {
                     boolean ok;
                     try {
                         if (m.source.startsWith("content://")) {
                             ok = getContentResolver().delete(Uri.parse(m.source), null, null) > 0;
+                        } else if (toTrash) {
+                            ok = moveToTrash(new File(m.source), m.name);
+                            if (ok) forgetPlaybackKey(m.source);
                         } else {
                             ok = new File(m.source).delete();
                         }
                     } catch (Throwable t) {
                         ok = false;
                     }
-                    Toast.makeText(this, ok ? "已删除" : "删除失败（可能没有权限）",
+                    Toast.makeText(this, ok ? (toTrash ? "已移入回收站" : "已删除")
+                                    : "删除失败（可能没有权限）",
                             Toast.LENGTH_SHORT).show();
                     if (ok) {
+                        refreshStorage();
                         exitWatch();
                         localFiles.remove(m);
                         videoFiles.remove(m);
@@ -13581,58 +13634,64 @@ public class MainActivity extends Activity {
             return;
         }
         java.util.List<CharSequence> items = new java.util.ArrayList<>();
-        final int extra;
+        java.util.List<Runnable> actions = new java.util.ArrayList<>();
         if (playerType == TYPE_VIDEO) {
             items.add("保存当前画面");
+            actions.add(this::saveSnapshot);
             items.add("截取 15 秒片段");
-            extra = 2;
-        } else {
-            extra = 0;
+            actions.add(() -> saveClip(15_000_000L));
+        }
+        // 视频 / 音频不再靠点画面唤出相册底栏，本机的分享 / 信息 / 删除收进这里
+        final boolean mediaLocal = watchLocal && playerType != TYPE_IMAGE;
+        if (mediaLocal) {
+            items.add("分享");
+            actions.add(this::shareCurrentMedia);
+            items.add("查看信息");
+            actions.add(this::showCurrentMediaInfo);
         }
         items.add("用其他应用打开");
+        actions.add(() -> {
+            try {
+                MediaItem m = currentWatchItem();
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                String src = watchSource == null ? "" : watchSource;
+                int type = m != null && m.type >= 0 ? m.type : playerType;
+                String mime = type == TYPE_VIDEO ? "video/*"
+                        : type == TYPE_AUDIO ? "audio/*" : "image/*";
+                if (src.startsWith("content://")) {
+                    i.setDataAndType(Uri.parse(src), mime);
+                } else if (src.startsWith("http://") || src.startsWith("https://")) {
+                    i.setDataAndType(Uri.parse(src), mime);
+                } else {
+                    // 本地下载文件同样不能暴露 file://，否则接收方打开即崩
+                    i.setDataAndType(FileProvider.getUriForFile(this,
+                            getPackageName() + ".fileprovider", new File(src)), mime);
+                }
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+            } catch (Throwable t) {
+                Toast.makeText(this, "没有可打开该文件的应用", Toast.LENGTH_SHORT).show();
+            }
+        });
         items.add("重新加载");
+        actions.add(() -> {
+            String src = watchSource;
+            int type = playerType;
+            String title = watchTitle;
+            boolean local = watchLocal;
+            List<MediaItem> sib = watchSiblings;
+            int idx = watchIndex;
+            openPlayer(src, type, title, local, sib, idx);
+        });
+        if (mediaLocal) {
+            items.add("删除");
+            actions.add(this::deleteCurrentMedia);
+        }
         items.add("退出观看");
+        actions.add(this::exitWatch);
         dialogBuilder()
                 .setItems(items.toArray(new CharSequence[0]), (d, picked) -> {
-                    if (picked < extra) {
-                        if (picked == 0) saveSnapshot();
-                        else saveClip(15_000_000L);
-                        return;
-                    }
-                    int which = picked - extra;
-                    if (which == 0) {
-                        try {
-                            MediaItem m = currentWatchItem();
-                            Intent i = new Intent(Intent.ACTION_VIEW);
-                            String src = watchSource == null ? "" : watchSource;
-                            int type = m != null && m.type >= 0 ? m.type : playerType;
-                            String mime = type == TYPE_VIDEO ? "video/*"
-                                    : type == TYPE_AUDIO ? "audio/*" : "image/*";
-                            if (src.startsWith("content://")) {
-                                i.setDataAndType(Uri.parse(src), mime);
-                            } else if (src.startsWith("http://") || src.startsWith("https://")) {
-                                i.setDataAndType(Uri.parse(src), mime);
-                            } else {
-                                // 本地下载文件同样不能暴露 file://，否则接收方打开即崩
-                                i.setDataAndType(FileProvider.getUriForFile(this,
-                                        getPackageName() + ".fileprovider", new File(src)), mime);
-                            }
-                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            startActivity(i);
-                        } catch (Throwable t) {
-                            Toast.makeText(this, "没有可打开该文件的应用", Toast.LENGTH_SHORT).show();
-                        }
-                    } else if (which == 1) {
-                        String src = watchSource;
-                        int type = playerType;
-                        String title = watchTitle;
-                        boolean local = watchLocal;
-                        List<MediaItem> sib = watchSiblings;
-                        int idx = watchIndex;
-                        openPlayer(src, type, title, local, sib, idx);
-                    } else {
-                        exitWatch();
-                    }
+                    if (picked >= 0 && picked < actions.size()) actions.get(picked).run();
                 })
                 .show();
     }
@@ -14766,14 +14825,16 @@ public class MainActivity extends Activity {
                 && watchSiblings != null && !watchSiblings.isEmpty();
     }
 
-    /** 点画面：图片切换相册 chrome；本地视频在「视频控制条」和「相册底栏」之间切换。 */
+    /** 点画面：图片切换相册 chrome；视频 / 音频只展开或收起播放控制条（以及侧边播放列表）。 */
     private void toggleWatchChrome() {
         if (playerType == TYPE_IMAGE) return;
+        if (queueDrawerOpen) {
+            closeQueueDrawer(true);
+            return;
+        }
         if (playerOverlay != null && playerOverlay.getVisibility() == View.VISIBLE) {
             hidePlayerOverlay();
-            if (isGalleryWatch()) showImageChrome();
         } else {
-            if (isGalleryWatch()) hideImageChrome();
             showPlayerOverlay();
         }
     }
@@ -14801,11 +14862,9 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(hideOverlay);
         if (playerOverlay != null) playerOverlay.setVisibility(View.GONE);
         if (playerVolumePop != null) playerVolumePop.setVisibility(View.GONE);
-        // 本地相册里的视频：控制条收起后回到缩略图 / 信息 / 分享 / 删除这一排，
-        // 这样从图片划到视频时底栏不会「消失」。
-        if (isGalleryWatch() && playerType != TYPE_IMAGE) {
-            showImageChrome();
-            return;
+        // 本地相册里的视频 / 音频：控制条收起就是收起，不再自动弹回底部的分享 / 信息 / 删除栏
+        if (isGalleryWatch() && playerType != TYPE_IMAGE && playerImgBar != null) {
+            playerImgBar.setVisibility(View.GONE);
         }
         setHeaderVisible(false);
         // 预览态收起控制条后，把全屏播放按钮放回来；相册模式下不显示，避免压住缩略图
@@ -15104,6 +15163,7 @@ public class MainActivity extends Activity {
     /** 退出观看：停播、还原方向与系统栏、收起观看层 */
     private void exitWatch() {
         if (playerPanel == null) return;
+        closeQueueDrawer(false);
         try {
             hideStageCoverNow();
             // 先清掉定时和队列，再停播放器，避免停止过程中又被同步成“正在播放”
@@ -16264,6 +16324,7 @@ public class MainActivity extends Activity {
     private void playQueueIndex(int idx) {
         if (idx < 0 || idx >= playQueue.size()) return;
         playQueueIndex = idx;
+        refreshQueueDrawer();
         final PlayQueueItem item = playQueue.get(idx);
         if (item.unresolved) {
             if (!pyReady) {
@@ -16429,51 +16490,283 @@ public class MainActivity extends Activity {
         playQueueIndex(next);
     }
 
-    private void showQueueDialog() {
-        if (playQueue.isEmpty()) {
-            dialogBuilder()
-                    .setTitle("播放队列")
-                    .setMessage(playerType == TYPE_IMAGE ? "图片浏览不进入播放队列" : "当前没有播放队列")
-                    .setPositiveButton("好", null)
-                    .show();
+    // ---------------- 播放列表侧边抽屉 ----------------
+    private View queueDrawer, queueDrawerPanel;
+    private android.widget.ListView queueDrawerList;
+    private TextView queueDrawerTitle, queueDrawerSub, queueDrawerMode, queueDrawerEmpty;
+    private QueueDrawerAdapter queueDrawerAdapter;
+    private boolean queueDrawerOpen = false;
+
+    /** 侧边播放列表适配器：直接读写 playQueue，当前播放项高亮。 */
+    private class QueueDrawerAdapter extends android.widget.BaseAdapter {
+        @Override
+        public int getCount() {
+            return playQueue.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return position >= 0 && position < playQueue.size() ? playQueue.get(position) : null;
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            final int i = position;
+            if (i < 0 || i >= playQueue.size()) return new View(MainActivity.this);
+            PlayQueueItem it = playQueue.get(i);
+            boolean current = i == playQueueIndex;
+
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(4), dp(10));
+            row.setBackgroundColor(current ? P.soft : Color.TRANSPARENT);
+
+            TextView idx = new TextView(MainActivity.this);
+            idx.setText(current ? "▶" : String.valueOf(i + 1));
+            idx.setTextColor(current ? P.accent : P.dim);
+            idx.setTextSize(12);
+            idx.setGravity(Gravity.CENTER);
+            row.addView(idx, new LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(MainActivity.this);
+            String base = it.title == null || it.title.trim().isEmpty()
+                    ? (it.local ? mediaNameFromUrl(it.source) : "未命名") : it.title.trim();
+            title.setText(base);
+            title.setTextColor(current ? P.accentInk : P.text);
+            title.setTextSize(13);
+            title.setMaxLines(2);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(title);
+            TextView sub = new TextView(MainActivity.this);
+            String kind = it.type == TYPE_AUDIO ? "音频" : "视频";
+            sub.setText(current ? "正在播放 · " + kind : (it.local ? "本地" : "网络") + " · " + kind);
+            sub.setTextColor(current ? P.accent : P.dim);
+            sub.setTextSize(11);
+            sub.setSingleLine(true);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView remove = new TextView(MainActivity.this);
+            remove.setText("✕");
+            remove.setTextColor(P.dim);
+            remove.setTextSize(13);
+            remove.setGravity(Gravity.CENTER);
+            remove.setContentDescription("从播放列表移除");
+            remove.setPadding(dp(8), dp(8), dp(8), dp(8));
+            remove.setOnClickListener(v -> removeQueueItem(i));
+            row.addView(remove, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+            row.setOnClickListener(v -> {
+                if (i != playQueueIndex) playQueueIndex(i);
+                closeQueueDrawer(true);
+            });
+            return row;
+        }
+    }
+
+    private void ensureQueueDrawer() {
+        if (queueDrawer != null || playerPanel == null) return;
+        FrameLayout root = new FrameLayout(this);
+        root.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setBackgroundColor(0x99000000);
+        root.setVisibility(View.GONE);
+        root.setClickable(true);
+        root.setOnClickListener(v -> closeQueueDrawer(true));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int panelW = Math.min(dp(320),
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.84f));
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT);
+        plp.gravity = Gravity.END;
+        panel.setLayoutParams(plp);
+        panel.setBackgroundColor(P.card);
+        panel.setClickable(true);
+        panel.setElevation(dp(12));
+
+        // 顶部 / 底部按安全区留白，避免标题压到状态栏或列表被手势条挡住
+        View topPad = new View(this);
+        panel.addView(topPad, new LinearLayout.LayoutParams(1, Math.max(watchInsetTop, dp(12))));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(6), dp(8), dp(6));
+        queueDrawerTitle = new TextView(this);
+        queueDrawerTitle.setText("播放列表");
+        queueDrawerTitle.setTextColor(P.text);
+        queueDrawerTitle.setTextSize(16);
+        queueDrawerTitle.getPaint().setFakeBoldText(true);
+        header.addView(queueDrawerTitle);
+        queueDrawerSub = new TextView(this);
+        queueDrawerSub.setTextColor(P.dim);
+        queueDrawerSub.setTextSize(11);
+        queueDrawerSub.setPadding(dp(8), 0, 0, 0);
+        header.addView(queueDrawerSub, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextColor(P.dim);
+        close.setTextSize(15);
+        close.setGravity(Gravity.CENTER);
+        close.setContentDescription("关闭播放列表");
+        close.setPadding(dp(10), dp(8), dp(10), dp(8));
+        close.setOnClickListener(v -> closeQueueDrawer(true));
+        header.addView(close, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        panel.addView(header);
+
+        queueDrawerMode = new TextView(this);
+        queueDrawerMode.setTextColor(P.accent);
+        queueDrawerMode.setTextSize(12);
+        queueDrawerMode.setPadding(dp(16), dp(4), dp(16), dp(10));
+        queueDrawerMode.setContentDescription("切换循环模式");
+        queueDrawerMode.setOnClickListener(v -> cycleQueueMode());
+        panel.addView(queueDrawerMode);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(P.divider);
+        panel.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        FrameLayout listWrap = new FrameLayout(this);
+        queueDrawerList = new android.widget.ListView(this);
+        queueDrawerList.setDivider(null);
+        queueDrawerList.setDividerHeight(0);
+        queueDrawerList.setSelector(android.R.color.transparent);
+        queueDrawerList.setVerticalScrollBarEnabled(true);
+        queueDrawerAdapter = new QueueDrawerAdapter();
+        queueDrawerList.setAdapter(queueDrawerAdapter);
+        listWrap.addView(queueDrawerList, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        queueDrawerEmpty = new TextView(this);
+        queueDrawerEmpty.setText("播放列表为空");
+        queueDrawerEmpty.setTextColor(P.dim);
+        queueDrawerEmpty.setTextSize(13);
+        queueDrawerEmpty.setGravity(Gravity.CENTER);
+        queueDrawerEmpty.setVisibility(View.GONE);
+        listWrap.addView(queueDrawerEmpty, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        panel.addView(listWrap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View bottomPad = new View(this);
+        panel.addView(bottomPad, new LinearLayout.LayoutParams(1, Math.max(watchInsetBottom, dp(8))));
+
+        root.addView(panel);
+        ((ViewGroup) playerPanel).addView(root);
+        queueDrawer = root;
+        queueDrawerPanel = panel;
+    }
+
+    private void refreshQueueDrawer() {
+        if (queueDrawer == null || queueDrawerAdapter == null) return;
+        if (queueDrawerPanel != null) queueDrawerPanel.setBackgroundColor(P.card);
+        if (queueDrawerTitle != null) queueDrawerTitle.setTextColor(P.text);
+        if (queueDrawerEmpty != null) queueDrawerEmpty.setTextColor(P.dim);
+        boolean empty = playQueue.isEmpty();
+        if (queueDrawerList != null) queueDrawerList.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (queueDrawerEmpty != null) queueDrawerEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (queueDrawerSub != null) {
+            queueDrawerSub.setText(empty ? "" : (Math.max(0, playQueueIndex) + 1) + " / " + playQueue.size());
+        }
+        if (queueDrawerMode != null) {
+            queueDrawerMode.setTextColor(P.accent);
+            queueDrawerMode.setText("循环模式：" + queueModeLabel() + "  ⇄");
+        }
+        queueDrawerAdapter.notifyDataSetChanged();
+    }
+
+    private void cycleQueueMode() {
+        queueMode = (queueMode + 1) % 3;
+        synchronized (syncLock) {
+            if (playbackPrefs != null) playbackPrefs.edit().putInt("queue_mode", queueMode).apply();
+            touchSyncSettingsLocked();
+        }
+        refreshQueueDrawer();
+        Toast.makeText(this, "循环模式：" + queueModeLabel(), Toast.LENGTH_SHORT).show();
+        syncPlaybackService();
+    }
+
+    private void toggleQueueDrawer() {
+        if (queueDrawerOpen) closeQueueDrawer(true);
+        else openQueueDrawer();
+    }
+
+    private void openQueueDrawer() {
+        if (playerType == TYPE_IMAGE) {
+            Toast.makeText(this, "图片浏览不进入播放列表", Toast.LENGTH_SHORT).show();
             return;
         }
-        List<String> labels = new ArrayList<>();
-        labels.add("⏮ 上一条");
-        labels.add("⏭ 下一条");
-        labels.add("循环模式：" + queueModeLabel() + "（点击切换）");
-        int shown = Math.min(playQueue.size(), 200);
-        for (int i = 0; i < shown; i++) {
-            PlayQueueItem it = playQueue.get(i);
-            String base = it.title == null || it.title.trim().isEmpty()
-                    ? (it.local ? mediaNameFromUrl(it.source) : "未命名") : it.title;
-            String prefix = i == playQueueIndex ? "▶ " : (i + 1) + ". ";
-            labels.add(prefix + shortQueueTitle(base));
+        ensureQueueDrawer();
+        if (queueDrawer == null) return;
+        refreshQueueDrawer();
+        if (queueDrawerOpen) return;
+        queueDrawerOpen = true;
+        showPlayerOverlay();
+        queueDrawer.setVisibility(View.VISIBLE);
+        queueDrawer.setAlpha(0f);
+        queueDrawer.animate().alpha(1f).setDuration(160).start();
+        int w = queueDrawerPanel.getWidth() > 0 ? queueDrawerPanel.getWidth() : dp(320);
+        queueDrawerPanel.setTranslationX(w);
+        queueDrawerPanel.animate().translationX(0f).setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+
+    private void closeQueueDrawer(boolean animate) {
+        if (!queueDrawerOpen || queueDrawer == null) return;
+        queueDrawerOpen = false;
+        queueDrawer.animate().cancel();
+        queueDrawerPanel.animate().cancel();
+        if (!animate) {
+            queueDrawer.setVisibility(View.GONE);
+            queueDrawer.setAlpha(1f);
+            queueDrawerPanel.setTranslationX(0f);
+            return;
         }
-        dialogBuilder()
-                .setTitle("播放队列 " + (playQueueIndex + 1) + "/" + playQueue.size())
-                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which == 0) {
-                        stepPlayQueue(-1, true);
-                    } else if (which == 1) {
-                        stepPlayQueue(1, true);
-                    } else if (which == 2) {
-                        queueMode = (queueMode + 1) % 3;
-                        synchronized (syncLock) {
-                            if (playbackPrefs != null)
-                                playbackPrefs.edit().putInt("queue_mode", queueMode).apply();
-                            touchSyncSettingsLocked();
-                        }
-                        Toast.makeText(this, "循环模式：" + queueModeLabel(), Toast.LENGTH_SHORT).show();
-                        syncPlaybackService();
-                        showQueueDialog();
-                    } else {
-                        int target = which - 3;
-                        if (target != playQueueIndex) playQueueIndex(target);
+        int w = queueDrawerPanel.getWidth() > 0 ? queueDrawerPanel.getWidth() : dp(320);
+        queueDrawer.animate().alpha(0f).setDuration(160).start();
+        queueDrawerPanel.animate().translationX(w).setDuration(180)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(() -> {
+                    if (!queueDrawerOpen && queueDrawer != null) {
+                        queueDrawer.setVisibility(View.GONE);
+                        queueDrawer.setAlpha(1f);
+                        queueDrawerPanel.setTranslationX(0f);
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                }).start();
+    }
+
+    private void removeQueueItem(int index) {
+        if (index < 0 || index >= playQueue.size()) return;
+        boolean removingCurrent = index == playQueueIndex;
+        playQueue.remove(index);
+        if (playQueue.isEmpty()) {
+            playQueueIndex = -1;
+            refreshQueueDrawer();
+            Toast.makeText(this, "播放列表已清空", Toast.LENGTH_SHORT).show();
+            syncPlaybackService();
+            return;
+        }
+        if (index < playQueueIndex) {
+            playQueueIndex--;
+            refreshQueueDrawer();
+            return;
+        }
+        if (removingCurrent) {
+            int next = Math.min(index, playQueue.size() - 1);
+            playQueueIndex = next;
+            refreshQueueDrawer();
+            playQueueIndex(next);
+            return;
+        }
+        refreshQueueDrawer();
+        syncPlaybackService();
     }
 
     private String queueModeLabel() {
@@ -18183,22 +18476,23 @@ public class MainActivity extends Activity {
         }
         if (files.size() > 6) sb.append("\n… 以及另外 ").append(files.size() - 6).append(" 个文件");
         dialogBuilder()
-                .setTitle("删除 " + files.size() + " 个文件")
-                .setMessage("删除后无法恢复，确定继续吗？\n\n" + sb)
-                .setPositiveButton("删除", (d, which) -> {
-                    int deleted = 0;
+                .setTitle("移入回收站 " + files.size() + " 个文件")
+                .setMessage("移入回收站后可在 存储管理 → 回收站 恢复。\n\n" + sb)
+                .setPositiveButton("移入回收站", (d, which) -> {
+                    int moved = 0;
                     for (File f : files) {
                         try {
-                            if (f.delete()) {
+                            if (moveToTrash(f, "")) {
                                 forgetPlaybackKey(f.getAbsolutePath());
-                                deleted++;
+                                moved++;
                             }
                         } catch (Throwable ignored) {
                         }
                     }
                     refreshStorage();
                     renderRecentPlayedRow();
-                    Toast.makeText(this, "已删除 " + deleted + " 个文件", Toast.LENGTH_SHORT).show();
+                    if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+                    Toast.makeText(this, "已移入回收站 " + moved + " 个文件", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -18254,13 +18548,39 @@ public class MainActivity extends Activity {
             long cacheBytes = dirSize(getCacheDir());
             File extCache = getExternalCacheDir();
             if (extCache != null) cacheBytes += dirSize(extCache);
+            // 回收站也占着应用存储，一并计入占用空间
+            List<TrashEntry> trashed = listTrash();
+            long trashBytes = 0;
+            for (TrashEntry e : trashed) trashBytes += e.size;
+            final int trashCount = trashed.size();
+            final long trashSize = trashBytes;
             final long cache = cacheBytes;
-            final long used = total + cacheBytes;
+            final long used = total + cacheBytes + trashBytes;
+            String ruleText = "";
+            if (pyReady && py != null) {
+                try {
+                    String raw = py.getModule("json").callAttr("dumps",
+                            py.getModule("vsp").callAttr("describe_rules")).toString();
+                    JSONArray arr = new JSONArray(raw);
+                    int custom = 0;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o != null && !o.optBoolean("builtin", false)) custom++;
+                    }
+                    ruleText = arr.length() + " 条" + (custom > 0 ? " · 自定义 " + custom : "");
+                } catch (Throwable ignored) {
+                }
+            }
+            final String ruleSummary = ruleText;
             ui.post(() -> {
                 storageFiles = files;
                 stCount.setText(files.size() + " 个");
                 stSize.setText(humanSize(used));
                 stCache.setText(humanSize(cache));
+                if (stTrash != null) {
+                    stTrash.setText(trashCount + " 个" + (trashCount > 0 ? " · " + humanSize(trashSize) : ""));
+                }
+                if (stRules != null && !ruleSummary.isEmpty()) stRules.setText(ruleSummary);
                 if (currentPage == PAGE_FILES) renderFilesPage(files);
             });
         }, "vsp-storage").start();
@@ -18344,18 +18664,21 @@ public class MainActivity extends Activity {
     private void clearAllDownloads() {
         dialogBuilder()
                 .setTitle("清空全部下载")
-                .setMessage("将删除下载目录中的所有文件，此操作不可恢复。")
+                .setMessage("将把下载目录中的所有文件移入回收站，可在 存储管理 → 回收站 恢复。")
                 .setPositiveButton("清空", (d, w) -> {
                     setStorageBusy(false, true);
                     new Thread(() -> {
                         int n = 0;
                         for (File f : listDownloadFiles()) {
-                            if (f.delete()) n++;
+                            if (moveToTrash(f, "")) {
+                                forgetPlaybackKey(f.getAbsolutePath());
+                                n++;
+                            }
                         }
                         final int count = n;
                         ui.post(() -> {
                             setStorageBusy(false, false);
-                            Toast.makeText(this, "已删除 " + count + " 个文件", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "已移入回收站 " + count + " 个文件", Toast.LENGTH_SHORT).show();
                             refreshStorage();
                             if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
                         });
@@ -18367,16 +18690,823 @@ public class MainActivity extends Activity {
 
     private void deleteStorageFile(File f) {
         dialogBuilder()
-                .setTitle("删除文件")
-                .setMessage(f.getName())
-                .setPositiveButton("删除", (d, w) -> {
-                    boolean ok = f.delete();
-                    Toast.makeText(this, ok ? "已删除" : "删除失败", Toast.LENGTH_SHORT).show();
+                .setTitle("移入回收站")
+                .setMessage(f.getName() + "\n\n可在 存储管理 → 回收站 中恢复。")
+                .setPositiveButton("移入回收站", (d, w) -> {
+                    boolean ok = moveToTrash(f, "");
+                    if (ok) forgetPlaybackKey(f.getAbsolutePath());
+                    Toast.makeText(this, ok ? "已移入回收站" : "操作失败", Toast.LENGTH_SHORT).show();
                     refreshStorage();
                     if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+                    renderRecentPlayedRow();
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    // ---------------- 回收站 / 空间统计 / 重复清理 / M3U / 解析规则 ----------------
+
+    private static final class TrashEntry {
+        String id, fileName, originalPath, title;
+        long size, deletedAt;
+        File file, dir;
+    }
+
+    private static final Set<String> M3U_MEDIA_EXTS = new HashSet<>(java.util.Arrays.asList(
+            ".mp4", ".mkv", ".webm", ".flv", ".mov", ".m4v", ".avi", ".ts", ".mpg", ".mpeg",
+            ".mp3", ".m4a", ".flac", ".wav", ".aac", ".ogg", ".opus", ".wma",
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"));
+
+    private File trashDir() {
+        return new File(getFilesDir(), "trash");
+    }
+
+    private File downloadRootDir() {
+        String dir = downloadDir;
+        if (dir == null || dir.isEmpty()) {
+            File ext = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (ext != null) dir = new File(ext, "VSP解析").getAbsolutePath();
+        }
+        return dir == null || dir.isEmpty() ? null : new File(dir);
+    }
+
+    private boolean isUnderDownloadDir(File f) {
+        if (f == null) return false;
+        try {
+            File root = downloadRootDir();
+            if (root == null) return false;
+            String r = root.getCanonicalPath();
+            if (!r.endsWith(File.separator)) r += File.separator;
+            return f.getCanonicalPath().startsWith(r);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String extOf(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    private void collectDownloadFilesAll(File dir, List<File> out) {
+        if (dir == null) return;
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) {
+                if ("trash".equals(f.getName())) continue;
+                collectDownloadFilesAll(f, out);
+            } else if (f.isFile() && !isInternalDownloadFile(f)) {
+                out.add(f);
+            }
+        }
+    }
+
+    private List<TrashEntry> listTrash() {
+        List<TrashEntry> out = new ArrayList<>();
+        File root = trashDir();
+        File[] dirs = root.listFiles();
+        if (dirs == null) return out;
+        for (File d : dirs) {
+            if (!d.isDirectory()) continue;
+            try {
+                File metaFile = new File(d, "meta.json");
+                if (!metaFile.exists()) continue;
+                JSONObject o = new JSONObject(new String(readFileBytes(metaFile),
+                        java.nio.charset.StandardCharsets.UTF_8));
+                TrashEntry e = new TrashEntry();
+                e.id = o.optString("id", "");
+                e.fileName = o.optString("fileName", "");
+                e.originalPath = o.optString("originalPath", "");
+                e.title = o.optString("title", "");
+                e.size = o.optLong("size", 0);
+                e.deletedAt = o.optLong("deletedAt", 0);
+                if (e.id.isEmpty() || e.fileName.isEmpty()) continue;
+                e.dir = d;
+                e.file = new File(d, e.fileName);
+                if (!e.file.exists()) continue;
+                e.size = e.file.length();
+                out.add(e);
+            } catch (Throwable ignored) {
+            }
+        }
+        out.sort((a, b) -> Long.compare(b.deletedAt, a.deletedAt));
+        return out;
+    }
+
+    private boolean moveFile(File src, File dest) {
+        if (src == null || dest == null || !src.isFile()) return false;
+        try {
+            if (src.renameTo(dest) && dest.exists()) return true;
+        } catch (Throwable ignored) {
+        }
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.getFD().sync();
+        } catch (Throwable t) {
+            try { dest.delete(); } catch (Throwable ignored) { }
+            return false;
+        }
+        if (!src.delete()) {
+            try { dest.delete(); } catch (Throwable ignored) { }
+            return false;
+        }
+        return true;
+    }
+
+    private boolean moveToTrash(File f, String title) {
+        if (f == null || !f.isFile()) return false;
+        try {
+            File root = trashDir();
+            if (!root.exists() && !root.mkdirs()) return false;
+            String id = System.currentTimeMillis() + "-"
+                    + java.util.UUID.randomUUID().toString().substring(0, 8);
+            File dir = new File(root, id);
+            if (!dir.mkdirs()) return false;
+            File dest = new File(dir, f.getName());
+            if (!moveFile(f, dest)) {
+                deleteChildren(dir);
+                dir.delete();
+                return false;
+            }
+            JSONObject meta = new JSONObject();
+            meta.put("id", id);
+            meta.put("fileName", f.getName());
+            meta.put("originalPath", f.getAbsolutePath());
+            meta.put("size", dest.length());
+            meta.put("title", title == null ? "" : title);
+            meta.put("deletedAt", System.currentTimeMillis());
+            try (FileOutputStream mf = new FileOutputStream(new File(dir, "meta.json"))) {
+                mf.write(meta.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w("VSP", "移入回收站失败 " + f, t);
+            return false;
+        }
+    }
+
+    private String restoreTrashEntry(TrashEntry e) {
+        if (e == null || e.file == null || !e.file.exists()) return "";
+        try {
+            File target = new File(e.originalPath == null ? "" : e.originalPath);
+            File parent = target.getParentFile();
+            if (parent == null) return "";
+            if (!parent.exists()) parent.mkdirs();
+            if (target.exists()) {
+                String name = target.getName();
+                String stem = name, ext = "";
+                int dot = name.lastIndexOf('.');
+                if (dot > 0) {
+                    stem = name.substring(0, dot);
+                    ext = name.substring(dot);
+                }
+                int n = 1;
+                while (target.exists()) {
+                    target = new File(parent, stem + " (恢复 " + (n++) + ")" + ext);
+                }
+            }
+            if (!moveFile(e.file, target) || !target.exists()) return "";
+            try {
+                File meta = new File(e.dir, "meta.json");
+                if (meta.exists()) meta.delete();
+                e.dir.delete();
+            } catch (Throwable ignored) {
+            }
+            return target.getAbsolutePath();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private boolean deleteTrashEntry(TrashEntry e) {
+        if (e == null || e.dir == null) return false;
+        try {
+            deleteChildren(e.dir);
+            File meta = new File(e.dir, "meta.json");
+            if (meta.exists()) meta.delete();
+            return e.dir.delete() || !e.dir.exists();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private String formatDateTime(long ts) {
+        try {
+            return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(new java.util.Date(ts));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void showTrashDialog() {
+        new Thread(() -> {
+            final List<TrashEntry> entries = listTrash();
+            long total = 0;
+            for (TrashEntry e : entries) total += e.size;
+            final long totalSize = total;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (entries.isEmpty()) {
+                    dialogBuilder()
+                            .setTitle("回收站")
+                            .setMessage("回收站是空的。删除的下载文件会先移到这里，可以恢复或永久删除。")
+                            .setPositiveButton("好", null)
+                            .show();
+                    return;
+                }
+                CharSequence[] labels = new CharSequence[entries.size()];
+                for (int i = 0; i < entries.size(); i++) {
+                    TrashEntry e = entries.get(i);
+                    String name = e.fileName.length() > 26
+                            ? e.fileName.substring(0, 26) + "…" : e.fileName;
+                    labels[i] = name + "  ·  " + humanSize(e.size);
+                }
+                AlertDialog dlg = dialogBuilder()
+                        .setTitle("回收站 " + entries.size() + " 个 · " + humanSize(totalSize))
+                        .setItems(labels, (d, which) -> {
+                            if (which >= 0 && which < entries.size()) {
+                                showTrashEntryActions(entries.get(which));
+                            }
+                        })
+                        .setPositiveButton("清空回收站", null)
+                        .setNegativeButton("关闭", null)
+                        .create();
+                dlg.show();
+                styleDialogPanel(dlg);
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(v -> confirmEmptyTrash(dlg));
+            });
+        }, "vsp-trash").start();
+    }
+
+    private void showTrashEntryActions(final TrashEntry e) {
+        dialogBuilder()
+                .setTitle(e.fileName)
+                .setMessage("大小：" + humanSize(e.size)
+                        + "\n删除时间：" + formatDateTime(e.deletedAt)
+                        + "\n原位置：" + (e.originalPath == null ? "" : e.originalPath))
+                .setPositiveButton("恢复", (d, w) -> new Thread(() -> {
+                    final String restored = restoreTrashEntry(e);
+                    final boolean ok = !restored.isEmpty();
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, ok ? "已恢复到原位置" : "恢复失败",
+                                Toast.LENGTH_SHORT).show();
+                        refreshStorage();
+                        if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+                        renderRecentPlayedRow();
+                    });
+                }, "vsp-trash-restore").start())
+                .setNeutralButton("永久删除", (d, w) -> dialogBuilder()
+                        .setTitle("永久删除")
+                        .setMessage("永久删除后无法恢复：" + e.fileName)
+                        .setPositiveButton("永久删除", (dd, ww) -> new Thread(() -> {
+                            final boolean ok = deleteTrashEntry(e);
+                            ui.post(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                Toast.makeText(this, ok ? "已永久删除" : "删除失败",
+                                        Toast.LENGTH_SHORT).show();
+                                refreshStorage();
+                            });
+                        }, "vsp-trash-del").start())
+                        .setNegativeButton("取消", null)
+                        .show())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmEmptyTrash(final AlertDialog parent) {
+        dialogBuilder()
+                .setTitle("清空回收站")
+                .setMessage("将永久删除回收站中的所有文件，无法恢复。")
+                .setPositiveButton("清空", (d, w) -> new Thread(() -> {
+                    int n = 0;
+                    long freed = 0;
+                    for (TrashEntry e : listTrash()) {
+                        long size = e.size;
+                        if (deleteTrashEntry(e)) {
+                            n++;
+                            freed += size;
+                        }
+                    }
+                    final int count = n;
+                    final long bytes = freed;
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (parent != null && parent.isShowing()) parent.dismiss();
+                        Toast.makeText(this, "已清空 " + count + " 个文件，释放 " + humanSize(bytes),
+                                Toast.LENGTH_SHORT).show();
+                        refreshStorage();
+                    });
+                }, "vsp-trash-empty").start())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showStorageStats() {
+        new Thread(() -> {
+            final StringBuilder sb = new StringBuilder();
+            try {
+                File root = downloadRootDir();
+                List<File> all = new ArrayList<>();
+                collectDownloadFilesAll(root, all);
+                long totalBytes = 0;
+                Map<String, long[]> byExt = new HashMap<>();
+                Map<String, long[]> byFolder = new HashMap<>();
+                String rootPath = root == null ? "" : root.getAbsolutePath();
+                for (File f : all) {
+                    long len = f.length();
+                    totalBytes += len;
+                    String ext = extOf(f.getName());
+                    if (ext.isEmpty()) ext = "（无扩展名）";
+                    long[] ev = byExt.get(ext);
+                    if (ev == null) { ev = new long[2]; byExt.put(ext, ev); }
+                    ev[0] += len;
+                    ev[1]++;
+                    String p = f.getAbsolutePath();
+                    String rel = p.startsWith(rootPath) ? p.substring(rootPath.length()) : f.getName();
+                    if (rel.startsWith(File.separator)) rel = rel.substring(1);
+                    int sep = rel.indexOf(File.separatorChar);
+                    String folder = sep < 0 ? "根目录" : rel.substring(0, sep);
+                    long[] fv = byFolder.get(folder);
+                    if (fv == null) { fv = new long[2]; byFolder.put(folder, fv); }
+                    fv[0] += len;
+                    fv[1]++;
+                }
+                long cacheBytes = dirSize(getCacheDir());
+                File extCache = getExternalCacheDir();
+                if (extCache != null) cacheBytes += dirSize(extCache);
+                List<TrashEntry> trashed = listTrash();
+                long trashBytes = 0;
+                for (TrashEntry e : trashed) trashBytes += e.size;
+
+                sb.append("下载文件：").append(all.size()).append(" 个 · ").append(humanSize(totalBytes)).append('\n');
+                sb.append("缓存：").append(humanSize(cacheBytes)).append('\n');
+                sb.append("回收站：").append(trashed.size()).append(" 个 · ")
+                        .append(humanSize(trashBytes)).append('\n');
+                sb.append("合计占用：").append(humanSize(totalBytes + cacheBytes + trashBytes));
+
+                appendStatsSection(sb, "按文件类型", byExt);
+                if (byFolder.size() > 1 || (byFolder.size() == 1 && !byFolder.containsKey("根目录"))) {
+                    appendStatsSection(sb, "按文件夹", byFolder);
+                }
+            } catch (Throwable t) {
+                sb.append("统计失败：").append(t.getMessage() == null ? "" : t.getMessage());
+            }
+            final String text = sb.toString().trim();
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                dialogBuilder()
+                        .setTitle("空间统计")
+                        .setMessage(text)
+                        .setPositiveButton("好", null)
+                        .show();
+            });
+        }, "vsp-stats").start();
+    }
+
+    private void appendStatsSection(StringBuilder sb, String title, Map<String, long[]> map) {
+        if (map.isEmpty()) return;
+        List<Map.Entry<String, long[]>> list = new ArrayList<>(map.entrySet());
+        list.sort((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]));
+        sb.append("\n\n").append(title);
+        int shown = 0;
+        for (Map.Entry<String, long[]> en : list) {
+            if (shown >= 8) break;
+            sb.append('\n').append(en.getKey()).append("  ")
+                    .append(humanSize(en.getValue()[0])).append(" · ")
+                    .append(en.getValue()[1]).append(" 个");
+            shown++;
+        }
+        if (list.size() > shown) sb.append("\n… 另有 ").append(list.size() - shown).append(" 类");
+    }
+
+    private void showDuplicateGroups(final List<List<File>> groups) {
+        int removable = 0;
+        long freed = 0;
+        for (List<File> g : groups) {
+            for (int i = 1; i < g.size(); i++) {
+                removable++;
+                freed += g.get(i).length();
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        int shownGroups = 0;
+        int shownLines = 0;
+        for (List<File> g : groups) {
+            if (shownGroups >= 6 || shownLines >= 16) break;
+            for (int i = 0; i < g.size() && i < 4; i++) {
+                File f = g.get(i);
+                if (i == 0) sb.append("保留  ").append(shortQueueTitle(f.getName())).append('\n');
+                else sb.append("清理  ").append(shortQueueTitle(f.getName())).append('\n');
+                shownLines++;
+            }
+            if (g.size() > 4) {
+                sb.append("… 同组还有 ").append(g.size() - 4).append(" 个\n");
+            }
+            shownGroups++;
+        }
+        if (groups.size() > shownGroups) {
+            sb.append("… 还有 ").append(groups.size() - shownGroups).append(" 组");
+        }
+        final int count = removable;
+        final long bytes = freed;
+        dialogBuilder()
+                .setTitle("发现 " + groups.size() + " 组重复文件")
+                .setMessage("每组保留第一个文件，其余移入回收站（可恢复）。\n\n" + sb.toString().trim())
+                .setPositiveButton("清理 " + count + " 个", (d, w) -> new Thread(() -> {
+                    int moved = 0;
+                    long size = 0;
+                    for (List<File> g : groups) {
+                        for (int i = 1; i < g.size(); i++) {
+                            File f = g.get(i);
+                            if (!isUnderDownloadDir(f)) continue;
+                            long len = f.length();
+                            if (moveToTrash(f, "重复文件")) {
+                                moved++;
+                                size += len;
+                                forgetPlaybackKey(f.getAbsolutePath());
+                            }
+                        }
+                    }
+                    final int n = moved;
+                    final long freedBytes = size;
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, "已移入回收站 " + n + " 个，释放 " + humanSize(freedBytes),
+                                Toast.LENGTH_LONG).show();
+                        refreshStorage();
+                        if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+                        renderRecentPlayedRow();
+                    });
+                }, "vsp-dup-clean").start())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showM3uDialog() {
+        dialogBuilder()
+                .setTitle("M3U 播放列表")
+                .setItems(new CharSequence[]{"导出到文件", "导入并播放"}, (d, which) -> {
+                    if (which == 0) exportM3u();
+                    else importM3u();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void exportM3u() {
+        new Thread(() -> {
+            List<File> all = new ArrayList<>();
+            collectDownloadFilesAll(downloadRootDir(), all);
+            all.sort((a, b) -> a.getAbsolutePath().compareToIgnoreCase(b.getAbsolutePath()));
+            StringBuilder sb = new StringBuilder("#EXTM3U\n");
+            int count = 0;
+            for (File f : all) {
+                if (!M3U_MEDIA_EXTS.contains(extOf(f.getName()))) continue;
+                String name = f.getName();
+                int dot = name.lastIndexOf('.');
+                if (dot > 0) name = name.substring(0, dot);
+                sb.append("#EXTINF:-1,").append(name).append('\n')
+                        .append(f.getAbsolutePath()).append('\n');
+                count++;
+            }
+            final String content = sb.toString();
+            final int n = count;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (n == 0) {
+                    Toast.makeText(this, "下载目录里没有可导出的媒体文件", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                pendingM3uExport = content;
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("audio/x-mpegurl");
+                    i.putExtra(Intent.EXTRA_TITLE, "VSP播放列表.m3u");
+                    startActivityForResult(i, REQ_M3U_EXPORT);
+                    Toast.makeText(this, "将导出 " + n + " 个媒体条目", Toast.LENGTH_SHORT).show();
+                } catch (Throwable t) {
+                    pendingM3uExport = "";
+                    Toast.makeText(this, "无法打开文件保存界面", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "vsp-m3u-export").start();
+    }
+
+    private void importM3u() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_M3U_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开文件选择界面", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void writeTextToUri(final Uri uri, final String payload, final String okTip) {
+        new Thread(() -> {
+            boolean ok = false;
+            String error = "";
+            try {
+                java.io.OutputStream out = null;
+                try {
+                    out = getContentResolver().openOutputStream(uri, "wt");
+                } catch (Throwable ignored) {
+                }
+                if (out == null) out = getContentResolver().openOutputStream(uri, "w");
+                if (out == null) throw new Exception("无法写入文件");
+                try {
+                    out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                    ok = true;
+                } finally {
+                    out.close();
+                }
+            } catch (Throwable t) {
+                error = t.getMessage() == null ? "写入失败" : t.getMessage();
+            }
+            final boolean done = ok;
+            final String err = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, done ? okTip : "导出失败：" + err, Toast.LENGTH_SHORT).show();
+            });
+        }, "vsp-write-uri").start();
+    }
+
+    private void readM3uFromUri(final Uri uri) {
+        new Thread(() -> {
+            String text = "";
+            String error = "";
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new Exception("无法读取文件");
+                text = readStream(in);
+            } catch (Throwable t) {
+                error = t.getMessage() == null ? "读取失败" : t.getMessage();
+            }
+            final String content = text;
+            final String err = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!err.isEmpty()) {
+                    Toast.makeText(this, "导入失败：" + err, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                List<String> urls = new ArrayList<>();
+                List<String> titles = new ArrayList<>();
+                parseM3uEntries(content, urls, titles);
+                if (urls.isEmpty()) {
+                    Toast.makeText(this, "没有从文件里找到可播放的 http(s) 链接", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                startImportedM3u(urls, titles);
+            });
+        }, "vsp-m3u-import").start();
+    }
+
+    private void parseM3uEntries(String content, List<String> urls, List<String> titles) {
+        if (content == null) return;
+        final java.util.Set<String> seen = new HashSet<>();
+        final java.util.regex.Pattern urlPattern = java.util.regex.Pattern
+                .compile("https?://[^\\s\"'<>]+", java.util.regex.Pattern.CASE_INSENSITIVE);
+        String pendingTitle = "";
+        for (String rawLine : content.split("\n")) {
+            String line = rawLine.trim();
+            while (line.startsWith("\uFEFF")) line = line.substring(1).trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#EXTINF")) {
+                int comma = line.indexOf(',');
+                pendingTitle = comma >= 0 ? line.substring(comma + 1).trim() : "";
+                continue;
+            }
+            if (line.startsWith("#")) continue;
+            int bar = line.indexOf('|');
+            if (bar > 0) line = line.substring(0, bar).trim();
+            java.util.regex.Matcher m = urlPattern.matcher(line);
+            if (!m.find()) {
+                pendingTitle = "";
+                continue;
+            }
+            String url = m.group();
+            while (url.endsWith(",") || url.endsWith(";") || url.endsWith(")")
+                    || url.endsWith("]")) {
+                url = url.substring(0, url.length() - 1);
+            }
+            try {
+                Uri u = Uri.parse(url);
+                String scheme = u.getScheme();
+                if (scheme == null || !(scheme.equalsIgnoreCase("http")
+                        || scheme.equalsIgnoreCase("https"))) {
+                    pendingTitle = "";
+                    continue;
+                }
+            } catch (Throwable t) {
+                pendingTitle = "";
+                continue;
+            }
+            if (!seen.add(url)) {
+                pendingTitle = "";
+                continue;
+            }
+            urls.add(url);
+            titles.add(pendingTitle);
+            pendingTitle = "";
+            if (urls.size() >= 200) break;
+        }
+    }
+
+    private void startImportedM3u(List<String> urls, List<String> titles) {
+        List<PlayQueueItem> built = new ArrayList<>();
+        for (int i = 0; i < urls.size(); i++) {
+            String url = urls.get(i);
+            String t = i < titles.size() ? titles.get(i) : "";
+            if (t == null || t.trim().isEmpty()) t = "第 " + (i + 1) + " 条";
+            int type = TYPE_VIDEO;
+            try {
+                String path = Uri.parse(url).getPath();
+                int g = guessType(path == null ? url : path);
+                if (g == TYPE_AUDIO) type = TYPE_AUDIO;
+            } catch (Throwable ignored) {
+            }
+            PlayQueueItem qi = new PlayQueueItem(url, t, type, false);
+            qi.pageUrl = url;
+            qi.formatId = "";
+            built.add(qi);
+        }
+        closeQueueDrawer(false);
+        playQueue.clear();
+        playQueue.addAll(built);
+        playQueueIndex = 0;
+        Toast.makeText(this, "已导入播放列表：" + built.size() + " 条", Toast.LENGTH_SHORT).show();
+        playQueueIndex(0);
+    }
+
+    private void showRulesDialog() {
+        if (!pyReady || py == null) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            final JSONArray rules = new JSONArray();
+            final JSONArray userRules = new JSONArray();
+            String error = "";
+            try {
+                String raw = py.getModule("json").callAttr("dumps",
+                        py.getModule("vsp").callAttr("describe_rules")).toString();
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    rules.put(o);
+                    if (!o.optBoolean("builtin", false)) userRules.put(o);
+                }
+            } catch (Throwable t) {
+                error = t instanceof Exception ? friendlyError((Exception) t)
+                        : (t.getMessage() == null ? "读取失败" : t.getMessage());
+            }
+            final String err = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!err.isEmpty()) {
+                    Toast.makeText(this, "读取规则失败：" + err, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showRulesDialogUi(rules, userRules);
+            });
+        }, "vsp-rules").start();
+    }
+
+    private void showRulesDialogUi(final JSONArray rules, final JSONArray userRules) {
+        final List<String> labels = new ArrayList<>();
+        final List<String> names = new ArrayList<>();
+        final List<String> hostsAll = new ArrayList<>();
+        final List<Boolean> builtins = new ArrayList<>();
+        for (int i = 0; i < rules.length(); i++) {
+            JSONObject o = rules.optJSONObject(i);
+            if (o == null) continue;
+            boolean builtin = o.optBoolean("builtin", false);
+            JSONArray hosts = o.optJSONArray("hosts");
+            StringBuilder brief = new StringBuilder();
+            StringBuilder all = new StringBuilder();
+            if (hosts != null) {
+                for (int j = 0; j < hosts.length(); j++) {
+                    String h = hosts.optString(j, "");
+                    if (j > 0) {
+                        if (j < 4) brief.append("、");
+                        all.append('\n');
+                    }
+                    if (j < 4) brief.append(h);
+                    all.append(h);
+                }
+                if (hosts.length() > 4) brief.append(" 等 ").append(hosts.length()).append(" 个");
+            }
+            String name = o.optString("name", "custom");
+            names.add((builtin ? "内置 · " : "自定义 · ") + name);
+            labels.add((builtin ? "内置 · " : "自定义 · ") + name + "\n"
+                    + o.optString("kind", "referer") + " · " + brief);
+            hostsAll.add(all.toString());
+            builtins.add(builtin);
+        }
+        int custom = userRules.length();
+        dialogBuilder()
+                .setTitle("解析规则 " + rules.length() + " 条"
+                        + (custom > 0 ? "（自定义 " + custom + "）" : ""))
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which < 0 || which >= labels.size()) return;
+                    if (builtins.get(which)) {
+                        dialogBuilder()
+                                .setTitle(names.get(which))
+                                .setMessage("内置规则只读\n\n适用域名：\n" + hostsAll.get(which))
+                                .setPositiveButton("好", null)
+                                .show();
+                    } else {
+                        showRuleJsonEditor(userRules);
+                    }
+                })
+                .setPositiveButton("编辑自定义规则", (d, w) -> showRuleJsonEditor(userRules))
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showRuleJsonEditor(final JSONArray userRules) {
+        String pretty;
+        try {
+            pretty = userRules == null || userRules.length() == 0 ? "[]" : userRules.toString(2);
+        } catch (Throwable t) {
+            pretty = "[]";
+        }
+        final EditText edit = new EditText(this);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        edit.setTypeface(Typeface.MONOSPACE);
+        edit.setGravity(Gravity.TOP | Gravity.START);
+        edit.setTextColor(P.text);
+        edit.setHintTextColor(P.dim);
+        edit.setTextSize(12);
+        edit.setHint("[{\"name\":\"示例\",\"hosts\":[\"example.com\"],\"kind\":\"referer\","
+                + "\"referer\":\"https://example.com/\"}]");
+        edit.setText(pretty);
+        edit.setBackgroundColor(P.input);
+        edit.setPadding(dp(12), dp(10), dp(12), dp(10));
+        edit.setMinLines(8);
+        edit.setHorizontallyScrolling(false);
+        edit.setVerticalScrollBarEnabled(true);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(6), dp(18), 0);
+        wrap.addView(edit, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+        final AlertDialog dlg = dialogBuilder()
+                .setTitle("自定义规则 JSON")
+                .setView(wrap)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String text = edit.getText() == null ? "" : edit.getText().toString().trim();
+            if (text.isEmpty()) text = "[]";
+            try {
+                JSONArray arr = new JSONArray(text);
+                if (arr.length() > 100) {
+                    Toast.makeText(this, "最多保存 100 条自定义规则", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            } catch (Throwable t) {
+                Toast.makeText(this, "JSON 格式错误：" + t.getMessage(), Toast.LENGTH_LONG).show();
+                return;
+            }
+            final String payload = text;
+            new Thread(() -> {
+                try {
+                    String saved = py.getModule("vsp").callAttr("save_user_rules", payload).toString();
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (dlg.isShowing()) dlg.dismiss();
+                        Toast.makeText(this, "已保存 " + saved + " 条自定义规则",
+                                Toast.LENGTH_SHORT).show();
+                        refreshStorage();
+                    });
+                } catch (Throwable t) {
+                    final String err = t instanceof Exception ? friendlyError((Exception) t)
+                            : (t.getMessage() == null ? "保存失败" : t.getMessage());
+                    ui.post(() -> Toast.makeText(this, "保存失败：" + err, Toast.LENGTH_SHORT).show());
+                }
+            }, "vsp-rules-save").start();
+        });
     }
 
     private String humanSize(long n) {
