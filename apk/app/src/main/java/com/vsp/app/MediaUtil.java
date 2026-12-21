@@ -260,6 +260,111 @@ public final class MediaUtil {
         return cipher.doFinal(data);
     }
 
+    private static void bindSource(MediaExtractor ex, Context ctx, String source) throws java.io.IOException {
+        if (source != null && source.startsWith("content://")) {
+            ex.setDataSource(ctx, Uri.parse(source), null);
+        } else {
+            ex.setDataSource(source);
+        }
+    }
+
+    /**
+     * 无损转换为标准 MP4：把视频轨和音频轨原样重新封装（等价 ffmpeg -c copy，不重编码）。
+     * 适用于 HLS 下载得到的 .ts、.mkv、.flv、.mov 等容器；如果音频编码（如部分 Opus/Vorbis）
+     * 无法装进 MP4，会退化为只封装画面轨的无声 MP4。
+     *
+     * @return 1 = 音视频完整封装；2 = 仅画面（原音频编码不兼容）；0 = 失败
+     */
+    public static int convertToMp4(Context ctx, String source, String outPath) {
+        MediaExtractor vEx = null, aEx = null;
+        MediaMuxer muxer = null;
+        boolean started = false;
+        boolean success = false;
+        try {
+            vEx = new MediaExtractor();
+            bindSource(vEx, ctx, source);
+            int vTrack = -1, aTrack = -1;
+            for (int i = 0; i < vEx.getTrackCount(); i++) {
+                String mime = mimeOf(vEx.getTrackFormat(i));
+                if (mime == null) continue;
+                if (mime.startsWith("video/") && vTrack < 0) vTrack = i;
+                else if (mime.startsWith("audio/") && aTrack < 0) aTrack = i;
+            }
+            if (vTrack < 0) return 0;
+
+            MediaFormat vFmt = vEx.getTrackFormat(vTrack);
+            int rotation = 0;
+            try {
+                if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) {
+                    rotation = vFmt.getInteger(MediaFormat.KEY_ROTATION);
+                }
+            } catch (Throwable ignored) {
+            }
+            vEx.selectTrack(vTrack);
+
+            if (aTrack >= 0) {
+                try {
+                    aEx = new MediaExtractor();
+                    bindSource(aEx, ctx, source);
+                    aEx.selectTrack(aTrack);
+                } catch (Throwable t) {
+                    if (aEx != null) {
+                        try { aEx.release(); } catch (Throwable ignored) { }
+                    }
+                    aEx = null;
+                }
+            }
+
+            muxer = new MediaMuxer(outPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            if (rotation != 0) {
+                try { muxer.setOrientationHint(rotation); } catch (Throwable ignored) { }
+            }
+            int vOut = muxer.addTrack(vFmt);
+            int aOut = -1;
+            int mode = 2;
+            if (aEx != null) {
+                try {
+                    aOut = muxer.addTrack(aEx.getTrackFormat(aTrack));
+                    mode = 1;
+                } catch (Throwable t) {
+                    aOut = -1;
+                    mode = 2;
+                }
+            }
+            muxer.start();
+            started = true;
+
+            ByteBuffer buf = ByteBuffer.allocate(BUF_SIZE);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            copyTrack(vEx, vOut, buf, info, muxer, true);
+            if (aOut >= 0) copyTrack(aEx, aOut, buf, info, muxer, false);
+
+            muxer.stop();
+            started = false;
+            success = new File(outPath).length() > 0;
+            return success ? mode : 0;
+        } catch (Throwable t) {
+            return 0;
+        } finally {
+            if (muxer != null) {
+                try {
+                    if (started) muxer.stop();
+                } catch (Throwable ignored) {
+                }
+                try { muxer.release(); } catch (Throwable ignored) { }
+            }
+            if (aEx != null) {
+                try { aEx.release(); } catch (Throwable ignored) { }
+            }
+            if (vEx != null) {
+                try { vEx.release(); } catch (Throwable ignored) { }
+            }
+            if (!success) {
+                try { new File(outPath).delete(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
     /**
      * 提取音轨：把视频里的音频单独导出成 m4a（同样是 -c copy）。
      *

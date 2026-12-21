@@ -353,11 +353,7 @@ public class DownloadService extends Service {
         } catch (Throwable ignored) {
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
-            }
+            stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {
         }
         foreground = false;
@@ -554,12 +550,16 @@ public class DownloadService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private Notification.Builder newNotificationBuilder(String channel) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return new Notification.Builder(this, channel);
+        return new Notification.Builder(this);
+    }
+
     private Notification buildProgress(int runningCount, int pausedCount, int failedCount,
                                        int percent, String text) {
         int activeCount = runningCount + pausedCount;
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL)
-                : new Notification.Builder(this);
+        Notification.Builder b = newNotificationBuilder(CHANNEL);
         b.setSmallIcon(R.drawable.ic_download)
                 .setContentTitle(activeCount > 0
                         ? "VSP解析 · 下载队列（" + activeCount + " 个任务）"
@@ -572,7 +572,7 @@ public class DownloadService extends Service {
                 .setCategory(Notification.CATEGORY_PROGRESS);
         if (percent >= 0) b.setProgress(100, percent, false);
         else b.setProgress(0, 0, true);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) b.setPriority(Notification.PRIORITY_LOW);
+        // 通知优先级由 NotificationChannel 控制，不再调用已废弃的 setPriority
         if (text != null && text.length() > 24) {
             b.setStyle(new Notification.BigTextStyle().bigText(text));
         }
@@ -635,9 +635,7 @@ public class DownloadService extends Service {
             title = "下载完成";
             text = done + " 个文件已保存，点按查看队列";
         }
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, DONE_CHANNEL)
-                : new Notification.Builder(this);
+        Notification.Builder b = newNotificationBuilder(DONE_CHANNEL);
         b.setSmallIcon(R.drawable.ic_download)
                 .setContentTitle("VSP解析 · " + title)
                 .setContentText(text)
@@ -645,7 +643,6 @@ public class DownloadService extends Service {
                 .setAutoCancel(true)
                 .setWhen(System.currentTimeMillis())
                 .setCategory(Notification.CATEGORY_STATUS);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) b.setPriority(Notification.PRIORITY_DEFAULT);
         Notification.Action openAction = new Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_queue),
                 "打开队列", openQueueIntent(REQ_DONE_OPEN)).build();
@@ -727,11 +724,7 @@ public class DownloadService extends Service {
                 startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } catch (Throwable t) {
                 // 个别 ROM 不认 dataSync 类型，退化成普通前台服务；仍失败则交给外层停止服务。
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                } else {
-                    stopForeground(true);
-                }
+                stopForeground(STOP_FOREGROUND_REMOVE);
                 startForeground(NOTI_ID, n);
             }
         } else {

@@ -186,6 +186,7 @@ public final class LanScreenService extends Service {
     private volatile boolean projectionReady;
 
     @Override
+    @SuppressWarnings("deprecation")
     public int onStartCommand(Intent intent, int flags, int startId) {
         instance = this;
         // onStartCommand 里的任何异常都会直接杀进程：这里统一兜住并转成状态提示。

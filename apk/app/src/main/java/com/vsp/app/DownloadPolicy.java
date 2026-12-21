@@ -95,6 +95,7 @@ final class DownloadPolicy {
     }
 
     /** 是否连着 Wi-Fi / 以太网；系统服务不可用或查询异常时返回 true（不拦截）。 */
+    @SuppressWarnings("deprecation")
     static boolean isOnUnmeteredWifi(Context ctx) {
         if (ctx == null) return true;
         try {

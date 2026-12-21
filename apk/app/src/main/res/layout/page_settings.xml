@@ -6,20 +6,16 @@
     android:orientation="vertical"
     android:tag="bg">
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#ffffff"
-        android:tag="card"
-        android:paddingStart="6dp"
-        android:paddingEnd="14dp">
+        android:layout_height="54dp">
 
         <ImageButton
             android:id="@+id/settings_back"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
@@ -27,17 +23,29 @@
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
 
-        <TextView
-            android:id="@+id/settings_title"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="设置"
-            android:textColor="#1c1c1a"
-            android:tag="text"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:gravity="center">
+            <TextView
+                android:id="@+id/settings_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="设置"
+                android:textColor="#1c1c1a"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <View
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="#FFC400"
+                android:tag="accent_bg" />
+        </LinearLayout>
+    </FrameLayout>
 
     <ScrollView
         android:layout_width="match_parent"
@@ -131,6 +139,58 @@
                         android:layout_marginStart="12dp" />
                     <Switch
                         android:id="@+id/theme_switch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="46dp"
+                    android:background="#e6e5e0"
+                    android:tag="divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_splash"
+                    android:layout_width="match_parent"
+                    android:layout_height="58dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_video"
+                        android:tag="icon"
+                        android:scaleType="fitCenter" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:layout_marginStart="12dp">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="全屏进场动画"
+                            android:textColor="#1c1c1a"
+                            android:tag="text"
+                            android:textSize="15sp" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="启动动画隐藏状态栏与导航栏"
+                            android:textColor="#8b8b85"
+                            android:tag="dim"
+                            android:textSize="11sp"
+                            android:layout_marginTop="2dp" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/splash_switch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
@@ -256,59 +316,6 @@
                         android:layout_marginStart="12dp" />
                     <Switch
                         android:id="@+id/silent_switch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#e6e5e0"
-                    android:tag="divider" />
-
-                <!-- 私有下载目录不会进系统媒体库：下载完成后复制一份到公共相册 -->
-                <LinearLayout
-                    android:id="@+id/row_gallery"
-                    android:layout_width="match_parent"
-                    android:layout_height="58dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_image"
-                        android:tag="icon"
-                        android:scaleType="fitCenter" />
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical"
-                        android:layout_marginStart="12dp">
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="下载后同步到相册"
-                            android:textColor="#1c1c1a"
-                            android:tag="text"
-                            android:textSize="15sp" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="相册 / 视频 App 里直接可见"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp" />
-                    </LinearLayout>
-                    <Switch
-                        android:id="@+id/gallery_switch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>

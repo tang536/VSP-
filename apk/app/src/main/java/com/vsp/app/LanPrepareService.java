@@ -65,7 +65,7 @@ public final class LanPrepareService extends Service {
                 started = true;
             } catch (Throwable ignored) {
                 try {
-                    stopForeground(true);
+                    stopForeground(STOP_FOREGROUND_REMOVE);
                 } catch (Throwable ignored2) {
                 }
             }
@@ -95,7 +95,7 @@ public final class LanPrepareService extends Service {
     private void handleForegroundTimeout() {
         main.removeCallbacks(timeout);
         try {
-            stopForeground(true);
+            stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {
         }
         stopSelf();

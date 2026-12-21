@@ -1,78 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 下载队列：像存储空间一样，从「我的」点入口才打开的新页面；同页展示下载中 + 已完成 -->
+<!-- 下载队列：顶部居中标题 + 分割线；下方分「下载中 / 已完成」两组卡片 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:tag="bg">
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#171a21"
-        android:tag="card"
-        android:paddingStart="10dp"
-        android:paddingEnd="16dp">
+        android:layout_height="54dp">
+
         <ImageButton
             android:id="@+id/dl_back"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="9dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
-        <TextView
+
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="下载队列"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:gravity="center">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="下载队列"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="#FFC400"
+                android:tag="accent_bg" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/dl_clear"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="36dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="8dp"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="清空记录"
             android:textColor="#ffc400"
             android:tag="accent"
             android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:visibility="gone" />
-        <TextView
-            android:id="@+id/dl_count"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text=""
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="12sp" />
-        <!-- 多选时替换底部「全选」，和下载文件页一样放在右上角 -->
+
         <TextView
             android:id="@+id/dl_select_all"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="36dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="8dp"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="全选"
             android:textColor="#e8b400"
             android:tag="accent"
             android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="2dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:visibility="gone" />
-    </LinearLayout>
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/dl_count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="2dp"
+        android:text=""
+        android:textColor="#8b909a"
+        android:tag="dim"
+        android:textSize="11sp" />
 
     <FrameLayout
         android:id="@+id/player_slot"
@@ -88,7 +107,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="16dp">
 
             <TextView
                 android:id="@+id/queue_empty"
@@ -111,9 +133,11 @@
                 android:text="下载中"
                 android:textColor="#e8eaed"
                 android:tag="text"
-                android:textSize="13sp"
+                android:textSize="15sp"
                 android:textStyle="bold"
-                android:paddingBottom="8dp" />
+                android:paddingStart="4dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/downloading_list"
@@ -121,17 +145,48 @@
                 android:layout_height="wrap_content"
                 android:nestedScrollingEnabled="false" />
 
-            <TextView
-                android:id="@+id/queue_done_title"
+            <LinearLayout
+                android:id="@+id/queue_done_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="已完成"
-                android:textColor="#e8eaed"
-                android:tag="text"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:paddingTop="18dp"
-                android:paddingBottom="8dp" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="4dp"
+                android:paddingEnd="2dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/queue_done_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="已完成"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <TextView
+                    android:id="@+id/queue_sort"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp"
+                    android:text="按下载时间降序 ⌄"
+                    android:textColor="#8b909a"
+                    android:tag="dim"
+                    android:textSize="12sp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?android:attr/selectableItemBackgroundBorderless" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/task_list"

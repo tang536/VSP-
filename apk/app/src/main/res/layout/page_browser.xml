@@ -16,56 +16,57 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
-    <!-- 地址栏：仅接受 http(s)，搜索图标触发；左侧是回到全能工具箱的入口 -->
+    <!-- 地址栏：仅接受 http(s)，左侧是回到工具箱的入口，中间圆角地址框，右侧圆形搜索按钮 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:background="#171a21"
-        android:tag="card"
-        android:paddingStart="4dp"
-        android:paddingEnd="10dp"
-        android:paddingTop="8dp"
+        android:tag="bg"
+        android:paddingStart="8dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
         android:paddingBottom="8dp">
 
         <ImageButton
             android:id="@+id/browser_exit"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_back"
             android:scaleType="fitCenter"
             android:padding="9dp"
             android:tag="icon"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回全能工具箱" />
+            android:contentDescription="返回工具箱" />
 
         <EditText
             android:id="@+id/browser_url"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
+            android:layout_marginStart="4dp"
             android:hint="输入网址或搜索"
             android:textColorHint="#8b909a"
             android:textColor="#e8eaed"
-            android:background="#0f1115"
+            android:background="#171a21"
             android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:textSize="13sp"
             android:singleLine="true"
             android:imeOptions="actionSearch"
             android:inputType="textUri" />
 
         <ImageButton
             android:id="@+id/browser_go"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:layout_marginStart="6dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="8dp"
             android:src="@drawable/ic_search"
             android:scaleType="fitCenter"
             android:padding="10dp"
             android:background="#f97316"
-            android:tag="accent_bg"
+            android:tag="accent_circle"
             android:contentDescription="搜索" />
     </LinearLayout>
 

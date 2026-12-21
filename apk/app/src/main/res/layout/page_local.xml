@@ -5,45 +5,55 @@
     android:orientation="vertical"
     android:tag="bg">
 
-    <!-- 子页面标题栏：返回「我的」+ 本机媒体 + 更多 -->
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp">
+        android:layout_height="54dp">
         <ImageButton
             android:id="@+id/local_back"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="9dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
-        <TextView
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="本机媒体"
-            android:textColor="#1c1c1a"
-            android:tag="text"
-            android:textSize="17sp"
-            android:textStyle="bold"
-            android:layout_marginStart="4dp" />
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:gravity="center">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="本机媒体"
+                android:textColor="#1c1c1a"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <View
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="#FFC400"
+                android:tag="accent_bg" />
+        </LinearLayout>
         <ImageButton
             android:id="@+id/local_more"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="4dp"
             android:src="@drawable/ic_more"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="11dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="更多" />
-    </LinearLayout>
+    </FrameLayout>
 
     <!-- 搜索 + 类型筛选：几百个文件时靠它定位 -->
     <LinearLayout

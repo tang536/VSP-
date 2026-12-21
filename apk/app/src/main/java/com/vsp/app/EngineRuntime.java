@@ -2,6 +2,8 @@ package com.vsp.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Environment;
 
 import com.chaquo.python.PyObject;
@@ -59,8 +61,23 @@ final class EngineRuntime {
                 File base = external != null ? external : app.getFilesDir();
                 File privateDir = new File(base, "VSP解析");
                 if (!privateDir.exists()) privateDir.mkdirs();
+                // 下载直接落到公共 Download/VSP解析（相册直接可见，只有一份文件）；
+                // 只有目录可写时才启用，老系统没授权时回落到私有目录。
+                File publicDir = GalleryExporter.publicDownloadDir();
+                boolean legacyStorageOk = Build.VERSION.SDK_INT >= 29
+                        || app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED;
+                boolean publicReady = legacyStorageOk && GalleryExporter.ensureWritable(publicDir);
+                if (publicReady && !prefs.getBoolean("gallery_direct_migrated", false)) {
+                    // 旧版私有下载 + 旧相册副本合并到公共下载目录，去重后只留一份
+                    if (GalleryExporter.migrateLegacy(app, privateDir, publicDir)) {
+                        prefs.edit().putBoolean("gallery_direct_migrated", true).apply();
+                    }
+                }
                 PyObject vsp = py.getModule("vsp");
                 vsp.callAttr("set_private_dir", privateDir.getAbsolutePath());
+                vsp.callAttr("set_state_dir", privateDir.getAbsolutePath());
+                if (publicReady) vsp.callAttr("set_download_dir", publicDir.getAbsolutePath());
                 vsp.callAttr("set_parse_ttl", prefs.getInt("parse_ttl", 600));
                 String proxy = SecretPrefs.loadProxy(prefs, app);
                 String cookie = prefs.getString("parse_cookie", "");

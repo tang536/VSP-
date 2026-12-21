@@ -208,6 +208,7 @@ public class PlaybackService extends Service {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void onCreate() {
         super.onCreate();
         instance = this;
@@ -290,6 +291,7 @@ public class PlaybackService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private boolean requestFocus() {
         if (audioManager == null) return false;
         if (hasAudioFocus) return true;
@@ -304,6 +306,7 @@ public class PlaybackService extends Service {
         return hasAudioFocus;
     }
 
+    @SuppressWarnings("deprecation")
     private void abandonFocus() {
         if (audioManager == null || !hasAudioFocus) return;
         try {
@@ -516,11 +519,15 @@ public class PlaybackService extends Service {
                 + "\u0001" + canPrev + "\u0001" + canNext;
     }
 
+    @SuppressWarnings("deprecation")
+    private Notification.Builder newNotificationBuilder(String channel) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return new Notification.Builder(this, channel);
+        return new Notification.Builder(this);
+    }
+
     private Notification buildNotification() {
         boolean hasSession = session != null;
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL)
-                : new Notification.Builder(this);
+        Notification.Builder b = newNotificationBuilder(CHANNEL);
         String text = sub == null || sub.isEmpty() ? "VSP解析" : sub;
         b.setSmallIcon(R.drawable.ic_music)
                 .setContentTitle(title == null || title.isEmpty() ? "正在播放" : title)
@@ -532,9 +539,6 @@ public class PlaybackService extends Service {
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_TRANSPORT);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
-            b.setPriority(Notification.PRIORITY_LOW);
-
         java.util.List<Integer> compactList = new java.util.ArrayList<>();
         int actionIndex = 0;
         if (canPrev) {
@@ -650,11 +654,7 @@ public class PlaybackService extends Service {
         ducked = false;
         abandonFocus();
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
-            }
+            stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {
         }
         try {

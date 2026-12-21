@@ -60,24 +60,20 @@ final class LanAudioPlayer {
             int min = AudioTrack.getMinBufferSize(rate, channelMask,
                     AudioFormat.ENCODING_PCM_16BIT);
             int bufferBytes = Math.max(min, rate / 50 * channels * 2 * 2); // 40ms 起步
-            if (Build.VERSION.SDK_INT >= 23) {
-                track = new AudioTrack.Builder()
-                        .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                                .build())
-                        .setAudioFormat(new AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(rate)
-                                .setChannelMask(channelMask)
-                                .build())
-                        .setBufferSizeInBytes(bufferBytes)
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build();
-            } else {
-                track = new AudioTrack(AudioManager.STREAM_MUSIC, rate, channelMask,
-                        AudioFormat.ENCODING_PCM_16BIT, bufferBytes, AudioTrack.MODE_STREAM);
-            }
+            // minSdk 24 已高于 AudioTrack.Builder 要求的 API 23，直接走新构造方式
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(channelMask)
+                            .build())
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build();
             track.setVolume(muted ? 0f : 1f);
             track.play();
         } catch (Throwable t) {

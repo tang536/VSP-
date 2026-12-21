@@ -244,7 +244,6 @@ final class LanH264Player {
                 continue;
             }
             if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break;
-            if (outIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) continue;
             if (outIndex < 0) break;
             boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;

@@ -1,13 +1,14 @@
 package com.vsp.app;
 
 import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -15,31 +16,43 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * 把应用私有目录里下好的媒体复制进系统媒体库。
+ * 下载文件直接落在公共 {@code Download/VSP解析} 目录里：系统媒体库 / 相册 / 视频 / 音乐 App
+ * 可以直接看到，不再“私有目录一份 + 相册副本一份”。
  *
- * <p>下载目录位于 {@code Android/data/.../VSP解析}，Android 11+ 的媒体库
- * 不会索引这个目录，相册 / 视频 / 音乐 App 自然看不到刚下好的文件。
- * 这里主动写一份到公共媒体集合（Movies / Music / Pictures），系统相册立即可见。</p>
+ * <p>Android 11+ 允许应用通过直接文件路径读写归属于自己的媒体文件，Download 目录对
+ * 任意扩展名都放行（.part / 字幕 / 临时文件也能正常写入）；Android 10 及以下在授予存储
+ * 权限后同样可写。目录不可写时由宿主回落到私有目录。</p>
  *
- * <p>Android 10+ 走 MediaStore + RELATIVE_PATH + IS_PENDING，不需要任何存储权限；
- * Android 9 及以下没有分区存储，回退成“公共目录复制 + MediaScanner 通知”，
- * 需要 WRITE_EXTERNAL_STORAGE（调用方负责权限）。</p>
+ * <p>升级迁移：旧版私有下载目录里的文件、旧版“同步到相册”复制到 Movies / Music / Pictures
+ * 下的 VSP解析 副本，统一合并进 Download/VSP解析，同名同大小的只保留一份。</p>
  */
 final class GalleryExporter {
 
-    private static final String ALBUM = "VSP解析";
-    private static final String ALBUM_VIDEO = "Movies/" + ALBUM;
-    private static final String ALBUM_AUDIO = "Music/" + ALBUM;
-    private static final String ALBUM_IMAGE = "Pictures/" + ALBUM;
+    static final String ALBUM = "VSP解析";
+    static final String ALBUM_VIDEO = "Movies/" + ALBUM;
+    static final String ALBUM_AUDIO = "Music/" + ALBUM;
+    static final String ALBUM_IMAGE = "Pictures/" + ALBUM;
+
+    private static final String[] LEGACY_STATE_FILES = {
+            "vsp_tasks.json", "vsp_control.json", "vsp_rules.json", "vsp_douyin.json"
+    };
 
     private GalleryExporter() {
     }
 
+    /** 相册可见的下载目录：公共 Download/VSP解析。 */
+    static File publicDownloadDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), ALBUM);
+    }
+
     /** 按扩展名判断媒体类型；字幕、封面描述等文件返回 null，不进相册。 */
     static String mimeOf(String name) {
-        String n = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
         if (n.endsWith(".mp4") || n.endsWith(".m4v")) return "video/mp4";
         if (n.endsWith(".webm")) return "video/webm";
         if (n.endsWith(".mkv")) return "video/x-matroska";
@@ -64,108 +77,311 @@ final class GalleryExporter {
         return null;
     }
 
-    /**
-     * 复制一个文件到公共媒体库。成功返回媒体库 Uri（旧系统返回文件 Uri），
-     * 失败抛异常，调用方决定是否重试 / 提示。
-     */
-    static Uri export(Context ctx, File src) throws Exception {
-        if (src == null || !src.isFile() || src.length() <= 0) {
-            throw new IOException("源文件不存在");
+    /** 目录可写探测；不可写（如旧系统未授权）返回 false，宿主回落到私有目录。 */
+    static boolean ensureWritable(File dir) {
+        if (dir == null) return false;
+        try {
+            if (!dir.exists() && !dir.mkdirs()) return false;
+            File probe = new File(dir, ".vsp_write_test");
+            try (FileOutputStream out = new FileOutputStream(probe)) {
+                out.write(1);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            probe.delete();
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
-        String mime = mimeOf(src.getName());
-        if (mime == null) throw new IOException("不是可入库的媒体文件");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return exportViaMediaStore(ctx, src, mime);
-        }
-        return exportLegacy(ctx, src, mime);
     }
 
-    private static Uri exportViaMediaStore(Context ctx, File src, String mime) throws Exception {
-        ContentResolver cr = ctx.getContentResolver();
-        Uri collection = collectionOf(mime);
-        if (collection == null) throw new IOException("未知媒体类型");
-
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(src.getName()));
-        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, albumOf(mime));
-        // 复制完成前标记为 pending，相册里不会出现半截文件
-        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-
-        Uri uri = cr.insert(collection, values);
-        if (uri == null) throw new IOException("媒体库拒绝写入");
+    /** 把一批公共目录里的媒体文件通知给系统媒体库（相册立即可见）。 */
+    static void scanFiles(Context ctx, List<String> paths) {
+        if (ctx == null || paths == null || paths.isEmpty()) return;
+        List<String> media = new ArrayList<>();
+        for (String p : paths) {
+            if (p == null || p.isEmpty()) continue;
+            if (mimeOf(new File(p).getName()) == null) continue;
+            media.add(p);
+        }
+        if (media.isEmpty()) return;
         try {
-            try (InputStream in = new FileInputStream(src);
-                 OutputStream out = openOutput(cr, uri)) {
-                copy(in, out);
+            MediaScannerConnection.scanFile(ctx.getApplicationContext(),
+                    media.toArray(new String[0]), null, null);
+        } catch (Throwable t) {
+            Log.w("VSP", "通知媒体库失败", t);
+        }
+    }
+
+    static void scanFiles(Context ctx, String... paths) {
+        if (paths == null) return;
+        List<String> list = new ArrayList<>();
+        for (String p : paths) if (p != null && !p.isEmpty()) list.add(p);
+        scanFiles(ctx, list);
+    }
+
+    /**
+     * 升级迁移：旧相册副本 + 旧私有下载合并到公共 Download/VSP解析，同名同大小去重。
+     * 返回 true 表示没有遗留失败项，可以标记迁移完成。
+     */
+    static boolean migrateLegacy(Context ctx, File privateDir, File publicDir) {
+        if (ctx == null || publicDir == null) return false;
+        try {
+            if (!ensureWritable(publicDir)) return false;
+            boolean clean = true;
+            List<String> scanTargets = new ArrayList<>();
+
+            // 1) 旧版“同步到相册”复制到 Movies / Music / Pictures 的副本：搬回统一下载目录并清掉旧媒体库记录
+            String[] legacyTypes = {
+                    Environment.DIRECTORY_MOVIES,
+                    Environment.DIRECTORY_MUSIC,
+                    Environment.DIRECTORY_PICTURES
+            };
+            for (String type : legacyTypes) {
+                File albumDir = new File(Environment.getExternalStoragePublicDirectory(type), ALBUM);
+                if (!albumDir.isDirectory()) continue;
+                if (!migrateLegacyAlbumDir(ctx, albumDir, publicDir, scanTargets)) clean = false;
+                try {
+                    File[] left = albumDir.listFiles();
+                    if (left != null && left.length == 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        albumDir.delete();
+                    }
+                } catch (Throwable ignored) {
+                }
             }
-            ContentValues done = new ContentValues();
-            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            cr.update(uri, done, null, null);
-            return uri;
-        } catch (Exception e) {
+
+            // 2) 旧版私有下载目录（与引擎状态文件混在一起）：只搬用户文件，状态文件原地保留
+            if (privateDir != null && privateDir.isDirectory()
+                    && !samePath(privateDir, publicDir)) {
+                if (!migratePrivateTree(ctx, privateDir, privateDir, publicDir, scanTargets)) clean = false;
+            }
+
+            scanFiles(ctx, scanTargets);
+            return clean;
+        } catch (Throwable t) {
+            Log.w("VSP", "迁移旧下载目录失败", t);
+            return false;
+        }
+    }
+
+    private static boolean migrateLegacyAlbumDir(Context ctx, File dir, File publicDir,
+                                                 List<String> scanTargets) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return false;
+        boolean clean = true;
+        for (File f : fs) {
+            if (f == null || f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) {
+                if (!migrateLegacyAlbumDir(ctx, f, publicDir, scanTargets)) clean = false;
+                try {
+                    File[] left = f.listFiles();
+                    if (left != null && left.length == 0) f.delete();
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (!f.isFile() || f.length() <= 0) continue;
+            String mime = mimeOf(f.getName());
+            if (mime == null) continue;
+            if (!migrateLegacyGalleryFile(ctx, f, publicDir, mime, scanTargets)) clean = false;
+        }
+        return clean;
+    }
+
+    private static boolean migrateLegacyGalleryFile(Context ctx, File src, File publicDir,
+                                                    String mime, List<String> scanTargets) {
+        File dest = new File(publicDir, src.getName());
+        if (dest.exists() && dest.isFile() && dest.length() == src.length() && src.length() > 0) {
+            boolean removed = deleteGallerySource(ctx, src, mime);
+            if (removed) scanTargets.add(dest.getAbsolutePath());
+            return removed;
+        }
+        if (dest.exists()) dest = uniqueFile(publicDir, src.getName());
+        if (!copyFile(src, dest)) return false;
+        boolean removed = deleteGallerySource(ctx, src, mime);
+        if (!removed && src.exists()) {
+            // 旧副本删不掉：回滚新文件，宁可保持原样也不要一式两份
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+            return false;
+        }
+        scanTargets.add(dest.getAbsolutePath());
+        return true;
+    }
+
+    /** 优先走 MediaStore 删除旧相册副本（同步清掉媒体库记录），失败再退回文件删除。 */
+    private static boolean deleteGallerySource(Context ctx, File f, String mime) {
+        if (!f.exists()) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                cr.delete(uri, null, null);
+                ContentResolver cr = ctx.getContentResolver();
+                Uri collection = collectionOf(mime);
+                if (collection != null) {
+                    int deleted = cr.delete(collection,
+                            MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                                    + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                            new String[]{f.getName(), relativeAlbumOf(mime) + "/"});
+                    if (deleted > 0 && !f.exists()) return true;
+                }
             } catch (Throwable ignored) {
             }
-            throw e;
+        }
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        } catch (Throwable ignored) {
+        }
+        if (!f.exists()) return true;
+        // 最后留给 MediaScanner 清理旧记录（文件若已不存在会移除失效条目）
+        try {
+            MediaScannerConnection.scanFile(ctx.getApplicationContext(),
+                    new String[]{f.getAbsolutePath()}, new String[]{mime}, null);
+        } catch (Throwable ignored) {
+        }
+        return !f.exists();
+    }
+
+    private static boolean migratePrivateTree(Context ctx, File root, File dir, File publicDir,
+                                              List<String> scanTargets) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return false;
+        boolean clean = true;
+        for (File f : fs) {
+            if (f == null) continue;
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                // hls_cache 是引擎分片缓存，继续留在私有目录；其余子目录（如归档子目录）跟着搬
+                if ("hls_cache".equals(name) || "trash".equals(name)) continue;
+                if (!migratePrivateTree(ctx, root, f, publicDir, scanTargets)) clean = false;
+                try {
+                    File[] left = f.listFiles();
+                    if (left != null && left.length == 0) f.delete();
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (!f.isFile()) continue;
+            if (isLegacyStateFile(name)) continue;
+            if (f.length() <= 0) {
+                // 空文件没有保留价值（多为残留临时文件）
+                if (!f.delete()) clean = false;
+                continue;
+            }
+            if (legacyGalleryHasCopy(f)) {
+                // 旧相册里已经有一份没搬走的同内容副本：删私有这份，避免两份
+                if (!f.delete()) clean = false;
+                continue;
+            }
+            String rel;
+            try {
+                rel = f.getAbsolutePath().substring(root.getAbsolutePath().length());
+                if (rel.startsWith(File.separator)) rel = rel.substring(1);
+            } catch (Throwable t) {
+                rel = name;
+            }
+            File dest = new File(publicDir, rel);
+            File parent = dest.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (dest.exists() && dest.isFile() && dest.length() == f.length()) {
+                if (!f.delete()) clean = false;
+                scanTargets.add(dest.getAbsolutePath());
+                continue;
+            }
+            if (dest.exists()) dest = uniqueFile(parent != null ? parent : publicDir, dest.getName());
+            if (moveFile(f, dest)) {
+                scanTargets.add(dest.getAbsolutePath());
+            } else {
+                clean = false;
+            }
+        }
+        return clean;
+    }
+
+    private static boolean legacyGalleryHasCopy(File f) {
+        if (f == null) return false;
+        String mime = mimeOf(f.getName());
+        if (mime == null) return false;
+        try {
+            File old = new File(Environment.getExternalStoragePublicDirectory(
+                    mime.startsWith("audio/") ? Environment.DIRECTORY_MUSIC
+                            : mime.startsWith("image/") ? Environment.DIRECTORY_PICTURES
+                            : Environment.DIRECTORY_MOVIES), ALBUM);
+            File candidate = new File(old, f.getName());
+            return candidate.isFile() && candidate.length() == f.length();
+        } catch (Throwable t) {
+            return false;
         }
     }
 
-    private static Uri exportLegacy(Context ctx, File src, String mime) throws Exception {
-        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-            throw new IOException("外部存储不可用");
+    private static boolean isLegacyStateFile(String name) {
+        if (name == null) return false;
+        for (String s : LEGACY_STATE_FILES) {
+            if (s.equals(name) || (name.startsWith(s) && name.endsWith(".tmp"))) return true;
         }
-        File base;
-        if (mime.startsWith("audio/")) {
-            base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
-        } else if (mime.startsWith("image/")) {
-            base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
-        } else {
-            base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+        return "vsp_tasks.json.tmp".equals(name);
+    }
+
+    private static boolean samePath(File a, File b) {
+        try {
+            return a.getCanonicalPath().equals(b.getCanonicalPath());
+        } catch (Throwable t) {
+            return a.getAbsolutePath().equals(b.getAbsolutePath());
         }
-        File dir = new File(base, ALBUM);
-        if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建相册目录");
-        File dst = uniqueFile(dir, safeName(src.getName()));
-        long free = dst.getParentFile() == null ? 0 : dst.getParentFile().getUsableSpace();
-        if (free > 0 && free < src.length() + 8L * 1024 * 1024) {
-            throw new IOException("存储空间不足，无法同步相册");
+    }
+
+    private static boolean moveFile(File src, File dest) {
+        if (src == null || dest == null || !src.isFile()) return false;
+        try {
+            if (src.renameTo(dest) && dest.exists() && !src.exists()) return true;
+        } catch (Throwable ignored) {
         }
+        if (!copyFile(src, dest)) return false;
+        if (!src.delete()) {
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean copyFile(File src, File dest) {
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
         try (InputStream in = new FileInputStream(src);
-             OutputStream out = new FileOutputStream(dst)) {
-            copy(in, out);
-        } catch (Exception e) {
+             FileOutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[128 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            out.getFD().sync();
+            return dest.length() == src.length();
+        } catch (Throwable t) {
             try {
                 //noinspection ResultOfMethodCallIgnored
-                dst.delete();
+                dest.delete();
             } catch (Throwable ignored) {
             }
-            throw e;
+            return false;
         }
-        MediaScannerConnection.scanFile(ctx, new String[]{dst.getAbsolutePath()},
-                new String[]{mime}, null);
-        return Uri.fromFile(dst);
-    }
-
-    private static OutputStream openOutput(ContentResolver cr, Uri uri) throws IOException {
-        OutputStream out = cr.openOutputStream(uri);
-        if (out == null) throw new IOException("无法打开媒体库文件");
-        return out;
     }
 
     private static Uri collectionOf(String mime) {
+        if (mime == null) return null;
         if (mime.startsWith("audio/")) return MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         if (mime.startsWith("image/")) return MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-        return MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        if (mime.startsWith("video/")) return MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        return null;
     }
 
-    private static String albumOf(String mime) {
+    private static String relativeAlbumOf(String mime) {
+        if (mime == null) return ALBUM_VIDEO;
         if (mime.startsWith("audio/")) return ALBUM_AUDIO;
         if (mime.startsWith("image/")) return ALBUM_IMAGE;
         return ALBUM_VIDEO;
     }
 
-    private static File uniqueFile(File dir, String name) {
+    static File uniqueFile(File dir, String name) {
         String safe = safeName(name);
         File f = new File(dir, safe);
         if (!f.exists()) return f;
@@ -185,21 +401,11 @@ final class GalleryExporter {
         String n = name == null ? "" : name.trim();
         n = n.replace('/', '_').replace('\\', '_').replace('\u0000', '_');
         if (n.isEmpty() || ".".equals(n) || "..".equals(n)) n = "VSP_" + System.currentTimeMillis();
-        // 过长的文件名在部分文件系统上会直接失败，保留扩展名截断主体
         if (n.length() > 120) {
             int dot = n.lastIndexOf('.');
             String ext = (dot > 0 && n.length() - dot <= 12) ? n.substring(dot) : "";
             n = n.substring(0, 110) + ext;
         }
         return n;
-    }
-
-    private static void copy(InputStream in, OutputStream out) throws IOException {
-        byte[] buf = new byte[128 * 1024];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            out.write(buf, 0, n);
-        }
-        out.flush();
     }
 }

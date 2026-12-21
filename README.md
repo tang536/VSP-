@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.8.6**（versionCode 11806）｜桌面 **1.7.3**
+当前版本：Android **1.8.7**（versionCode 11807）｜桌面 **1.7.3**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -66,8 +66,9 @@
 
 ### 内置浏览器
 
-- 多窗口，窗口列表用真实网页缩略图，点缩略图直接切换，不用记标题
-- 地址栏、前进后退、主页与窗口管理都是图标按钮
+- Chrome 风格标签页总览：顶部新建标签、标签数量与网格/单列布局切换、搜索标签页；双列站点卡片支持点击切换和单卡关闭，关闭最后一个标签自动退出浏览器
+- 多标签页 WebView 常驻宿主只切换显隐，切换后网页不白屏、保留滚动位置与历史
+- 地址栏、前进后退、主页与窗口管理都是图标按钮；嗅探到的媒体资源点击后弹出「流畅播 / 下载 / 播放」底部操作层
 
 ### Web 端
 

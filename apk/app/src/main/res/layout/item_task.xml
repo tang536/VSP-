@@ -1,51 +1,115 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 下载任务卡片：左侧 16:9 缩略图（角标 / 时长），右侧两行标题与状态、进度行 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:gravity="center_vertical"
     android:background="#171a21"
     android:tag="panel"
     android:padding="10dp"
-    android:layout_marginBottom="6dp">
-    <CheckBox
-        android:id="@+id/t_check"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:buttonTint="#f97316"
-        android:visibility="gone" />
-    <ImageView
-        android:id="@+id/t_thumb"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:scaleType="centerCrop"
-        android:background="#1f232c"
-        android:tag="thumb"
-        android:contentDescription="封面" />
+    android:layout_marginBottom="10dp">
+
+    <FrameLayout
+        android:id="@+id/t_thumb_box"
+        android:layout_width="128dp"
+        android:layout_height="72dp"
+        android:tag="thumb">
+
+        <ImageView
+            android:id="@+id/t_thumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="封面" />
+
+        <ImageView
+            android:id="@+id/t_placeholder_play"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_play"
+            android:alpha="0.85"
+            android:scaleType="fitCenter"
+            android:contentDescription="播放" />
+
+        <TextView
+            android:id="@+id/t_live"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="4dp"
+            android:background="@drawable/bg_live_badge"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="边下边播"
+            android:textColor="#FFFFFF"
+            android:textSize="9sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/t_new"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="4dp"
+            android:background="@drawable/bg_new_badge"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="新"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/t_dur"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="4dp"
+            android:background="@drawable/bg_duration_capsule"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <CheckBox
+            android:id="@+id/t_check"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="2dp"
+            android:buttonTint="#2F7BF6"
+            android:visibility="gone" />
+    </FrameLayout>
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:layout_gravity="center_vertical"
         android:orientation="vertical"
         android:paddingStart="10dp">
+
         <TextView
             android:id="@+id/t_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textColor="#e8eaed"
             android:tag="text"
-            android:textSize="13sp"
-            android:singleLine="true"
-            android:ellipsize="end" />
-        <TextView
-            android:id="@+id/t_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:singleLine="true"
-            android:layout_marginTop="2dp" />
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:lineSpacingExtra="2dp" />
+
         <TextView
             android:id="@+id/t_post"
             android:layout_width="match_parent"
@@ -53,17 +117,19 @@
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="10sp"
-            android:maxLines="3"
+            android:maxLines="2"
             android:ellipsize="end"
             android:layout_marginTop="2dp"
             android:visibility="gone" />
-        <!-- 进度条与「已下载 / 总大小 · 速度」放在同一行，一眼就能对上当前进度 -->
+
         <LinearLayout
+            android:id="@+id/t_active_controls"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:layout_marginTop="6dp">
+            android:layout_marginTop="8dp"
+            android:visibility="gone">
 
             <ProgressBar
                 android:id="@+id/t_progress"
@@ -72,7 +138,70 @@
                 android:layout_height="4dp"
                 android:layout_weight="1"
                 android:max="100"
-                android:progress="0" />
+                android:progress="0"
+                android:progressTint="#2F7BF6"
+                android:progressBackgroundTint="#D8DFF5" />
+
+            <TextView
+                android:id="@+id/t_pause"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="8dp"
+                android:minWidth="56dp"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="暂停"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:background="@drawable/bg_pause_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="暂停、继续或重试" />
+
+            <ImageView
+                android:id="@+id/t_link"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:padding="5dp"
+                android:src="@drawable/ic_link"
+                android:scaleType="fitCenter"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="复制链接" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/t_active_meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/t_meta_row"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/t_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="11sp"
+                android:singleLine="true" />
 
             <TextView
                 android:id="@+id/t_size"
@@ -81,49 +210,23 @@
                 android:layout_marginStart="8dp"
                 android:textColor="#8b909a"
                 android:tag="dim"
-                android:textSize="10sp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:visibility="gone" />
-            <!-- 速度单独一格，跟在「已下载 / 总大小」右边 -->
+                android:textSize="11sp"
+                android:singleLine="true" />
+
             <TextView
-                android:id="@+id/t_speed"
+                android:id="@+id/t_format"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:textColor="#f97316"
-                android:tag="accent"
-                android:textSize="10sp"
-                android:singleLine="true"
-                android:visibility="gone" />
+                android:background="@drawable/bg_format_tag"
+                android:paddingStart="5dp"
+                android:paddingEnd="5dp"
+                android:paddingTop="1dp"
+                android:paddingBottom="1dp"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="9sp"
+                android:singleLine="true" />
         </LinearLayout>
     </LinearLayout>
-    <TextView
-        android:id="@+id/t_open"
-        android:layout_width="wrap_content"
-        android:layout_height="30dp"
-        android:gravity="center"
-        android:text="打开"
-        android:textColor="#f97316"
-        android:tag="accent"
-        android:textSize="12sp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:visibility="gone" />
-    <TextView
-        android:id="@+id/t_pause"
-        android:layout_width="wrap_content"
-        android:layout_height="30dp"
-        android:gravity="center"
-        android:minWidth="48dp"
-        android:text="暂停"
-        android:textColor="#f97316"
-        android:tag="accent"
-        android:textSize="12sp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="暂停、继续或重试"
-        android:visibility="gone"
-        android:layout_marginStart="4dp" />
 </LinearLayout>

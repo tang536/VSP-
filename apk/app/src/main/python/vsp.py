@@ -219,6 +219,7 @@ def _fast_aes_decrypt(data, key, iv):
 # 导致 Chaquopy 初始化失败、App 一启动就报错。
 _private_dir = None
 _state_dir = None
+_download_dir = None
 _cached_dir = None
 
 VIDEO_AUDIO_EXTS = ('.mp4', '.webm', '.mkv', '.mov', '.m4v', '.avi', '.3gp', '.flv', '.ts',
@@ -698,6 +699,17 @@ def set_private_dir(path):
     return get_download_dir()
 
 
+def set_download_dir(path):
+    """由宿主指定用户可见的下载目录（Android 端指向公共 Download/VSP解析，相册可直接看到）。
+
+    只影响下载产物，不改变引擎状态文件位置；目录不可写时 get_download_dir 会自动回落到私有目录。
+    """
+    global _download_dir, _cached_dir
+    _download_dir = (path or "").strip() or None
+    _cached_dir = None
+    return get_download_dir()
+
+
 def set_state_dir(path):
     """桌面命令行等宿主可单独指定引擎状态文件目录，避免与下载目录混在一起。"""
     global _state_dir
@@ -762,11 +774,11 @@ def _migrate_legacy_state_files():
 
 
 def get_download_dir():
-    """优先宿主指定的私有目录，其次共享 Download，最后临时目录；任何一步失败都不影响导入。"""
+    """优先宿主指定的下载目录，其次私有目录，最后共享 Download / 临时目录；任何一步失败都不影响导入。"""
     global _cached_dir
     if _cached_dir:
         return _cached_dir
-    for candidate in (_private_dir, "/sdcard/Download/VSP解析",
+    for candidate in (_download_dir, _private_dir, "/sdcard/Download/VSP解析",
                       os.path.join(tempfile.gettempdir(), "VSP解析")):
         if not candidate:
             continue
