@@ -1,17 +1,17 @@
 {
   "platform": "desktop",
-  "version": "1.7.2",
-  "msi": "dist/Toolbox-Setup-v1.7.2.msi",
+  "version": "1.7.3",
+  "msi": "dist/Toolbox-Setup-v1.7.3.msi",
   "size": 76583932,
   "sha256": "b317de88c664befe4ad22b166e2f736ed75622c090920f7224fbfd17cebb11d8",
-  "notes": "- 安全：桌面更新索引启用 ECDSA P-256（ES256）签名，客户端内置公钥验签，拒绝未签名或篡改的索引\n- 安全：更新包下载后与安装前核对 SHA-256，发布工作流生成并签名最新索引\n- 安全：发布脚本与 Gitee 同步只从 Secrets 读取令牌，错误信息统一脱敏\n- 功能：Web 端新增代理 / Cookie 管理、订阅更新、定时下载与 PWA 系统分享目标\n- 发布：同步 Gitee Release / main，并在新版本发布后自动清理旧版安装包",
+  "notes": "- 预览：新增播放队列（顺序 / 列表循环 / 单曲循环）、睡眠定时与在线字幕（SRT / VTT / ASS / SSA）及延迟 / 样式调整\n- 合集：桌面端合集窗口支持「播放合集」，Web 端可勾选条目后「播放所选」进入预览队列\n- 媒体键：桌面端响应系统媒体键，控制预览播放 / 暂停 / 上一首 / 下一首\n- 解析：抖音支持主页 / 搜索 / 精选链接里的 modal_id 以及 slides 图集链接\n- 同步：已配对设备同步安全设置、定义与进度，并支持配置备份导入导出",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.2/Toolbox-Setup-v1.7.2.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.2/Toolbox-Setup-v1.7.2.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.3/Toolbox-Setup-v1.7.3.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.3/Toolbox-Setup-v1.7.3.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.2",
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.3",
   "signature": {
     "alg": "ES256",
-    "value": "MEQCIGX8ev8Fb6K9cDM01X7t6NJoYMd1l0AqjRX7GQBU6TZuAiANLAUaHCfDlOJrAQACZRdjFtpk6hws5Dxe3swuHBVXJA=="
+    "value": "MEQCIBZ5GwIFXbstmCuzanFa/5Q+XcLh0bBAUMVw+VLk/SCmAiB4pnKRo8QP1++vx4WI15FXzcP2WBu6p6NgCu05C44SRw=="
   }
 }
