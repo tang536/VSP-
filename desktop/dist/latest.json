@@ -2,8 +2,8 @@
   "platform": "desktop",
   "version": "1.7.3",
   "msi": "dist/Toolbox-Setup-v1.7.3.msi",
-  "size": 76583932,
-  "sha256": "b317de88c664befe4ad22b166e2f736ed75622c090920f7224fbfd17cebb11d8",
+  "size": 76641276,
+  "sha256": "d6908763e64a234d467cff71a28b26002155d7dc940a57bd4b4f153b827344e9",
   "notes": "- 预览：新增播放队列（顺序 / 列表循环 / 单曲循环）、睡眠定时与在线字幕（SRT / VTT / ASS / SSA）及延迟 / 样式调整\n- 合集：桌面端合集窗口支持「播放合集」，Web 端可勾选条目后「播放所选」进入预览队列\n- 媒体键：桌面端响应系统媒体键，控制预览播放 / 暂停 / 上一首 / 下一首\n- 解析：抖音支持主页 / 搜索 / 精选链接里的 modal_id 以及 slides 图集链接\n- 同步：已配对设备同步安全设置、定义与进度，并支持配置备份导入导出",
   "mirrors": [
     "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.3/Toolbox-Setup-v1.7.3.msi",
@@ -12,6 +12,6 @@
   "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.3",
   "signature": {
     "alg": "ES256",
-    "value": "MEQCIBZ5GwIFXbstmCuzanFa/5Q+XcLh0bBAUMVw+VLk/SCmAiB4pnKRo8QP1++vx4WI15FXzcP2WBu6p6NgCu05C44SRw=="
+    "value": "MEUCIQCqSu6eYTubKCSDH9T/5Bgt9PIYxJpFYEhC6MZm++KTUwIgTu9cueaOJcgw6ARik3kgXXuIpsb4Nn/ozx0XyAzMVyw="
   }
 }
