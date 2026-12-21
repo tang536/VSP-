@@ -11,10 +11,12 @@ public sealed class PlaylistWindow : Window
     private readonly List<(string Url, string Title, CheckBox Box)> _rows = new();
     private readonly TextBlock _countText = new();
     private readonly Button _okButton = new();
+    private readonly bool _playMode;
 
-    public PlaylistWindow(IReadOnlyList<(string Url, string Title)> items)
+    public PlaylistWindow(IReadOnlyList<(string Url, string Title)> items, bool playMode = false)
     {
-        Title = "选择合集条目";
+        _playMode = playMode;
+        Title = playMode ? "选择要播放的合集条目" : "选择合集条目";
         Width = 580;
         Height = 640;
         MinWidth = 460;
@@ -32,7 +34,9 @@ public sealed class PlaylistWindow : Window
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         header.Children.Add(new TextBlock
         {
-            Text = $"选择合集条目（共 {items.Count} 个）",
+            Text = playMode
+                ? $"选择要播放的合集条目（共 {items.Count} 个）"
+                : $"选择合集条目（共 {items.Count} 个）",
             FontSize = 17,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -104,7 +108,7 @@ public sealed class PlaylistWindow : Window
         var cancel = new Button { Content = "取消", MinWidth = 88 };
         cancel.Classes.Add("ghost");
         cancel.Click += (_, _) => Close(null);
-        _okButton.Content = "加入所选";
+        _okButton.Content = _playMode ? "播放所选" : "加入所选";
         _okButton.MinWidth = 110;
         _okButton.Classes.Add("primary");
         _okButton.Click += (_, _) =>
@@ -136,7 +140,7 @@ public sealed class PlaylistWindow : Window
     {
         var selected = _rows.Count(r => r.Box.IsChecked == true);
         _countText.Text = $"已选择 {selected} / {_rows.Count} 个";
-        _okButton.Content = $"加入所选 ({selected})";
+        _okButton.Content = $"{(_playMode ? "播放所选" : "加入所选")} ({selected})";
         _okButton.IsEnabled = selected > 0;
     }
 }

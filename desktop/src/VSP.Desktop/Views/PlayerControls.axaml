@@ -23,7 +23,7 @@
                        Foreground="#B3FFFFFF" TextAlignment="Right" VerticalAlignment="Center" />
         </Grid>
 
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Height="46" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Height="46" VerticalAlignment="Center">
             <Button Grid.Column="0" Classes="player" Width="44" Height="44"
                     Command="{Binding PlayPauseCommand}" ToolTip.Tip="播放 / 暂停">
                 <PathIcon Data="{Binding PlayPauseIcon}" Width="24" Height="24" Foreground="#FFFFFF" />
@@ -32,32 +32,127 @@
                     Command="{Binding SeekBackCommand}" ToolTip.Tip="后退 10 秒" />
             <Button Grid.Column="2" Classes="player" Height="34" Content="+10s" FontSize="11"
                     Command="{Binding SeekForwardCommand}" ToolTip.Tip="前进 10 秒" />
-            <Border Grid.Column="3" />
-            <Button Grid.Column="4" Classes="player" Height="34" Content="{Binding RateText}"
+            <Button Grid.Column="3" Classes="player" Height="34" Content="上一首" FontSize="11"
+                    Command="{Binding PreviousCommand}" IsVisible="{Binding HasQueue}"
+                    ToolTip.Tip="播放队列上一条" />
+            <Button Grid.Column="4" Classes="player" Height="34" Content="下一首" FontSize="11"
+                    Command="{Binding NextCommand}" IsVisible="{Binding HasQueue}"
+                    ToolTip.Tip="播放队列下一条" />
+            <Border Grid.Column="5" />
+            <Button Grid.Column="6" Classes="player" Height="34" Content="{Binding RateText}"
                     FontSize="12" Command="{Binding CycleRateCommand}" ToolTip.Tip="切换播放速度" />
-            <Button Grid.Column="5" Classes="player" Width="36" Height="36"
+            <Button Grid.Column="7" Classes="player" Width="36" Height="36"
                     Command="{Binding ToggleMuteCommand}" ToolTip.Tip="{Binding MuteText}">
                 <PathIcon Data="{Binding MuteIcon}" Width="18" Height="18" Foreground="#FFFFFF" />
             </Button>
-            <Slider Grid.Column="6" Width="92" Theme="{StaticResource PlayerSlider}"
-                    Margin="2,0,12,0" VerticalAlignment="Center"
+            <Slider Grid.Column="8" Width="86" Theme="{StaticResource PlayerSlider}"
+                    Margin="2,0,10,0" VerticalAlignment="Center"
                     Value="{Binding Volume, Mode=TwoWay}" ToolTip.Tip="{Binding VolumeText}" />
-            <Button Grid.Column="7" Classes="player" Width="36" Height="36"
+            <Button Grid.Column="9" Classes="player" Width="36" Height="36"
                     Command="{Binding SnapshotCommand}" ToolTip.Tip="保存当前画面 (S)">
                 <PathIcon Data="{StaticResource IconSnapshot}" Width="18" Height="18" Foreground="#FFFFFF" />
             </Button>
-            <Button Grid.Column="8" Classes="player" Height="34" Content="字幕"
+            <Button Grid.Column="10" Classes="player" Height="34" Content="字幕"
                     FontSize="11" Command="{Binding ChooseSubtitleCommand}"
                     ToolTip.Tip="{Binding SubtitleText}" />
-            <Button Grid.Column="9" Classes="player" Height="34" Content="关字幕"
+            <Button Grid.Column="11" Classes="player" Height="34" Content="关字幕"
                     FontSize="11" Command="{Binding DisableSubtitleCommand}"
                     IsVisible="{Binding HasSubtitle}" ToolTip.Tip="关闭当前字幕" />
-            <Button Grid.Column="10" Classes="player" Height="34" Content="片段"
+            <Button Grid.Column="12" Classes="player" Height="34" Content="片段"
                     FontSize="11" Command="{Binding ClipCommand}" ToolTip.Tip="截取当前位置起 15 秒" />
-            <Button Grid.Column="11" Classes="player" Width="36" Height="36"
+            <Button Grid.Column="13" Classes="player" Width="36" Height="36"
                     Command="{Binding ToggleFullScreenCommand}" ToolTip.Tip="{Binding FullScreenText}">
                 <PathIcon Data="{StaticResource IconFullscreen}" Width="18" Height="18" Foreground="#FFFFFF" />
             </Button>
         </Grid>
+
+        <!-- 队列 / 定时 / 字幕样式：放第三排，避免窄窗口把主控制条挤爆 -->
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0" VerticalAlignment="Center">
+            <Button Classes="player" Height="30" FontSize="11"
+                    Content="{Binding QueueModeText}" Command="{Binding ToggleQueueModeCommand}"
+                    IsVisible="{Binding HasQueue}" ToolTip.Tip="切换播放队列循环方式" />
+            <Button Classes="player" Height="30" FontSize="11" IsVisible="{Binding HasQueue}"
+                    ToolTip.Tip="打开播放队列">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <TextBlock Text="队列" FontSize="11" />
+                    <TextBlock Text="{Binding QueueText}" FontSize="11" />
+                </StackPanel>
+                <Button.Flyout>
+                    <Flyout Placement="Top">
+                        <StackPanel Width="320" Spacing="6">
+                            <TextBlock Text="播放队列" FontSize="12" FontWeight="SemiBold" />
+                            <ScrollViewer MaxHeight="300">
+                                <ItemsControl ItemsSource="{Binding Queue}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PreviewQueueItem">
+                                            <Button Classes="ghost small" HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Left"
+                                                    Command="{Binding SelectCommand}">
+                                                <TextBlock Text="{Binding Title}" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" MaxWidth="280" />
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button Classes="player" Height="30" FontSize="11" ToolTip.Tip="定时停止">
+                <TextBlock Text="{Binding SleepTimerText}" FontSize="11" />
+                <Button.Flyout>
+                    <Flyout Placement="Top">
+                        <StackPanel Spacing="8" Width="210">
+                            <TextBlock Text="定时停止播放" FontSize="12" FontWeight="SemiBold" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="ghost small" Content="15 分" Command="{Binding SleepTimerCommand}" CommandParameter="15" />
+                                <Button Classes="ghost small" Content="30 分" Command="{Binding SleepTimerCommand}" CommandParameter="30" />
+                                <Button Classes="ghost small" Content="60 分" Command="{Binding SleepTimerCommand}" CommandParameter="60" />
+                                <Button Classes="ghost small" Content="90 分" Command="{Binding SleepTimerCommand}" CommandParameter="90" />
+                            </StackPanel>
+                            <Button Classes="ghost small" Content="播完当前停止" HorizontalAlignment="Stretch"
+                                    Command="{Binding StopAfterCurrentCommand}" />
+                            <Button Classes="ghost small" Content="取消定时" HorizontalAlignment="Stretch"
+                                    Command="{Binding CancelSleepCommand}" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button Classes="player" Height="30" FontSize="11" Content="字幕样式"
+                    IsVisible="{Binding ShowVideoControls}" ToolTip.Tip="字幕延迟、字号、描边、背景与位置">
+                <Button.Flyout>
+                    <Flyout Placement="Top">
+                        <StackPanel Spacing="8" Width="320">
+                            <TextBlock Text="{Binding SubtitleStyleText}" FontSize="11"
+                                       Foreground="{DynamicResource InkDim}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding SubtitleDelayText}" FontSize="11" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="ghost small" Content="延迟 -0.5s"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="delay-" />
+                                <Button Classes="ghost small" Content="延迟 +0.5s"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="delay+" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="ghost small" Content="字号 -"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="scale-" />
+                                <Button Classes="ghost small" Content="字号 +"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="scale+" />
+                                <Button Classes="ghost small" Content="上移"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="bottom-" />
+                                <Button Classes="ghost small" Content="下移"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="bottom+" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="ghost small" Content="描边开关"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="stroke" />
+                                <Button Classes="ghost small" Content="背景开关"
+                                        Command="{Binding AdjustSubtitleCommand}" CommandParameter="bg" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </StackPanel>
     </StackPanel>
 </UserControl>

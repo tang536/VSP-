@@ -409,7 +409,7 @@ def _ydl_opts(url, **over):
 
 
 # 短链（b23.tv / v.douyin.com / v.kuaishou.com）要先跟随跳转拿到真实地址
-_SHORT_HOSTS = ("b23.tv", "v.douyin.com", "v.kuaishou.com", "xhslink.com", "t.cn")
+_SHORT_HOSTS = ("b23.tv", "v.douyin.com", "jx.douyin.com", "v.kuaishou.com", "xhslink.com", "t.cn")
 
 # 分享文案形如「3.35 复制打开抖音... https://v.douyin.com/xxx/ 复制此链接...」。
 # 直接把整段文案当 URL 会连主机名都认不出来，先取出第一个链接。
@@ -997,7 +997,10 @@ def _generic_parse(url):
 #   3. 身份缓存 2 小时；接口为空时自动重新领取一次，再失败才退回分享页解析。
 #
 # 签名算法来自 Apache-2.0 的 dtk 项目（abogus.py / sm3.py / websign.py）。
-_DY_ID_RE = re.compile(r'/(?:video|note|share/video|share/note)/(\d{15,25})')
+_DY_ID_RE = re.compile(r'/(?:share/)?(?:video|note|slides|forward)/(\d{15,25})')
+# 浏览器里从主页 / 搜索 / 精选点开作品时，地址往往是 modal_id=... 或 vid=...，
+# 路径本身是主页或搜索页，不能只看路径。
+_DY_QUERY_ID_RE = re.compile(r'[?&](?:modal_id|vid|aweme_id)=(\d{15,25})(?:[&#]|$)')
 _DY_WEB_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 # 这组 AC 令牌只用于向 douyin.com 换一次游客 UIFID，不是账号登录凭证。
@@ -1478,12 +1481,17 @@ def _douyin_from_page(item_id, real):
     }
 
 
+def _douyin_item_id(url):
+    text = str(url or "")
+    m = _DY_ID_RE.search(text) or _DY_QUERY_ID_RE.search(text)
+    return m.group(1) if m else ""
+
+
 def _douyin_parse(url):
     real = _resolve_short(url)
-    m = _DY_ID_RE.search(real)
-    if not m:
+    item_id = _douyin_item_id(real)
+    if not item_id:
         raise Exception("无法从链接里识别抖音作品 ID，请用视频分享链接")
-    item_id = m.group(1)
 
     errors = []
     for force in (False, True):
@@ -2351,7 +2359,8 @@ def _looks_channel_url(url):
             return True
         return path.endswith(("/videos", "/shorts", "/streams", "/playlists", "/podcasts"))
     if host.endswith("douyin.com") or host.endswith("iesdouyin.com"):
-        return "/user/" in path
+        # 用户主页上带 modal_id / vid 是从主页弹出的单个作品，按作品解析而不是列主页。
+        return "/user/" in path and not _DY_QUERY_ID_RE.search(low)
     if "/channel/" in path or "/@" in path:
         return True
     return False

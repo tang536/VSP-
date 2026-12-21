@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type SyntheticEvent } from 'react'
 import MeNetworkPanel from './MeNetworkPanel.tsx'
 import './App.css'
 
@@ -275,6 +275,181 @@ const Icon = {
   ),
 }
 
+type PreviewSubtitleCue = {
+  start: number
+  end: number
+  text: string
+}
+
+type PreviewItemSource = 'videos' | 'audios' | 'images' | 'playlist'
+type PreviewMediaFormat = 'video' | 'audio' | 'image'
+
+type ResolvedPreviewMedia = {
+  url: string
+  audioUrl: string
+  mediaFormat: PreviewMediaFormat
+  ext: string
+  kind: string
+  quality: string
+  usedHint: boolean
+  streamFallback: boolean
+}
+
+type PreviewQueueItem = {
+  title: string
+  pageUrl: string
+  pageTitle: string
+  sourceKind: PreviewItemSource
+  formatId: string
+  hintUrl: string
+  quality: string
+  uploader: string
+  mediaId: string
+  source: string
+  thumbnail: string
+  subtitles: SubtitleOption[]
+  resolved?: ResolvedPreviewMedia
+}
+
+type PreviewSession = {
+  id: number
+  items: PreviewQueueItem[]
+  index: number
+  loading: boolean
+  error: string
+  url: string
+  audioUrl: string
+  mediaFormat: PreviewMediaFormat
+  playbackKey: number
+  canRetryFallback: boolean
+  sleepDeadline: number
+  stopAfterCurrent: boolean
+  notice: string
+  subtitleName: string
+  subtitleLabel: string
+  subtitleLang: string
+  subtitleCues: PreviewSubtitleCue[]
+  subtitleLoading: boolean
+  subtitleError: string
+  subtitleText: string
+}
+
+function previewQueueModeLabel(mode: number): string {
+  if (mode === 1) return '列表循环'
+  if (mode === 2) return '单曲循环'
+  return '顺序播放'
+}
+
+function parseSubtitleClock(value: string): number {
+  const v = (value || '').trim().replace(',', '.')
+  if (!v) return -1
+  const parts = v.split(':')
+  if (parts.length < 2 || parts.length > 3) return -1
+  const nums = parts.map(p => Number(p.trim()))
+  if (nums.some(n => !Number.isFinite(n))) return -1
+  const [h, m, s] = parts.length === 3 ? nums : [0, nums[0], nums[1]]
+  return Math.max(0, Math.round((h * 3600 + m * 60 + s) * 1000))
+}
+
+function splitAssDialogue(body: string, textIndex: number): string[] {
+  const fields = body.split(',')
+  if (fields.length <= textIndex + 1) return fields
+  return [...fields.slice(0, textIndex), fields.slice(textIndex).join(',')]
+}
+
+/** 与 Android SubtitleUtil 一致：解析 SRT / VTT / ASS / SSA 为时间轴，延迟与样式由叠加层处理。 */
+function parseSubtitleCues(text: string, ext: string): PreviewSubtitleCue[] {
+  let source = (text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const e = (ext || '').toLowerCase()
+  const cues: PreviewSubtitleCue[] = []
+  if (e === 'ass' || e === 'ssa' || /\[events\]/i.test(source)) {
+    let inEvents = false
+    let textIndex = 9
+    for (const raw of source.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      if (line.startsWith('[')) {
+        inEvents = /^\[events\]$/i.test(line)
+        continue
+      }
+      if (!inEvents) continue
+      if (/^format:/i.test(line)) {
+        const fields = line.slice(7).split(',')
+        const idx = fields.findIndex(f => f.trim().toLowerCase() === 'text')
+        if (idx >= 0) textIndex = idx
+        continue
+      }
+      if (!/^dialogue:/i.test(line)) continue
+      const body = line.slice(9).trim()
+      const fields = splitAssDialogue(body, textIndex)
+      if (fields.length <= textIndex) continue
+      const start = parseSubtitleClock(fields[1] || '')
+      const end = parseSubtitleClock(fields[2] || '')
+      if (start < 0 || end <= start) continue
+      const content = (fields[textIndex] || '')
+        .replace(/\\N/g, '\n')
+        .replace(/\\n/g, '\n')
+        .replace(/\{[^}]*\}/g, '')
+        .trim()
+      if (content) cues.push({ start, end, text: content })
+    }
+  } else {
+    for (const block of source.split(/\n\s*\n/)) {
+      const lines = block.split('\n')
+      const timeLine = lines.findIndex(l => l.includes('-->'))
+      if (timeLine < 0) continue
+      const line = lines[timeLine].trim()
+      const arrow = line.indexOf('-->')
+      if (arrow < 0) continue
+      const left = line.slice(0, arrow).trim()
+      let right = line.slice(arrow + 3).trim()
+      const space = right.indexOf(' ')
+      if (space > 0) right = right.slice(0, space)
+      const start = parseSubtitleClock(left)
+      const end = parseSubtitleClock(right)
+      if (start < 0 || end <= start) continue
+      const content = lines
+        .slice(timeLine + 1)
+        .map(l => l.replace(/<[^>]+>/g, '').trim())
+        .filter(Boolean)
+        .join('\n')
+      if (content) cues.push({ start, end, text: content })
+    }
+  }
+  cues.sort((a, b) => a.start - b.start)
+  return cues
+}
+
+function previewSubtitleTextAt(cues: PreviewSubtitleCue[], positionMs: number): string {
+  let out = ''
+  for (const cue of cues) {
+    if (positionMs < cue.start) break
+    if (positionMs >= cue.end || !cue.text) continue
+    out += (out ? '\n' : '') + cue.text
+  }
+  return out
+}
+
+function inferPreviewMediaFormat(url: string, ext: string, sourceKind: PreviewItemSource): PreviewMediaFormat {
+  if (sourceKind === 'images') return 'image'
+  if (sourceKind === 'audios') return 'audio'
+  if (sourceKind === 'videos') return 'video'
+  const tail = (ext || (url.split('?')[0].split('.').pop() || '')).toLowerCase()
+  if (['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'wma'].includes(tail)) return 'audio'
+  return 'video'
+}
+
+function previewSleepLabel(remainingMs: number, stopAfterCurrent: boolean, deadline: number): string {
+  if (deadline > 0 && remainingMs > 0) {
+    const total = Math.max(0, Math.ceil(remainingMs / 1000))
+    const m = Math.floor(total / 60)
+    const s = total % 60
+    return `将在 ${m}:${String(s).padStart(2, '0')} 后暂停`
+  }
+  if (stopAfterCurrent) return '播完当前条目后停止'
+  return '未设置定时'
+}
+
 function App() {
   const [url, setUrl] = useState('')
   const [parsing, setParsing] = useState(false)
@@ -282,7 +457,31 @@ function App() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'videos' | 'audios' | 'images'>('videos')
   const [tasks, setTasks] = useState<Task[]>([])
-  const [preview, setPreview] = useState<{ kind: string; url: string; title: string } | null>(null)
+  const [preview, setPreview] = useState<PreviewSession | null>(null)
+  const previewRef = useRef<PreviewSession | null>(null)
+  const previewSessionSeq = useRef(0)
+  const previewLoadSeq = useRef(0)
+  const previewSubtitleSeq = useRef(0)
+  const mediaRef = useRef<HTMLMediaElement | null>(null)
+  const slaveAudioRef = useRef<HTMLAudioElement | null>(null)
+  const subtitleDelayRef = useRef(0)
+  const queueModeRef = useRef(0)
+  const [sleepRemainingMs, setSleepRemainingMs] = useState(0)
+  const mediaActionsRef = useRef({
+    play: () => {},
+    pause: () => {},
+    stop: () => {},
+    next: () => {},
+    prev: () => {},
+    seekBy: (_seconds: number) => {},
+    seekTo: (_time: number) => {},
+  })
+  const setMediaElement = useCallback((el: HTMLVideoElement | HTMLAudioElement | null) => {
+    mediaRef.current = el
+  }, [])
+  const setSlaveAudioElement = useCallback((el: HTMLAudioElement | null) => {
+    slaveAudioRef.current = el
+  }, [])
   const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light')
   const [accentTheme, setAccentTheme] = useState<'amber' | 'pink'>('amber')
   const [syncEnabled, setSyncEnabled] = useState(true)
@@ -1034,27 +1233,640 @@ function App() {
     }
   }
 
+  function onPlaySelectedPlaylist() {
+    if (!playlistItems) return
+    const picked = playlistItems.filter((_, i) => playlistChecked[i] ?? true)
+    if (picked.length === 0) {
+      setToast('请至少选择一个条目')
+      return
+    }
+    const items: PreviewQueueItem[] = picked.map(it => ({
+      title: it.title || it.url,
+      pageUrl: it.url,
+      pageTitle: it.title || it.url,
+      sourceKind: 'playlist',
+      formatId: '',
+      hintUrl: '',
+      quality: '',
+      uploader: '',
+      mediaId: '',
+      source: it.source || '',
+      thumbnail: '',
+      subtitles: [],
+    }))
+    openPreviewSession(items, 0)
+  }
+
+  function commitPreview(next: PreviewSession | null) {
+    previewRef.current = next
+    setPreview(next)
+  }
+
+  function buildStreamPreviewUrl(item: PreviewQueueItem, mediaFormat: PreviewMediaFormat): string {
+    const params = new URLSearchParams({
+      kind: mediaFormat === 'audio' ? 'audio' : 'video',
+      url: item.pageUrl,
+      title: item.pageTitle || item.title || 'preview',
+      formatId: item.formatId || '',
+      preview: '1',
+    })
+    return `${API}/api/download-stream?${params.toString()}`
+  }
+
+  function buildResolvedPreview(item: PreviewQueueItem, data: any, usedHint: boolean): ResolvedPreviewMedia {
+    const direct = String(data?.url || '').trim()
+    const remoteError = String(data?.error || '').trim()
+    if (remoteError) throw new Error(remoteError)
+    if (!direct) throw new Error('没有可播放地址')
+    const ext = String(data?.ext || '').toLowerCase()
+    const kind = String(data?.kind || '').toLowerCase()
+    const quality = String(data?.quality || '')
+    const mediaFormat = inferPreviewMediaFormat(direct, ext, item.sourceKind)
+    const isStream = kind === 'hls' || kind === 'dash' || ext === 'm3u8' || ext === 'mpd'
+      || /\.(m3u8|mpd)(\?|$)/i.test(direct)
+    if (isStream) {
+      return {
+        url: buildStreamPreviewUrl(item, mediaFormat),
+        audioUrl: '',
+        mediaFormat,
+        ext,
+        kind,
+        quality,
+        usedHint: false,
+        streamFallback: true,
+      }
+    }
+    const audioRaw = String(data?.audioUrl || '').trim()
+    return {
+      url: proxyUrl(direct, item.pageUrl),
+      audioUrl: audioRaw && audioRaw !== direct ? proxyUrl(audioRaw, item.pageUrl) : '',
+      mediaFormat,
+      ext,
+      kind,
+      quality,
+      usedHint,
+      streamFallback: false,
+    }
+  }
+
+  async function requestPreviewInfo(item: PreviewQueueItem, hintUrl: string, fallback: boolean): Promise<ResolvedPreviewMedia> {
+    const r = await fetch(`${API}/api/preview-info`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: item.pageUrl,
+        formatId: item.formatId || '',
+        hintUrl,
+        fallback,
+      }),
+    })
+    const data = await readJson(r)
+    if (!r.ok) throw new Error(data?.detail || '解析预览地址失败')
+    return buildResolvedPreview(item, data, !!hintUrl)
+  }
+
+  /** 先试解析结果里的直链；失败再用 vsp.parse 重新解析并合并音轨；仍失败时回退到流式管道。 */
+  async function resolvePreviewMedia(item: PreviewQueueItem, forceFallback: boolean): Promise<ResolvedPreviewMedia> {
+    if (item.sourceKind === 'images') {
+      if (!item.hintUrl) throw new Error('图片地址为空')
+      return {
+        url: proxyUrl(item.hintUrl, item.pageUrl),
+        audioUrl: '',
+        mediaFormat: 'image',
+        ext: 'image',
+        kind: 'image',
+        quality: item.quality,
+        usedHint: true,
+        streamFallback: false,
+      }
+    }
+    let firstError: any = null
+    if (!forceFallback && item.hintUrl) {
+      try {
+        return await requestPreviewInfo(item, item.hintUrl, false)
+      } catch (e) {
+        firstError = e
+      }
+    }
+    try {
+      return await requestPreviewInfo(item, '', true)
+    } catch (e: any) {
+      if (item.hintUrl && isDirectMedia(item.hintUrl)) {
+        const mediaFormat = inferPreviewMediaFormat(item.hintUrl, '', item.sourceKind)
+        return {
+          url: proxyUrl(item.hintUrl, item.pageUrl),
+          audioUrl: '',
+          mediaFormat,
+          ext: '',
+          kind: 'progressive',
+          quality: item.quality,
+          usedHint: false,
+          streamFallback: false,
+        }
+      }
+      if (item.pageUrl) {
+        const mediaFormat = inferPreviewMediaFormat(item.hintUrl, '', item.sourceKind)
+        return {
+          url: buildStreamPreviewUrl(item, mediaFormat),
+          audioUrl: '',
+          mediaFormat,
+          ext: '',
+          kind: 'stream',
+          quality: item.quality,
+          usedHint: false,
+          streamFallback: true,
+        }
+      }
+      const message = e?.message || firstError?.message || '解析预览地址失败'
+      throw new Error(message)
+    }
+  }
+
+  function syncSubtitleText(delayOverride?: number) {
+    const s = previewRef.current
+    if (!s) return
+    const media = mediaRef.current
+    const posMs = media && Number.isFinite(media.currentTime) ? media.currentTime * 1000 : 0
+    const delay = delayOverride ?? subtitleDelayRef.current
+    const text = s.subtitleCues.length > 0
+      ? previewSubtitleTextAt(s.subtitleCues, Math.max(0, posMs - delay))
+      : ''
+    if (text !== s.subtitleText) commitPreview({ ...s, subtitleText: text })
+  }
+
+  async function loadPreviewSubtitle(sessionId: number, itemIndex: number, lang: string, label: string) {
+    const cur = previewRef.current
+    if (!cur || cur.id !== sessionId || cur.index !== itemIndex) return
+    const item = cur.items[itemIndex]
+    if (!item) return
+    const seq = ++previewSubtitleSeq.current
+    commitPreview({
+      ...cur,
+      subtitleName: '',
+      subtitleLabel: label || '在线字幕',
+      subtitleLang: lang || '',
+      subtitleCues: [],
+      subtitleText: '',
+      subtitleLoading: true,
+      subtitleError: '',
+    })
+    try {
+      const r = await fetch(`${API}/api/subtitle-body`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: item.pageUrl,
+          title: item.pageTitle,
+          lang: lang || '',
+          nameTemplate: '',
+          quality: item.quality || '',
+          uploader: item.uploader || '',
+          mediaId: item.mediaId || '',
+          source: item.source || '',
+        }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '读取字幕失败')
+      if (seq !== previewSubtitleSeq.current) return
+      const latest = previewRef.current
+      if (!latest || latest.id !== sessionId || latest.index !== itemIndex) return
+      const body = String(data?.body || '')
+      const name = String(data?.name || '在线字幕')
+      const ext = String(data?.ext || (name.includes('.') ? name.split('.').pop() : '') || '').toLowerCase()
+      const cues = parseSubtitleCues(body, ext)
+      if (cues.length === 0) throw new Error('字幕内容为空或格式不支持')
+      commitPreview({
+        ...latest,
+        subtitleName: name,
+        subtitleLabel: String(data?.label || data?.lang || label || '在线字幕'),
+        subtitleLang: lang || String(data?.lang || ''),
+        subtitleCues: cues,
+        subtitleLoading: false,
+        subtitleError: '',
+        subtitleText: '',
+      })
+      syncSubtitleText()
+    } catch (e: any) {
+      if (seq !== previewSubtitleSeq.current) return
+      const latest = previewRef.current
+      if (!latest || latest.id !== sessionId || latest.index !== itemIndex) return
+      commitPreview({
+        ...latest,
+        subtitleLoading: false,
+        subtitleError: `字幕加载失败：${e?.message || '请重试'}`,
+      })
+    }
+  }
+
+  function disablePreviewSubtitle() {
+    const s = previewRef.current
+    if (!s) return
+    previewSubtitleSeq.current++
+    commitPreview({
+      ...s,
+      subtitleName: '',
+      subtitleLabel: '',
+      subtitleLang: '',
+      subtitleCues: [],
+      subtitleText: '',
+      subtitleLoading: false,
+      subtitleError: '',
+    })
+  }
+
+  function choosePreviewSubtitle(lang: string) {
+    const s = previewRef.current
+    if (!s) return
+    const item = s.items[s.index]
+    if (!lang) {
+      disablePreviewSubtitle()
+      return
+    }
+    const opt = item?.subtitles.find(it => it.code === lang)
+    void loadPreviewSubtitle(s.id, s.index, lang, opt?.name || lang)
+  }
+
+  function retryPreviewSubtitle() {
+    const s = previewRef.current
+    if (!s) return
+    void loadPreviewSubtitle(s.id, s.index, s.subtitleLang || '', s.subtitleLabel || '在线字幕')
+  }
+
+  async function preparePreviewIndex(
+    sessionId: number,
+    index: number,
+    opts: { forceFallback?: boolean; reuseResolved?: boolean; keepSubtitle?: boolean } = {},
+  ) {
+    const start = previewRef.current
+    if (!start || start.id !== sessionId || start.items.length === 0) return
+    const safeIndex = Math.min(start.items.length - 1, Math.max(0, index))
+    const item = start.items[safeIndex]
+    const loadId = ++previewLoadSeq.current
+    const keepSub = !!opts.keepSubtitle && start.index === safeIndex && start.subtitleCues.length > 0
+    try { mediaRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    if (!keepSub) previewSubtitleSeq.current++
+    const initialFormat: PreviewMediaFormat = item.sourceKind === 'images'
+      ? 'image'
+      : item.sourceKind === 'audios' ? 'audio' : 'video'
+    commitPreview({
+      ...start,
+      index: safeIndex,
+      loading: true,
+      error: '',
+      url: '',
+      audioUrl: '',
+      mediaFormat: initialFormat,
+      canRetryFallback: false,
+      notice: '',
+      ...(keepSub ? {} : {
+        subtitleName: '',
+        subtitleLabel: '',
+        subtitleLang: '',
+        subtitleCues: [],
+        subtitleText: '',
+        subtitleLoading: false,
+        subtitleError: '',
+      }),
+    })
+    try {
+      const resolved = opts.reuseResolved && item.resolved && !opts.forceFallback
+        ? item.resolved
+        : await resolvePreviewMedia(item, !!opts.forceFallback)
+      if (previewLoadSeq.current !== loadId || previewRef.current?.id !== sessionId) return
+      const cur = previewRef.current
+      if (!cur) return
+      const nextItem: PreviewQueueItem = { ...item, resolved }
+      const items = cur.items.map((it, i) => (i === safeIndex ? nextItem : it))
+      const shouldAutoSubtitle = resolved.mediaFormat === 'video' && nextItem.subtitles.length > 0
+      commitPreview({
+        ...cur,
+        items,
+        loading: false,
+        error: '',
+        url: resolved.url,
+        audioUrl: resolved.audioUrl,
+        mediaFormat: resolved.mediaFormat,
+        playbackKey: cur.playbackKey + 1,
+        canRetryFallback: resolved.usedHint && !!nextItem.hintUrl,
+        subtitleText: '',
+      })
+      if (shouldAutoSubtitle && !keepSub) {
+        const pref = preferredSubtitleIndex(nextItem.subtitles)
+        const opt = pref >= 0 ? nextItem.subtitles[pref] : nextItem.subtitles[0]
+        if (opt) void loadPreviewSubtitle(sessionId, safeIndex, opt.code, opt.name || opt.code)
+      }
+    } catch (e: any) {
+      if (previewLoadSeq.current !== loadId || previewRef.current?.id !== sessionId) return
+      const cur = previewRef.current
+      if (!cur) return
+      commitPreview({ ...cur, loading: false, error: e?.message || '无法准备播放地址' })
+    }
+  }
+
+  function openPreviewSession(items: PreviewQueueItem[], startIndex: number) {
+    if (items.length === 0) return
+    previewLoadSeq.current++
+    previewSubtitleSeq.current++
+    try { mediaRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    const id = ++previewSessionSeq.current
+    const safeIndex = Math.min(items.length - 1, Math.max(0, startIndex))
+    const first = items[safeIndex]
+    setSleepRemainingMs(0)
+    commitPreview({
+      id,
+      items: items.map(it => ({ ...it })),
+      index: safeIndex,
+      loading: true,
+      error: '',
+      url: '',
+      audioUrl: '',
+      mediaFormat: first.sourceKind === 'images' ? 'image' : first.sourceKind === 'audios' ? 'audio' : 'video',
+      playbackKey: 0,
+      canRetryFallback: false,
+      sleepDeadline: 0,
+      stopAfterCurrent: false,
+      notice: '',
+      subtitleName: '',
+      subtitleLabel: '',
+      subtitleLang: '',
+      subtitleCues: [],
+      subtitleLoading: false,
+      subtitleError: '',
+      subtitleText: '',
+    })
+    void preparePreviewIndex(id, safeIndex)
+  }
+
+  function closePreview() {
+    previewLoadSeq.current++
+    previewSubtitleSeq.current++
+    previewSessionSeq.current++
+    try { mediaRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    mediaRef.current = null
+    slaveAudioRef.current = null
+    commitPreview(null)
+    setSleepRemainingMs(0)
+  }
+
+  function stepPreview(delta: number) {
+    const s = previewRef.current
+    if (!s || s.items.length <= 1) return
+    const next = (s.index + delta + s.items.length) % s.items.length
+    if (next === s.index) return
+    void preparePreviewIndex(s.id, next)
+  }
+
+  function selectPreviewIndex(index: number) {
+    const s = previewRef.current
+    if (!s || index === s.index || index < 0 || index >= s.items.length) return
+    void preparePreviewIndex(s.id, index)
+  }
+
+  function retryPreview() {
+    const s = previewRef.current
+    if (!s) return
+    void preparePreviewIndex(s.id, s.index, { forceFallback: true })
+  }
+
+  function seekPreviewTo(time: number) {
+    const media = mediaRef.current
+    if (!media) return
+    try {
+      const max = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : time
+      media.currentTime = Math.min(max, Math.max(0, time))
+      syncSlaveAudio(true)
+      syncSubtitleText()
+    } catch { /* ignore */ }
+  }
+
+  function seekPreviewBy(seconds: number) {
+    const media = mediaRef.current
+    if (!media) return
+    seekPreviewTo(media.currentTime + seconds)
+  }
+
+  function stopPreviewPlayback() {
+    const media = mediaRef.current
+    if (media) {
+      try {
+        media.pause()
+        media.currentTime = 0
+      } catch { /* ignore */ }
+    }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    const s = previewRef.current
+    if (s) commitPreview({ ...s, notice: '已停止播放' })
+  }
+
+  function syncSlaveAudio(forceTime = false) {
+    const audio = slaveAudioRef.current
+    const media = mediaRef.current
+    if (!audio || !media) return
+    try {
+      if (forceTime || Math.abs(audio.currentTime - media.currentTime) > 0.35) {
+        audio.currentTime = media.currentTime
+      }
+      audio.volume = media.volume
+      audio.muted = media.muted
+      audio.playbackRate = media.playbackRate
+      if (!media.paused && audio.paused) void audio.play().catch(() => {})
+      else if (media.paused && !audio.paused) audio.pause()
+    } catch { /* ignore */ }
+  }
+
+  function handlePreviewPlay(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = 'playing' } catch { /* ignore */ }
+    }
+    syncSlaveAudio()
+  }
+
+  function handlePreviewPause(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current) return
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = previewRef.current?.loading ? 'none' : 'paused' } catch { /* ignore */ }
+    }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+  }
+
+  function handlePreviewTimeUpdate(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
+    syncSubtitleText()
+    syncSlaveAudio()
+  }
+
+  function handlePreviewSeeked(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
+    syncSlaveAudio(true)
+    syncSubtitleText()
+  }
+
+  function handlePreviewMediaError(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current) return
+    const s = previewRef.current
+    if (!s || s.loading) return
+    if (s.canRetryFallback) {
+      void preparePreviewIndex(s.id, s.index, { forceFallback: true, keepSubtitle: true })
+      return
+    }
+    commitPreview({
+      ...s,
+      loading: false,
+      error: '播放失败：当前地址无法在浏览器中直接播放，可重试或下载后观看',
+      url: '',
+      audioUrl: '',
+      canRetryFallback: false,
+      subtitleText: '',
+    })
+  }
+
+  function handlePreviewEnded(e: SyntheticEvent<HTMLMediaElement>) {
+    if (e.currentTarget !== mediaRef.current) return
+    const s = previewRef.current
+    if (!s || s.loading) return
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = 'none' } catch { /* ignore */ }
+    }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    if (s.stopAfterCurrent) {
+      setSleepRemainingMs(0)
+      commitPreview({
+        ...s,
+        stopAfterCurrent: false,
+        sleepDeadline: 0,
+        notice: '已播完当前条目，按设置停止播放',
+      })
+      return
+    }
+    if (s.items.length <= 1) return
+    const mode = queueModeRef.current
+    if (mode === 2) {
+      void preparePreviewIndex(s.id, s.index, { reuseResolved: true, keepSubtitle: true })
+      return
+    }
+    if (s.index + 1 < s.items.length) {
+      void preparePreviewIndex(s.id, s.index + 1)
+      return
+    }
+    if (mode === 1) {
+      void preparePreviewIndex(s.id, 0)
+      return
+    }
+    commitPreview({ ...s, notice: '队列已播放完毕' })
+  }
+
+  function startPreviewSleep(minutes: number) {
+    const s = previewRef.current
+    if (!s || minutes <= 0) return
+    const ms = minutes * 60000
+    setSleepRemainingMs(ms)
+    commitPreview({
+      ...s,
+      sleepDeadline: Date.now() + ms,
+      stopAfterCurrent: false,
+      notice: `已设置 ${minutes} 分钟后暂停播放`,
+    })
+  }
+
+  function togglePreviewStopAfterCurrent() {
+    const s = previewRef.current
+    if (!s) return
+    if (s.stopAfterCurrent) {
+      commitPreview({ ...s, stopAfterCurrent: false, notice: '已取消：播完当前停止' })
+      return
+    }
+    setSleepRemainingMs(0)
+    commitPreview({
+      ...s,
+      sleepDeadline: 0,
+      stopAfterCurrent: true,
+      notice: '已设置：播完当前条目后停止',
+    })
+  }
+
+  function cancelPreviewSleep() {
+    const s = previewRef.current
+    if (!s) return
+    setSleepRemainingMs(0)
+    commitPreview({ ...s, sleepDeadline: 0, stopAfterCurrent: false, notice: '已取消定时停止' })
+  }
+
+  function cyclePreviewQueueMode() {
+    const next = (queueMode + 1) % 3
+    queueModeRef.current = next
+    setQueueMode(next)
+    saveSafeConfig({ queueMode: next }, `播放队列模式：${previewQueueModeLabel(next)}`)
+  }
+
+  function changeSubtitleDelay(deltaMs: number) {
+    const next = Math.min(30000, Math.max(-30000, subtitleDelayMs + deltaMs))
+    if (next === subtitleDelayMs) return
+    subtitleDelayRef.current = next
+    setSubtitleDelayMs(next)
+    syncSubtitleText(next)
+    saveSafeConfig({ subtitleDelayMs: next }, `字幕延迟 ${(next / 1000).toFixed(1)} 秒`)
+  }
+
+  function changeSubtitleScale(delta: number) {
+    const next = Math.min(180, Math.max(70, subtitleFontScalePct + delta))
+    if (next === subtitleFontScalePct) return
+    setSubtitleFontScalePct(next)
+    saveSafeConfig({ subtitleFontScalePct: next }, `字幕字号 ${next}%`)
+  }
+
+  function changeSubtitleBottom(delta: number) {
+    const next = Math.min(100, Math.max(0, subtitleBottomPct + delta))
+    if (next === subtitleBottomPct) return
+    setSubtitleBottomPct(next)
+    saveSafeConfig({ subtitleBottomPct: next }, `字幕位置 ${next}%`)
+  }
+
   function onPreview(fmt: Format, kind: string) {
     if (!result) return
     const pageUrl = result.webpageUrl || parsedUrl || url
+    const pageTitle = result.title || pageUrl
+    const base = {
+      pageUrl,
+      pageTitle,
+      uploader: result.uploader || '',
+      mediaId: result.id || '',
+      source: result.source || '',
+      thumbnail: result.thumbnail || '',
+      subtitles: result.subtitles || [],
+    }
     if (kind === 'images') {
-      setPreview({ kind, url: proxyUrl(fmt.url, pageUrl), title: result.title })
+      const list = result.images.length > 0 ? result.images : [fmt]
+      const items: PreviewQueueItem[] = list.map((f, i) => ({
+        ...base,
+        title: `${pageTitle} · 图 ${i + 1}`,
+        sourceKind: 'images',
+        formatId: f.formatId || '',
+        hintUrl: f.url || '',
+        quality: f.quality || '',
+        subtitles: [],
+      }))
+      const idx = list.findIndex(f => f === fmt)
+      openPreviewSession(items, idx >= 0 ? idx : 0)
       return
     }
-    // 直链（mp4/m4a 等）走代理：支持 Range，点开就能拖进度条
-    if (isDirectMedia(fmt.url)) {
-      setPreview({ kind, url: proxyUrl(fmt.url, pageUrl), title: result.title })
-      return
-    }
-    // HLS 分片源：交给后端流式管道（自动合并）
-    const params = new URLSearchParams({
-      kind: kind === 'audios' ? 'audio' : 'video',
-      url: pageUrl,
-      title: result.title,
-      formatId: fmt.formatId,
-      preview: '1',
-    })
-    setPreview({ kind, url: `${API}/api/download-stream?${params.toString()}`, title: result.title })
+    const isAudio = kind === 'audios'
+    const sourceList = isAudio ? result.audios : result.videos
+    const list = sourceList.length > 0 ? sourceList : [fmt]
+    const items: PreviewQueueItem[] = list.map(f => ({
+      ...base,
+      title: `${pageTitle}${f.quality ? ` · ${f.quality}` : (f.ext ? ` · ${f.ext.toUpperCase()}` : '')}`,
+      sourceKind: isAudio ? 'audios' : 'videos',
+      formatId: f.formatId || '',
+      hintUrl: f.url || '',
+      quality: f.quality || '',
+      subtitles: isAudio ? [] : (result.subtitles || []),
+    }))
+    const idx = list.findIndex(f => f === fmt)
+    openPreviewSession(items, idx >= 0 ? idx : 0)
   }
 
   async function postTask(path: string): Promise<any | null> {
@@ -1494,6 +2306,142 @@ function App() {
     { key: 'audios', label: `音频 ${result?.audios.length ? `(${result.audios.length})` : ''}`, data: result?.audios || [] },
     { key: 'images', label: `图片 ${result?.images.length ? `(${result.images.length})` : ''}`, data: result?.images || [] },
   ]
+  const previewCurrentItem = preview ? preview.items[preview.index] : null
+  const previewOpen = preview !== null
+
+  useEffect(() => {
+    queueModeRef.current = queueMode
+  }, [queueMode])
+
+  useEffect(() => {
+    subtitleDelayRef.current = subtitleDelayMs
+    syncSubtitleText()
+    // syncSubtitleText 只读 ref 里的当前会话与播放器进度，不需要随其重建
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtitleDelayMs])
+
+  // 睡眠定时：到点暂停当前播放；关闭预览时随 sleepDeadline=0 自动清理。
+  useEffect(() => {
+    const deadline = previewRef.current?.sleepDeadline || 0
+    if (!deadline) {
+      setSleepRemainingMs(0)
+      return
+    }
+    const tick = () => {
+      const left = deadline - Date.now()
+      if (left <= 0) {
+        try { mediaRef.current?.pause() } catch { /* ignore */ }
+        const s = previewRef.current
+        if (s && s.sleepDeadline === deadline) {
+          commitPreview({ ...s, sleepDeadline: 0, notice: '定时结束，已暂停播放' })
+        }
+        setSleepRemainingMs(0)
+        return
+      }
+      setSleepRemainingMs(prev => (Math.ceil(prev / 1000) === Math.ceil(left / 1000) ? prev : left))
+    }
+    tick()
+    const timer = window.setInterval(tick, 500)
+    return () => window.clearInterval(timer)
+    // preview?.sleepDeadline 变化时重新设置计时器
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview?.sleepDeadline])
+
+  // 系统媒体控制（锁屏 / 耳机 / 浏览器媒体键）与桌面端按键行为对齐。
+  useEffect(() => {
+    if (!previewOpen) return
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    const ms = navigator.mediaSession
+    const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try { ms.setActionHandler(action, handler) } catch { /* ignore unsupported action */ }
+    }
+    setHandler('play', () => mediaActionsRef.current.play())
+    setHandler('pause', () => mediaActionsRef.current.pause())
+    setHandler('stop', () => mediaActionsRef.current.stop())
+    setHandler('previoustrack', () => mediaActionsRef.current.prev())
+    setHandler('nexttrack', () => mediaActionsRef.current.next())
+    setHandler('seekbackward', details => mediaActionsRef.current.seekBy(-(details.seekOffset || 10)))
+    setHandler('seekforward', details => mediaActionsRef.current.seekBy(details.seekOffset || 10))
+    setHandler('seekto', details => {
+      if (typeof details.seekTime === 'number') mediaActionsRef.current.seekTo(details.seekTime)
+    })
+    return () => {
+      const actions: MediaSessionAction[] = [
+        'play', 'pause', 'stop', 'previoustrack', 'nexttrack',
+        'seekbackward', 'seekforward', 'seekto',
+      ]
+      for (const action of actions) setHandler(action, null)
+      try {
+        ms.metadata = null
+        ms.playbackState = 'none'
+      } catch { /* ignore */ }
+    }
+    // 仅在打开/关闭预览时注册，处理函数通过 ref 读取最新队列与播放器状态
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOpen])
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    const ms = navigator.mediaSession
+    if (!previewCurrentItem) {
+      try { ms.metadata = null } catch { /* ignore */ }
+      return
+    }
+    const title = previewCurrentItem.title || result?.title || 'VSP 解析'
+    const artist = previewCurrentItem.uploader || result?.uploader || 'VSP 解析'
+    const thumb = previewCurrentItem.thumbnail || result?.thumbnail || ''
+    const coverPath = thumb ? proxyUrl(thumb, previewCurrentItem.pageUrl || result?.webpageUrl || url) : ''
+    const cover = coverPath ? new URL(coverPath, window.location.origin).href : ''
+    try {
+      ms.metadata = new MediaMetadata({
+        title,
+        artist,
+        album: previewCurrentItem.pageTitle || 'VSP 解析',
+        artwork: cover ? [{ src: cover, sizes: '512x512', type: 'image/jpeg' }] : [],
+      })
+    } catch { /* ignore */ }
+    // 依赖当前条目身份与展示信息，避免字幕文本刷新时重复写入 metadata
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    preview?.index,
+    previewCurrentItem?.title,
+    previewCurrentItem?.uploader,
+    previewCurrentItem?.thumbnail,
+    previewCurrentItem?.pageUrl,
+    previewCurrentItem?.pageTitle,
+  ])
+
+  useEffect(() => {
+    if (!previewOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closePreview()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // 打开期间用 Esc 关闭预览；closePreview 只通过 ref/状态更新，无需重建监听
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOpen])
+
+  useEffect(() => {
+    mediaActionsRef.current = {
+      play: () => {
+        const media = mediaRef.current
+        if (media) void media.play().catch(() => {})
+      },
+      pause: () => {
+        try { mediaRef.current?.pause() } catch { /* ignore */ }
+      },
+      stop: () => stopPreviewPlayback(),
+      next: () => stepPreview(1),
+      prev: () => stepPreview(-1),
+      seekBy: (seconds: number) => seekPreviewBy(seconds),
+      seekTo: (time: number) => seekPreviewTo(time),
+    }
+  })
+
   const selectedPlaylistCount = playlistChecked.filter(Boolean).length
   const selectedSubtitleCount = subtitleChecked.filter(Boolean).length
   const canFetchSubtitles = !!result && ((result.subtitles?.length ?? 0) > 0
@@ -1699,13 +2647,22 @@ function App() {
                   {playlistItems.length > 0 && (
                     <div className="playlist-foot">
                       <span className="playlist-count">已选择 {selectedPlaylistCount} / {playlistItems.length}</span>
-                      <button
-                        className="primary-btn small"
-                        disabled={selectedPlaylistCount === 0 || playlistAdding}
-                        onClick={onAddSelectedPlaylist}
-                      >
-                        {playlistAdding ? '加入中…' : `加入所选 (${selectedPlaylistCount})`}
-                      </button>
+                      <div className="toolbar">
+                        <button
+                          className="ghost-btn small"
+                          disabled={selectedPlaylistCount === 0}
+                          onClick={onPlaySelectedPlaylist}
+                        >
+                          播放所选 ({selectedPlaylistCount})
+                        </button>
+                        <button
+                          className="primary-btn small"
+                          disabled={selectedPlaylistCount === 0 || playlistAdding}
+                          onClick={onAddSelectedPlaylist}
+                        >
+                          {playlistAdding ? '加入中…' : `加入所选 (${selectedPlaylistCount})`}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2358,19 +3315,266 @@ function App() {
         </div>
       )}
 
-      {preview && (
-        <div className="modal" onClick={() => setPreview(null)}>
-          <div className="modal-body" onClick={e => e.stopPropagation()}>
+      {preview && previewCurrentItem && (
+        <div className="modal" onClick={closePreview}>
+          <div className="modal-body preview-modal" onClick={e => e.stopPropagation()}>
             <div className="modal-head">
-              <span className="modal-title">{preview.title}</span>
-              <button className="icon-btn modal-close" onClick={() => setPreview(null)} title="关闭">
+              <div className="preview-head-info">
+                <span className="modal-title">{previewCurrentItem.title || previewCurrentItem.pageTitle || '媒体预览'}</span>
+                {preview.items.length > 1 && (
+                  <span className="preview-queue-pos">{preview.index + 1} / {preview.items.length}</span>
+                )}
+              </div>
+              <button className="icon-btn modal-close" onClick={closePreview} title="关闭">
                 {Icon.close}
               </button>
             </div>
-            <div className="modal-content">
-              {preview.kind === 'videos' && <video src={preview.url} controls autoPlay />}
-              {preview.kind === 'audios' && <audio src={preview.url} controls autoPlay />}
-              {preview.kind === 'images' && <img src={preview.url} alt="" />}
+            <div className="preview-stage">
+              {preview.loading && (
+                <div className="preview-state">正在解析播放地址…</div>
+              )}
+              {!preview.loading && preview.error && (
+                <div className="preview-state error">
+                  <span>{preview.error}</span>
+                  <div className="toolbar">
+                    <button className="ghost-btn small" onClick={retryPreview}>重试</button>
+                    <button className="ghost-btn small" onClick={closePreview}>关闭</button>
+                  </div>
+                </div>
+              )}
+              {!preview.loading && !preview.error && preview.url && preview.mediaFormat === 'video' && (
+                <>
+                  <video
+                    key={`video-${preview.id}-${preview.playbackKey}`}
+                    ref={setMediaElement}
+                    src={preview.url}
+                    controls
+                    autoPlay
+                    playsInline
+                    onPlay={handlePreviewPlay}
+                    onPause={handlePreviewPause}
+                    onTimeUpdate={handlePreviewTimeUpdate}
+                    onLoadedMetadata={handlePreviewSeeked}
+                    onSeeked={handlePreviewSeeked}
+                    onEnded={handlePreviewEnded}
+                    onError={handlePreviewMediaError}
+                  />
+                  {preview.subtitleText && (
+                    <div
+                      className="preview-subtitle-overlay"
+                      style={{
+                        fontSize: `${((15 * subtitleFontScalePct) / 100).toFixed(1)}px`,
+                        bottom: `${Math.round(16 + subtitleBottomPct * 2.2)}px`,
+                        background: subtitleBg ? 'rgba(0, 0, 0, 0.65)' : 'transparent',
+                        textShadow: subtitleStroke
+                          ? '0 0 4px #000, 0 0 4px #000, 1px 1px 2px #000, -1px -1px 2px #000'
+                          : 'none',
+                      }}
+                    >
+                      {preview.subtitleText}
+                    </div>
+                  )}
+                  {preview.audioUrl && (
+                    <audio
+                      key={`slave-${preview.id}-${preview.playbackKey}`}
+                      ref={setSlaveAudioElement}
+                      src={preview.audioUrl}
+                      preload="auto"
+                      aria-hidden="true"
+                      style={{ display: 'none' }}
+                    />
+                  )}
+                </>
+              )}
+              {!preview.loading && !preview.error && preview.url && preview.mediaFormat === 'audio' && (
+                <audio
+                  key={`audio-${preview.id}-${preview.playbackKey}`}
+                  ref={setMediaElement}
+                  src={preview.url}
+                  controls
+                  autoPlay
+                  onPlay={handlePreviewPlay}
+                  onPause={handlePreviewPause}
+                  onTimeUpdate={handlePreviewTimeUpdate}
+                  onLoadedMetadata={handlePreviewSeeked}
+                  onSeeked={handlePreviewSeeked}
+                  onEnded={handlePreviewEnded}
+                  onError={handlePreviewMediaError}
+                  style={{ width: '100%' }}
+                />
+              )}
+              {!preview.loading && !preview.error && preview.url && preview.mediaFormat === 'image' && (
+                <img
+                  key={`image-${preview.id}-${preview.playbackKey}`}
+                  src={preview.url}
+                  alt={previewCurrentItem.title || ''}
+                />
+              )}
+            </div>
+            <div className="preview-controls">
+              {preview.notice && <div className="preview-notice">{preview.notice}</div>}
+              <div className="preview-control-row">
+                <span className="preview-control-label">播放队列</span>
+                <button
+                  className="ghost-btn small"
+                  disabled={preview.items.length <= 1 || preview.loading}
+                  onClick={() => stepPreview(-1)}
+                >
+                  上一项
+                </button>
+                <button
+                  className="ghost-btn small"
+                  disabled={preview.items.length <= 1 || preview.loading}
+                  onClick={() => stepPreview(1)}
+                >
+                  下一项
+                </button>
+                <button className="ghost-btn small" onClick={cyclePreviewQueueMode}>
+                  {previewQueueModeLabel(queueMode)}
+                </button>
+                <button
+                  className="ghost-btn small"
+                  disabled={preview.loading || !preview.url || preview.mediaFormat === 'image'}
+                  onClick={stopPreviewPlayback}
+                >
+                  停止
+                </button>
+              </div>
+              {preview.items.length > 1 && (
+                <div className="preview-queue-list" role="list">
+                  {preview.items.map((it, i) => (
+                    <button
+                      key={`${it.pageUrl}-${it.formatId}-${i}`}
+                      className={`preview-queue-item${i === preview.index ? ' active' : ''}`}
+                      disabled={preview.loading && i === preview.index}
+                      onClick={() => selectPreviewIndex(i)}
+                      title={it.title}
+                    >
+                      <span className="preview-queue-index">{i + 1}</span>
+                      <span className="preview-queue-name">{it.title || it.pageUrl}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="preview-control-row">
+                <span className="preview-control-label">定时停止</span>
+                {[15, 30, 60, 90].map(mins => (
+                  <button
+                    key={mins}
+                    className="preview-chip"
+                    onClick={() => startPreviewSleep(mins)}
+                  >
+                    {mins} 分钟
+                  </button>
+                ))}
+                <button
+                  className={`preview-chip${preview.stopAfterCurrent ? ' active' : ''}`}
+                  onClick={togglePreviewStopAfterCurrent}
+                >
+                  播完当前停止
+                </button>
+                <button
+                  className="preview-chip"
+                  disabled={preview.sleepDeadline <= 0 && !preview.stopAfterCurrent}
+                  onClick={cancelPreviewSleep}
+                >
+                  取消定时
+                </button>
+                <span className="preview-control-value">
+                  {previewSleepLabel(sleepRemainingMs, preview.stopAfterCurrent, preview.sleepDeadline)}
+                </span>
+              </div>
+              {preview.mediaFormat === 'video' && !preview.loading
+                && (previewCurrentItem.subtitles.length > 0
+                  || preview.subtitleCues.length > 0
+                  || preview.subtitleLoading
+                  || !!preview.subtitleError) && (
+                <div className="preview-subtitle-panel">
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">在线字幕</span>
+                    {previewCurrentItem.subtitles.length > 0 ? (
+                      <div className="preview-sub-chips">
+                        <button
+                          className={`preview-chip${!preview.subtitleLoading && !preview.subtitleName && !preview.subtitleLang ? ' active' : ''}`}
+                          onClick={() => choosePreviewSubtitle('')}
+                        >
+                          关闭字幕
+                        </button>
+                        {previewCurrentItem.subtitles.map(opt => {
+                          const active = preview.subtitleLang === opt.code
+                            || (!!preview.subtitleLabel && preview.subtitleLabel === (opt.name || opt.code))
+                          return (
+                            <button
+                              key={opt.code || opt.name}
+                              className={`preview-chip${active ? ' active' : ''}`}
+                              onClick={() => choosePreviewSubtitle(opt.code)}
+                              title={opt.name || opt.code}
+                            >
+                              {opt.name || opt.code}
+                              {opt.auto ? ' · 自动' : ''}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <span className="preview-control-value">当前条目没有可用在线字幕</span>
+                    )}
+                    {preview.subtitleLoading && (
+                      <span className="preview-control-value">字幕加载中…</span>
+                    )}
+                    {!preview.subtitleLoading && preview.subtitleError && (
+                      <span className="preview-error-text">
+                        {preview.subtitleError}
+                        <button className="link-btn" onClick={retryPreviewSubtitle}>重试</button>
+                      </span>
+                    )}
+                  </div>
+                  {(previewCurrentItem.subtitles.length > 0 || preview.subtitleCues.length > 0) && (
+                    <>
+                      <div className="preview-control-row">
+                        <span className="preview-control-label">字幕延迟</span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleDelay(-500)}>-0.5s</button>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleDelay(-100)}>-0.1s</button>
+                        <span className="preview-control-value">
+                          {subtitleDelayMs > 0 ? '+' : ''}{(subtitleDelayMs / 1000).toFixed(1)}s
+                        </span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleDelay(100)}>+0.1s</button>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleDelay(500)}>+0.5s</button>
+                        <button
+                          className="ghost-btn small"
+                          disabled={subtitleDelayMs === 0}
+                          onClick={() => changeSubtitleDelay(-subtitleDelayMs)}
+                        >
+                          归零
+                        </button>
+                      </div>
+                      <div className="preview-control-row">
+                        <span className="preview-control-label">字幕样式</span>
+                        <span className="preview-control-value">字号</span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleScale(-10)}>−</button>
+                        <span className="preview-control-value">{subtitleFontScalePct}%</span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleScale(10)}>+</button>
+                        <button
+                          className={`preview-chip${subtitleStroke ? ' active' : ''}`}
+                          onClick={() => onToggleSubtitleOption('subtitleStroke')}
+                        >
+                          描边
+                        </button>
+                        <button
+                          className={`preview-chip${subtitleBg ? ' active' : ''}`}
+                          onClick={() => onToggleSubtitleOption('subtitleBg')}
+                        >
+                          背景
+                        </button>
+                        <span className="preview-control-value">底部位置</span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleBottom(-10)}>−</button>
+                        <span className="preview-control-value">{subtitleBottomPct}%</span>
+                        <button className="ghost-btn small" onClick={() => changeSubtitleBottom(10)}>+</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

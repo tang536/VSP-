@@ -31,11 +31,22 @@ public partial class App : Application
     private static string _lastClipboardText = "";
     private static Thread? _hotkeyThread;
     private static volatile bool _hotkeyRunning;
+    private static volatile bool _globalHotkeyEnabled;
+    private static volatile bool _mediaKeysActive;
     private static uint _hotkeyThreadId;
+    private static ManualResetEventSlim? _hotkeyReady;
     private const int HotkeyId = 0x5653; // "VS"
+    private const int MediaPlayPauseId = 0x5654;
+    private const int MediaNextId = 0x5655;
+    private const int MediaPrevId = 0x5656;
+    private const int MediaStopId = 0x5657;
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
     private const uint VK_V = 0x56;
+    private const uint VK_MEDIA_NEXT_TRACK = 0xB0;
+    private const uint VK_MEDIA_PREV_TRACK = 0xB1;
+    private const uint VK_MEDIA_STOP = 0xB2;
+    private const uint VK_MEDIA_PLAY_PAUSE = 0xB3;
     private const uint WM_HOTKEY = 0x0312;
     private const uint WM_APP_STOP = 0x8001;
 
@@ -326,34 +337,72 @@ public partial class App : Application
 
     private static void ApplyGlobalHotkey(bool enabled)
     {
-        if (enabled)
-        {
-            if (_hotkeyRunning) return;
-            _hotkeyRunning = true;
-            _hotkeyThread = new Thread(HotkeyLoop)
-            {
-                IsBackground = true,
-                Name = "vsp-global-hotkey",
-            };
-            _hotkeyThread.Start();
-            return;
-        }
+        if (_globalHotkeyEnabled == enabled && _hotkeyThread is { IsAlive: true }) return;
+        _globalHotkeyEnabled = enabled;
+        RestartHotkeyThread();
+    }
 
-        if (!_hotkeyRunning) return;
+    /// <summary>预览打开期间注册系统媒体键；关闭预览后立即注销，不抢占其他播放器。</summary>
+    internal static void SetMediaKeysActive(bool active)
+    {
+        if (_mediaKeysActive == active) return;
+        _mediaKeysActive = active;
+        RestartHotkeyThread();
+    }
+
+    private static void RestartHotkeyThread()
+    {
+        StopHotkeyThread();
+        if (!_globalHotkeyEnabled && !_mediaKeysActive) return;
+        _hotkeyRunning = true;
+        _hotkeyReady = new ManualResetEventSlim(false);
+        _hotkeyThread = new Thread(HotkeyLoop)
+        {
+            IsBackground = true,
+            Name = "vsp-global-hotkey",
+        };
+        _hotkeyThread.Start();
+    }
+
+    private static void StopHotkeyThread()
+    {
+        if (_hotkeyThread is null) return;
         _hotkeyRunning = false;
-        if (_hotkeyThreadId != 0)
-            PostThreadMessage(_hotkeyThreadId, WM_APP_STOP, UIntPtr.Zero, IntPtr.Zero);
-        try { _hotkeyThread?.Join(800); } catch { }
+        try { _hotkeyReady?.Wait(300); } catch { }
+        var id = _hotkeyThreadId;
+        if (id != 0)
+            PostThreadMessage(id, WM_APP_STOP, UIntPtr.Zero, IntPtr.Zero);
+        try { _hotkeyThread.Join(800); } catch { }
         _hotkeyThread = null;
+        _hotkeyThreadId = 0;
+        _hotkeyReady = null;
     }
 
     private static void HotkeyLoop()
     {
         _hotkeyThreadId = GetCurrentThreadId();
+        if (!_hotkeyRunning)
+        {
+            _hotkeyReady?.Set();
+            _hotkeyThreadId = 0;
+            return;
+        }
         // 注册到线程消息队列，不依赖窗口句柄；托盘隐藏时热键仍然有效。
-        if (!RegisterHotKey(IntPtr.Zero, HotkeyId, MOD_CONTROL | MOD_ALT, VK_V))
+        bool globalRegistered = _globalHotkeyEnabled &&
+            RegisterHotKey(IntPtr.Zero, HotkeyId, MOD_CONTROL | MOD_ALT, VK_V);
+        bool playRegistered = _mediaKeysActive &&
+            RegisterHotKey(IntPtr.Zero, MediaPlayPauseId, 0, VK_MEDIA_PLAY_PAUSE);
+        bool nextRegistered = _mediaKeysActive &&
+            RegisterHotKey(IntPtr.Zero, MediaNextId, 0, VK_MEDIA_NEXT_TRACK);
+        bool prevRegistered = _mediaKeysActive &&
+            RegisterHotKey(IntPtr.Zero, MediaPrevId, 0, VK_MEDIA_PREV_TRACK);
+        bool stopRegistered = _mediaKeysActive &&
+            RegisterHotKey(IntPtr.Zero, MediaStopId, 0, VK_MEDIA_STOP);
+        _hotkeyReady?.Set();
+        if (!globalRegistered && !playRegistered && !nextRegistered && !prevRegistered && !stopRegistered)
         {
             _hotkeyRunning = false;
+            _hotkeyThreadId = 0;
             return;
         }
         try
@@ -361,19 +410,43 @@ public partial class App : Application
             while (_hotkeyRunning && GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 if (msg.message == WM_APP_STOP) break;
-                if (msg.message != WM_HOTKEY || msg.wParam != (UIntPtr)HotkeyId) continue;
-                Dispatcher.UIThread.Post(() =>
+                if (msg.message != WM_HOTKEY) continue;
+                var id = unchecked((int)msg.wParam.ToUInt64());
+                if (id == HotkeyId)
                 {
-                    if (_mainWindow is null) return;
-                    RestoreFromTray(_mainWindow);
-                    FocusUrlBox(_mainWindow);
-                });
+                    if (!_globalHotkeyEnabled) continue;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_mainWindow is null) return;
+                        RestoreFromTray(_mainWindow);
+                        FocusUrlBox(_mainWindow);
+                    });
+                }
+                else if (id == MediaPlayPauseId)
+                    PostMediaKey(0);
+                else if (id == MediaNextId)
+                    PostMediaKey(1);
+                else if (id == MediaPrevId)
+                    PostMediaKey(2);
+                else if (id == MediaStopId)
+                    PostMediaKey(3);
             }
         }
         finally
         {
-            UnregisterHotKey(IntPtr.Zero, HotkeyId);
+            if (globalRegistered) UnregisterHotKey(IntPtr.Zero, HotkeyId);
+            if (playRegistered) UnregisterHotKey(IntPtr.Zero, MediaPlayPauseId);
+            if (nextRegistered) UnregisterHotKey(IntPtr.Zero, MediaNextId);
+            if (prevRegistered) UnregisterHotKey(IntPtr.Zero, MediaPrevId);
+            if (stopRegistered) UnregisterHotKey(IntPtr.Zero, MediaStopId);
+            _hotkeyThreadId = 0;
         }
+    }
+
+    private static void PostMediaKey(int action)
+    {
+        var vm = _mainViewModel;
+        Dispatcher.UIThread.Post(() => vm?.HandleMediaKey(action));
     }
 
     private static void FocusUrlBox(Window window)

@@ -60,6 +60,26 @@ class SubtitleDownloadReq
     public string? Source { get; set; }
 }
 
+class PreviewInfoReq
+{
+    public string Url { get; set; } = "";
+    public string? FormatId { get; set; }
+    public string? HintUrl { get; set; }
+    public bool? Fallback { get; set; }
+}
+
+class SubtitleBodyReq
+{
+    public string Url { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Lang { get; set; }
+    public string? NameTemplate { get; set; }
+    public string? Quality { get; set; }
+    public string? Uploader { get; set; }
+    public string? MediaId { get; set; }
+    public string? Source { get; set; }
+}
+
 class DownloadReq
 {
     public string Url { get; set; } = "";

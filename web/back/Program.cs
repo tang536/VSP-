@@ -651,6 +651,77 @@ app.MapPost("/api/subtitles/download", async (SubtitleDownloadReq req, WebStore 
     });
 });
 
+// 预览层：把页面 / 合集条目解析成可直接播放的地址（可带独立音轨）。
+app.MapPost("/api/preview-info", async (PreviewInfoReq req, WebStore webStore) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    try
+    {
+        var json = await VspBridge.PreviewInfoAsync(
+            req.Url.Trim(), req.FormatId ?? "", req.HintUrl ?? "", req.Fallback ?? false,
+            webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+        return Results.Ok(new
+        {
+            url = S("url"),
+            audioUrl = S("audioUrl"),
+            kind = S("kind"),
+            ext = S("ext"),
+            quality = S("quality"),
+            error = S("error"),
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "解析预览地址失败：" + ex.Message });
+    }
+});
+
+// 预览层在线字幕：下载到临时目录后只回传正文，不写用户下载目录。
+app.MapPost("/api/subtitle-body", async (SubtitleBodyReq req, WebStore webStore) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    try
+    {
+        var json = await VspBridge.SubtitleBodyAsync(
+            req.Url.Trim(), req.Title ?? "", req.Lang ?? "", req.NameTemplate ?? "",
+            req.Quality ?? "", req.Uploader ?? "", req.MediaId ?? "", req.Source ?? "",
+            webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
+            st.GetString() == "error")
+        {
+            var msg = root.TryGetProperty("error", out var ev) && ev.ValueKind == JsonValueKind.String
+                ? ev.GetString() : "读取字幕正文失败";
+            return Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(msg) ? "读取字幕正文失败" : msg });
+        }
+        string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+        var count = root.TryGetProperty("count", out var cv) && cv.ValueKind == JsonValueKind.Number
+            ? cv.GetInt32() : 0;
+        return Results.Ok(new
+        {
+            name = S("name"),
+            body = S("body"),
+            ext = S("ext"),
+            lang = S("lang"),
+            label = S("label"),
+            title = S("title"),
+            count,
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "读取字幕正文失败：" + ex.Message });
+    }
+});
+
 // ---------------- 解析历史 ----------------
 
 app.MapGet("/api/history", (WebStore webStore) => Results.Ok(webStore.GetHistory()));
@@ -898,6 +969,18 @@ app.MapGet("/api/openapi.json", () => Results.Json(new
         ["/api/quick-download"] = new
         {
             post = new { summary = "一键入队下载", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/preview-info"] = new
+        {
+            post = new { summary = "解析预览直链与可选独立音轨（支持 hintUrl 快路径与 fallback 重解析）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或解析失败" } } },
+        },
+        ["/api/subtitle-body"] = new
+        {
+            post = new { summary = "读取在线字幕正文（临时目录下载，不写用户下载目录）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或字幕读取失败" } } },
+        },
+        ["/api/download-stream"] = new
+        {
+            get = new { summary = "浏览器原生下载 / 预览流（preview=1 时内联并按扩展名返回 MIME）", responses = new Dictionary<string, object> { ["200"] = new { description = "文件流" }, ["500"] = new { description = "下载失败" } } },
         },
         ["/api/tasks"] = new
         {
@@ -1256,8 +1339,26 @@ app.MapGet("/api/download-stream", async (HttpRequest request, HttpResponse resp
             var isPreview = request.Query["preview"].ToString() == "1";
             response.Headers["Content-Disposition"] =
                 $"{(isPreview ? "inline" : "attachment")}; filename=\"{Uri.EscapeDataString(cdName)}\"; filename*=UTF-8''{Uri.EscapeDataString(cdName)}";
-            response.ContentType = isPreview ? "video/mp4" : "application/octet-stream";
-            response.Headers["Content-Type"] = "application/octet-stream";
+            if (isPreview)
+            {
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+                response.ContentType = ext switch
+                {
+                    ".mp4" or ".m4v" => "video/mp4",
+                    ".webm" => "video/webm",
+                    ".mp3" => "audio/mpeg",
+                    ".m4a" => "audio/mp4",
+                    ".aac" => "audio/aac",
+                    ".ogg" or ".opus" => "audio/ogg",
+                    ".wav" => "audio/wav",
+                    ".flac" => "audio/flac",
+                    _ => "application/octet-stream",
+                };
+            }
+            else
+            {
+                response.ContentType = "application/octet-stream";
+            }
             await using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
             response.ContentLength = fs.Length;
             long sent = 0;

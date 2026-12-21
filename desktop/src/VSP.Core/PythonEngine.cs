@@ -191,6 +191,21 @@ public sealed class PythonEngine
         RunJsonCommandAsync(["subtitles", url, title, lang, dir, nameTemplate, quality,
                              uploader, mediaId, source], ct, 90);
 
+    /// <summary>把页面 / 合集条目解析成可直接播放的地址（含可选独立音轨）。</summary>
+    public Task<string> PreviewInfoAsync(string url, string formatId, string hintUrl,
+                                         bool fallback, CancellationToken ct,
+                                         string proxy = "", string cookieFile = "") =>
+        RunJsonCommandAsync(["preview-info", url, formatId ?? "", hintUrl ?? "",
+                             fallback ? "1" : "0", proxy, cookieFile], ct, 120);
+
+    /// <summary>下载在线字幕并回传正文，供预览层即时叠加（不落盘到下载目录）。</summary>
+    public Task<string> SubtitleBodyAsync(string url, string title, string lang,
+                                          string nameTemplate, string quality, string uploader,
+                                          string mediaId, string source, CancellationToken ct,
+                                          string proxy = "", string cookieFile = "") =>
+        RunJsonCommandAsync(["subtitle-body", url, title, lang, nameTemplate, quality,
+                             uploader, mediaId, source, proxy, cookieFile], ct, 120);
+
     // ---------------- 订阅 / 定时下载自动化（与 Web 端共用 vsp_cli.py） ----------------
 
     private static string Base64Arg(string raw)

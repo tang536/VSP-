@@ -87,6 +87,10 @@
                     <Button Classes="ghost small" Content="仅下载音频"
                             Command="{Binding DownloadAudioCommand}"
                             IsVisible="{Binding CanDownloadAudio}" />
+                    <Button Classes="ghost small" Content="播放合集"
+                            Command="{Binding PlayPlaylistCommand}"
+                            IsVisible="{Binding HasPlaylist}"
+                            ToolTip.Tip="按顺序连续播放所选合集条目" />
                     <Button Classes="ghost small" Content="下载合集"
                             Command="{Binding DownloadPlaylistCommand}"
                             IsVisible="{Binding HasPlaylist}" />

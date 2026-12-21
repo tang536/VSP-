@@ -12,13 +12,57 @@ using VSP.Core;
 namespace VSP.Desktop.Views;
 
 public sealed record PreviewRequest(string Title, string Url, bool IsImage,
-    bool IsAudio = false, string CoverUrl = "", string ResumeKey = "");
+    bool IsAudio = false, string CoverUrl = "", string ResumeKey = "", string AudioUrl = "");
+
+/// <summary>队列条目：直链条目直接返回请求；合集条目在轮到它时才解析。</summary>
+public sealed class PreviewQueueItem : INotifyPropertyChanged
+{
+    private bool _isCurrent;
+
+    public PreviewQueueItem(string title, Func<CancellationToken, Task<PreviewRequest>>? resolve = null)
+    {
+        Title = title;
+        Resolve = resolve;
+    }
+
+    public string Title { get; }
+    public Func<CancellationToken, Task<PreviewRequest>>? Resolve { get; }
+    public ICommand? SelectCommand { get; set; }
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        set
+        {
+            if (_isCurrent == value) return;
+            _isCurrent = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCurrent)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
 
 public sealed class PreviewViewModel : INotifyPropertyChanged
 {
-    private readonly PreviewRequest _request;
+    private PreviewRequest _request;
     private readonly PlaybackStore? _store;
-    private readonly string _resumeKey;
+    private readonly SettingsService? _settings;
+    private readonly IReadOnlyList<PreviewQueueItem> _queue;
+    private int _queueIndex;
+    private int _queueMode;
+    private int _sourceGeneration;
+    private bool _switching;
+    private bool _stopAfterCurrent;
+    private DateTime _sleepDeadline;
+    private string _sleepTimerText = "定时";
+    private bool _hasSleepTimer;
+    private long _pendingSeekMs;
+    private bool _pendingPause;
+    private int _subtitleDelayMs;
+    private int _subtitleFontScalePct = 100;
+    private bool _subtitleStroke = true;
+    private bool _subtitleBg = true;
+    private int _subtitleBottomPct = 46;
     private readonly DispatcherTimer _timer;
     private bool _resumeApplied;
     private bool _autoSubtitleTried;
@@ -54,9 +98,15 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? CloseRequested;
     public event Action? SubtitleRequested;
+    /// <summary>切换条目前：View 必须先摘掉 VideoView 并调用 ReleasePlayer。</summary>
+    public event Action? SourceChanging;
+    /// <summary>新条目已就绪：View 重新创建 Media / MediaPlayer。</summary>
+    public event Action? SourceChanged;
 
     public string Title => _request.Title;
     public string Url => _request.Url;
+    public string AudioUrl => _request.AudioUrl;
+    private string ResumeKey => _request.ResumeKey ?? "";
     public bool IsImage => _request.IsImage;
     public bool IsAudio => _request.IsAudio;
     public bool IsVideo => !_request.IsImage && !_request.IsAudio;
@@ -73,6 +123,112 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public ICommand ClipCommand { get; }
     public ICommand ChooseSubtitleCommand { get; }
     public ICommand DisableSubtitleCommand { get; }
+    public ICommand NextCommand { get; }
+    public ICommand PreviousCommand { get; }
+    public ICommand ToggleQueueModeCommand { get; }
+    public ICommand SelectQueueCommand { get; }
+    public ICommand SleepTimerCommand { get; }
+    public ICommand StopAfterCurrentCommand { get; }
+    public ICommand CancelSleepCommand { get; }
+    public ICommand AdjustSubtitleCommand { get; }
+
+    public IReadOnlyList<PreviewQueueItem> Queue => _queue;
+    public bool HasQueue => _queue.Count > 1;
+    public string QueueText => HasQueue ? $"{_queueIndex + 1}/{_queue.Count}" : "";
+    public int QueueMode
+    {
+        get => _queueMode;
+        set
+        {
+            var mode = Math.Clamp(value, 0, 2);
+            if (_queueMode == mode) return;
+            _queueMode = mode;
+            if (_settings is not null) _settings.QueueMode = mode;
+            Raise(nameof(QueueMode));
+            Raise(nameof(QueueModeText));
+        }
+    }
+    public string QueueModeText => QueueMode switch
+    {
+        1 => "列表循环",
+        2 => "单曲循环",
+        _ => "顺序播放",
+    };
+
+    public string SleepTimerText { get => _sleepTimerText; private set => Set(ref _sleepTimerText, value); }
+    public bool HasSleepTimer { get => _hasSleepTimer; private set => Set(ref _hasSleepTimer, value); }
+
+    public int SubtitleDelayMs
+    {
+        get => _subtitleDelayMs;
+        set
+        {
+            var v = Math.Clamp(value, -30000, 30000);
+            if (_subtitleDelayMs == v) return;
+            _subtitleDelayMs = v;
+            if (_settings is not null) _settings.SubtitleDelayMs = v;
+            Raise(nameof(SubtitleDelayMs));
+            Raise(nameof(SubtitleDelayText));
+            ApplySpuDelay();
+        }
+    }
+    public string SubtitleDelayText => $"字幕延迟 {SubtitleDelayMs / 1000.0:0.0#}s";
+    public int SubtitleFontScalePct
+    {
+        get => _subtitleFontScalePct;
+        set
+        {
+            var v = Math.Clamp(value, 70, 180);
+            if (_subtitleFontScalePct == v) return;
+            _subtitleFontScalePct = v;
+            if (_settings is not null) _settings.SubtitleFontScalePct = v;
+            Raise(nameof(SubtitleFontScalePct));
+            Raise(nameof(SubtitleStyleText));
+            ReloadForSubtitleStyle();
+        }
+    }
+    public bool SubtitleStroke
+    {
+        get => _subtitleStroke;
+        set
+        {
+            if (_subtitleStroke == value) return;
+            _subtitleStroke = value;
+            if (_settings is not null) _settings.SubtitleStroke = value;
+            Raise(nameof(SubtitleStroke));
+            Raise(nameof(SubtitleStyleText));
+            ReloadForSubtitleStyle();
+        }
+    }
+    public bool SubtitleBg
+    {
+        get => _subtitleBg;
+        set
+        {
+            if (_subtitleBg == value) return;
+            _subtitleBg = value;
+            if (_settings is not null) _settings.SubtitleBg = value;
+            Raise(nameof(SubtitleBg));
+            Raise(nameof(SubtitleStyleText));
+            ReloadForSubtitleStyle();
+        }
+    }
+    public int SubtitleBottomPct
+    {
+        get => _subtitleBottomPct;
+        set
+        {
+            var v = Math.Clamp(value, 0, 100);
+            if (_subtitleBottomPct == v) return;
+            _subtitleBottomPct = v;
+            if (_settings is not null) _settings.SubtitleBottomPct = v;
+            Raise(nameof(SubtitleBottomPct));
+            Raise(nameof(SubtitleStyleText));
+            ReloadForSubtitleStyle();
+        }
+    }
+    public string SubtitleStyleText =>
+        $"字号 {SubtitleFontScalePct}% · {(SubtitleStroke ? "描边" : "无描边")} · {(SubtitleBg ? "背景" : "无背景")} · 底部 {SubtitleBottomPct}%";
 
     /// <summary>截图保存目录，由 View 在挂载时注入（LibVLC 的 --snapshot-path）。</summary>
     public string SnapshotDirectory { get; set; } = "";
@@ -241,12 +397,30 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public bool IsVolumePopupOpen { get => _volumePopupOpen; private set => Set(ref _volumePopupOpen, value); }
     public string VolumeText => $"{Math.Round(Volume)}%";
 
-    public PreviewViewModel(PreviewRequest request, PlaybackStore? store = null)
+    public PreviewViewModel(PreviewRequest request, PlaybackStore? store = null,
+        SettingsService? settings = null,
+        IReadOnlyList<PreviewQueueItem>? queue = null, int queueIndex = 0)
     {
         _request = request;
         _store = store;
-        _resumeKey = request.ResumeKey ?? "";
+        _settings = settings;
+        _queue = queue is { Count: > 0 } ? queue : [new PreviewQueueItem(request.Title)];
+        _queueIndex = Math.Clamp(queueIndex, 0, _queue.Count - 1);
+        for (var i = 0; i < _queue.Count; i++)
+        {
+            var index = i;
+            _queue[i].SelectCommand = new RelayCommand(() => _ = SwitchToAsync(index));
+        }
+        UpdateCurrentItemFlags();
+        _queueMode = Math.Clamp(settings?.QueueMode ?? 0, 0, 2);
+        _subtitleDelayMs = Math.Clamp(settings?.SubtitleDelayMs ?? 0, -30000, 30000);
+        _subtitleFontScalePct = Math.Clamp(settings?.SubtitleFontScalePct ?? 100, 70, 180);
+        _subtitleStroke = settings?.SubtitleStroke ?? true;
+        _subtitleBg = settings?.SubtitleBg ?? true;
+        _subtitleBottomPct = Math.Clamp(settings?.SubtitleBottomPct ?? 46, 0, 100);
         _isLoading = !request.IsImage;
+        _snapshotMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+        _snapshotMessageTimer.Tick += (_, _) => { _snapshotMessageTimer.Stop(); SnapshotMessage = ""; };
         PlayPauseCommand = new RelayCommand(() =>
         {
             if (_player is null) return;
@@ -276,9 +450,37 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         ClipCommand = new RelayCommand(() => _ = ExportClipAsync());
         ChooseSubtitleCommand = new RelayCommand(() => SubtitleRequested?.Invoke());
         DisableSubtitleCommand = new RelayCommand(DisableSubtitle);
-
-        _snapshotMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
-        _snapshotMessageTimer.Tick += (_, _) => { _snapshotMessageTimer.Stop(); SnapshotMessage = ""; };
+        NextCommand = new RelayCommand(() => _ = NextAsync());
+        PreviousCommand = new RelayCommand(() => _ = PreviousAsync());
+        ToggleQueueModeCommand = new RelayCommand(() => QueueMode = (QueueMode + 1) % 3);
+        SelectQueueCommand = new RelayCommand(parameter =>
+        {
+            var index = parameter is int i ? i : IndexOfQueueItem(parameter as PreviewQueueItem);
+            if (index >= 0) _ = SwitchToAsync(index);
+        });
+        SleepTimerCommand = new RelayCommand(parameter =>
+        {
+            if (int.TryParse(parameter?.ToString(), out var minutes)) StartSleepTimer(minutes);
+        });
+        StopAfterCurrentCommand = new RelayCommand(() =>
+        {
+            _sleepDeadline = default;
+            _stopAfterCurrent = true;
+            SnapshotMessage = "已设置：播完当前条目后停止";
+            _snapshotMessageTimer.Stop();
+            _snapshotMessageTimer.Start();
+            UpdateSleepState();
+        });
+        CancelSleepCommand = new RelayCommand(() =>
+        {
+            _sleepDeadline = default;
+            _stopAfterCurrent = false;
+            UpdateSleepState();
+            SnapshotMessage = "已取消定时停止";
+            _snapshotMessageTimer.Stop();
+            _snapshotMessageTimer.Start();
+        });
+        AdjustSubtitleCommand = new RelayCommand(AdjustSubtitle);
 
         _hideControlsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _hideControlsTimer.Tick += (_, _) => HideControlsIfIdle();
@@ -305,11 +507,16 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         {
             player.Volume = (int)Math.Round(_volume);
             if (Math.Abs(_playbackRate - 1.0) > 0.001) player.SetRate((float)_playbackRate);
+            ApplySpuDelay();
+            // 字幕样式变更会重建 Media：把已经选好的字幕重新挂到新播放器上。
+            if (!string.IsNullOrEmpty(_subtitlePath))
+                player.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(_subtitlePath)).AbsoluteUri, true);
         }
         catch { }
         // LibVLC 的事件来自原生线程，必须回到 UI 线程再改绑定属性。
         player.Playing += (_, _) => Dispatcher.UIThread.Post(() =>
         {
+            if (!ReferenceEquals(_player, player)) return;
             IsLoading = false;
             IsPlaying = true;
             if (!_resumeApplied)
@@ -317,36 +524,66 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
                 _resumeApplied = true;
                 ApplyResume();
                 TryAutoSubtitle();
-                if (!string.IsNullOrEmpty(_resumeKey))
-                    _store?.AddRecent(_resumeKey, Title, IsAudio);
+                if (!string.IsNullOrEmpty(ResumeKey))
+                    _store?.AddRecent(ResumeKey, Title, IsAudio);
+            }
+            if (_pendingSeekMs > 0)
+            {
+                try { player.Time = _pendingSeekMs; } catch { }
+                _pendingSeekMs = 0;
+            }
+            if (_pendingPause)
+            {
+                _pendingPause = false;
+                try { player.Pause(); } catch { }
             }
         });
-        player.Paused += (_, _) => Dispatcher.UIThread.Post(() => { IsPlaying = false; SavePosition(true); });
+        player.Paused += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_player, player)) return;
+            IsPlaying = false;
+            SavePosition(true);
+        });
         player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
         {
+            if (!ReferenceEquals(_player, player)) return;
             IsLoading = false;
             Error = "播放失败。可尝试更新到最新版解析引擎，或下载后用本地播放器打开。";
         });
         player.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
         {
+            if (!ReferenceEquals(_player, player)) return;
             IsPlaying = false;
-            if (!string.IsNullOrEmpty(_resumeKey)) _store?.ClearPosition(_resumeKey);
+            if (!string.IsNullOrEmpty(ResumeKey)) _store?.ClearPosition(ResumeKey);
+            if (_stopAfterCurrent)
+            {
+                _stopAfterCurrent = false;
+                UpdateSleepState();
+                SnapshotMessage = "已播完当前条目，按设置停止播放";
+                _snapshotMessageTimer.Stop();
+                _snapshotMessageTimer.Start();
+                return;
+            }
+            if (_queue.Count > 1) _ = NextAsync(auto: true);
         });
-        player.Stopped += (_, _) => Dispatcher.UIThread.Post(() => IsPlaying = false);
+        player.Stopped += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(_player, player)) IsPlaying = false;
+        });
     }
 
     /// <summary>上次看到一半时自动续播；开头 5 秒和结尾 5 秒内不折腾。</summary>
     private void ApplyResume()
     {
-        if (_store is null || string.IsNullOrEmpty(_resumeKey) || _player is null) return;
+        if (_store is null || string.IsNullOrEmpty(ResumeKey) || _player is null) return;
         try
         {
-            var saved = _store.GetPosition(_resumeKey);
+            var saved = _store.GetPosition(ResumeKey);
             if (saved <= 5000) return;
             var length = _player.Length;
             if (length > 0 && saved >= length - 5000)
             {
-                _store.ClearPosition(_resumeKey);
+                _store.ClearPosition(ResumeKey);
                 return;
             }
             _player.Time = saved;
@@ -359,14 +596,230 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     private void SavePosition(bool force)
     {
-        if (_store is null || string.IsNullOrEmpty(_resumeKey) || _player is null) return;
+        if (_store is null || string.IsNullOrEmpty(ResumeKey) || _player is null) return;
         if (!force && DateTime.Now - _lastPositionSave < TimeSpan.FromSeconds(5)) return;
         _lastPositionSave = DateTime.Now;
         try
         {
-            _store.SavePosition(_resumeKey, Math.Max(0, _player.Time), Math.Max(0, _player.Length));
+            _store.SavePosition(ResumeKey, Math.Max(0, _player.Time), Math.Max(0, _player.Length));
         }
         catch { }
+    }
+
+    /// <summary>LibVLC 的媒体选项：字幕字号、描边、背景、底部距离。</summary>
+    public string[] BuildMediaOptions()
+    {
+        if (IsImage) return [];
+        return
+        [
+            $":sub-text-scale={Math.Clamp(SubtitleFontScalePct, 70, 180)}",
+            $":sub-margin={(int)Math.Round(SubtitleBottomPct / 100.0 * 220)}",
+            $":freetype-outline-opacity={(SubtitleStroke ? 255 : 0)}",
+            ":freetype-outline-thickness=4",
+            $":freetype-background-opacity={(SubtitleBg ? 166 : 0)}",
+            ":freetype-background-color=0x000000",
+        ];
+    }
+
+    private int IndexOfQueueItem(PreviewQueueItem? item)
+    {
+        if (item is null) return -1;
+        for (var i = 0; i < _queue.Count; i++)
+            if (ReferenceEquals(_queue[i], item)) return i;
+        return -1;
+    }
+
+    private void UpdateCurrentItemFlags()
+    {
+        for (var i = 0; i < _queue.Count; i++)
+            _queue[i].IsCurrent = i == _queueIndex;
+    }
+
+    private async Task NextAsync(bool auto = false)
+    {
+        if (_queue.Count <= 1 || _switching) return;
+        if (auto && QueueMode == 2)
+        {
+            await SwitchToAsync(_queueIndex);
+            return;
+        }
+        var next = _queueIndex + 1;
+        if (next >= _queue.Count)
+        {
+            if (QueueMode == 1 || !auto) next = 0;
+            else
+            {
+                IsPlaying = false;
+                SnapshotMessage = "队列已播放完毕";
+                _snapshotMessageTimer.Stop();
+                _snapshotMessageTimer.Start();
+                return;
+            }
+        }
+        await SwitchToAsync(next);
+    }
+
+    private async Task PreviousAsync()
+    {
+        if (_queue.Count <= 1 || _switching) return;
+        var previous = _queueIndex - 1;
+        if (previous < 0) previous = _queue.Count - 1;
+        await SwitchToAsync(previous);
+    }
+
+    /// <summary>切换队列条目：先解析新地址（失败时保持当前播放），再让 View 重建播放器。</summary>
+    private async Task SwitchToAsync(int index)
+    {
+        if (_switching || _disposed || _queue.Count == 0) return;
+        index = Math.Clamp(index, 0, _queue.Count - 1);
+        _switching = true;
+        try
+        {
+            var item = _queue[index];
+            PreviewRequest request;
+            try
+            {
+                request = item.Resolve is null ? _request : await item.Resolve(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                SnapshotMessage = "切换条目失败：" + ex.Message;
+                _snapshotMessageTimer.Stop();
+                _snapshotMessageTimer.Start();
+                return;
+            }
+            if (_disposed) return;
+
+            // 旧进度必须写在旧条目的 key 上，所以先通知 View 释放播放器，再换请求。
+            SourceChanging?.Invoke();
+            _sourceGeneration++;
+            _request = request;
+            _queueIndex = index;
+            _resumeApplied = false;
+            _autoSubtitleTried = false;
+            _subtitlePath = "";
+            _pendingSeekMs = 0;
+            _pendingPause = false;
+            Error = "";
+            IsLoading = !request.IsImage;
+            IsPlaying = false;
+            _seeking = true;
+            Position = 0;
+            _seeking = false;
+            ElapsedText = "00:00";
+            DurationText = "00:00";
+            ImageBitmap = null;
+            CoverBitmap = null;
+            SnapshotMessage = "";
+            UpdateCurrentItemFlags();
+            RaiseSourceProperties();
+            SourceChanged?.Invoke();
+        }
+        finally
+        {
+            _switching = false;
+        }
+    }
+
+    private void RaiseSourceProperties()
+    {
+        Raise(nameof(Title));
+        Raise(nameof(Url));
+        Raise(nameof(AudioUrl));
+        Raise(nameof(IsImage));
+        Raise(nameof(IsAudio));
+        Raise(nameof(IsVideo));
+        Raise(nameof(ShowVideoControls));
+        Raise(nameof(ShowHeader));
+        Raise(nameof(HasCover));
+        Raise(nameof(QueueText));
+        Raise(nameof(HasQueue));
+    }
+
+    private void StartSleepTimer(int minutes)
+    {
+        if (minutes <= 0) return;
+        _stopAfterCurrent = false;
+        _sleepDeadline = DateTime.Now.AddMinutes(minutes);
+        UpdateSleepState();
+        SnapshotMessage = $"已设置 {minutes} 分钟后暂停";
+        _snapshotMessageTimer.Stop();
+        _snapshotMessageTimer.Start();
+    }
+
+    private void UpdateSleepState()
+    {
+        if (_sleepDeadline != default)
+        {
+            var remain = _sleepDeadline - DateTime.Now;
+            if (remain <= TimeSpan.Zero)
+            {
+                _sleepDeadline = default;
+                try { _player?.Pause(); } catch { }
+                SavePosition(true);
+                SnapshotMessage = "定时结束，已暂停播放";
+                _snapshotMessageTimer.Stop();
+                _snapshotMessageTimer.Start();
+            }
+            else
+            {
+                SleepTimerText = $"定时 {remain:mm\\:ss}";
+                HasSleepTimer = true;
+                return;
+            }
+        }
+        SleepTimerText = _stopAfterCurrent ? "播完当前停止" : "定时";
+        HasSleepTimer = _stopAfterCurrent;
+    }
+
+    private void AdjustSubtitle(object? parameter)
+    {
+        switch (parameter?.ToString())
+        {
+            case "delay-": SubtitleDelayMs -= 500; break;
+            case "delay+": SubtitleDelayMs += 500; break;
+            case "scale-": SubtitleFontScalePct -= 10; break;
+            case "scale+": SubtitleFontScalePct += 10; break;
+            case "bottom-": SubtitleBottomPct -= 5; break;
+            case "bottom+": SubtitleBottomPct += 5; break;
+            case "stroke": SubtitleStroke = !SubtitleStroke; break;
+            case "bg": SubtitleBg = !SubtitleBg; break;
+        }
+    }
+
+    private void ApplySpuDelay()
+    {
+        try { _player?.SetSpuDelay(_subtitleDelayMs * 1000L); } catch { }
+    }
+
+    /// <summary>字号 / 描边 / 背景 / 底部位置是 Media 选项，只能重建 Media；保留进度和暂停状态。</summary>
+    private void ReloadForSubtitleStyle()
+    {
+        if (_disposed || IsImage || _player is null) return;
+        try
+        {
+            _pendingSeekMs = Math.Max(0, _player.Time);
+            _pendingPause = !_player.IsPlaying;
+        }
+        catch
+        {
+            _pendingSeekMs = 0;
+            _pendingPause = false;
+        }
+        SourceChanging?.Invoke();
+        SourceChanged?.Invoke();
+    }
+
+    /// <summary>View 在 SourceChanging 中调用：保存旧进度并释放旧播放器。</summary>
+    public void ReleasePlayer()
+    {
+        if (_player is null && _media is null) return;
+        SavePosition(true);
+        try { _player?.Stop(); } catch { }
+        try { _player?.Dispose(); } catch { }
+        try { _media?.Dispose(); } catch { }
+        _player = null;
+        _media = null;
     }
 
     /// <summary>同名字幕自动加载：下载目录里常见 video.mp4 + video.srt 的组合。</summary>
@@ -413,6 +866,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         try
         {
             _player.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(path)).AbsoluteUri, true);
+            ApplySpuDelay();
             _subtitlePath = path;
             Raise(nameof(HasSubtitle));
             Raise(nameof(SubtitleText));
@@ -441,17 +895,33 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public async Task LoadImageAsync()
     {
-        var bitmap = await LoadBitmapAsync(_request.Url, "image-");
-        if (bitmap is not null) ImageBitmap = bitmap;
+        var generation = _sourceGeneration;
+        var url = _request.Url;
+        var bitmap = await LoadBitmapAsync(url, "image-", generation);
+        if (bitmap is null) return;
+        if (_disposed || generation != _sourceGeneration || !IsImage)
+        {
+            bitmap.Dispose();
+            return;
+        }
+        ImageBitmap = bitmap;
     }
 
     public async Task LoadCoverAsync()
     {
-        var bitmap = await LoadBitmapAsync(_request.CoverUrl, "cover-");
-        if (bitmap is not null) CoverBitmap = bitmap;
+        var generation = _sourceGeneration;
+        var url = _request.CoverUrl;
+        var bitmap = await LoadBitmapAsync(url, "cover-", generation);
+        if (bitmap is null) return;
+        if (_disposed || generation != _sourceGeneration || !IsAudio)
+        {
+            bitmap.Dispose();
+            return;
+        }
+        CoverBitmap = bitmap;
     }
 
-    private async Task<Bitmap?> LoadBitmapAsync(string url, string prefix)
+    private async Task<Bitmap?> LoadBitmapAsync(string url, string prefix, int generation)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         try
@@ -480,14 +950,16 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             // 封面只是装饰，下载失败就回退到占位图标，不要弹错误，
-            // 更不要因为封面失败影响音频控制条的自动隐藏。
-            if (prefix != "cover-") Error = "图片加载失败：" + ex.Message;
+            // 更不要因为封面失败影响音频控制条的自动隐藏；已切换条目时也不要污染新条目状态。
+            if (prefix != "cover-" && !_disposed && generation == _sourceGeneration)
+                Error = "图片加载失败：" + ex.Message;
             return null;
         }
     }
 
     private void RefreshPosition()
     {
+        UpdateSleepState();
         if (_player is null) return;
         try
         {
@@ -610,13 +1082,11 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     {
         if (_disposed) return;
         _disposed = true;
+        _sourceGeneration++;
         _timer.Stop();
         _hideControlsTimer.Stop();
         _snapshotMessageTimer.Stop();
-        SavePosition(true);
-        try { _player?.Stop(); } catch { }
-        _media?.Dispose();
-        _player?.Dispose();
+        ReleasePlayer();
         _imageBitmap?.Dispose();
         _coverBitmap?.Dispose();
         // LibVLC 是进程内共享的，这里不能释放，否则下一个预览会失败。

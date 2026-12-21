@@ -280,6 +280,65 @@ def cmd_subtitles_list(url, proxy="", cookie_file=""):
     return 0
 
 
+def cmd_preview_info(url, format_id="", hint_url="", fallback="0", proxy="", cookie_file=""):
+    """给桌面 / Web 预览层一份可直接播放的地址（含可选独立音轨）。"""
+    vsp.set_network_options(proxy, cookie_file)
+    try:
+        data = json.loads(vsp.get_preview_info(
+            url, format_id or "", hint_url or "",
+            str(fallback or "").lower() in ("1", "true", "yes", "on")))
+    except Exception as e:
+        emit({"status": "error", "url": "", "audioUrl": "", "kind": "", "ext": "",
+              "quality": "", "error": str(e)[:200]})
+        return 2
+    data["status"] = "ok" if not data.get("error") else "error"
+    emit(data)
+    return 0 if not data.get("error") else 2
+
+
+def _read_subtitle_text(path):
+    """字幕文件编码不统一：带 BOM 的 UTF-16 优先，其次 UTF-8（含 BOM），再回退 GB18030。"""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except Exception:
+            pass
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def cmd_subtitle_body(url, title, lang, name_template="", quality="", uploader="",
+                      media_id="", source="", proxy="", cookie_file=""):
+    """下载字幕到临时目录，把正文回传给预览层，随后立即清理临时文件。"""
+    import shutil
+    import tempfile
+
+    vsp.set_network_options(proxy, cookie_file)
+    temp = tempfile.mkdtemp(prefix="vsp-subtitle-")
+    try:
+        data = json.loads(vsp.download_subtitles(url, title, lang, temp, name_template,
+                                                 quality, uploader, media_id, source))
+        path = data.get("path") or ""
+        if not path or not os.path.isfile(path):
+            raise Exception("字幕下载后找不到文件")
+        data["body"] = _read_subtitle_text(path)
+        data["ext"] = os.path.splitext(path)[1].lstrip(".").lower()
+        data["status"] = "ok"
+        emit(data)
+        return 0
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200]})
+        return 2
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
 def cmd_control(action, out_dir, value=None):
     """暂停/继续/取消/限速：写控制文件，由正在下载的子进程轮询生效。"""
     # 引擎统一从状态目录读取控制文件，控制命令也必须写到同一位置
@@ -527,6 +586,8 @@ def main(argv):
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
                          "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
                          "subtitles-list <url> [proxy] [cookieFile] | "
+                         "preview-info <url> [formatId] [hintUrl] [fallback] [proxy] [cookieFile] | "
+                         "subtitle-body <url> <title> <lang> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
                          "cookies-stats <cookieFile> | cookies-import <srcFile> <destFile> | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
                          "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
@@ -579,6 +640,19 @@ def main(argv):
         proxy = argv[3] if len(argv) > 3 else ""
         cookie_file = argv[4] if len(argv) > 4 else ""
         return cmd_subtitles_list(argv[2], proxy, cookie_file)
+    if cmd == "preview-info":
+        if len(argv) < 3:
+            return 64
+        extra = argv[3:] + [""] * (5 - min(5, len(argv[3:])))
+        return cmd_preview_info(argv[2], extra[0], extra[1], extra[2] or "0",
+                                extra[3], extra[4])
+    if cmd == "subtitle-body":
+        if len(argv) < 5:
+            return 64
+        extra = argv[5:] + [""] * (7 - min(7, len(argv[5:])))
+        return cmd_subtitle_body(argv[2], argv[3], argv[4],
+                                 extra[0], extra[1], extra[2], extra[3],
+                                 extra[4], extra[5], extra[6])
     if cmd == "cookies-stats":
         if len(argv) < 3:
             return 64

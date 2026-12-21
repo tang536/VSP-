@@ -385,6 +385,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand SaveAllImagesCommand { get; private set; } = null!;
     public ICommand DownloadAudioCommand { get; private set; } = null!;
     public ICommand DownloadPlaylistCommand { get; private set; } = null!;
+    public ICommand PlayPlaylistCommand { get; private set; } = null!;
     public ICommand DownloadDanmakuCommand { get; private set; } = null!;
     public ICommand DownloadSubtitlesCommand { get; private set; } = null!;
     public ICommand DownloadRecordCommand { get; private set; } = null!;
@@ -1201,6 +1202,7 @@ public sealed class MainViewModel : BindableBase
         SaveAllImagesCommand = new RelayCommand(DownloadAllImages);
         DownloadAudioCommand = new RelayCommand(DownloadAudio);
         DownloadPlaylistCommand = new RelayCommand(() => _ = DownloadPlaylistAsync());
+        PlayPlaylistCommand = new RelayCommand(() => _ = PlayPlaylistAsync());
         DownloadDanmakuCommand = new RelayCommand(() => _ = DownloadDanmakuAsync());
         DownloadSubtitlesCommand = new RelayCommand(() => _ = DownloadSubtitlesAsync());
         DownloadRecordCommand = new RelayCommand(DownloadRecord);
@@ -1646,33 +1648,8 @@ public sealed class MainViewModel : BindableBase
     {
         if (_result is null) return;
         var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
-        Status = "正在读取合集…";
-        List<(string Url, string Title)> items;
-        try
-        {
-            var json = await _services.Engine.PlaylistAsync(
-                pageUrl, CancellationToken.None, 200,
-                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            if (root.TryGetProperty("status", out var state) && state.GetString() == "error")
-                throw new Exception(root.TryGetProperty("error", out var err) ? err.GetString() : "读取失败");
-            items = [];
-            if (root.TryGetProperty("items", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
-            {
-                foreach (var item in arr.EnumerateArray())
-                {
-                    var u = item.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
-                    var t = item.TryGetProperty("title", out var tv) ? tv.GetString() ?? "" : "";
-                    if (!string.IsNullOrWhiteSpace(u)) items.Add((u, t));
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Status = "合集读取失败：" + ex.Message;
-            return;
-        }
+        var items = await FetchPlaylistItemsAsync(pageUrl);
+        if (items is null) return;
         if (items.Count <= 1)
         {
             Status = "这条链接没有合集，直接下载当前视频即可";
@@ -1695,6 +1672,87 @@ public sealed class MainViewModel : BindableBase
         }
         Status = $"已加入 {added} 个合集条目" + (duplicate > 0 ? $"，{duplicate} 个已在队列" : "");
         RebuildTasks();
+    }
+
+    /// <summary>播放合集：条目按需解析，队列切到下一条时才调用解析引擎。</summary>
+    private async Task PlayPlaylistAsync()
+    {
+        if (_result is null) return;
+        var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
+        var items = await FetchPlaylistItemsAsync(pageUrl);
+        if (items is null) return;
+        if (items.Count == 0)
+        {
+            Status = "这条链接没有合集条目";
+            return;
+        }
+        if (MainWindowOrNull() is not { } owner) return;
+        var picker = new PlaylistWindow(items, playMode: true);
+        var picked = await picker.ShowDialog<List<(string Url, string Title)>?>(owner);
+        if (picked is null) { Status = "已取消"; return; }
+        if (picked.Count == 0) { Status = "未选择任何合集条目"; return; }
+        Status = "正在准备播放合集…";
+        var queue = picked.Take(200).Select(BuildPlaylistQueueItem).ToList();
+        await ShowPreviewQueueAsync(queue, 0);
+    }
+
+    private async Task<List<(string Url, string Title)>?> FetchPlaylistItemsAsync(string pageUrl)
+    {
+        Status = "正在读取合集…";
+        try
+        {
+            var json = await _services.Engine.PlaylistAsync(
+                pageUrl, CancellationToken.None, 200,
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("status", out var state) && state.GetString() == "error")
+                throw new Exception(root.TryGetProperty("error", out var err) ? err.GetString() : "读取失败");
+            var items = new List<(string Url, string Title)>();
+            if (root.TryGetProperty("items", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var u = item.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
+                    var t = item.TryGetProperty("title", out var tv) ? tv.GetString() ?? "" : "";
+                    if (!string.IsNullOrWhiteSpace(u)) items.Add((u, t));
+                }
+            }
+            return items;
+        }
+        catch (Exception ex)
+        {
+            Status = "合集读取失败：" + ex.Message;
+            return null;
+        }
+    }
+
+    private PreviewQueueItem BuildPlaylistQueueItem((string Url, string Title) entry)
+    {
+        var url = entry.Url;
+        var title = string.IsNullOrWhiteSpace(entry.Title) ? url : entry.Title;
+        return new PreviewQueueItem(title, async ct =>
+        {
+            var json = await _services.Engine.PreviewInfoAsync(url, "", "", true, ct,
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var direct = root.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
+            var audio = root.TryGetProperty("audioUrl", out var av) ? av.GetString() ?? "" : "";
+            var ext = root.TryGetProperty("ext", out var ev) ? ev.GetString() ?? "" : "";
+            var error = root.TryGetProperty("error", out var er) ? er.GetString() ?? "" : "";
+            if (!string.IsNullOrWhiteSpace(error)) throw new Exception(error);
+            if (string.IsNullOrWhiteSpace(direct)) throw new Exception("没有可播放地址");
+            var referer = RefererPolicy.For(direct);
+            if (string.IsNullOrEmpty(referer)) referer = url;
+            var local = _services.Preview.Register(direct, referer);
+            var localAudio = "";
+            if (!string.IsNullOrWhiteSpace(audio) &&
+                !string.Equals(audio, direct, StringComparison.OrdinalIgnoreCase))
+                localAudio = _services.Preview.Register(audio, referer);
+            var isAudio = MediaUtil.IsAudio(direct) || MediaUtil.IsAudio("x." + ext);
+            return new PreviewRequest(title, local, false, isAudio, "", url, localAudio);
+        });
     }
 
     private async Task DownloadDanmakuAsync()
@@ -1724,7 +1782,7 @@ public sealed class MainViewModel : BindableBase
             {
                 var code = (item.Code ?? "").Trim().ToLowerInvariant();
                 if (code == pref || (pref.Length <= 5 && code.StartsWith(pref, StringComparison.Ordinal)))
-                    return item.Code;
+                    return item.Code ?? "";
             }
         }
         return result.Subtitles[0].Code;
@@ -1800,22 +1858,66 @@ public sealed class MainViewModel : BindableBase
 
     public async Task PreviewAsync(MediaFormat format)
     {
-        if (format.IsImage)
+        if (_result is not { } result)
         {
-            ShowPreview(new PreviewRequest(format.Quality, format.Url, true));
+            if (format.IsImage) ShowPreview(new PreviewRequest(format.DisplayName, format.Url, true));
+            else ShowPreview(BuildOnlineRequest(new ParseResult(), format));
+            await Task.CompletedTask;
             return;
         }
         try
         {
-            var referer = RefererPolicy.For(format.Url);
-            if (string.IsNullOrEmpty(referer) && !string.IsNullOrEmpty(_result?.WebpageUrl))
-                referer = _result.WebpageUrl;
-            var localUrl = _services.Preview.Register(format.Url, referer);
-            var isAudio = _result?.Audios.Contains(format) ?? false;
-            ShowPreview(new PreviewRequest(format.DisplayName, localUrl, false, isAudio, format.Thumbnail));
+            IReadOnlyList<MediaFormat> list = format.IsImage
+                ? result.Images
+                : result.Audios.Contains(format) ? result.Audios : result.Videos;
+            if (list.Count == 0) list = [format];
+            var queue = new List<PreviewQueueItem>();
+            foreach (var item in list)
+            {
+                var captured = item;
+                queue.Add(new PreviewQueueItem(captured.DisplayName,
+                    _ => Task.FromResult(BuildOnlineRequest(result, captured))));
+            }
+            var index = 0;
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (ReferenceEquals(list[i], format)) { index = i; break; }
+            }
+            await ShowPreviewQueueAsync(queue, index);
         }
         catch (Exception ex) { Status = "失败：无法启动预览：" + ex.Message; }
         await Task.CompletedTask;
+    }
+
+    private PreviewRequest BuildOnlineRequest(ParseResult result, MediaFormat format)
+    {
+        if (format.IsImage) return new PreviewRequest(format.DisplayName, format.Url, true);
+        var referer = RefererPolicy.For(format.Url);
+        if (string.IsNullOrEmpty(referer) && !string.IsNullOrEmpty(result.WebpageUrl))
+            referer = result.WebpageUrl;
+        var localUrl = _services.Preview.Register(format.Url, referer);
+        var audioUrl = "";
+        if (!string.IsNullOrWhiteSpace(format.AudioUrl) &&
+            !string.Equals(format.AudioUrl, format.Url, StringComparison.OrdinalIgnoreCase))
+        {
+            try { audioUrl = _services.Preview.Register(format.AudioUrl, referer); } catch { }
+        }
+        var isAudio = result.Audios.Contains(format);
+        var pageUrl = string.IsNullOrWhiteSpace(result.WebpageUrl) ? Url : result.WebpageUrl;
+        var resumeKey = $"{pageUrl}#{format.FormatId}|{format.Quality}";
+        return new PreviewRequest(format.DisplayName, localUrl, false, isAudio,
+            format.Thumbnail, resumeKey, audioUrl);
+    }
+
+    private PreviewRequest BuildLocalRequest(LocalMedia media)
+    {
+        var fullPath = Path.GetFullPath(media.Path);
+        var isImage = MediaUtil.IsImage(fullPath);
+        var isAudio = !isImage && MediaUtil.IsAudio(fullPath);
+        // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
+        // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
+        var url = new Uri(fullPath).AbsoluteUri;
+        return new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath);
     }
 
     public async Task PreviewLocalAsync(LocalMedia media)
@@ -1823,13 +1925,30 @@ public sealed class MainViewModel : BindableBase
         await Task.CompletedTask;
         try
         {
-            var isImage = MediaUtil.IsImage(media.Path);
-            var isAudio = !isImage && MediaUtil.IsAudio(media.Path);
-            // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
-            // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
             var fullPath = Path.GetFullPath(media.Path);
-            var url = new Uri(fullPath).AbsoluteUri;
-            ShowPreview(new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath));
+            var isImage = MediaUtil.IsImage(fullPath);
+            var sources = new List<LocalMedia>();
+            var found = false;
+            foreach (var item in LocalItems)
+            {
+                var p = item.Media.Path;
+                if (MediaUtil.IsImage(p) != isImage) continue;
+                sources.Add(item.Media);
+                if (string.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase))
+                    found = true;
+            }
+            if (!found) sources.Insert(0, media);
+            var queue = new List<PreviewQueueItem>();
+            var index = 0;
+            for (var i = 0; i < sources.Count; i++)
+            {
+                var captured = sources[i];
+                if (string.Equals(Path.GetFullPath(captured.Path), fullPath, StringComparison.OrdinalIgnoreCase))
+                    index = i;
+                queue.Add(new PreviewQueueItem(captured.Name,
+                    _ => Task.FromResult(BuildLocalRequest(captured))));
+            }
+            await ShowPreviewQueueAsync(queue, index);
         }
         catch (Exception ex)
         {
@@ -1837,17 +1956,38 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    private void ShowPreview(PreviewRequest request)
+    private async Task ShowPreviewQueueAsync(IReadOnlyList<PreviewQueueItem> queue, int index)
+    {
+        if (queue.Count == 0) return;
+        index = Math.Clamp(index, 0, queue.Count - 1);
+        var item = queue[index];
+        PreviewRequest request;
+        try
+        {
+            request = item.Resolve is null
+                ? new PreviewRequest(item.Title, "", false)
+                : await item.Resolve(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Status = "预览准备失败：" + ex.Message;
+            return;
+        }
+        ShowPreview(request, queue, index);
+    }
+
+    private void ShowPreview(PreviewRequest request, IReadOnlyList<PreviewQueueItem>? queue = null, int queueIndex = 0)
     {
         DisposePreview();
         if (_page != 5) _returnPage = _page;
-        var vm = new PreviewViewModel(request, _services.Playback);
+        var vm = new PreviewViewModel(request, _services.Playback, _services.Settings, queue, queueIndex);
         vm.CloseRequested += ClosePreview;
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PreviewViewModel.IsFullScreen)) IsPlayerFullScreen = vm.IsFullScreen;
         };
         Preview = vm;
+        App.SetMediaKeysActive(true);
         Go(5);
     }
 
@@ -1862,11 +2002,25 @@ public sealed class MainViewModel : BindableBase
 
     private void DisposePreview()
     {
+        App.SetMediaKeysActive(false);
         if (Preview is not { } vm) return;
         vm.CloseRequested -= ClosePreview;
         Preview = null;
         vm.Dispose();
         IsPlayerFullScreen = false;
+    }
+
+    /// <summary>系统媒体键（播放/暂停、上一首、下一首、停止）转发到当前预览播放器。</summary>
+    internal void HandleMediaKey(int action)
+    {
+        if (Preview is not { } vm) return;
+        switch (action)
+        {
+            case 0: vm.PlayPauseCommand.Execute(null); break;
+            case 1: vm.NextCommand.Execute(null); break;
+            case 2: vm.PreviousCommand.Execute(null); break;
+            case 3: vm.StopCommand.Execute(null); break;
+        }
     }
 
     private void RebuildTasks()

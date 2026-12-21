@@ -213,6 +213,8 @@ public partial class PreviewView : UserControl
         {
             _bound.PropertyChanged -= OnVmPropertyChanged;
             _bound.SubtitleRequested -= OnSubtitleRequested;
+            _bound.SourceChanging -= OnSourceChanging;
+            _bound.SourceChanged -= OnSourceChanged;
         }
         _bound = vm;
         _generation++;
@@ -223,6 +225,27 @@ public partial class PreviewView : UserControl
         vm.SnapshotDirectory = SnapshotDir;
         vm.PropertyChanged += OnVmPropertyChanged;
         vm.SubtitleRequested += OnSubtitleRequested;
+        vm.SourceChanging += OnSourceChanging;
+        vm.SourceChanged += OnSourceChanged;
+        StartCurrentSource(vm);
+    }
+
+    private void OnSourceChanging()
+    {
+        DetachPlayer();
+        _bound?.ReleasePlayer();
+    }
+
+    private void OnSourceChanged()
+    {
+        if (DataContext is PreviewViewModel vm && ReferenceEquals(vm, _bound))
+            StartCurrentSource(vm);
+    }
+
+    private void StartCurrentSource(PreviewViewModel vm)
+    {
+        _generation++;
+        DetachPlayer();
         if (vm.IsImage)
         {
             _ = vm.LoadImageAsync();
@@ -238,13 +261,21 @@ public partial class PreviewView : UserControl
     /// </summary>
     private async Task InitializePlayerAsync(PreviewViewModel vm, int generation)
     {
+        var url = vm.Url;
+        var audioUrl = vm.AudioUrl;
+        var options = vm.BuildMediaOptions();
+        var isAudio = vm.IsAudio;
         try
         {
             var (libvlc, player, media) = await Task.Run(() =>
             {
                 var vlc = SharedVlc.Value;
                 var p = new MediaPlayer(vlc);
-                var m = new Media(vlc, new Uri(vm.Url));
+                var m = new Media(vlc, new Uri(url), options);
+                if (!string.IsNullOrWhiteSpace(audioUrl))
+                {
+                    try { m.AddSlave(MediaSlaveType.Audio, 4, new Uri(audioUrl)); } catch { }
+                }
                 return (vlc, p, m);
             });
 
@@ -258,7 +289,7 @@ public partial class PreviewView : UserControl
 
             var view = this.FindControl<VideoView>("VideoView");
             // 音频只播放声音，不需要 NativeControlHost 子窗口
-            if (view is not null && !vm.IsAudio) view.MediaPlayer = player;
+            if (view is not null && !isAudio) view.MediaPlayer = player;
             vm.Attach(libvlc, player, media);
             player.Play(media);
         }

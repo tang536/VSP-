@@ -1,14 +1,18 @@
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +52,7 @@ class WebSecurityTests(unittest.TestCase):
         env["VSP_WEB_HOST"] = "127.0.0.1"
         env["VSP_WEB_TOKEN"] = TOKEN
         env["VSP_DATA_DIR"] = str(cls.tmp / "data")
+        env["VSP_PYTHON"] = os.environ.get("VSP_PYTHON") or sys.executable
         env["DOTNET_NOLOGO"] = "1"
         log_path = cls.tmp / "server.log"
         cls.log = open(log_path, "w", encoding="utf-8")
@@ -483,6 +488,71 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(spec.get("openapi"), "3.0.3")
         self.assertIn("/api/quick-download", spec.get("paths", {}))
         self.assertIn("bearerAuth", spec.get("components", {}).get("securitySchemes", {}))
+
+    def test_10_preview_apis_and_inline_stream_mime(self):
+        status, _, raw = self.request("GET", "/api/openapi.json", token=TOKEN)
+        self.assertEqual(status, 200, raw[:200])
+        paths = self.json_body(raw).get("paths", {})
+        for path in ("/api/preview-info", "/api/subtitle-body", "/api/download-stream"):
+            self.assertIn(path, paths)
+
+        status, _, _ = self.request("POST", "/api/preview-info", body={}, token=TOKEN)
+        self.assertEqual(status, 400)
+        hint = "https://cdn.example.com/demo/video.mp4"
+        status, _, raw = self.request(
+            "POST", "/api/preview-info",
+            body={"url": "https://example.com/watch?v=1", "hintUrl": hint, "fallback": False},
+            token=TOKEN,
+        )
+        self.assertEqual(status, 200, raw[:300])
+        payload = self.json_body(raw)
+        self.assertEqual(payload.get("url"), hint)
+        self.assertEqual(payload.get("kind"), "progressive")
+        self.assertEqual(payload.get("error"), "")
+
+        status, _, _ = self.request("POST", "/api/subtitle-body", body={}, token=TOKEN)
+        self.assertEqual(status, 400)
+        status, _, raw = self.request(
+            "POST", "/api/subtitle-body", body={"url": "ftp://invalid.example/sub.srt"}, token=TOKEN
+        )
+        self.assertEqual(status, 400, raw[:300])
+        self.assertIn("http(s)", self.json_body(raw).get("detail", ""))
+
+        frames = b"\x00\x00" * 800
+        wav = (b"RIFF" + struct.pack("<I", 36 + len(frames)) + b"WAVEfmt "
+               + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+               + b"data" + struct.pack("<I", len(frames)) + frames)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                self.wfile.write(wav)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            media_url = f"http://127.0.0.1:{server.server_address[1]}/tone.wav"
+            query = urllib.parse.urlencode({
+                "kind": "audio", "url": media_url, "formatId": "",
+                "title": "tone", "preview": "1",
+            })
+            status, headers, raw = self.request("GET", "/api/download-stream?" + query, token=TOKEN)
+            self.assertEqual(status, 200, raw[:300])
+            self.assertEqual(raw[:4], b"RIFF")
+            self.assertEqual(headers.get("content-type", [""])[0], "audio/wav")
+            self.assertIn("inline", headers.get("content-disposition", [""])[0])
+            self.assertIn("filename*=UTF-8''", headers.get("content-disposition", [""])[0])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
     def test_99_failed_auth_rate_limited(self):
         for i in range(10):

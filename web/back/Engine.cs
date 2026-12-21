@@ -259,6 +259,81 @@ class VspBridge
         return stdout;
     }
 
+    public static async Task<string> PreviewInfoAsync(
+        string url, string formatId, string hintUrl, bool fallback,
+        string proxy = "", string cookieFile = "")
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("preview-info");
+        psi.ArgumentList.Add(url ?? "");
+        psi.ArgumentList.Add(formatId ?? "");
+        psi.ArgumentList.Add(hintUrl ?? "");
+        psi.ArgumentList.Add(fallback ? "1" : "0");
+        psi.ArgumentList.Add(proxy ?? "");
+        psi.ArgumentList.Add(cookieFile ?? "");
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("解析预览地址超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "解析预览地址失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> SubtitleBodyAsync(
+        string url, string title, string lang, string nameTemplate, string quality,
+        string uploader, string mediaId, string source,
+        string proxy = "", string cookieFile = "")
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("subtitle-body");
+        psi.ArgumentList.Add(url ?? "");
+        psi.ArgumentList.Add(title ?? "");
+        psi.ArgumentList.Add(lang ?? "");
+        psi.ArgumentList.Add(nameTemplate ?? "");
+        psi.ArgumentList.Add(quality ?? "");
+        psi.ArgumentList.Add(uploader ?? "");
+        psi.ArgumentList.Add(mediaId ?? "");
+        psi.ArgumentList.Add(source ?? "");
+        psi.ArgumentList.Add(proxy ?? "");
+        psi.ArgumentList.Add(cookieFile ?? "");
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("读取字幕正文超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "读取字幕正文失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
     public static async Task<(int ExitCode, string Error)> DownloadAsync(
         DownloadTask task, string pageUrl, string formatId, string title, string dir,
         Action<EngineEvent>? onEvent = null, string proxy = "", string cookieFile = "")
