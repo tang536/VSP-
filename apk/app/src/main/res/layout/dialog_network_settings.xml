@@ -88,28 +88,32 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:layout_marginTop="4dp">
 
             <Button
                 android:id="@+id/pick_cookie"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="40dp"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
+                android:singleLine="true"
+                android:includeFontPadding="false"
+                android:gravity="center"
                 android:text="选择 cookies.txt"
                 android:tag="soft_btn"
                 android:textSize="13sp" />
 
             <Button
                 android:id="@+id/clear_cookie"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
+                android:singleLine="true"
+                android:includeFontPadding="false"
+                android:gravity="center"
                 android:text="清除 Cookie"
                 android:tag="soft_btn"
                 android:textSize="13sp" />

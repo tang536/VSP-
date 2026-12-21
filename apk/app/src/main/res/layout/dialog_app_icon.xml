@@ -10,11 +10,27 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="应用图标与名称"
+        android:text="主题与图标"
         android:textColor="#1c1c1a"
         android:tag="text"
         android:textSize="16sp"
         android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="主题色"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="12sp"
+        android:layout_marginTop="14dp" />
+
+    <LinearLayout
+        android:id="@+id/theme_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="8dp" />
 
     <TextView
         android:layout_width="wrap_content"

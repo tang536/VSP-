@@ -1387,7 +1387,7 @@ public class UpdateService extends Service {
                 .setAutoCancel(done)
                 .setShowWhen(false)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setProgress(100, Math.max(0, Math.min(100, pct)), !done && !failed);
+                .setProgress(100, Math.max(0, Math.min(100, pct)), false);
 
         if (done && apk != null && apk.exists()) {
             b.setContentIntent(installIntent(apk));

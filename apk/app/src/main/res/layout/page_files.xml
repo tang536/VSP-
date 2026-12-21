@@ -27,12 +27,13 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:orientation="vertical"
-            android:gravity="center">
+            android:gravity="center"
+            android:paddingTop="7dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="下载文件"
+                android:text="下载与文件"
                 android:textColor="#e8eaed"
                 android:tag="text"
                 android:textSize="17sp"
@@ -63,6 +64,42 @@
             android:focusable="true"
             android:background="?android:attr/selectableItemBackgroundBorderless" />
     </FrameLayout>
+
+            <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="6dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="4dp"
+        android:background="#f1f1ee"
+        android:tag="segmented">
+        <TextView
+            android:id="@+id/files_tab_downloads"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="已下载"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/files_tab_queue"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="下载队列"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="13sp" />
+    </LinearLayout>
+
 
     <LinearLayout
         android:layout_width="match_parent"

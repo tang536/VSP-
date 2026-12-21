@@ -111,18 +111,19 @@
         android:tag="card"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="16dp"
-        android:paddingEnd="12dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="8dp"
         android:visibility="gone">
         <TextView
             android:id="@+id/sel_count"
             android:layout_width="0dp"
+            android:minWidth="44dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="已选择 0 项"
+            android:text="已选 0"
             android:textColor="#e8eaed"
             android:tag="text"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
         <TextView
             android:id="@+id/sel_all"
             android:layout_width="wrap_content"
@@ -133,14 +134,56 @@
             android:textSize="13sp"
             android:padding="8dp" />
         <TextView
+            android:id="@+id/sel_convert"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="转MP4"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/sel_rename"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="重命名"
+            android:textColor="#e8b400"
+            android:tag="accent"
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/sel_privacy"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="隐私箱"
+            android:textColor="#e8b400"
+            android:tag="accent"
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone" />
+        <TextView
             android:id="@+id/sel_delete"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="删除"
             android:textColor="#ef4444"
             android:tag="danger"
-            android:textSize="13sp"
-            android:padding="8dp" />
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp" />
         <TextView
             android:id="@+id/sel_cancel"
             android:layout_width="wrap_content"
@@ -148,8 +191,11 @@
             android:text="取消"
             android:textColor="#8b909a"
             android:tag="dim"
-            android:textSize="13sp"
-            android:padding="8dp" />
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp" />
     </LinearLayout>
 
     <!-- 底部三个标签：解析 / 互传 / 我的 -->

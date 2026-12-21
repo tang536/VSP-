@@ -135,12 +135,24 @@
                 android:id="@+id/t_progress"
                 style="?android:attr/progressBarStyleHorizontal"
                 android:layout_width="0dp"
-                android:layout_height="4dp"
+                android:layout_height="7dp"
                 android:layout_weight="1"
                 android:max="100"
                 android:progress="0"
                 android:progressTint="#2F7BF6"
                 android:progressBackgroundTint="#D8DFF5" />
+
+            <TextView
+                android:id="@+id/t_percent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:minWidth="34dp"
+                android:gravity="end"
+                android:textColor="#2F7BF6"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:singleLine="true" />
 
             <TextView
                 android:id="@+id/t_pause"

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 下载与解析：只保留最常用的开关，降低理解成本 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -16,246 +17,179 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="下载与解析设置"
+            android:text="下载与解析"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="只保留常用开关，按需要打开即可"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:layout_marginTop="4dp" />
+
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="下载命名模板"
+            android:text="下载条件"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="14sp"
+            android:textStyle="bold"
             android:layout_marginTop="18dp" />
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#171a21"
+            android:tag="panel"
+            android:layout_marginTop="8dp">
+
+            <LinearLayout
+                android:id="@+id/row_wifi_only"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="仅 Wi-Fi 下载"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/download_wifi_only"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="仅充电时下载"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/download_charging_only"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="电量低于 20% 时暂停"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/download_pause_low_battery"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="决定下载文件的保存名称。可用占位符：{title} 标题、{id} 视频 ID、{uploader} 作者、{quality} 清晰度、{source} 来源、{site} 站点、{date} 日期、{ext} 扩展名。留空会恢复默认值。"
+            android:text="不满足条件时自动暂停，条件恢复后继续下载。"
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
-        <EditText
-            android:id="@+id/name_template_input"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:text="{title} [{quality}]"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:hint="{title} [{quality}]"
-            android:importantForAutofill="no"
-            android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="8dp" />
+            android:layout_marginTop="6dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="解析缓存有效期（秒）"
+            android:text="解析缓存"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="14sp"
-            android:layout_marginTop="20dp" />
+            android:textStyle="bold"
+            android:layout_marginTop="18dp" />
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="同一链接在有效期内再次解析会直接使用缓存，不会重新请求站点。填 0 表示每次都重新解析；默认 600 秒（10 分钟）。直链过期后播放器仍会自动重解析。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
-        <EditText
-            android:id="@+id/parse_ttl_input"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:inputType="number"
-            android:text="600"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:importantForAutofill="no"
+            android:orientation="vertical"
             android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="8dp" />
+            android:tag="panel"
+            android:layout_marginTop="8dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="下载条件（默认关闭）"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="20dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="开启后，不满足条件时正在进行的下载会自动暂停，条件恢复后继续；更新下载同样适用。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
-        <CheckBox
-            android:id="@+id/download_wifi_only"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="仅在 Wi-Fi 下下载"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="8dp" />
-
-        <CheckBox
-            android:id="@+id/download_charging_only"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="仅在充电时下载"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <CheckBox
-            android:id="@+id/download_pause_low_battery"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="低电量（≤20%）时暂停下载"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="下载完成后处理（自动执行）"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="20dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="下载完成后按顺序执行归档、转音频、提取封面、生成 Kodi NFO、追加 M3U 与清理临时文件。需要转码的步骤依赖 ffmpeg，缺失时会自动跳过并在任务中注明。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="归档目录（留空不移动）"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="12dp" />
-
-        <EditText
-            android:id="@+id/pp_archive_dir_input"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:hint="例如：/sdcard/Download/VSP归档"
-            android:inputType="textUri"
-            android:singleLine="true"
-            android:importantForAutofill="no"
-            android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="6dp" />
-
-        <CheckBox
-            android:id="@+id/pp_convert_audio"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="转成音频（MP3 / AAC）"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="6dp" />
-
-        <CheckBox
-            android:id="@+id/pp_extract_cover"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="提取封面图片"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <CheckBox
-            android:id="@+id/pp_write_nfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="生成 Kodi NFO"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <CheckBox
-            android:id="@+id/pp_write_m3u"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="追加到下载目录 M3U 播放列表"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <CheckBox
-            android:id="@+id/pp_cleanup_temp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="清理过期的 .part / .ytdl / .tmp 临时文件"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="2dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="临时文件保留时长（小时）"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="13sp"
-            android:layout_marginTop="10dp" />
-
-        <EditText
-            android:id="@+id/pp_cleanup_age_input"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:inputType="number"
-            android:text="24"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:importantForAutofill="no"
-            android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="6dp" />
-
+            <LinearLayout
+                android:id="@+id/row_parse_cache"
+                android:layout_width="match_parent"
+                android:layout_height="62dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="复用解析结果"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="10 分钟内再次解析同一链接直接使用缓存"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="11sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+                <Switch
+                    android:id="@+id/parse_cache_switch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

@@ -26,7 +26,8 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:orientation="vertical"
-            android:gravity="center">
+            android:gravity="center"
+            android:paddingTop="7dp">
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

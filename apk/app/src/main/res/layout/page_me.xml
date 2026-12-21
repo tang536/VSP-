@@ -107,7 +107,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="下载文件"
+                        android:text="下载与文件"
                         android:textColor="#1c1c1a"
                         android:tag="text"
                         android:textSize="15sp"
@@ -163,15 +163,8 @@
                         android:textSize="14sp" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#e6e5e0"
-                    android:tag="divider" />
-
                 <LinearLayout
-                    android:id="@+id/row_queue"
+                    android:id="@+id/row_privacy"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -184,26 +177,25 @@
                     <ImageView
                         android:layout_width="22dp"
                         android:layout_height="22dp"
-                        android:src="@drawable/ic_queue"
+                        android:src="@drawable/ic_privacy"
                         android:tag="icon"
                         android:scaleType="fitCenter" />
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="下载队列"
+                        android:text="隐私空间"
                         android:textColor="#1c1c1a"
                         android:tag="text"
                         android:textSize="15sp"
                         android:layout_marginStart="12dp" />
                     <TextView
-                        android:id="@+id/queue_summary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="›"
                         android:textColor="#8b8b85"
                         android:tag="dim"
-                        android:textSize="12sp" />
+                        android:textSize="14sp" />
                 </LinearLayout>
 
                 <View

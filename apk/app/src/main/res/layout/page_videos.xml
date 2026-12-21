@@ -25,7 +25,8 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:orientation="vertical"
-            android:gravity="center">
+            android:gravity="center"
+            android:paddingTop="7dp">
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -69,12 +70,28 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:layout_marginBottom="64dp"
             android:gravity="center"
-            android:text="还没有扫描到视频\n先去扫描本地媒体"
+            android:text="还没有扫描到视频"
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="13sp"
             android:lineSpacingExtra="4dp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/video_scan"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_gravity="center"
+            android:layout_marginTop="52dp"
+            android:gravity="center"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="扫描本地媒体"
+            android:textColor="#1D1B13"
+            android:tag="accent_bg"
+            android:textSize="13sp"
+            android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>
