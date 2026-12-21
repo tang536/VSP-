@@ -20,6 +20,14 @@ public sealed class AutomationSubscription
     public string LastError { get; set; } = "";
     public int LastAdded { get; set; }
     public List<string> SeenUrls { get; set; } = [];
+    public List<string> IncludeKeywords { get; set; } = [];
+    public List<string> ExcludeKeywords { get; set; } = [];
+    public int MinDurationSec { get; set; }
+    public int MaxDurationSec { get; set; }
+    public bool SkipShorts { get; set; }
+    public bool SkipLiveReplay { get; set; }
+    public int MaxPerRun { get; set; } = 50;
+    public string NameTemplate { get; set; } = "";
 }
 
 public sealed class AutomationSchedule
@@ -95,6 +103,14 @@ public sealed class SubscriptionEdit
     public int IntervalMinutes { get; set; } = 360;
     public bool Enabled { get; set; } = true;
     public bool RunNow { get; set; }
+    public List<string> IncludeKeywords { get; set; } = [];
+    public List<string> ExcludeKeywords { get; set; } = [];
+    public int MinDurationSec { get; set; }
+    public int MaxDurationSec { get; set; }
+    public bool SkipShorts { get; set; }
+    public bool SkipLiveReplay { get; set; }
+    public int MaxPerRun { get; set; } = 50;
+    public string NameTemplate { get; set; } = "";
 }
 
 public sealed class ScheduleEdit
@@ -238,6 +254,14 @@ public sealed class AutomationService : IDisposable
             ["intervalMinutes"] = Math.Clamp(edit.IntervalMinutes, 15, 10080),
             ["enabled"] = edit.Enabled,
             ["runNow"] = edit.RunNow,
+            ["includeKeywords"] = (edit.IncludeKeywords ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).Take(30).ToList(),
+            ["excludeKeywords"] = (edit.ExcludeKeywords ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).Take(30).ToList(),
+            ["minDurationSec"] = Math.Max(0, edit.MinDurationSec),
+            ["maxDurationSec"] = Math.Max(0, edit.MaxDurationSec),
+            ["skipShorts"] = edit.SkipShorts,
+            ["skipLiveReplay"] = edit.SkipLiveReplay,
+            ["maxPerRun"] = Math.Clamp(edit.MaxPerRun <= 0 ? 50 : edit.MaxPerRun, 1, 200),
+            ["nameTemplate"] = (edit.NameTemplate ?? "").Trim(),
         });
         var json = await _engine.UpsertSubscriptionAsync(payload, ct).ConfigureAwait(false);
         var saved = JsonSerializer.Deserialize<AutomationSubscription>(json, JsonOpts)

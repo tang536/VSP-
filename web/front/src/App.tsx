@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type SyntheticEvent } from 'react'
 import MeNetworkPanel from './MeNetworkPanel.tsx'
+import MaintenancePanel from './MaintenancePanel.tsx'
 import './App.css'
 
 type Format = {
@@ -14,6 +15,21 @@ type Format = {
   size: string
   url: string
   container: string
+  language?: string
+}
+
+type ChapterEntry = {
+  start: number
+  end: number
+  title: string
+}
+
+type AudioTrackEntry = {
+  formatId: string
+  label: string
+  ext?: string
+  language?: string
+  bitrate?: number
 }
 
 type ParseResult = {
@@ -28,6 +44,8 @@ type ParseResult = {
   playlistCount?: number
   pageCount?: number
   subtitles?: SubtitleOption[]
+  chapters?: ChapterEntry[]
+  audioTracks?: AudioTrackEntry[]
   videos: Format[]
   audios: Format[]
   images: Format[]
@@ -330,6 +348,8 @@ type ResolvedPreviewMedia = {
   quality: string
   usedHint: boolean
   streamFallback: boolean
+  chapters?: ChapterEntry[]
+  audioTracks?: AudioTrackEntry[]
 }
 
 type PreviewQueueItem = {
@@ -346,6 +366,9 @@ type PreviewQueueItem = {
   thumbnail: string
   subtitles: SubtitleOption[]
   duration?: number
+  audioFormatId?: string
+  chapters?: ChapterEntry[]
+  audioTracks?: AudioTrackEntry[]
   resolved?: ResolvedPreviewMedia
 }
 
@@ -522,6 +545,12 @@ function App() {
   }, [])
   const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light')
   const [accentTheme, setAccentTheme] = useState<'amber' | 'pink'>('amber')
+  const [lang, setLang] = useState<'zh' | 'en'>(() => {
+    try { return localStorage.getItem('vsp.lang') === 'en' ? 'en' : 'zh' } catch { return 'zh' }
+  })
+  const [liveConnected, setLiveConnected] = useState(false)
+  const [previewPosition, setPreviewPosition] = useState(0)
+  const previewPositionRef = useRef(0)
   const [syncEnabled, setSyncEnabled] = useState(true)
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [syncDevices, setSyncDevices] = useState<SyncDevice[]>([])
@@ -624,12 +653,18 @@ function App() {
   const apkUrl = androidTag
     ? `https://github.com/tang536/VSP-/releases/download/${androidTag}/VSP-Parse-${androidTag}.apk`
     : ''
+  const tr = (zh: string, en: string) => (lang === 'en' ? en : zh)
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
     document.documentElement.setAttribute('data-accent', accentTheme)
     localStorage.setItem('theme', dark ? 'dark' : 'light')
   }, [dark, accentTheme])
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'
+    try { localStorage.setItem('vsp.lang', lang) } catch { /* ignore */ }
+  }, [lang])
 
   useEffect(() => {
     if (!toast) return
@@ -742,6 +777,52 @@ function App() {
     const t = setInterval(refreshTasks, 1000)
     return () => clearInterval(t)
   }, [])
+
+  // SSE 实时推送任务快照与订阅摘要；断线自动重连，轮询仍保留作兜底。
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    let source: EventSource | null = null
+    let retryTimer: number | undefined
+    let closed = false
+    const connect = () => {
+      if (closed) return
+      try {
+        source = new EventSource(`${API}/api/events`)
+      } catch {
+        return
+      }
+      source.onopen = () => setLiveConnected(true)
+      source.addEventListener('tasks', ev => {
+        try {
+          const list = JSON.parse((ev as MessageEvent).data)
+          if (Array.isArray(list)) setTasks(list as Task[])
+        } catch { /* ignore */ }
+      })
+      source.addEventListener('subscriptions', ev => {
+        try {
+          const detail = JSON.parse((ev as MessageEvent).data)
+          window.dispatchEvent(new CustomEvent('vsp:subscriptions', { detail }))
+        } catch { /* ignore */ }
+      })
+      source.onerror = () => {
+        setLiveConnected(false)
+        try { source?.close() } catch { /* ignore */ }
+        source = null
+        if (!closed) retryTimer = window.setTimeout(connect, 5000)
+      }
+    }
+    connect()
+    return () => {
+      closed = true
+      if (retryTimer) window.clearTimeout(retryTimer)
+      try { source?.close() } catch { /* ignore */ }
+    }
+  }, [])
+
+  function onChangeLang(next: 'zh' | 'en') {
+    setLang(next)
+    try { localStorage.setItem('vsp.lang', next) } catch { /* ignore */ }
+  }
 
 
   useEffect(() => {
@@ -1465,6 +1546,8 @@ function App() {
       thumbnail: '',
       subtitles: [],
       duration: it.duration || 0,
+      chapters: result?.chapters || [],
+      audioTracks: [],
     }))
     let startIndex = 0
     try {
@@ -1530,7 +1613,7 @@ function App() {
     }
   }
 
-  async function requestPreviewInfo(item: PreviewQueueItem, hintUrl: string, fallback: boolean): Promise<ResolvedPreviewMedia> {
+  async function requestPreviewInfo(item: PreviewQueueItem, hintUrl: string, fallback: boolean, audioFormatId = ''): Promise<ResolvedPreviewMedia> {
     const r = await fetch(`${API}/api/preview-info`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1539,11 +1622,19 @@ function App() {
         formatId: item.formatId || '',
         hintUrl,
         fallback,
+        audioFormatId: audioFormatId || item.audioFormatId || '',
       }),
     })
     const data = await readJson(r)
     if (!r.ok) throw new Error(data?.detail || '解析预览地址失败')
-    return buildResolvedPreview(item, data, !!hintUrl)
+    const media = buildResolvedPreview(item, data, !!hintUrl)
+    if (Array.isArray(data?.chapters) && data.chapters.length > 0) {
+      media.chapters = data.chapters as ChapterEntry[]
+    }
+    if (Array.isArray(data?.audioTracks) && data.audioTracks.length > 0) {
+      media.audioTracks = data.audioTracks as AudioTrackEntry[]
+    }
+    return media
   }
 
   /** 先试解析结果里的直链；失败再用 vsp.parse 重新解析并合并音轨；仍失败时回退到流式管道。 */
@@ -1562,7 +1653,8 @@ function App() {
       }
     }
     let firstError: any = null
-    if (!forceFallback && item.hintUrl) {
+    const audioFormatId = item.audioFormatId || ''
+    if (!forceFallback && item.hintUrl && !audioFormatId) {
       try {
         return await requestPreviewInfo(item, item.hintUrl, false)
       } catch (e) {
@@ -1570,7 +1662,7 @@ function App() {
       }
     }
     try {
-      return await requestPreviewInfo(item, '', true)
+      return await requestPreviewInfo(item, '', true, audioFormatId)
     } catch (e: any) {
       if (item.hintUrl && isDirectMedia(item.hintUrl)) {
         const mediaFormat = inferPreviewMediaFormat(item.hintUrl, '', item.sourceKind)
@@ -1886,6 +1978,8 @@ function App() {
     if (items.length === 0) return
     previewLoadSeq.current++
     previewSubtitleSeq.current++
+    previewPositionRef.current = 0
+    setPreviewPosition(0)
     setActiveDanmaku([])
     danmakuEventsRef.current = []
     danmakuKeyRef.current = ''
@@ -1930,6 +2024,8 @@ function App() {
     previewLoadSeq.current++
     previewSubtitleSeq.current++
     previewSessionSeq.current++
+    previewPositionRef.current = 0
+    setPreviewPosition(0)
     resumePendingRef.current = 0
     setActiveDanmaku([])
     danmakuKeyRef.current = ''
@@ -1961,6 +2057,49 @@ function App() {
     const s = previewRef.current
     if (!s) return
     void preparePreviewIndex(s.id, s.index, { forceFallback: true })
+  }
+
+  async function choosePreviewAudioTrack(formatId: string) {
+    const s = previewRef.current
+    if (!s || s.loading) return
+    const item = s.items[s.index]
+    if (!item) return
+    if ((item.audioFormatId || '') === formatId) return
+    const loadId = ++previewLoadSeq.current
+    savePreviewProgressNow()
+    resumePendingRef.current = 0
+    clearDanmakuState(true)
+    try { mediaRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    const nextItem: PreviewQueueItem = { ...item, audioFormatId: formatId }
+    const items = s.items.map((it, i) => (i === s.index ? nextItem : it))
+    commitPreview({ ...s, items, loading: true, error: '', notice: '', url: '', audioUrl: '' })
+    try {
+      const resolved = await requestPreviewInfo(nextItem, '', false, formatId)
+      if (previewLoadSeq.current !== loadId || previewRef.current?.id !== s.id) return
+      const cur = previewRef.current
+      if (!cur) return
+      const resolvedItem: PreviewQueueItem = { ...nextItem, resolved }
+      commitPreview({
+        ...cur,
+        items: cur.items.map((it, i) => (i === s.index ? resolvedItem : it)),
+        loading: false,
+        error: '',
+        url: resolved.url,
+        audioUrl: resolved.audioUrl,
+        mediaFormat: resolved.mediaFormat,
+        playbackKey: cur.playbackKey + 1,
+        canRetryFallback: true,
+        notice: formatId
+          ? `已切换音轨：${nextItem.audioTracks?.find(a => a.formatId === formatId)?.label || formatId}`
+          : '已恢复默认音轨',
+      })
+    } catch (e: any) {
+      if (previewLoadSeq.current !== loadId || previewRef.current?.id !== s.id) return
+      const cur = previewRef.current
+      if (!cur) return
+      commitPreview({ ...cur, loading: false, error: e?.message || '切换音轨失败' })
+    }
   }
 
   function seekPreviewTo(time: number) {
@@ -2031,6 +2170,11 @@ function App() {
     syncSubtitleText()
     syncSlaveAudio()
     const media = e.currentTarget
+    const sec = Math.max(0, Math.floor(media.currentTime || 0))
+    if (sec !== previewPositionRef.current) {
+      previewPositionRef.current = sec
+      setPreviewPosition(sec)
+    }
     spawnDanmakuAt(media.currentTime)
     const now = Date.now()
     if (now - progressSavedRef.current > 2000) {
@@ -2220,6 +2364,8 @@ function App() {
       hintUrl: f.url || '',
       quality: f.quality || '',
       subtitles: isAudio ? [] : (result.subtitles || []),
+      chapters: isAudio ? [] : (result.chapters || []),
+      audioTracks: isAudio ? [] : (result.audioTracks || []),
     }))
     const idx = list.findIndex(f => f === fmt)
     openPreviewSession(items, idx >= 0 ? idx : 0)
@@ -2933,6 +3079,15 @@ function App() {
   const hasAnyFormat = !!result && (
     result.videos.length > 0 || result.audios.length > 0 || result.images.length > 0
   )
+  const previewChapters = previewCurrentItem?.resolved?.chapters?.length
+    ? previewCurrentItem.resolved.chapters
+    : (previewCurrentItem?.chapters || [])
+  const previewAudioTracks = previewCurrentItem?.resolved?.audioTracks?.length
+    ? previewCurrentItem.resolved.audioTracks
+    : (previewCurrentItem?.audioTracks || [])
+  const activeChapterIndex = previewChapters.findIndex(
+    ch => previewPosition >= ch.start && (ch.end <= ch.start || previewPosition < ch.end),
+  )
 
   return (
     <div
@@ -2942,61 +3097,84 @@ function App() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <a className="skip-link" href="#main-content">
+        {tr('跳到主要内容', 'Skip to main content')}
+      </a>
       <header className="topbar">
-        <div className="brand" onClick={() => setPage('home')} style={{ cursor: 'pointer' }}>
+        <div
+          className="brand"
+          role="button"
+          tabIndex={0}
+          onClick={() => setPage('home')}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPage('home') } }}
+          aria-label={tr('VSP 解析首页', 'VSP Parse home')}
+          style={{ cursor: 'pointer' }}
+        >
           <span className="brand-mark">V</span>
           <span className="brand-name">VSP 解析</span>
         </div>
         <div className="topbar-actions">
-          {!online && <span className="net-chip offline">离线</span>}
+          {!online && <span className="net-chip offline">{tr('离线', 'Offline')}</span>}
+          <span
+            className={`net-chip live-chip${liveConnected ? ' online' : ''}`}
+            title={tr('SSE 实时事件流连接状态', 'SSE live event stream status')}
+          >
+            {liveConnected ? tr('实时', 'Live') : tr('轮询', 'Polling')}
+          </span>
           {activeTaskCount > 0 && (
-            <button className="queue-chip" onClick={() => setPage('me')} title="查看下载队列">
+            <button className="queue-chip" onClick={() => setPage('me')} title={tr('查看下载队列', 'View download queue')}>
               {Icon.queue}
-              <span>下载中 {activeTaskCount}</span>
+              <span>{tr('下载中', 'Downloading')} {activeTaskCount}</span>
             </button>
           )}
-          <button className="icon-btn desktop-only" onClick={() => setPage('me')} title="我的">
+          <button className="icon-btn desktop-only" onClick={() => setPage('me')} title={tr('我的', 'Me')} aria-label={tr('我的', 'Me')}>
             {Icon.user}
           </button>
         </div>
       </header>
 
       {!online && (
-        <div className="offline-banner">
-          离线模式：已缓存页面仍可查看，解析、字幕与下载需要恢复网络
+        <div className="offline-banner" role="status">
+          {tr(
+            '离线模式：已缓存页面仍可查看，解析、字幕与下载需要恢复网络',
+            'Offline mode: cached pages remain viewable; parsing, subtitles and downloads need network',
+          )}
         </div>
       )}
 
       {page === 'home' && (
-        <main className="main">
+        <main className="main" id="main-content" tabIndex={-1}>
           <section className="search">
             <input
               className="url-input"
-              placeholder="粘贴视频 / 图片 / 音频页面链接，或直接粘贴多条链接"
+              placeholder={tr('粘贴视频 / 图片 / 音频页面链接，或直接粘贴多条链接', 'Paste a video / image / audio page link, or multiple links')}
+              aria-label={tr('解析链接输入框', 'Link to parse')}
               value={url}
               onChange={e => setUrl(e.target.value)}
               onPaste={onUrlPaste}
               onKeyDown={e => { if (e.key === 'Enter' && url.trim()) onParse() }}
             />
             <button className="primary-btn parse-btn" onClick={onParse} disabled={parsing || !url.trim()}>
-              {parsing ? '解析中…' : '解析'}
+              {parsing ? tr('解析中…', 'Parsing…') : tr('解析', 'Parse')}
             </button>
             <button
               className="ghost-btn quick-queue-btn"
               onClick={onQuickQueue}
               disabled={quickQueueing || (!url.trim() && selectedBatchCount === 0)}
-              title="不挑选格式，按最佳画质（自动展开合集/频道）立即加入下载队列"
+              title={tr('不挑选格式，按最佳画质（自动展开合集/频道）立即加入下载队列', 'Skip format selection, queue best quality (auto-expands playlists/channels)')}
             >
               {Icon.bolt}
-              <span>{quickQueueing ? '入队中…' : '一键入队'}</span>
+              <span>{quickQueueing ? tr('入队中…', 'Queueing…') : tr('一键入队', 'Quick queue')}</span>
             </button>
           </section>
           <div className="search-tools">
-            <button className="link-btn" onClick={() => setPasteOpen(true)}>批量粘贴</button>
-            <span className="search-tip">可把链接、分享文本或 txt / url / m3u 列表拖到页面任意位置</span>
+            <button className="link-btn" onClick={() => setPasteOpen(true)}>{tr('批量粘贴', 'Batch paste')}</button>
+            <span className="search-tip">
+              {tr('可把链接、分享文本或 txt / url / m3u 列表拖到页面任意位置', 'Drop links, share text or txt / url / m3u lists anywhere on the page')}
+            </span>
           </div>
 
-          {error && <section className="error">{error}</section>}
+          {error && <section className="error" role="alert">{error}</section>}
 
           {batchLinks.length > 0 && (
             <section className="playlist-panel batch-panel" id="batch-panel">
@@ -3073,6 +3251,34 @@ function App() {
                     {(result.pageCount ?? 0) > 1 && <span className="chip">多 P · {result.pageCount} P</span>}
                   </div>
                   {result.description && <p className="desc">{result.description}</p>}
+                  {(result.chapters?.length ?? 0) > 0 && (
+                    <div className="parse-extras" aria-label={tr('视频章节', 'Video chapters')}>
+                      <span className="parse-extras-label">{tr('章节', 'Chapters')}</span>
+                      {result.chapters!.slice(0, 8).map((ch, i) => (
+                        <span className="playlist-chip" key={`${ch.start}-${i}`} title={ch.title}>
+                          {fmtDuration(ch.start)} {ch.title}
+                        </span>
+                      ))}
+                      {result.chapters!.length > 8 && (
+                        <span className="playlist-chip">+{result.chapters!.length - 8}</span>
+                      )}
+                    </div>
+                  )}
+                  {(result.audioTracks?.length ?? 0) > 0 && (
+                    <div className="parse-extras" aria-label={tr('可选音轨', 'Available audio tracks')}>
+                      <span className="parse-extras-label">{tr('音轨', 'Audio')}</span>
+                      {result.audioTracks!.slice(0, 6).map(t => (
+                        <span className="playlist-chip" key={t.formatId} title={t.label}>
+                          {t.label}
+                          {t.language ? ` · ${t.language}` : ''}
+                          {t.bitrate ? ` · ${Math.round(t.bitrate)}k` : ''}
+                        </span>
+                      ))}
+                      {result.audioTracks!.length > 6 && (
+                        <span className="playlist-chip">+{result.audioTracks!.length - 6}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3081,15 +3287,17 @@ function App() {
                   className="primary-btn small quick-download-best"
                   onClick={onQuickDownloadBest}
                   disabled={!hasAnyFormat}
-                  title="自动选择最高画质并加入下载队列"
+                  title={tr('自动选择最高画质并加入下载队列', 'Pick the best quality and add to queue')}
                 >
                   {Icon.bolt}
-                  <span>一键入队最佳画质</span>
+                  <span>{tr('一键入队最佳画质', 'Queue best quality')}</span>
                 </button>
                 <button className="ghost-btn small" onClick={onLoadPlaylist} disabled={playlistLoading}>
-                  {playlistLoading ? '正在读取合集…' : '合集 / 主页选条目'}
+                  {playlistLoading ? tr('正在读取合集…', 'Loading playlist…') : tr('合集 / 主页选条目', 'Playlist / channel')}
                 </button>
-                <span className="playlist-hint">支持播放列表、合集、频道主页、B 站 UP 主空间与抖音用户主页，可勾选后批量入队</span>
+                <span className="playlist-hint">
+                  {tr('支持播放列表、合集、频道主页、B 站 UP 主空间与抖音用户主页，可勾选后批量入队', 'Supports playlists, collections, channel pages, Bilibili UP spaces and Douyin user pages; select items to queue in bulk')}
+                </span>
               </div>
 
               {playlistItems && (
@@ -3360,27 +3568,27 @@ function App() {
 
           <section className="history-section">
             <div className="section-head">
-              <h2 className="me-title">解析历史 <span className="me-count">{history.length}</span></h2>
+              <h2 className="me-title">{tr('解析历史', 'Parse history')} <span className="me-count">{history.length}</span></h2>
               <div className="toolbar">
                 <button
                   className={`ghost-btn small ${favoriteOnly ? 'active' : ''}`}
                   onClick={() => setFavoriteOnly(v => !v)}
                   aria-pressed={favoriteOnly}
                 >
-                  仅看收藏
+                  {tr('仅看收藏', 'Favorites only')}
                 </button>
                 <button className="ghost-btn small" onClick={onExportHistory} disabled={!history.length}>
-                  导出 CSV
+                  {tr('导出 CSV', 'Export CSV')}
                 </button>
                 <button
                   className="ghost-btn small"
                   onClick={onClearUnfavorited}
                   disabled={!history.some(h => !h.favorite)}
                 >
-                  清空未收藏
+                  {tr('清空未收藏', 'Clear unfavorited')}
                 </button>
                 <button className="ghost-btn small" onClick={onClearHistory} disabled={!history.length}>
-                  清空全部
+                  {tr('清空全部', 'Clear all')}
                 </button>
               </div>
             </div>
@@ -3433,36 +3641,36 @@ function App() {
       )}
 
       {page === 'me' && (
-        <main className="main me-page">
+        <main className="main me-page" id="main-content" tabIndex={-1}>
           <section className="me-head">
             <div className="me-avatar">{Icon.user}</div>
             <div>
-              <div className="me-name">本地用户</div>
-              <div className="me-subtitle">VSP 解析 {androidTag || '加载中…'}</div>
+              <div className="me-name">{tr('本地用户', 'Local user')}</div>
+              <div className="me-subtitle">VSP 解析 {androidTag || tr('加载中…', 'Loading…')}</div>
             </div>
           </section>
 
-          <section className="me-section">
+          <section className="me-section" aria-labelledby="queue-title">
             <div className="section-head">
-              <h2 className="me-title">下载队列 <span className="me-count">{tasks.length}</span></h2>
+              <h2 className="me-title" id="queue-title">{tr('下载队列', 'Download queue')} <span className="me-count">{tasks.length}</span></h2>
               <div className="toolbar">
                 <button
                   className="ghost-btn small"
                   disabled={!tasks.some(t => !t.ephemeral && t.status === 'error' && t.error !== '已取消')}
                   onClick={onRetryFailed}
                 >
-                  重试失败
+                  {tr('重试失败', 'Retry failed')}
                 </button>
                 <button
                   className="ghost-btn small"
                   disabled={!tasks.some(t => t.status === 'done' || t.status === 'error')}
                   onClick={onClearFinished}
                 >
-                  清理已结束
+                  {tr('清理已结束', 'Clear finished')}
                 </button>
               </div>
             </div>
-            {tasks.length === 0 && <div className="empty">暂无下载任务</div>}
+            {tasks.length === 0 && <div className="empty">{tr('暂无下载任务', 'No download tasks')}</div>}
             {tasks.map(t => (
               <div className="task" key={t.taskId}>
                 <div className="task-info">
@@ -3537,49 +3745,62 @@ function App() {
             ))}
           </section>
 
-          <section className="me-section">
-            <h2 className="me-title">设置</h2>
+          <section className="me-section" aria-labelledby="settings-title">
+            <h2 className="me-title" id="settings-title">{tr('设置', 'Settings')}</h2>
+            <div className="setting-row static">
+              <span className="setting-icon">{Icon.subtitle}</span>
+              <span className="setting-label">{tr('界面语言', 'Language')}</span>
+              <select
+                className="setting-select"
+                value={lang}
+                onChange={e => onChangeLang(e.target.value === 'en' ? 'en' : 'zh')}
+                aria-label={tr('界面语言', 'Interface language')}
+              >
+                <option value="zh">简体中文</option>
+                <option value="en">English</option>
+              </select>
+            </div>
             <div className="setting-row" onClick={onToggleTheme}>
               <span className="setting-icon">{dark ? Icon.moon : Icon.sun}</span>
-              <span className="setting-label">外观</span>
-              <span className="setting-value">{dark ? '深色' : '浅色'}</span>
+              <span className="setting-label">{tr('外观', 'Appearance')}</span>
+              <span className="setting-value">{dark ? tr('深色', 'Dark') : tr('浅色', 'Light')}</span>
             </div>
             <div className="setting-row static">
               <span className="setting-icon">{Icon.subtitle}</span>
-              <span className="setting-label">主题色</span>
+              <span className="setting-label">{tr('主题色', 'Accent color')}</span>
               <select
                 className="setting-select"
                 value={accentTheme}
                 onChange={e => onAccentChange(e.target.value)}
-                aria-label="主题色"
+                aria-label={tr('主题色', 'Accent color')}
               >
-                <option value="amber">琥珀黄</option>
-                <option value="pink">樱花粉</option>
+                <option value="amber">{tr('琥珀黄', 'Amber')}</option>
+                <option value="pink">{tr('樱花粉', 'Sakura pink')}</option>
               </select>
             </div>
             <div className="setting-row" onClick={() => fetch('/api/open-folder')}>
               <span className="setting-icon">{Icon.folder}</span>
-              <span className="setting-label">下载目录</span>
-              <span className="setting-value path">{saveDir || '打开'}</span>
+              <span className="setting-label">{tr('下载目录', 'Download folder')}</span>
+              <span className="setting-value path">{saveDir || tr('打开', 'Open')}</span>
             </div>
             <div className="setting-row static">
               <span className="setting-icon">{Icon.concurrent}</span>
-              <span className="setting-label">同时下载数</span>
+              <span className="setting-label">{tr('同时下载数', 'Concurrent downloads')}</span>
               <select
                 className="setting-select"
                 value={maxConcurrent}
                 onChange={e => onConcurrencyChange(e.target.value)}
-                aria-label="同时下载数"
+                aria-label={tr('同时下载数', 'Concurrent downloads')}
               >
                 {[1, 2, 3, 4, 5, 6].map(n => (
-                  <option key={n} value={n}>{n} 个</option>
+                  <option key={n} value={n}>{n} {tr('个', '')}</option>
                 ))}
               </select>
             </div>
             <div className="setting-row" onClick={onToggleAutoSubtitles}>
               <span className="setting-icon">{Icon.subtitle}</span>
-              <span className="setting-label">随视频自动保存字幕</span>
-              <span className="setting-value">{autoSubtitles ? '已开启' : '已关闭'}</span>
+              <span className="setting-label">{tr('随视频自动保存字幕', 'Auto-save subtitles with video')}</span>
+              <span className="setting-value">{autoSubtitles ? tr('已开启', 'On') : tr('已关闭', 'Off')}</span>
             </div>
             <div className="setting-row static">
               <span className="setting-label">文件命名模板</span>
@@ -3724,9 +3945,11 @@ function App() {
             onConfigImported={onConfigImported}
           />
 
+          <MaintenancePanel setToast={setToast} lang={lang} />
+
           <section className="me-section">
             <div className="section-head">
-              <h2 className="me-title">跨设备同步</h2>
+              <h2 className="me-title">{tr('跨设备同步', 'Cross-device sync')}</h2>
               <div className="toolbar">
                 <button
                   className="ghost-btn small"
@@ -3865,16 +4088,24 @@ function App() {
         </main>
       )}
 
-      <nav className="mobile-tabbar">
-        <button className={`tab-item ${page === 'home' ? 'active' : ''}`} onClick={() => setPage('home')}>
-          {Icon.home}<span>首页</span>
+      <nav className="mobile-tabbar" aria-label={tr('主导航', 'Main navigation')}>
+        <button
+          className={`tab-item ${page === 'home' ? 'active' : ''}`}
+          onClick={() => setPage('home')}
+          aria-current={page === 'home' ? 'page' : undefined}
+        >
+          {Icon.home}<span>{tr('首页', 'Home')}</span>
         </button>
-        <button className={`tab-item ${page === 'me' ? 'active' : ''}`} onClick={() => setPage('me')}>
-          {Icon.user}<span>我的</span>
+        <button
+          className={`tab-item ${page === 'me' ? 'active' : ''}`}
+          onClick={() => setPage('me')}
+          aria-current={page === 'me' ? 'page' : undefined}
+        >
+          {Icon.user}<span>{tr('我的', 'Me')}</span>
         </button>
       </nav>
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
       {dragging && (
         <div className="drop-overlay">
@@ -4084,6 +4315,53 @@ function App() {
                       <span className="preview-queue-name">{it.title || it.pageUrl}</span>
                     </button>
                   ))}
+                </div>
+              )}
+              {(preview.mediaFormat === 'video' || preview.mediaFormat === 'audio') && !preview.loading && !preview.error && previewChapters.length > 0 && (
+                <div className="preview-chapter-panel" role="group" aria-label={tr('章节', 'Chapters')}>
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">{tr('章节', 'Chapters')}</span>
+                    <div className="preview-sub-chips">
+                      {previewChapters.map((ch, i) => (
+                        <button
+                          key={`${ch.start}-${i}`}
+                          className={`preview-chip${i === activeChapterIndex ? ' active' : ''}`}
+                          onClick={() => seekPreviewTo(ch.start)}
+                          title={`${fmtDuration(ch.start)} ${ch.title}`}
+                          aria-current={i === activeChapterIndex ? 'true' : undefined}
+                        >
+                          {fmtDuration(ch.start)} · {ch.title}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {preview.mediaFormat === 'video' && !preview.loading && !preview.error && previewAudioTracks.length > 0 && (
+                <div className="preview-track-panel" role="group" aria-label={tr('音轨选择', 'Audio track')}>
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">{tr('音轨', 'Audio track')}</span>
+                    <div className="preview-sub-chips">
+                      <button
+                        className={`preview-chip${!previewCurrentItem.audioFormatId ? ' active' : ''}`}
+                        onClick={() => void choosePreviewAudioTrack('')}
+                      >
+                        {tr('默认音轨', 'Default')}
+                      </button>
+                      {previewAudioTracks.map(track => (
+                        <button
+                          key={track.formatId}
+                          className={`preview-chip${previewCurrentItem.audioFormatId === track.formatId ? ' active' : ''}`}
+                          onClick={() => void choosePreviewAudioTrack(track.formatId)}
+                          title={`${track.label}${track.language ? ' · ' + track.language : ''}${track.ext ? ' · ' + track.ext : ''}`}
+                        >
+                          {track.label}
+                          {track.language ? ` · ${track.language}` : ''}
+                          {(track.bitrate || 0) > 0 ? ` · ${Math.round(track.bitrate || 0)}k` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
               {preview.mediaFormat === 'video' && !preview.loading && !preview.error && (

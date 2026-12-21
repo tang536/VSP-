@@ -98,8 +98,53 @@
                     </Grid>
                 </Border>
 
-                <TextBlock Text="清空缓存只会删除预览用的临时文件，不会影响已经下载的视频和图片。"
-                           Classes="sub" Margin="2,14,0,0" />
+                <!-- 空间分布 / 回收站 -->
+                <Border Classes="card" Padding="18" Margin="0,10,0,0">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="空间分布" FontSize="14" />
+                        <TextBlock Text="{Binding StorageBreakdownText}" Classes="sub" TextWrapping="Wrap"
+                                   LineHeight="20" />
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="回收站" FontSize="14" />
+                                <TextBlock Text="{Binding StorageTrashText}" Classes="dim" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="ghost small" Command="{Binding ShowTrashCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <PathIcon Data="{StaticResource IconTrash}" Width="12" Height="12" />
+                                    <TextBlock Text="打开回收站" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- M3U 播放列表 -->
+                <Border Classes="card" Padding="18" Margin="0,10,0,0">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="M3U 播放列表" FontSize="14" />
+                        <TextBlock Classes="sub" TextWrapping="Wrap"
+                                   Text="把下载目录中的媒体导出为 M3U/M3U8 供其他播放器使用；也可以导入 M3U 中的 http(s) 链接到下载队列（最多 200 条）。" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Classes="primary small" Command="{Binding ExportM3uCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <PathIcon Data="{StaticResource IconDownload}" Width="12" Height="12" />
+                                    <TextBlock Text="导出 M3U" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Classes="ghost small" Command="{Binding ImportM3uCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <PathIcon Data="{StaticResource IconUpload}" Width="12" Height="12" />
+                                    <TextBlock Text="导入 M3U" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="清空缓存只会删除预览用的临时文件，不会影响已经下载的视频和图片；移入回收站的文件可在回收站恢复或永久删除。"
+                           Classes="sub" Margin="2,14,0,0" TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

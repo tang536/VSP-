@@ -82,6 +82,8 @@ public sealed class SettingsService
         MigrateHistory();
     }
 
+    public string DataDir => _dir;
+
     public string DownloadDir
     {
         get { lock (_gate) return _data.DownloadDir; }

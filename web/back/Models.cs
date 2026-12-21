@@ -85,6 +85,31 @@ class PreviewInfoReq
     public string? FormatId { get; set; }
     public string? HintUrl { get; set; }
     public bool? Fallback { get; set; }
+    public string? AudioFormatId { get; set; }
+}
+
+class TrashIdReq
+{
+    public string Id { get; set; } = "";
+}
+
+class DuplicatesCleanReq
+{
+    public List<string>? Paths { get; set; }
+}
+
+class M3uImportReq
+{
+    public string? Content { get; set; }
+    public string? SaveDir { get; set; }
+    public string? Kind { get; set; }
+    public string? TitlePrefix { get; set; }
+    public string? NameTemplate { get; set; }
+}
+
+class RulesSaveReq
+{
+    public List<JsonElement>? Rules { get; set; }
 }
 
 class SubtitleBodyReq

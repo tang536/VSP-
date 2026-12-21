@@ -77,6 +77,15 @@ final class Automation {
         long createdAt = 0L;
         long nextRunAt = 0L;
         long lastRunAt = 0L;
+        // 订阅过滤 / 命名设置（与 Python 引擎 _normalize_subscription_filters 对齐）
+        final List<String> includeKeywords = new ArrayList<>();
+        final List<String> excludeKeywords = new ArrayList<>();
+        int minDurationSec = 0;
+        int maxDurationSec = 0;
+        boolean skipShorts = false;
+        boolean skipLiveReplay = false;
+        int maxPerRun = 50;
+        String nameTemplate = "";
 
         static Sub from(JSONObject o) {
             Sub s = new Sub();
@@ -94,7 +103,26 @@ final class Automation {
             s.createdAt = o.optLong("createdAt", 0L);
             s.nextRunAt = o.optLong("nextRunAt", 0L);
             s.lastRunAt = o.optLong("lastRunAt", 0L);
+            s.includeKeywords.addAll(readKeywords(o.optJSONArray("includeKeywords")));
+            s.excludeKeywords.addAll(readKeywords(o.optJSONArray("excludeKeywords")));
+            s.minDurationSec = Math.max(0, o.optInt("minDurationSec", 0));
+            s.maxDurationSec = Math.max(0, o.optInt("maxDurationSec", 0));
+            s.skipShorts = o.optBoolean("skipShorts", false);
+            s.skipLiveReplay = o.optBoolean("skipLiveReplay", false);
+            int max = o.optInt("maxPerRun", 50);
+            s.maxPerRun = max <= 0 ? 50 : Math.min(200, max);
+            s.nameTemplate = o.optString("nameTemplate", "");
             return s;
+        }
+
+        static List<String> readKeywords(JSONArray arr) {
+            List<String> out = new ArrayList<>();
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length() && out.size() < 50; i++) {
+                String k = arr.optString(i, "").trim();
+                if (!k.isEmpty()) out.add(k);
+            }
+            return out;
         }
 
         String displayTitle() {
@@ -347,6 +375,20 @@ final class Automation {
     static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
                                 String saveDir, int intervalMinutes, boolean enabled,
                                 boolean runNow) throws Exception {
+        return saveSubscription(context, old, url, title, kind, saveDir, intervalMinutes, enabled,
+                runNow, null, null, 0, 0, false, false, 50, "");
+    }
+
+    /**
+     * 保存订阅（含过滤与命名设置）。关键词列表与时长限制由 Python 再规范化，
+     * 编辑时传入界面上完整的过滤字段，确保清空也能保存下来。
+     */
+    static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
+                                String saveDir, int intervalMinutes, boolean enabled,
+                                boolean runNow, List<String> includeKeywords,
+                                List<String> excludeKeywords, int minDurationSec, int maxDurationSec,
+                                boolean skipShorts, boolean skipLiveReplay, int maxPerRun,
+                                String nameTemplate) throws Exception {
         PyObject vsp = ensureEngine(context);
         JSONObject req = new JSONObject();
         req.put("url", url == null ? "" : url.trim());
@@ -357,6 +399,16 @@ final class Automation {
         req.put("enabled", enabled);
         req.put("runNow", runNow);
         req.put("nowMs", System.currentTimeMillis());
+        req.put("includeKeywords", new JSONArray(includeKeywords == null ? new ArrayList<String>() : includeKeywords));
+        req.put("excludeKeywords", new JSONArray(excludeKeywords == null ? new ArrayList<String>() : excludeKeywords));
+        req.put("minDurationSec", Math.max(0, Math.min(7 * 86400, minDurationSec)));
+        req.put("maxDurationSec", Math.max(0, Math.min(7 * 86400, maxDurationSec)));
+        req.put("skipShorts", skipShorts);
+        req.put("skipLiveReplay", skipLiveReplay);
+        req.put("maxPerRun", Math.max(1, Math.min(200, maxPerRun <= 0 ? 50 : maxPerRun)));
+        String tpl = nameTemplate == null ? "" : nameTemplate.trim();
+        if (tpl.length() > 200) tpl = tpl.substring(0, 200);
+        req.put("nameTemplate", tpl);
         Sub saved = Sub.from(new JSONObject(
                 vsp.callAttr("upsert_subscription", req.toString()).toString()));
         if (old != null && !old.id.isEmpty() && !old.id.equals(saved.id)

@@ -157,6 +157,226 @@
             android:lineSpacingExtra="2dp"
             android:layout_marginTop="4dp" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="过滤与命名（可选）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="18dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="包含关键词（逗号 / 分号 / 换行分隔）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="12dp" />
+
+        <EditText
+            android:id="@+id/auto_sub_include"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="例如：教程，评测（命中任一）"
+            android:inputType="text"
+            android:singleLine="true"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="排除关键词（命中任一即跳过）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="12dp" />
+
+        <EditText
+            android:id="@+id/auto_sub_exclude"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="例如：广告，直播回放"
+            android:inputType="text"
+            android:singleLine="true"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="最短时长（秒，0 不限）"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/auto_sub_min_dur"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp"
+                    android:hint="0"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:importantForAutofill="no"
+                    android:background="#171a21"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="最长时长（秒，0 不限）"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/auto_sub_max_dur"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp"
+                    android:hint="0"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:importantForAutofill="no"
+                    android:background="#171a21"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="每次最多条目（1–200）"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/auto_sub_max_per_run"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:text="50"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp"
+                    android:hint="50"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:importantForAutofill="no"
+                    android:background="#171a21"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.4"
+                android:layout_marginStart="10dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="下载命名模板"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/auto_sub_name_template"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp"
+                    android:hint="留空沿用全局模板"
+                    android:inputType="text"
+                    android:singleLine="true"
+                    android:importantForAutofill="no"
+                    android:background="#171a21"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/auto_sub_skip_shorts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="跳过 Shorts / 短视频"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="10dp" />
+
+        <CheckBox
+            android:id="@+id/auto_sub_skip_live_replay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="跳过直播回放"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
         <Switch
             android:id="@+id/auto_sub_enabled"
             android:layout_width="match_parent"

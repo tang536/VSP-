@@ -239,6 +239,16 @@ export default function MeNetworkPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // SSE 推送订阅摘要变化时自动刷新列表。
+  useEffect(() => {
+    const onLiveSubscriptions = () => {
+      void refreshSubscriptions()
+    }
+    window.addEventListener('vsp:subscriptions', onLiveSubscriptions)
+    return () => window.removeEventListener('vsp:subscriptions', onLiveSubscriptions)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function onExportConfig() {
     setConfigBusy(true)
     setConfigError('')

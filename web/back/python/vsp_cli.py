@@ -313,16 +313,23 @@ def cmd_subtitles_list(url, proxy="", cookie_file=""):
     return 0
 
 
-def cmd_preview_info(url, format_id="", hint_url="", fallback="0", proxy="", cookie_file=""):
-    """给桌面 / Web 预览层一份可直接播放的地址（含可选独立音轨）。"""
+def cmd_preview_info(url, format_id="", hint_url="", fallback="0", proxy="", cookie_file="",
+                     audio_format_id=""):
+    """给桌面 / Web 预览层一份可直接播放的地址（含可选独立音轨与章节）。"""
     vsp.set_network_options(proxy, cookie_file)
     try:
-        data = json.loads(vsp.get_preview_info(
-            url, format_id or "", hint_url or "",
-            str(fallback or "").lower() in ("1", "true", "yes", "on")))
+        if audio_format_id:
+            data = json.loads(vsp.get_preview_info(
+                url, format_id or "", hint_url or "",
+                str(fallback or "").lower() in ("1", "true", "yes", "on"),
+                audio_format_id))
+        else:
+            data = json.loads(vsp.get_preview_info(
+                url, format_id or "", hint_url or "",
+                str(fallback or "").lower() in ("1", "true", "yes", "on")))
     except Exception as e:
         emit({"status": "error", "url": "", "audioUrl": "", "kind": "", "ext": "",
-              "quality": "", "error": str(e)[:200]})
+              "quality": "", "error": str(e)[:200], "chapters": [], "audioTracks": []})
         return 2
     data["status"] = "ok" if not data.get("error") else "error"
     emit(data)
@@ -434,6 +441,20 @@ def cmd_rules(action, out_dir=None, value=None):
         emit({"status": "ok", "action": "clearcache"})
         return 0
     return 64
+
+
+def cmd_rules_save_stdin(payload_arg=None):
+    """保存自定义站点规则（stdin JSON 或 base64/JSON 参数：数组或 {"rules": [...]}），返回全部规则供界面刷新。"""
+    try:
+        data = _decode_json_payload(payload_arg) if payload_arg else _read_stdin_payload()
+        rules = data.get("rules") if isinstance(data, dict) else data
+        if not isinstance(rules, list):
+            raise Exception("规则列表格式不正确")
+        count = int(vsp.save_user_rules(rules) or 0)
+        emit({"status": "ok", "count": count, "rules": vsp.describe_rules()})
+        return 0
+    except Exception as e:
+        return _command_error(e)
 
 
 def _decode_json_payload(text, default=None):
@@ -620,11 +641,11 @@ def main(argv):
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
                          "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
                          "subtitles-list <url> [proxy] [cookieFile] | "
-                         "preview-info <url> [formatId] [hintUrl] [fallback] [proxy] [cookieFile] | "
+                         "preview-info <url> [formatId] [hintUrl] [fallback] [proxy] [cookieFile] [audioFormatId] | "
                          "subtitle-body <url> <title> <lang> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
                          "cookies-stats <cookieFile> | cookies-import <srcFile> <destFile> | "
                          "pause|resume|cancel <engineTaskId> <outDir> | speed <kbps> <outDir> | "
-                         "rules [outDir] | ttl <seconds> [outDir] | clearcache [outDir]\n")
+                         "rules [outDir] | rules-save [JSON|base64] (also stdin) | ttl <seconds> [outDir] | clearcache [outDir]\n")
         return 64
     cmd = argv[1]
     init_state()
@@ -687,9 +708,9 @@ def main(argv):
     if cmd == "preview-info":
         if len(argv) < 3:
             return 64
-        extra = argv[3:] + [""] * (5 - min(5, len(argv[3:])))
+        extra = argv[3:] + [""] * (6 - min(6, len(argv[3:])))
         return cmd_preview_info(argv[2], extra[0], extra[1], extra[2] or "0",
-                                extra[3], extra[4])
+                                extra[3], extra[4], extra[5])
     if cmd == "subtitle-body":
         if len(argv) < 5:
             return 64
@@ -715,6 +736,8 @@ def main(argv):
         return cmd_control("speed", argv[3], argv[2])
     if cmd == "rules":
         return cmd_rules("rules", argv[3] if len(argv) > 3 else None)
+    if cmd == "rules-save":
+        return cmd_rules_save_stdin(argv[3] if len(argv) > 3 else None)
     if cmd == "ttl":
         if len(argv) < 3:
             return 64

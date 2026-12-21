@@ -219,9 +219,13 @@ static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistIte
 var dataDir = ResolveDataDir();
 var store = new WebStore(dataDir);
 var versions = VersionInfo.Load(contentRoot);
-var manager = new DownloadTaskManager(saveDir, store);
+var trashManager = new TrashManager(dataDir);
+var liveHub = new LiveEventHub();
+var manager = new DownloadTaskManager(saveDir, store, trashManager);
 var webSync = new WebSyncManager(store, port);
 builder.Services.AddSingleton(store);
+builder.Services.AddSingleton(trashManager);
+builder.Services.AddSingleton(liveHub);
 builder.Services.AddSingleton(manager);
 builder.Services.AddSingleton(webSync);
 builder.Services.AddSingleton(new YtDlpRunner(store));
@@ -229,6 +233,7 @@ var subscriptionService = new SubscriptionService(store, manager, saveDir,
     (u, lim) => FetchPlaylistItemsAsync(u, lim, store));
 builder.Services.AddSingleton(subscriptionService);
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SubscriptionService>());
+builder.Services.AddHostedService<LiveEventsPublisher>();
 
 var app = builder.Build();
 
@@ -755,11 +760,44 @@ app.MapPost("/api/preview-info", async (PreviewInfoReq req, WebStore webStore) =
     {
         var json = await VspBridge.PreviewInfoAsync(
             req.Url.Trim(), req.FormatId ?? "", req.HintUrl ?? "", req.Fallback ?? false,
-            webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+            webStore.ProxyUrl, webStore.CookieFileOrEmpty, req.AudioFormatId ?? "");
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString() ?? "" : "";
+        var chapters = new List<object>();
+        if (root.TryGetProperty("chapters", out var chArr) && chArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ch in chArr.EnumerateArray())
+            {
+                if (ch.ValueKind != JsonValueKind.Object) continue;
+                string CS(string k) => ch.TryGetProperty(k, out var cv) && cv.ValueKind == JsonValueKind.String
+                    ? cv.GetString() ?? "" : "";
+                int CN(string k) => ch.TryGetProperty(k, out var cv) && cv.ValueKind == JsonValueKind.Number
+                    ? cv.GetInt32() : 0;
+                chapters.Add(new { start = CN("start"), end = CN("end"), title = CS("title") });
+            }
+        }
+        var audioTracks = new List<object>();
+        if (root.TryGetProperty("audioTracks", out var atArr) && atArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var at in atArr.EnumerateArray())
+            {
+                if (at.ValueKind != JsonValueKind.Object) continue;
+                string AS(string k) => at.TryGetProperty(k, out var av) && av.ValueKind == JsonValueKind.String
+                    ? av.GetString() ?? "" : "";
+                int AN(string k) => at.TryGetProperty(k, out var av) && av.ValueKind == JsonValueKind.Number
+                    ? av.GetInt32() : 0;
+                audioTracks.Add(new
+                {
+                    formatId = AS("formatId"),
+                    label = AS("label"),
+                    ext = AS("ext"),
+                    language = AS("language"),
+                    bitrate = AN("bitrate"),
+                });
+            }
+        }
         return Results.Ok(new
         {
             url = S("url"),
@@ -768,6 +806,8 @@ app.MapPost("/api/preview-info", async (PreviewInfoReq req, WebStore webStore) =
             ext = S("ext"),
             quality = S("quality"),
             error = S("error"),
+            chapters,
+            audioTracks,
         });
     }
     catch (Exception ex)
@@ -851,6 +891,205 @@ app.MapGet("/api/history/export", (WebStore webStore) =>
     var csv = webStore.ToCsv();
     var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
     return Results.File(bytes, "text/csv; charset=utf-8", $"VSP历史-{DateTime.Now:yyyyMMdd}.csv");
+});
+
+// ---------------- 回收站 / 空间统计 / 重复清理 / M3U / 规则 / SSE ----------------
+
+app.MapGet("/api/trash", (TrashManager trash) =>
+{
+    var items = trash.List();
+    return Results.Ok(new
+    {
+        items,
+        count = items.Count,
+        bytes = items.Sum(i => i.Size),
+    });
+});
+
+app.MapPost("/api/trash/restore", (TrashIdReq req, TrashManager trash) =>
+{
+    var (ok, path, error) = trash.Restore(req.Id);
+    return ok
+        ? Results.Ok(new { ok = true, path })
+        : Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(error) ? "恢复失败" : error });
+});
+
+app.MapPost("/api/trash/delete", (TrashIdReq req, TrashManager trash) =>
+{
+    var (ok, size, error) = trash.DeletePermanent(req.Id);
+    return ok
+        ? Results.Ok(new { ok = true, size })
+        : Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(error) ? "删除失败" : error });
+});
+
+app.MapPost("/api/trash/empty", (TrashManager trash) =>
+{
+    var (count, freed) = trash.Empty();
+    return Results.Ok(new { ok = true, count, freed });
+});
+
+app.MapGet("/api/storage/stats", (TrashManager trash) =>
+    Results.Ok(StorageTools.BuildStats(saveDir, trash)));
+
+app.MapGet("/api/duplicates", () => Results.Ok(StorageTools.ScanDuplicates(saveDir)));
+
+app.MapPost("/api/duplicates/clean", (DuplicatesCleanReq req, TrashManager trash) =>
+{
+    var paths = (req.Paths ?? new List<string>())
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Select(p => p.Trim())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Take(1000)
+        .ToList();
+    if (paths.Count == 0)
+        return Results.BadRequest(new { detail = "没有选择要清理的重复文件" });
+    var errors = new List<string>();
+    var moved = StorageTools.CleanDuplicates(saveDir, paths, trash, errors);
+    return Results.Ok(new
+    {
+        ok = true,
+        moved,
+        failed = errors.Count,
+        errors = errors.Take(20).ToList(),
+    });
+});
+
+app.MapGet("/api/m3u/export", (HttpRequest request, DownloadTaskManager mgr) =>
+{
+    var (content, count) = StorageTools.BuildM3uData(mgr, saveDir);
+    if (request.Query["raw"].ToString() == "1")
+        return Results.File(Encoding.UTF8.GetBytes(content), "audio/x-mpegurl; charset=utf-8",
+            $"VSP播放列表-{DateTime.Now:yyyyMMdd}.m3u8");
+    return Results.Ok(new
+    {
+        content,
+        count,
+        name = $"VSP播放列表-{DateTime.Now:yyyyMMdd}.m3u8",
+    });
+});
+
+app.MapPost("/api/m3u/import", async (M3uImportReq req, DownloadTaskManager mgr) =>
+{
+    var content = req.Content ?? "";
+    if (string.IsNullOrWhiteSpace(content))
+        return Results.BadRequest(new { detail = "M3U 内容不能为空" });
+    if (content.Length > 4 * 1024 * 1024)
+        return Results.BadRequest(new { detail = "M3U 文件过大（最多 4MB）" });
+    var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
+    try { Directory.CreateDirectory(dir); }
+    catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
+
+    var urls = StorageTools.ParseM3uUrls(content, 200);
+    if (urls.Count == 0)
+        return Results.BadRequest(new { detail = "M3U 中没有可导入的 http/https 链接" });
+
+    var audioOnly = string.Equals(req.Kind, "audio", StringComparison.OrdinalIgnoreCase);
+    var fmt = audioOnly ? "audio:best" : "best";
+    var kind = audioOnly ? "audio" : "video";
+    var template = (req.NameTemplate ?? "").Trim();
+    var prefix = (req.TitlePrefix ?? "").Trim();
+    var taskIds = new List<string>();
+    var queuedUrls = new List<string>();
+    var skipped = 0;
+    var failed = 0;
+    string? firstError = null;
+    foreach (var u in urls)
+    {
+        if (mgr.HasActiveUrl(u, fmt)) { skipped++; continue; }
+        try
+        {
+            var title = string.IsNullOrWhiteSpace(prefix) ? QuickTitle(u) : prefix;
+            var task = mgr.Enqueue(new DownloadReq
+            {
+                Url = u,
+                FormatId = fmt,
+                Kind = kind,
+                Title = title,
+                SaveDir = dir,
+                Source = "m3u",
+                NameTemplate = template,
+            }, dir);
+            taskIds.Add(task.TaskId);
+            queuedUrls.Add(u);
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            firstError ??= ex.Message;
+        }
+    }
+    await Task.CompletedTask;
+    return Results.Ok(new
+    {
+        ok = true,
+        count = taskIds.Count,
+        skipped,
+        failed,
+        taskIds,
+        urls = queuedUrls,
+        error = firstError ?? "",
+    });
+});
+
+app.MapGet("/api/rules", async () =>
+{
+    try
+    {
+        var json = await VspBridge.DescribeRulesAsync();
+        return Results.Text(json, "application/json");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "读取站点规则失败：" + ex.Message });
+    }
+});
+
+app.MapPost("/api/rules/save", async (RulesSaveReq req) =>
+{
+    try
+    {
+        var payload = JsonSerializer.Serialize(new { rules = req.Rules ?? new List<JsonElement>() });
+        var json = await VspBridge.SaveRulesAsync(payload);
+        return Results.Text(json, "application/json");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "保存站点规则失败：" + ex.Message });
+    }
+});
+
+// SSE：前端用 EventSource 订阅任务 / 订阅状态变化，断线后浏览器自动重连；轮询仍保留作兜底。
+app.MapGet("/api/events", async (HttpContext ctx, LiveEventHub hub, DownloadTaskManager mgr, WebStore webStore) =>
+{
+    ctx.Response.StatusCode = StatusCodes.Status200OK;
+    ctx.Response.ContentType = "text/event-stream; charset=utf-8";
+    ctx.Response.Headers.CacheControl = "no-cache, no-transform";
+    ctx.Response.Headers["X-Accel-Buffering"] = "no";
+    ctx.Response.Headers.Connection = "keep-alive";
+    var ct = ctx.RequestAborted;
+    var sseOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    try
+    {
+        await ctx.Response.WriteAsync("retry: 3000\n\n", ct);
+        var tasksJson = JsonSerializer.Serialize(mgr.Snapshot(), sseOpts);
+        await LiveEventHub.WriteEventAsync(ctx.Response, "tasks", tasksJson, ct);
+        var subs = webStore.GetSubscriptions()
+            .Select(s => new { s.Id, s.Enabled, s.LastRunAt, s.LastStatus, s.LastAdded, s.LastError })
+            .ToList();
+        var subsJson = JsonSerializer.Serialize(subs, sseOpts);
+        await LiveEventHub.WriteEventAsync(ctx.Response, "subscriptions", subsJson, ct);
+        await using var sub = hub.Subscribe(ct);
+        while (await sub.Reader.WaitToReadAsync(ct))
+        {
+            while (sub.Reader.TryRead(out var frame))
+            {
+                await ctx.Response.WriteAsync(frame, ct);
+                await ctx.Response.Body.FlushAsync(ct);
+            }
+        }
+    }
+    catch (OperationCanceledException) { }
+    catch (IOException) { }
 });
 
 // ---------------- 跨设备同步（Web 只主动外连，不监听局域网端口） ----------------
@@ -1021,112 +1260,7 @@ app.MapDelete("/api/api-tokens/{id}", (string id, WebStore webStore) =>
         ? Results.Ok(new { ok = true })
         : Results.NotFound(new { detail = "API 令牌不存在" }));
 
-app.MapGet("/api/openapi.json", () => Results.Json(new
-{
-    openapi = "3.0.3",
-    info = new
-    {
-        title = "VSP 解析 Web API",
-        version = versions.Desktop,
-        description = "本机 Web 服务 API。可使用页面访问令牌（Authorization: Bearer）或分权限 API 令牌（read 只读 / write 可写）。",
-    },
-    components = new
-    {
-        securitySchemes = new
-        {
-            bearerAuth = new { type = "http", scheme = "bearer", bearerFormat = "VSP-Token" },
-        },
-    },
-    security = new[] { new Dictionary<string, string[]> { ["bearerAuth"] = Array.Empty<string>() } },
-    paths = new Dictionary<string, object>
-    {
-        ["/api/config"] = new
-        {
-            get = new { summary = "读取配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "更新配置（代理 / 并发 / 同步开关 / 命名模板 / 解析缓存 / 字幕样式 / 队列模式等）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/config/export"] = new
-        {
-            get = new { summary = "导出配置备份（与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项）", responses = new Dictionary<string, object> { ["200"] = new { description = "JSON 配置备份" } } },
-        },
-        ["/api/config/import"] = new
-        {
-            post = new { summary = "导入配置备份（按合并处理，不覆盖较新本机设置，保留本机下载路径与任务运行态）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "配置格式错误或过大" } } },
-        },
-        ["/api/parse"] = new
-        {
-            post = new { summary = "解析链接", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/playlist"] = new
-        {
-            post = new { summary = "读取合集 / 频道（支持 offset / cursor 分页与主页信息、条目时长，返回 hasMore / nextCursor）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/danmaku"] = new
-        {
-            post = new { summary = "读取 B 站视频实时弹幕（返回按时间排序的弹幕事件，不落盘）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或无弹幕" } } },
-        },
-        ["/api/quick-download"] = new
-        {
-            post = new { summary = "一键入队下载", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/preview-info"] = new
-        {
-            post = new { summary = "解析预览直链与可选独立音轨（支持 hintUrl 快路径与 fallback 重解析）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或解析失败" } } },
-        },
-        ["/api/subtitle-body"] = new
-        {
-            post = new { summary = "读取在线字幕正文（临时目录下载，不写用户下载目录）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或字幕读取失败" } } },
-        },
-        ["/api/download-stream"] = new
-        {
-            get = new { summary = "浏览器原生下载 / 预览流（preview=1 时内联并按扩展名返回 MIME）", responses = new Dictionary<string, object> { ["200"] = new { description = "文件流" }, ["500"] = new { description = "下载失败" } } },
-        },
-        ["/api/tasks"] = new
-        {
-            get = new { summary = "下载队列", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/history"] = new
-        {
-            get = new { summary = "解析历史", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/subscriptions"] = new
-        {
-            get = new { summary = "订阅列表", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "新增 / 更新订阅", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/subscriptions/run"] = new
-        {
-            post = new { summary = "立即检查订阅", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/schedules"] = new
-        {
-            get = new { summary = "定时任务列表", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "新增定时下载（runAt 或 cron + timezone）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/schedules/run"] = new
-        {
-            post = new { summary = "执行到期定时任务（含停机后补跑）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/notifications"] = new
-        {
-            get = new { summary = "通知与 RSS 配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "更新通知 / RSS 配置", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/notifications/test"] = new
-        {
-            post = new { summary = "发送测试通知", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/api-tokens"] = new
-        {
-            get = new { summary = "API 令牌列表（不返回明文）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-            post = new { summary = "创建 API 令牌（read / write）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-        ["/api/api-tokens/{id}"] = new
-        {
-            delete = new { summary = "删除 API 令牌", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
-        },
-    },
-}));
+app.MapGet("/api/openapi.json", () => Results.Json(OpenApiDocs.Build(versions.Desktop)));
 
 app.MapGet("/feed/{token}.xml", (string token, WebStore webStore) =>
 {

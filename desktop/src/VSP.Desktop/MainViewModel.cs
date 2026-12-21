@@ -694,6 +694,10 @@ public sealed class MainViewModel : BindableBase
     private string _storageTotal = "";
     public bool HasCache { get => _hasCache; private set => Set(ref _hasCache, value); }
     private bool _hasCache;
+    public string StorageBreakdownText { get => _storageBreakdown; private set => Set(ref _storageBreakdown, value); }
+    private string _storageBreakdown = "";
+    public string StorageTrashText { get => _storageTrash; private set => Set(ref _storageTrash, value); }
+    private string _storageTrash = "";
 
     public ICommand ShowHomeCommand { get; }
     public ICommand ShowLocalCommand { get; }
@@ -734,6 +738,9 @@ public sealed class MainViewModel : BindableBase
     public ICommand ToggleGlobalHotkeyCommand { get; }
     public ICommand ScanDuplicatesCommand { get; }
     public ICommand ShowRulesCommand { get; }
+    public ICommand ShowTrashCommand { get; }
+    public ICommand ExportM3uCommand { get; }
+    public ICommand ImportM3uCommand { get; }
     public ICommand CheckUpdateCommand { get; }
     public ICommand DownloadUpdateCommand { get; }
     public ICommand OpenReleaseCommand { get; }
@@ -1230,6 +1237,9 @@ public sealed class MainViewModel : BindableBase
         ToggleGlobalHotkeyCommand = new RelayCommand(() => GlobalHotkey = !GlobalHotkey);
         ScanDuplicatesCommand = new RelayCommand(() => _ = ScanDuplicatesAsync());
         ShowRulesCommand = new RelayCommand(() => _ = ShowRulesAsync());
+        ShowTrashCommand = new RelayCommand(() => _ = ShowTrashAsync());
+        ExportM3uCommand = new RelayCommand(() => _ = ExportM3uAsync());
+        ImportM3uCommand = new RelayCommand(() => _ = ImportM3uAsync());
         CheckUpdateCommand = new RelayCommand(() => _ = CheckUpdateAsync());
         DownloadUpdateCommand = new RelayCommand(() => _ = DownloadUpdateAsync());
         OpenReleaseCommand = new RelayCommand(() => LocalLibrary.OpenUrl(UpdateService.PageUrl));
@@ -2503,8 +2513,8 @@ public sealed class MainViewModel : BindableBase
         if (selected.Count > 8) names += $"\n… 以及另外 {selected.Count - 8} 个文件";
         var confirm = new ConfirmWindow(
             "删除文件",
-            $"将永久删除以下 {selected.Count} 个文件，删除后无法恢复：\n\n{names}",
-            "删除",
+            $"将以下 {selected.Count} 个文件移入回收站，可在回收站中恢复：\n\n{names}",
+            "移入回收站",
             danger: true);
         if (await confirm.ShowDialog<bool>(owner) != true) return;
 
@@ -2513,17 +2523,20 @@ public sealed class MainViewModel : BindableBase
         {
             try
             {
-                File.Delete(item.Media.Path);
-                _services.Playback.RemoveKey(item.Media.Path);
-                deleted++;
+                if (_services.Trash.MoveToTrash(item.Media.Path))
+                {
+                    _services.Playback.RemoveKey(item.Media.Path);
+                    deleted++;
+                }
             }
             catch { }
         }
         ClearLocalSelection();
         RefreshLocal();
+        RefreshStorage();
         Status = deleted == selected.Count
-            ? $"已删除 {deleted} 个文件"
-            : $"已删除 {deleted} 个文件，{selected.Count - deleted} 个被占用或不可删除";
+            ? $"已将 {deleted} 个文件移入回收站"
+            : $"已将 {deleted} 个文件移入回收站，{selected.Count - deleted} 个被占用或不可移动";
     }
 
     private void RefreshStorage()
@@ -2545,6 +2558,17 @@ public sealed class MainViewModel : BindableBase
         StorageCacheText = Size(cacheBytes);
         StorageTotalText = Size(downloadBytes + cacheBytes);
         HasCache = cacheBytes > 0;
+
+        var stats = StorageMaintenance.BuildStats(DownloadDir, _services.Trash);
+        var lines = new List<string>();
+        if (stats.Folders.Count > 0)
+            lines.Add("目录：" + string.Join(" · ", stats.Folders.Take(6).Select(f => $"{f.Name} {Size(f.Size)}（{f.Count}）")));
+        if (stats.Extensions.Count > 0)
+            lines.Add("类型：" + string.Join(" · ", stats.Extensions.Take(6).Select(f => $"{f.Name} {Size(f.Size)}")));
+        StorageBreakdownText = lines.Count == 0 ? "下载目录中还没有文件" : string.Join("\n", lines);
+        StorageTrashText = stats.TrashCount == 0
+            ? "回收站为空"
+            : $"回收站 {stats.TrashCount} 项 · {Size(stats.TrashBytes)}";
     }
 
     private void ClearCache()
@@ -2666,7 +2690,101 @@ public sealed class MainViewModel : BindableBase
         Status = groups.Count == 0
             ? "未发现重复文件"
             : $"发现 {groups.Count} 组重复文件，共 {files} 个文件（每组保留一份即可）";
-        OpenInfo("查找重复文件", body);
+        if (groups.Count == 0)
+        {
+            OpenInfo("查找重复文件", body);
+            return;
+        }
+        OpenInfo("查找重复文件", body, "清理重复文件（移入回收站）", () => CleanupDuplicates(groups));
+    }
+
+    private void CleanupDuplicates(IReadOnlyList<DuplicateGroup> groups)
+    {
+        var deletePaths = groups.SelectMany(g => g.Paths.Skip(1)).ToList();
+        var errors = new List<string>();
+        var moved = StorageMaintenance.CleanDuplicates(DownloadDir, deletePaths, _services.Trash, errors);
+        var freed = groups.Sum(g => g.Size * (g.Paths.Count - 1));
+        RefreshLocal();
+        RefreshStorage();
+        Status = $"已清理 {moved} 个重复文件，移入回收站（约 {FormatSize(freed)}）";
+        if (errors.Count > 0)
+            OpenInfo("重复文件清理结果",
+                $"已移入回收站：{moved} 个文件。\n\n以下 {errors.Count} 个未能处理：\n" + string.Join("\n", errors.Take(20)));
+    }
+
+    private async Task ShowTrashAsync()
+    {
+        if (MainWindowOrNull() is not { } owner) return;
+        var window = new Views.TrashWindow(_services.Trash);
+        await window.ShowDialog(owner);
+        RefreshLocal();
+        RefreshStorage();
+    }
+
+    private async Task ExportM3uAsync()
+    {
+        if (MainWindowOrNull() is not { } owner) return;
+        var (content, count) = StorageMaintenance.BuildM3u(DownloadDir);
+        if (count == 0)
+        {
+            Status = "下载目录中没有可导出的媒体文件";
+            return;
+        }
+        try
+        {
+            var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "导出 M3U 播放列表",
+                SuggestedFileName = "vsp-playlist.m3u8",
+                DefaultExtension = "m3u8",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("M3U 播放列表") { Patterns = ["*.m3u", "*.m3u8"] },
+                ],
+            });
+            var path = file?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(false));
+            Status = $"已导出 {count} 个媒体条目到 {Path.GetFileName(path)}";
+        }
+        catch (Exception ex) { Status = "导出 M3U 失败：" + ex.Message; }
+    }
+
+    private async Task ImportM3uAsync()
+    {
+        if (MainWindowOrNull() is not { } owner) return;
+        try
+        {
+            var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "导入 M3U 播放列表",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("M3U 播放列表") { Patterns = ["*.m3u", "*.m3u8", "*.txt"] },
+                ],
+            });
+            var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var urls = StorageMaintenance.ParseM3uUrls(await File.ReadAllTextAsync(path), 200);
+            if (urls.Count == 0)
+            {
+                Status = "播放列表中没有找到 http(s) 链接";
+                return;
+            }
+            int added = 0, duplicate = 0;
+            foreach (var u in urls)
+            {
+                if (HasActiveTask(u, "best")) { duplicate++; continue; }
+                var title = MediaUtil.SafeFileName("M3U 条目 " + (added + duplicate + 1));
+                _services.Downloads.Start(new DownloadRequest(
+                    u, "best", "", title, "video", DownloadDir, "", "", "m3u"));
+                added++;
+            }
+            RebuildTasks();
+            Status = $"已从 M3U 加入 {added} 个链接" + (duplicate > 0 ? $"，{duplicate} 个已在队列" : "");
+        }
+        catch (Exception ex) { Status = "导入 M3U 失败：" + ex.Message; }
     }
 
     private static string FormatSize(long bytes)

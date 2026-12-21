@@ -11,6 +11,10 @@ import android.net.Uri;
 import java.io.File;
 import java.nio.ByteBuffer;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 /**
  * 音视频封装工具。
 
@@ -241,6 +245,19 @@ public final class MediaUtil {
             muxer.writeSampleData(outTrack, buf, info);
             ex.advance();
         }
+    }
+
+    /**
+     * HLS AES-128-CBC 分片解密（无去填充，PKCS7 由 Python 侧统一处理）。
+     *
+     * Python 里 yt-dlp 的纯 Python AES 只有 ~65 KB/s，1.5MB 的分片要 20 多秒，
+     * 手机上是 60 秒看门狗的几倍，加密 HLS 会一直失败；交给系统 javax.crypto
+     * 走硬件加速后是毫秒级。
+     */
+    public static byte[] aesCbcDecrypt(byte[] data, byte[] key, byte[] iv) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+        return cipher.doFinal(data);
     }
 
     /**

@@ -139,5 +139,123 @@
             android:textSize="13sp"
             android:layout_marginTop="2dp" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="下载完成后处理（自动执行）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:layout_marginTop="20dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="下载完成后按顺序执行归档、转音频、提取封面、生成 Kodi NFO、追加 M3U 与清理临时文件。需要转码的步骤依赖 ffmpeg，缺失时会自动跳过并在任务中注明。"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="11sp"
+            android:lineSpacingExtra="2dp"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="归档目录（留空不移动）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="12dp" />
+
+        <EditText
+            android:id="@+id/pp_archive_dir_input"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:hint="例如：/sdcard/Download/VSP归档"
+            android:inputType="textUri"
+            android:singleLine="true"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="6dp" />
+
+        <CheckBox
+            android:id="@+id/pp_convert_audio"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="转成音频（MP3 / AAC）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="6dp" />
+
+        <CheckBox
+            android:id="@+id/pp_extract_cover"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="提取封面图片"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
+        <CheckBox
+            android:id="@+id/pp_write_nfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="生成 Kodi NFO"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
+        <CheckBox
+            android:id="@+id/pp_write_m3u"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="追加到下载目录 M3U 播放列表"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
+        <CheckBox
+            android:id="@+id/pp_cleanup_temp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="清理过期的 .part / .ytdl / .tmp 临时文件"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="2dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="临时文件保留时长（小时）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="10dp" />
+
+        <EditText
+            android:id="@+id/pp_cleanup_age_input"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:inputType="number"
+            android:text="24"
+            android:textColor="#e8eaed"
+            android:textSize="13sp"
+            android:importantForAutofill="no"
+            android:background="#171a21"
+            android:tag="input"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginTop="6dp" />
+
     </LinearLayout>
 </ScrollView>

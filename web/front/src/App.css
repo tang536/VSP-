@@ -1403,3 +1403,286 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
 @media (max-width: 720px) {
   .sub-filter-grid { grid-template-columns: 1fr; }
 }
+
+/* 无障碍：跳转链接、键盘焦点与减少动效 */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #1a1205;
+  font-weight: 600;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.skip-link:focus {
+  top: 10px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role='button']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#main-content:focus { outline: none; }
+.net-chip.live-chip { color: var(--ink-dim); }
+.net-chip.live-chip.online { color: #2f9e66; }
+
+/* 解析结果章节 / 音轨摘要 */
+.parse-extras {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.parse-extras-label {
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-right: 2px;
+}
+
+/* 预览章节 / 音轨选择 */
+.preview-chapter-panel,
+.preview-track-panel {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.preview-chapter-panel .preview-sub-chips,
+.preview-track-panel .preview-sub-chips {
+  max-height: 108px;
+  overflow: auto;
+}
+
+/* 回收站 / 存储统计 / 重复清理 / M3U / 规则可视化 */
+.maint-card {
+  margin: 4px 12px 12px;
+}
+.maint-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.maint-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.maint-stat-label { font-size: 12px; color: var(--ink-dim); }
+.maint-stat-value { font-size: 20px; font-weight: 700; }
+.maint-stat-sub { font-size: 12px; color: var(--ink-dim); }
+.maint-path {
+  font-size: 12px;
+  color: var(--ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 4px 0 8px;
+}
+.maint-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.maint-bar-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 150px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.maint-bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-dim);
+}
+.maint-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.maint-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.maint-bar-value { color: var(--ink-dim); white-space: nowrap; }
+.maint-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.maint-trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.maint-trash-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.maint-trash-main .history-title,
+.maint-trash-main .history-meta { max-width: 100%; }
+.maint-trash-main .history-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.maint-path-inline {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ghost-btn.danger { color: #d9534f; }
+.maint-dup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-bottom: 8px;
+}
+.maint-dup-group {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.maint-dup-title {
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+.maint-dup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+.maint-dup-row input { accent-color: var(--accent); }
+.maint-dup-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.maint-m3u-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.maint-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-bottom: 6px;
+}
+.maint-m3u-area {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 120px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.maint-m3u-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.maint-m3u-options .playlist-filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.maint-m3u-options .sync-input { flex: 1; min-width: 110px; }
+.maint-rules-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+.maint-rule-card {
+  padding: 10px 12px;
+}
+.maint-rule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.maint-rule-name { font-size: 13px; }
+.maint-rule-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-dim);
+  word-break: break-all;
+}
+.maint-rules-editor {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 180px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.playlist-chip.custom {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 720px) {
+  .maint-stats-grid,
+  .maint-m3u-grid { grid-template-columns: 1fr; }
+  .maint-trash-row { flex-direction: column; align-items: stretch; }
+  .maint-bar-row { grid-template-columns: minmax(60px, 110px) 1fr auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

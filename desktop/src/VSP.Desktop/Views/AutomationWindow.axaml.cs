@@ -28,6 +28,16 @@ public sealed class SubscriptionRow
     public string LastText { get; init; } = "";
     public string ErrorText { get; init; } = "";
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+    public string IncludeKeywordsText { get; init; } = "";
+    public string ExcludeKeywordsText { get; init; } = "";
+    public int MinDurationSec { get; init; }
+    public int MaxDurationSec { get; init; }
+    public bool SkipShorts { get; init; }
+    public bool SkipLiveReplay { get; init; }
+    public int MaxPerRun { get; init; } = 50;
+    public string NameTemplate { get; init; } = "";
+    public string FilterText { get; init; } = "";
+    public bool HasFilter => !string.IsNullOrWhiteSpace(FilterText);
 }
 
 /// <summary>定时任务列表一行。</summary>
@@ -198,6 +208,7 @@ public partial class AutomationWindow : Window
             };
             last = $"上次 {FormatLocal(s.LastRunAt)} · {status} · 新增 {s.LastAdded} 条 · 已记录 {s.SeenUrls?.Count ?? 0} 条";
         }
+        var (filterText, includeText, excludeText) = BuildFilterSummary(s);
         return new SubscriptionRow
         {
             Id = s.Id,
@@ -215,8 +226,39 @@ public partial class AutomationWindow : Window
             ScheduleText = schedule,
             LastText = last,
             ErrorText = s.LastError ?? "",
+            IncludeKeywordsText = includeText,
+            ExcludeKeywordsText = excludeText,
+            MinDurationSec = s.MinDurationSec,
+            MaxDurationSec = s.MaxDurationSec,
+            SkipShorts = s.SkipShorts,
+            SkipLiveReplay = s.SkipLiveReplay,
+            MaxPerRun = s.MaxPerRun <= 0 ? 50 : s.MaxPerRun,
+            NameTemplate = s.NameTemplate ?? "",
+            FilterText = filterText,
         };
     }
+
+    private static (string Summary, string Include, string Exclude) BuildFilterSummary(AutomationSubscription s)
+    {
+        var include = s.IncludeKeywords ?? [];
+        var exclude = s.ExcludeKeywords ?? [];
+        var parts = new List<string>();
+        if (include.Count > 0) parts.Add("包含：" + string.Join(" / ", include));
+        if (exclude.Count > 0) parts.Add("排除：" + string.Join(" / ", exclude));
+        if (s.MinDurationSec > 0 || s.MaxDurationSec > 0)
+            parts.Add($"时长 {(s.MinDurationSec > 0 ? s.MinDurationSec + "s" : "不限")}–{(s.MaxDurationSec > 0 ? s.MaxDurationSec + "s" : "不限")}");
+        if (s.SkipShorts) parts.Add("跳过短视频");
+        if (s.SkipLiveReplay) parts.Add("跳过直播回放");
+        if (s.MaxPerRun > 0 && s.MaxPerRun != 50) parts.Add($"每次最多 {s.MaxPerRun} 条");
+        if (!string.IsNullOrWhiteSpace(s.NameTemplate)) parts.Add("模板：" + s.NameTemplate.Trim());
+        return (parts.Count == 0 ? "" : "过滤：" + string.Join(" · ", parts),
+                string.Join(", ", include), string.Join(", ", exclude));
+    }
+
+    private static List<string> SplitKeywords(string? text) =>
+        (text ?? "").Split([',', '，', ';', '；', ' ', '\t', '\r', '\n'],
+                           StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
 
     private static ScheduleRow ToRow(AutomationSchedule s)
     {
@@ -371,6 +413,14 @@ public partial class AutomationWindow : Window
         SubIntervalBox.Value = 360;
         SubEnabledBox.IsChecked = true;
         SubRunNowBox.IsChecked = true;
+        SubIncludeBox.Text = "";
+        SubExcludeBox.Text = "";
+        SubMinDurBox.Value = 0;
+        SubMaxDurBox.Value = 0;
+        SubMaxPerRunBox.Value = 50;
+        SubSkipShortsBox.IsChecked = false;
+        SubSkipLiveBox.IsChecked = false;
+        SubNameTemplateBox.Text = "";
         SubCancelEditButton.IsVisible = false;
         SubSaveButton.Content = "保存订阅";
         HideError(SubErrorText);
@@ -408,6 +458,14 @@ public partial class AutomationWindow : Window
             IntervalMinutes = interval,
             Enabled = SubEnabledBox.IsChecked == true,
             RunNow = SubRunNowBox.IsChecked == true,
+            IncludeKeywords = SplitKeywords(SubIncludeBox.Text),
+            ExcludeKeywords = SplitKeywords(SubExcludeBox.Text),
+            MinDurationSec = (int)Math.Clamp(SubMinDurBox.Value ?? 0, 0, 7 * 86400),
+            MaxDurationSec = (int)Math.Clamp(SubMaxDurBox.Value ?? 0, 0, 7 * 86400),
+            SkipShorts = SubSkipShortsBox.IsChecked == true,
+            SkipLiveReplay = SubSkipLiveBox.IsChecked == true,
+            MaxPerRun = (int)Math.Clamp(SubMaxPerRunBox.Value ?? 50, 1, 200),
+            NameTemplate = SubNameTemplateBox.Text?.Trim() ?? "",
         };
         var editingId = _editingSubId;
         var editingUrl = _editingSubUrl;
@@ -450,6 +508,14 @@ public partial class AutomationWindow : Window
         SubIntervalBox.Value = row.IntervalMinutes;
         SubEnabledBox.IsChecked = row.Enabled;
         SubRunNowBox.IsChecked = false;
+        SubIncludeBox.Text = row.IncludeKeywordsText;
+        SubExcludeBox.Text = row.ExcludeKeywordsText;
+        SubMinDurBox.Value = row.MinDurationSec;
+        SubMaxDurBox.Value = row.MaxDurationSec;
+        SubMaxPerRunBox.Value = row.MaxPerRun;
+        SubSkipShortsBox.IsChecked = row.SkipShorts;
+        SubSkipLiveBox.IsChecked = row.SkipLiveReplay;
+        SubNameTemplateBox.Text = row.NameTemplate;
         SubCancelEditButton.IsVisible = true;
         SubSaveButton.Content = "保存修改";
         HideError(SubErrorText);
@@ -472,6 +538,14 @@ public partial class AutomationWindow : Window
             IntervalMinutes = row.IntervalMinutes,
             Enabled = !wasEnabled,
             RunNow = false,
+            IncludeKeywords = SplitKeywords(row.IncludeKeywordsText),
+            ExcludeKeywords = SplitKeywords(row.ExcludeKeywordsText),
+            MinDurationSec = row.MinDurationSec,
+            MaxDurationSec = row.MaxDurationSec,
+            SkipShorts = row.SkipShorts,
+            SkipLiveReplay = row.SkipLiveReplay,
+            MaxPerRun = row.MaxPerRun,
+            NameTemplate = row.NameTemplate,
         };
         await RunBusyAsync(async () =>
         {

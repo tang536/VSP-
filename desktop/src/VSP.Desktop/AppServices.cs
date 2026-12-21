@@ -14,6 +14,7 @@ public sealed class AppServices : IDisposable
     public UpdateService Updates { get; }
     public LocalLibrary Local { get; }
     public StorageService Storage { get; }
+    public TrashService Trash { get; }
     public MetadataService Metadata { get; }
     public PlaybackStore Playback { get; }
 
@@ -33,6 +34,7 @@ public sealed class AppServices : IDisposable
         Updates = new UpdateService();
         Local = new LocalLibrary();
         Storage = new StorageService();
+        Trash = new TrashService(Settings.DataDir);
         Playback = new PlaybackStore();
         Settings.Playback = Playback;
         Settings.AutomationDefsExport = Engine.SyncDefsExport;

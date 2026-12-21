@@ -6,13 +6,212 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 import yt_dlp
 
-# HLS 的 AES-128 分片解密直接用 yt-dlp 自带的纯 Python 实现，
-# 不再额外引入 pycryptodome（Chaquopy 打包体积会明显变大）。
+# HLS 的 AES-128 分片解密。
+# yt-dlp 自带的纯 Python 实现只有 ~65 KB/s：一个 1.5 MB 的分片要解密 20 多秒，
+# 手机上更慢，还没解完就被 60 秒看门狗判成「网络长时间无响应」，表现就是
+# 这类加密 HLS 一直下载失败。所以优先用系统 / Java 自带的高速实现：
+#   Android（Chaquopy）→ MediaUtil.aesCbcDecrypt（javax.crypto，通常有硬件加速）
+#   桌面 Python → OpenSSL libcrypto 的 EVP 接口（ctypes，CPython 自带）
+#   都没有时才退回 yt-dlp 的纯 Python 实现。
 try:
-    from yt_dlp.aes import aes_cbc_decrypt_bytes, unpad_pkcs7
+    from yt_dlp.aes import aes_cbc_decrypt_bytes as _slow_aes_cbc_decrypt_bytes, unpad_pkcs7
 except Exception:
-    aes_cbc_decrypt_bytes = None
+    _slow_aes_cbc_decrypt_bytes = None
     unpad_pkcs7 = None
+
+_FAST_AES = {"loaded": False, "fn": None, "backend": "", "error": "", "last_error": ""}
+_FAST_AES_LOCK = threading.Lock()
+
+
+def _make_libcrypto_decrypt():
+    """桌面端：ctypes 调 libcrypto（OpenSSL）的 EVP AES-128-CBC，无填充，
+    与纯 Python 版本一样由调用方负责去 PKCS7 padding。"""
+    import ctypes
+    import ctypes.util
+    import glob
+    import sys as _sys
+
+    candidates = []
+    try:
+        found = ctypes.util.find_library("crypto")
+        if found:
+            candidates.append(found)
+    except Exception:
+        pass
+    if os.name == "nt":
+        for base in (os.path.dirname(_sys.executable), getattr(_sys, "base_prefix", "")):
+            dlls = os.path.join(base, "DLLs")
+            if dlls and os.path.isdir(dlls):
+                candidates.extend(glob.glob(os.path.join(dlls, "libcrypto*.dll")))
+    else:
+        candidates.extend(["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so",
+                           "libcrypto.3.dylib", "libcrypto.dylib"])
+    lib = None
+    for name in candidates:
+        if not name:
+            continue
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except Exception:
+            continue
+    if lib is None:
+        return None
+
+    lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+    lib.EVP_aes_128_cbc.restype = ctypes.c_void_p
+    lib.EVP_DecryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_char_p, ctypes.c_char_p]
+    lib.EVP_DecryptInit_ex.restype = ctypes.c_int
+    lib.EVP_CIPHER_CTX_set_padding.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.EVP_CIPHER_CTX_set_padding.restype = ctypes.c_int
+    lib.EVP_DecryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                      ctypes.POINTER(ctypes.c_int),
+                                      ctypes.c_char_p, ctypes.c_int]
+    lib.EVP_DecryptUpdate.restype = ctypes.c_int
+    lib.EVP_DecryptFinal_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.POINTER(ctypes.c_int)]
+    lib.EVP_DecryptFinal_ex.restype = ctypes.c_int
+    lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_CIPHER_CTX_free.restype = None
+    cipher = lib.EVP_aes_128_cbc()
+
+    def _libcrypto_dec(data, key, iv):
+        if len(key) != 16 or len(iv) != 16 or not data or len(data) % 16 != 0:
+            raise ValueError("AES 参数异常")
+        ctx = lib.EVP_CIPHER_CTX_new()
+        if not ctx:
+            raise RuntimeError("EVP_CIPHER_CTX_new failed")
+        try:
+            if lib.EVP_DecryptInit_ex(ctx, cipher, None, key, iv) != 1:
+                raise RuntimeError("AES 初始化失败")
+            lib.EVP_CIPHER_CTX_set_padding(ctx, 0)
+            out = ctypes.create_string_buffer(len(data) + 16)
+            outl = ctypes.c_int(0)
+            if lib.EVP_DecryptUpdate(ctx, ctypes.cast(out, ctypes.c_void_p),
+                                     ctypes.byref(outl), data, len(data)) != 1:
+                raise RuntimeError("AES 解密失败")
+            fin = ctypes.c_int(0)
+            finp = ctypes.cast(ctypes.addressof(out) + outl.value, ctypes.c_void_p)
+            if lib.EVP_DecryptFinal_ex(ctx, finp, ctypes.byref(fin)) != 1:
+                raise RuntimeError("AES 收尾失败")
+            return out.raw[:outl.value + fin.value]
+        finally:
+            lib.EVP_CIPHER_CTX_free(ctx)
+
+    # FIPS 197 附录 C.1 的 AES-128 向量（全零 IV 当 CBC 用）自检，避免加载到坏库
+    try:
+        sample = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
+        got = _libcrypto_dec(sample, bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
+                             b"\x00" * 16)
+        if got.hex() != "00112233445566778899aabbccddeeff":
+            return None
+    except Exception:
+        return None
+    return _libcrypto_dec
+
+
+def _jbytes_to_bytes(out):
+    """Chaquopy 的 Java byte[] 返回的是 jarray('b')；兼容新版 .tobytes() 与旧版 bytes()/list 转换。"""
+    if isinstance(out, (bytes, bytearray)):
+        return bytes(out)
+    fn = getattr(out, "tobytes", None)
+    if callable(fn):
+        return bytes(fn())
+    try:
+        return bytes(memoryview(out))
+    except Exception:
+        return bytes(list(out))
+
+
+def _build_fast_aes():
+    errors = []
+    # 1) 环境里装了 cryptography 就直接用
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        def _cryptography_dec(data, key, iv):
+            d = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+            return d.update(data) + d.finalize()
+        _FAST_AES["backend"] = "cryptography"
+        return _cryptography_dec
+    except Exception as e:
+        errors.append("cryptography: %s" % e)
+    # 2) Android：javax.crypto（Chaquopy 里可以直接调 Java 静态方法）
+    try:
+        from java import jclass
+        media_util = jclass("com.vsp.app.MediaUtil")
+
+        def _java_dec(data, key, iv):
+            # Chaquopy 的 jclass 对象直接按属性名调 Java 静态方法（没有 .callStatic）
+            return _jbytes_to_bytes(media_util.aesCbcDecrypt(data, key, iv))
+        _FAST_AES["backend"] = "java"
+        return _java_dec
+    except Exception as e:
+        errors.append("java: %s" % e)
+    # 3) 桌面：libcrypto
+    try:
+        fn = _make_libcrypto_decrypt()
+        if fn is not None:
+            _FAST_AES["backend"] = "libcrypto"
+            return fn
+        errors.append("libcrypto: 不可用")
+    except Exception as e:
+        errors.append("libcrypto: %s" % e)
+    _FAST_AES["backend"] = "slow"
+    _FAST_AES["error"] = "; ".join(errors)
+    return None
+
+
+def fast_aes_status():
+    """返回当前高速 AES 后端的自检状态（JSON），用于排查手机上解密退回纯 Python 的问题。"""
+    _fast_aes_decrypt(b"\x00" * 16, b"\x00" * 16, b"\x00" * 16)
+    return json.dumps({
+        "backend": _FAST_AES.get("backend", ""),
+        "error": _FAST_AES.get("error", ""),
+        "lastError": _FAST_AES.get("last_error", ""),
+        "fast": _FAST_AES.get("fn") is not None,
+    }, ensure_ascii=False)
+
+
+def _fast_aes_decrypt(data, key, iv):
+    """返回 None 表示没有可用的高速实现，调用方退回纯 Python。"""
+    if not _FAST_AES["loaded"]:
+        with _FAST_AES_LOCK:
+            if not _FAST_AES["loaded"]:
+                try:
+                    fn = _build_fast_aes()
+                    if fn is not None:
+                        # 构建期自检：用 FIPS-197 向量确认这条路径真的能解出正确结果，
+                        # 类型转换 / 异常 / 返回错位都在这里暴露，不要等下载时才发现。
+                        sample = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
+                        got = fn(sample, bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
+                                 b"\x00" * 16)
+                        if not isinstance(got, (bytes, bytearray)) or bytes(got).hex() != "00112233445566778899aabbccddeeff":
+                            _FAST_AES["error"] = "%s 自检失败: %r" % (_FAST_AES.get("backend"), got)
+                            fn = None
+                    _FAST_AES["fn"] = fn
+                except Exception as e:
+                    _FAST_AES["fn"] = None
+                    _FAST_AES["error"] = "构建异常: %s" % e
+                _FAST_AES["loaded"] = True
+                try:
+                    print("[vsp] fast aes backend=%s error=%s" % (
+                        _FAST_AES.get("backend"), _FAST_AES.get("error")))
+                except Exception:
+                    pass
+    fn = _FAST_AES["fn"]
+    if fn is None:
+        return None
+    try:
+        return bytes(fn(data, key, iv))
+    except Exception as e:
+        _FAST_AES["last_error"] = str(e)
+        try:
+            print("[vsp] fast aes failed: %s" % e)
+        except Exception:
+            pass
+        return None
 
 # 关键：模块导入阶段绝不写磁盘。
 # Android 11+ 分区存储下 /sdcard/Download 不是应用可直接写入的路径，
@@ -912,6 +1111,14 @@ def _generic_parse(url):
         if m:
             thumb = _unescape(m.group(1)).strip()
             break
+    # 不少站点没给视频配封面，og:image 其实是全站通用的占位图（social-default.jpg
+    # 之类），拿到界面上只会显示一张误导人的默认图，不如留空。
+    if thumb:
+        low_thumb = thumb.lower()
+        if any(k in low_thumb for k in ("social-default", "placeholder", "no-image",
+                                        "noimage", "default-cover", "default_cover",
+                                        "default-og", "share-default")):
+            thumb = ""
 
     # 优先按播放器配置逐段取，页面上有几个播放器就解析出几段。
     media = _player_config_urls(html, url)
@@ -2703,6 +2910,112 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
     return json.dumps(result, ensure_ascii=False)
 
 
+# 下载完成后的自动后处理配置：由 App 设置页通过 set_postprocess_options 写入。
+_postprocess_options = {
+    "archiveDir": "",
+    "convertAudio": False,
+    "extractCover": False,
+    "writeNfo": False,
+    "writeM3u": False,
+    "cleanupTemp": False,
+    "cleanupAgeHours": 24,
+}
+_postprocess_lock = threading.Lock()
+
+
+def _normalize_postprocess_options(options):
+    if isinstance(options, str):
+        try:
+            options = json.loads(options)
+        except Exception:
+            options = {}
+    if not isinstance(options, dict):
+        options = {}
+    try:
+        age = float(options.get("cleanupAgeHours") or 24)
+    except Exception:
+        age = 24.0
+    age = max(0.0, min(720.0, age))
+    return {
+        "archiveDir": str(options.get("archiveDir") or "").strip()[:512],
+        "convertAudio": _truthy(options.get("convertAudio")),
+        "extractCover": _truthy(options.get("extractCover")),
+        "writeNfo": _truthy(options.get("writeNfo")),
+        "writeM3u": _truthy(options.get("writeM3u")),
+        "cleanupTemp": _truthy(options.get("cleanupTemp")),
+        "cleanupAgeHours": age,
+    }
+
+
+def _postprocess_enabled(opts):
+    if not isinstance(opts, dict):
+        return False
+    return bool(str(opts.get("archiveDir") or "").strip()
+                or opts.get("convertAudio") or opts.get("extractCover")
+                or opts.get("writeNfo") or opts.get("writeM3u")
+                or opts.get("cleanupTemp"))
+
+
+def set_postprocess_options(options):
+    """设置下载完成后自动执行的后处理选项，返回规范化后的 JSON。"""
+    opts = _normalize_postprocess_options(options)
+    with _postprocess_lock:
+        _postprocess_options.clear()
+        _postprocess_options.update(opts)
+    return json.dumps({"ok": True, "enabled": _postprocess_enabled(opts),
+                       "options": opts}, ensure_ascii=False)
+
+
+def get_postprocess_options():
+    with _postprocess_lock:
+        opts = dict(_postprocess_options)
+    return json.dumps({"enabled": _postprocess_enabled(opts), "options": opts},
+                      ensure_ascii=False)
+
+
+def _apply_postprocess_to_task(tid, file_abs, rel_final, save_dir, meta=None):
+    """下载/录制完成后的后处理挂钩：移动归档、转音频、封面、NFO、M3U、清临时文件。"""
+    with _postprocess_lock:
+        opts = dict(_postprocess_options)
+    if not _postprocess_enabled(opts):
+        return
+    try:
+        result = json.loads(postprocess_media(file_abs, save_dir, opts, meta or {}))
+    except Exception as exc:
+        result = {"ok": False, "error": "后处理异常：" + str(exc)[:200],
+                  "finalPath": file_abs, "notes": [], "actions": []}
+    notes = result.get("notes") or []
+    note_text = " · ".join(str(n) for n in notes if n)[:400]
+    final_path = str(result.get("finalPath") or file_abs)
+    filename = rel_final
+    try:
+        rel = os.path.relpath(final_path, save_dir).replace(os.sep, "/")
+        if rel and rel != ".." and not rel.startswith("../"):
+            filename = rel
+        else:
+            filename = final_path
+    except Exception:
+        filename = final_path
+    with task_lock:
+        t = tasks.get(tid)
+        if t is None:
+            return
+        if result.get("ok"):
+            t["filename"] = filename
+            t["postNotes"] = note_text
+            t["postError"] = ""
+        else:
+            t["postNotes"] = note_text
+            t["postError"] = str(result.get("error") or "后处理失败")[:300]
+        try:
+            if final_path and os.path.exists(final_path):
+                size = os.path.getsize(final_path)
+                t["total"] = size
+                t["downloaded"] = size
+        except Exception:
+            pass
+
+
 def _srt_timestamp(seconds):
     ms = int(round(max(0.0, float(seconds)) * 1000))
     h, ms = divmod(ms, 3600000)
@@ -3222,8 +3535,44 @@ def _looks_channel_url(url):
     return False
 
 
+# 缓存 host -> 是否有 yt-dlp 专用提取器：gen_extractor_classes() 遍历一次要几十毫秒，
+# 同一个站点的链接没必要每次都重算。
+_DEDICATED_EXTRACTOR_CACHE = {}
+
+
+def _has_dedicated_extractor(url):
+    """这个地址除了 yt-dlp 的 GenericIE 之外，有没有站点专用提取器。
+
+    DPlayer 一类 WordPress 影视站 yt-dlp 根本不认，走 yt-dlp 只会白等一次
+    超时并打印 ERROR: Unsupported URL，然后才轮到 HTML 直挖。这类站点应先扫 HTML。
+    """
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host and host in _DEDICATED_EXTRACTOR_CACHE:
+        return _DEDICATED_EXTRACTOR_CACHE[host]
+    try:
+        from yt_dlp.extractor import gen_extractor_classes
+        hit = False
+        for ie in gen_extractor_classes():
+            if ie.__name__ == "GenericIE":
+                continue
+            try:
+                if ie.suitable(url):
+                    hit = True
+                    break
+            except Exception:
+                continue
+    except Exception:
+        return True  # 判断不了就按老顺序走 yt-dlp，不影响兼容性
+    if host:
+        _DEDICATED_EXTRACTOR_CACHE[host] = hit
+    return hit
+
+
 def parse(url):
-    """解析入口：注册表顺序 -> yt-dlp -> HTML 通用兜底，并带 TTL 缓存。"""
+    """解析入口：注册表顺序 -> (普通网页先扫 HTML) -> yt-dlp -> HTML 通用兜底，并带 TTL 缓存。"""
     url = _first_url(url)
     if not url.lower().startswith(("http://", "https://")):
         raise Exception("请输入完整的 http(s) 链接")
@@ -3342,6 +3691,17 @@ def parse(url):
                 errors[rule.get("name") or "custom"] = str(e)
 
     real = _resolve_short(url)
+    generic_data = None
+    if not _has_dedicated_extractor(real):
+        # 没有专用提取器的普通网页：先直接扫 HTML。yt-dlp 对这类站点的
+        # GenericIE 会先请求一次页面再报 Unsupported URL，白等十几秒还刷错误日志。
+        try:
+            generic_data = _generic_parse(real)
+            if generic_data["videos"] or generic_data["images"]:
+                return finish(json.dumps(generic_data, ensure_ascii=False))
+        except Exception as e:
+            errors["generic"] = str(e)
+
     try:
         with yt_dlp.YoutubeDL(_ydl_opts(real)) as ydl:
             info = ydl.extract_info(real, download=False)
@@ -3363,7 +3723,7 @@ def parse(url):
     except Exception as e:
         errors["ytdlp"] = str(e)
 
-    data = _generic_parse(real)
+    data = generic_data if generic_data is not None else _generic_parse(real)
     if not data["videos"] and not data["images"]:
         if _looks_channel_url(channel_url) and errors.get("channel"):
             raise Exception(errors["channel"])
@@ -3744,6 +4104,7 @@ def normalize(info):
             "protocol": f.get("protocol", ""),
             "vcodec": vcodec if has_v else None,
             "acodec": acodec if has_a else None,
+            "language": f.get("language") or "",
             # 只有画面没有声音的流，下载后需要本地合并一条音轨
             "needsMerge": bool(has_v and not has_a),
         }
@@ -3783,9 +4144,32 @@ def normalize(info):
         "audios": audios,
         "images": images,
         "subtitles": subtitles,
+        "chapters": _normalize_chapters(info),
         "source": "ytdlp",
         "isLive": bool(info.get("is_live")),
     }
+
+
+def _normalize_chapters(info):
+    """把 yt-dlp 的 chapters 整理成 {start,end,title}，最多 100 段。"""
+    out = []
+    for ch in (info or {}).get("chapters") or []:
+        if not isinstance(ch, dict):
+            continue
+        try:
+            start = float(ch.get("start_time") or 0)
+            end = float(ch.get("end_time") or start)
+        except Exception:
+            continue
+        title = str(ch.get("title") or "").strip()[:200]
+        if start < 0 or (end and end <= start):
+            end = start
+        if not title:
+            title = "章节 %d" % (len(out) + 1)
+        out.append({"start": max(0, int(round(start))), "end": max(0, int(round(end))), "title": title})
+        if len(out) >= 100:
+            break
+    return out
 
 
 def _download_thumb(url, title, tmpdir):
@@ -3816,7 +4200,7 @@ TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
                  "id", "uploader", "source", "nameTemplate", "quality", "audioOnly",
-                 "index", "date")
+                 "index", "date", "postNotes", "postError")
 _last_save = [0.0]
 
 tasks = {}
@@ -4113,7 +4497,7 @@ def _merge_av(video_path, audio_path, out_path):
     try:
         from java import jclass
         MediaUtil = jclass("com.vsp.app.MediaUtil")
-        return bool(MediaUtil.callStatic("merge", video_path, audio_path, out_path))
+        return bool(MediaUtil.merge(video_path, audio_path, out_path))
     except Exception:
         return False
 
@@ -4457,11 +4841,16 @@ def _hls_decrypt(data, seg, tid, referer=""):
     key = seg.get("key")
     if not key or key.get("method") != "AES-128":
         return data
-    if aes_cbc_decrypt_bytes is None:
-        raise Exception("HLS AES 解密不可用")
     k = _hls_key(key, tid, referer)
     iv = key.get("iv") or struct.pack(">8xq", seg.get("seq") or 0)
-    out = aes_cbc_decrypt_bytes(data, k, iv)
+    # 解密（尤其是退回纯 Python 时）可能耗时，前后各摸一次看门狗，别被误判成网络假死
+    _touch(tid)
+    out = _fast_aes_decrypt(data, k, iv)
+    if out is None:
+        if _slow_aes_cbc_decrypt_bytes is None:
+            raise Exception("HLS AES 解密不可用")
+        out = _slow_aes_cbc_decrypt_bytes(data, k, iv)
+    _touch(tid)
     try:
         return unpad_pkcs7(out)
     except Exception:
@@ -4955,6 +5344,12 @@ def _record_worker(tid, url, format_id, title, seconds, worker_token):
                 _set_task(tid, status="done", progress=100,
                           total=os.path.getsize(dest), downloaded=os.path.getsize(dest),
                           speed="录制已停止", filename=os.path.basename(dest), error="")
+                _apply_postprocess_to_task(tid, dest, os.path.basename(dest), target_dir, {
+                    "title": (tasks.get(tid) or {}).get("title", ""),
+                    "uploader": (tasks.get(tid) or {}).get("uploader", ""),
+                    "source": (tasks.get(tid) or {}).get("source", "record"),
+                    "url": (tasks.get(tid) or {}).get("url", ""),
+                })
                 _save_tasks(True)
         except Exception as e:
             _set_task(tid, status="error", error="保存录制失败: " + str(e)[:120], speed="")
@@ -5722,6 +6117,12 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             _set_task(tid, status="done", progress=100,
                       total=os.path.getsize(dest), downloaded=os.path.getsize(dest),
                       speed="", filename=rel_final)
+            _apply_postprocess_to_task(tid, dest, rel_final, target_dir, {
+                "title": (tasks.get(tid) or {}).get("title", ""),
+                "uploader": (tasks.get(tid) or {}).get("uploader", ""),
+                "source": (tasks.get(tid) or {}).get("source", ""),
+                "url": (tasks.get(tid) or {}).get("url", ""),
+            })
             _save_tasks(True)
         except Exception as e:
             # 看门狗已经写过更准确的「网络长时间无响应」时不要覆盖；
@@ -6011,6 +6412,8 @@ def get_tasks():
                 # 界面拿到的一直是 0，只能显示「连接中…」
                 "total": int(t.get("total") or 0),
                 "downloaded": int(t.get("downloaded") or 0),
+                "postNotes": t.get("postNotes", ""),
+                "postError": t.get("postError", ""),
             })
     return json.dumps(result, ensure_ascii=False)
 
@@ -6108,7 +6511,29 @@ def _best_audio_format(formats):
     return max(cands, key=score) if cands else None
 
 
-def _preview_payload(url, kind=None, audio="", fmt=None, error=""):
+def _preview_audio_tracks(formats, limit=12):
+    """可选独立音轨列表：只列纯音频格式，供多音轨视频切换。"""
+    out = []
+    for f in formats or []:
+        if _is_video_format(f) or not _has_audio(f):
+            continue
+        fid = str(f.get("format_id") or "")
+        if not fid or not f.get("url"):
+            continue
+        label = str(f.get("format_note") or f.get("language") or fid).strip() or fid
+        out.append({
+            "formatId": fid,
+            "label": label[:80],
+            "ext": str(f.get("ext") or ""),
+            "language": str(f.get("language") or ""),
+            "bitrate": int(f.get("abr") or f.get("tbr") or 0),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _preview_payload(url, kind=None, audio="", fmt=None, error="", chapters=None, formats=None):
     fmt = fmt or {}
     return json.dumps({
         "url": url or "",
@@ -6117,17 +6542,20 @@ def _preview_payload(url, kind=None, audio="", fmt=None, error=""):
         "ext": fmt.get("ext", ""),
         "quality": fmt.get("format", ""),
         "error": error,
+        "chapters": chapters or [],
+        "audioTracks": _preview_audio_tracks(formats or []),
     }, ensure_ascii=False)
 
 
-def get_preview_info(url, format_id, hint_url="", fallback=False):
-    """给预览层一份「能直接播」的地址：容器类型 + 可选音轨 + 错误原因。
+def get_preview_info(url, format_id, hint_url="", fallback=False, audio_format_id=""):
+    """给预览层一份「能直接播」的地址：容器类型 + 可选音轨 + 章节 + 错误原因。
 
     hint_url 是解析结果里现成的直链，有它就不再重新解析（快且不会串格式）；
     播放失败时 App 会传空 hint + fallback=True 再来一次：
     - 直链过期 → 重新跑一遍页面解析拿新地址；
     - yt-dlp 的 DASH 单独视频段播不了 → 优先换成带音轨的普通文件/HLS，
       实在没有就保留视频轨并把最佳音轨一起返回，由 ExoPlayer 合并播放。
+    audio_format_id 用于多音轨：显式挑选一条纯音频流作为独立音轨返回。
     """
     page = (url or "").strip()
     hint = (hint_url or "").strip()
@@ -6154,7 +6582,8 @@ def get_preview_info(url, format_id, hint_url="", fallback=False):
                 return _preview_payload("", error="重新解析后没有视频直链")
             v = vids[0]
             return _preview_payload(v.get("url", ""),
-                                    _preview_kind_of_url(v.get("url", "")), "", v)
+                                    _preview_kind_of_url(v.get("url", "")), "", v,
+                                    chapters=data.get("chapters") or [])
 
         with yt_dlp.YoutubeDL(_ydl_opts(page)) as ydl:
             info = ydl.extract_info(page, download=False)
@@ -6162,6 +6591,7 @@ def get_preview_info(url, format_id, hint_url="", fallback=False):
         if entries:
             info = next((e for e in entries if e), info)
         formats = info.get("formats") or []
+        chapters = _normalize_chapters(info)
         exact = None
         for f in formats:
             if format_id and f.get("format_id") == format_id:
@@ -6180,15 +6610,26 @@ def get_preview_info(url, format_id, hint_url="", fallback=False):
                         "vcodec": info.get("vcodec", ""),
                         "acodec": info.get("acodec", "")}
         if selected is None:
-            return _preview_payload("", error="该页面没有可直接播放的视频地址")
+            return _preview_payload("", error="该页面没有可直接播放的视频地址",
+                                    chapters=chapters, formats=formats)
 
         audio = ""
-        if not _has_audio(selected):
+        explicit_audio = (audio_format_id or "").strip()
+        if explicit_audio:
+            picked = next((f for f in formats
+                           if str(f.get("format_id") or "") == explicit_audio
+                           and _has_audio(f) and not _is_video_format(f)), None)
+            if picked is None or not picked.get("url"):
+                return _preview_payload("", error="指定的音轨不存在或已过期",
+                                        chapters=chapters, formats=formats)
+            audio = picked.get("url", "")
+        elif not _has_audio(selected):
             a = _best_audio_format(formats)
             if a:
                 audio = a.get("url", "")
         return _preview_payload(selected.get("url", ""),
-                                _preview_kind_of_format(selected), audio, selected)
+                                _preview_kind_of_format(selected), audio, selected,
+                                chapters=chapters, formats=formats)
     except Exception as e:
         return _preview_payload("", error=str(e)[:200])
 

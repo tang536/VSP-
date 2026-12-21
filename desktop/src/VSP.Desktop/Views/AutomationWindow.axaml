@@ -59,6 +59,34 @@
                                       Foreground="{DynamicResource Ink}" IsChecked="True"
                                       VerticalAlignment="Center" />
                         </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="订阅过滤与后处理（可选）" Classes="dim" FontSize="12" />
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <TextBox x:Name="SubIncludeBox" Grid.Column="0" Classes="setting" Height="34"
+                                         PlaceholderText="包含关键词（逗号分隔，任一匹配）" />
+                                <TextBox x:Name="SubExcludeBox" Grid.Column="1" Classes="setting" Height="34"
+                                         PlaceholderText="排除关键词（逗号分隔，任一匹配）" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="最短时长（秒）" Classes="dim" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="SubMinDurBox" Classes="setting" Height="34" Width="120"
+                                               Minimum="0" Maximum="604800" Increment="30" Value="0" />
+                                <TextBlock Text="最长时长（秒，0 不限）" Classes="dim" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="SubMaxDurBox" Classes="setting" Height="34" Width="120"
+                                               Minimum="0" Maximum="604800" Increment="30" Value="0" />
+                                <TextBlock Text="每次最多" Classes="dim" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="SubMaxPerRunBox" Classes="setting" Height="34" Width="100"
+                                               Minimum="1" Maximum="200" Increment="5" Value="50" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="14">
+                                <CheckBox x:Name="SubSkipShortsBox" Content="跳过短视频（≤60 秒）"
+                                          Foreground="{DynamicResource Ink}" />
+                                <CheckBox x:Name="SubSkipLiveBox" Content="跳过直播回放"
+                                          Foreground="{DynamicResource Ink}" />
+                            </StackPanel>
+                            <TextBox x:Name="SubNameTemplateBox" Classes="setting" Height="34"
+                                     PlaceholderText="订阅下载命名模板（可选，例如 {title} [{quality}]）" />
+                        </StackPanel>
                         <Grid ColumnDefinitions="*,Auto">
                             <CheckBox x:Name="SubRunNowBox" Grid.Column="0"
                                       Content="保存后立即运行一次（刚添加的订阅建议勾选）"
@@ -109,6 +137,8 @@
                                         </StackPanel>
                                     </Grid>
                                     <TextBlock Text="{Binding ScheduleText}" Classes="sub" />
+                                    <TextBlock Text="{Binding FilterText}" Classes="sub"
+                                               TextWrapping="Wrap" IsVisible="{Binding HasFilter}" />
                                     <TextBlock Text="{Binding LastText}" Classes="sub" />
                                     <TextBlock Text="{Binding ErrorText}" Classes="sub"
                                                Foreground="{DynamicResource Danger}"

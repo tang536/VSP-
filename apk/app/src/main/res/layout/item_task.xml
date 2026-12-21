@@ -46,6 +46,17 @@
             android:textSize="11sp"
             android:singleLine="true"
             android:layout_marginTop="2dp" />
+        <TextView
+            android:id="@+id/t_post"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="10sp"
+            android:maxLines="3"
+            android:ellipsize="end"
+            android:layout_marginTop="2dp"
+            android:visibility="gone" />
         <!-- 进度条与「已下载 / 总大小 · 速度」放在同一行，一眼就能对上当前进度 -->
         <LinearLayout
             android:layout_width="match_parent"

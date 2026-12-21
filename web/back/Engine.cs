@@ -327,7 +327,7 @@ class VspBridge
 
     public static async Task<string> PreviewInfoAsync(
         string url, string formatId, string hintUrl, bool fallback,
-        string proxy = "", string cookieFile = "")
+        string proxy = "", string cookieFile = "", string audioFormatId = "")
     {
         var psi = MakePsi();
         psi.ArgumentList.Add(ScriptPath);
@@ -338,6 +338,7 @@ class VspBridge
         psi.ArgumentList.Add(fallback ? "1" : "0");
         psi.ArgumentList.Add(proxy ?? "");
         psi.ArgumentList.Add(cookieFile ?? "");
+        psi.ArgumentList.Add(audioFormatId ?? "");
 
         using var proc = new Process { StartInfo = psi };
         proc.Start();
@@ -355,6 +356,65 @@ class VspBridge
         if (!stdout.StartsWith("{"))
         {
             var msg = string.IsNullOrEmpty(stderr) ? "解析预览地址失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> DescribeRulesAsync()
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("rules");
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(60000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("读取站点规则超时");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "读取站点规则失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> SaveRulesAsync(string payloadJson)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("rules-save");
+        psi.RedirectStandardInput = true;
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        try
+        {
+            await proc.StandardInput.WriteAsync(payloadJson ?? "{}");
+            proc.StandardInput.Close();
+        }
+        catch { }
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(60000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("保存站点规则超时");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (proc.ExitCode != 0 || !stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "保存站点规则失败" : stderr.Split('\n')[0].Trim();
             throw new Exception(msg);
         }
         return stdout;
@@ -619,6 +679,7 @@ class YtDlpRunner
         var videos = new List<object>();
         var audios = new List<object>();
         var images = new List<object>();
+        var audioTracks = new List<object>();
 
         if (d.TryGetProperty("formats", out var formats) && formats.ValueKind == JsonValueKind.Array)
         {
@@ -651,10 +712,26 @@ class YtDlpRunner
                     size = HumanSize(size),
                     url = furl,
                     container = ext,
+                    language = GetStr("language"),
                 };
 
                 if (vcodec != "none") videos.Add(item);
                 else if (acodec != "none") audios.Add(item);
+                if ((string.IsNullOrEmpty(vcodec) || vcodec == "none") && !string.IsNullOrEmpty(acodec) && acodec != "none")
+                {
+                    var label = GetStr("format_note");
+                    if (string.IsNullOrWhiteSpace(label)) label = GetStr("language");
+                    if (string.IsNullOrWhiteSpace(label)) label = fmtId;
+                    audioTracks.Add(new
+                    {
+                        formatId = fmtId,
+                        label = label.Length > 80 ? label[..80] : label,
+                        ext,
+                        language = GetStr("language"),
+                        bitrate = (int)(GetNum("abr") ?? tbr),
+                    });
+                    if (audioTracks.Count >= 12) audioTracks.RemoveRange(12, audioTracks.Count - 12);
+                }
             }
         }
 
@@ -712,6 +789,24 @@ class YtDlpRunner
         if (string.IsNullOrWhiteSpace(source)) source = S("extractor");
         if (string.IsNullOrWhiteSpace(source)) source = S("webpage_url_domain");
 
+        var chapters = new List<object>();
+        if (d.TryGetProperty("chapters", out var chaptersEl) && chaptersEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (var ch in chaptersEl.EnumerateArray())
+            {
+                if (ch.ValueKind != JsonValueKind.Object) continue;
+                double start = ch.TryGetProperty("start_time", out var st) && st.ValueKind == JsonValueKind.Number ? st.GetDouble() : 0;
+                double end = ch.TryGetProperty("end_time", out var en) && en.ValueKind == JsonValueKind.Number ? en.GetDouble() : start;
+                if (start < 0 || (end > 0 && end <= start)) end = start;
+                var title = ch.TryGetProperty("title", out var ti) && ti.ValueKind == JsonValueKind.String ? (ti.GetString() ?? "").Trim() : "";
+                if (title.Length > 200) title = title[..200];
+                if (string.IsNullOrWhiteSpace(title)) title = $"章节 {++idx}";
+                chapters.Add(new { start = (int)Math.Round(Math.Max(0, start)), end = (int)Math.Round(Math.Max(0, end)), title });
+                if (chapters.Count >= 100) break;
+            }
+        }
+
         return new
         {
             title = S("title"),
@@ -726,6 +821,9 @@ class YtDlpRunner
             videos = videos.OrderByDescending(v => ((dynamic)v).height ?? 0).ToList(),
             audios = audios.OrderByDescending(a => ((dynamic)a).bitrate).ToList(),
             images,
+            chapters,
+            audioTracks,
+            isLive = d.TryGetProperty("is_live", out var liveEl) && liveEl.ValueKind == JsonValueKind.True,
         };
     }
 

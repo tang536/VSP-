@@ -310,6 +310,38 @@
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp" />
 
+                <!-- 章节：仅当页面提供章节信息时出现，点选后跳转 -->
+                <TextView
+                    android:id="@+id/player_chapters"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center"
+                    android:text="章节"
+                    android:textColor="#FFFFFF"
+                    android:tag="overlay_text"
+                    android:textSize="12sp"
+                    android:layout_marginStart="4dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:visibility="gone" />
+
+                <!-- 音轨：仅当检测到多条音轨时出现 -->
+                <TextView
+                    android:id="@+id/player_audio_track"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center"
+                    android:text="音轨"
+                    android:textColor="#FFFFFF"
+                    android:tag="overlay_text"
+                    android:textSize="12sp"
+                    android:layout_marginStart="2dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:visibility="gone" />
+
                 <!-- 字幕：自动匹配同目录字幕，也可以手动选文件 -->
                 <ImageView
                     android:id="@+id/player_subtitle"

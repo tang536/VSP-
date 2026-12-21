@@ -605,6 +605,12 @@ public class MainActivity extends Activity {
     private String autoSubtitleOffFor = "";
     private TextView playerSubtitleText;
     private ImageView playerSubtitleBtn;
+    private TextView playerChaptersBtn, playerAudioTrackBtn;
+    /** 当前视频的章节（[开始秒, 标题]）与可选音轨（[formatId, 标签]） */
+    private List<String[]> watchChapters = Collections.emptyList();
+    private List<String[]> watchAudioTracks = Collections.emptyList();
+    private String watchAudioFormatId = "";
+    private JSONObject watchFmtJson;
     /** 记录播放进度：按视频源分别保存“上次看到哪”和最近播放列表 */
     private SharedPreferences playbackPrefs;
     private long lastPlaybackSave = 0;
@@ -1253,6 +1259,7 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) {
                     }
                     pyReady = true;
+                    syncPostprocessOptions();
                     // 到期任务补跑 + 安排下一次闹钟（与闹钟 / 前台服务共用同一个引擎入口）
                     Automation.onEngineReady(getApplicationContext());
                     startTaskPolling();
@@ -1886,6 +1893,20 @@ public class MainActivity extends Activity {
         if (wifiOnly != null) wifiOnly.setChecked(DownloadPolicy.wifiOnly(this));
         if (chargingOnly != null) chargingOnly.setChecked(DownloadPolicy.chargingOnly(this));
         if (lowBattery != null) lowBattery.setChecked(DownloadPolicy.pauseLowBattery(this));
+        EditText ppArchive = view.findViewById(R.id.pp_archive_dir_input);
+        CheckBox ppAudio = view.findViewById(R.id.pp_convert_audio);
+        CheckBox ppCover = view.findViewById(R.id.pp_extract_cover);
+        CheckBox ppNfo = view.findViewById(R.id.pp_write_nfo);
+        CheckBox ppM3u = view.findViewById(R.id.pp_write_m3u);
+        CheckBox ppCleanup = view.findViewById(R.id.pp_cleanup_temp);
+        EditText ppAge = view.findViewById(R.id.pp_cleanup_age_input);
+        if (ppArchive != null) ppArchive.setText(prefs.getString("pp_archive_dir", ""));
+        if (ppAudio != null) ppAudio.setChecked(prefs.getBoolean("pp_convert_audio", false));
+        if (ppCover != null) ppCover.setChecked(prefs.getBoolean("pp_extract_cover", false));
+        if (ppNfo != null) ppNfo.setChecked(prefs.getBoolean("pp_write_nfo", false));
+        if (ppM3u != null) ppM3u.setChecked(prefs.getBoolean("pp_write_m3u", false));
+        if (ppCleanup != null) ppCleanup.setChecked(prefs.getBoolean("pp_cleanup_temp", false));
+        if (ppAge != null) ppAge.setText(String.valueOf(prefs.getInt("pp_cleanup_age_hours", 24)));
         AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .setPositiveButton("保存", (d, which) -> applyDownloadSettings(
@@ -1916,11 +1937,43 @@ public class MainActivity extends Activity {
             charging = c != null && c.isChecked();
             low = l != null && l.isChecked();
         }
+        String ppArchive = "";
+        boolean ppAudio = false, ppCover = false, ppNfo = false, ppM3u = false, ppCleanup = false;
+        int ppAge = 24;
+        if (policyView != null) {
+            EditText a = policyView.findViewById(R.id.pp_archive_dir_input);
+            CheckBox ca = policyView.findViewById(R.id.pp_convert_audio);
+            CheckBox cc = policyView.findViewById(R.id.pp_extract_cover);
+            CheckBox cn = policyView.findViewById(R.id.pp_write_nfo);
+            CheckBox cm = policyView.findViewById(R.id.pp_write_m3u);
+            CheckBox cl = policyView.findViewById(R.id.pp_cleanup_temp);
+            EditText ag = policyView.findViewById(R.id.pp_cleanup_age_input);
+            ppArchive = a != null && a.getText() != null ? a.getText().toString().trim() : "";
+            if (ppArchive.length() > 300) ppArchive = ppArchive.substring(0, 300);
+            ppAudio = ca != null && ca.isChecked();
+            ppCover = cc != null && cc.isChecked();
+            ppNfo = cn != null && cn.isChecked();
+            ppM3u = cm != null && cm.isChecked();
+            ppCleanup = cl != null && cl.isChecked();
+            try {
+                ppAge = ag == null ? 24 : Integer.parseInt(ag.getText().toString().trim());
+            } catch (Throwable e) {
+                ppAge = 24;
+            }
+            ppAge = clampInt(ppAge, 0, 720);
+        }
         synchronized (syncLock) {
             prefs.edit().putString("name_template", t).putInt("parse_ttl", seconds)
                     .putBoolean(DownloadPolicy.KEY_WIFI_ONLY, wifi)
                     .putBoolean(DownloadPolicy.KEY_CHARGING_ONLY, charging)
                     .putBoolean(DownloadPolicy.KEY_PAUSE_LOW_BATTERY, low)
+                    .putString("pp_archive_dir", ppArchive)
+                    .putBoolean("pp_convert_audio", ppAudio)
+                    .putBoolean("pp_extract_cover", ppCover)
+                    .putBoolean("pp_write_nfo", ppNfo)
+                    .putBoolean("pp_write_m3u", ppM3u)
+                    .putBoolean("pp_cleanup_temp", ppCleanup)
+                    .putInt("pp_cleanup_age_hours", ppAge)
                     .apply();
             touchSyncSettingsLocked();
         }
@@ -1928,8 +1981,25 @@ public class MainActivity extends Activity {
         if (pyReady) {
             try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
         }
+        syncPostprocessOptions();
         DownloadService.recheckConditions();
         Toast.makeText(this, "已保存设置", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 把设置页的下载后处理选项同步给 Python 引擎（下载完成后自动归档 / 转音频 / 写 NFO 等）。 */
+    private void syncPostprocessOptions() {
+        if (!pyReady) return;
+        JSONObject opts = new JSONObject();
+        try {
+            opts.put("archiveDir", prefs.getString("pp_archive_dir", ""));
+            opts.put("convertAudio", prefs.getBoolean("pp_convert_audio", false));
+            opts.put("extractCover", prefs.getBoolean("pp_extract_cover", false));
+            opts.put("writeNfo", prefs.getBoolean("pp_write_nfo", false));
+            opts.put("writeM3u", prefs.getBoolean("pp_write_m3u", false));
+            opts.put("cleanupTemp", prefs.getBoolean("pp_cleanup_temp", false));
+            opts.put("cleanupAgeHours", prefs.getInt("pp_cleanup_age_hours", 24));
+            py.getModule("vsp").callAttr("set_postprocess_options", opts.toString());
+        } catch (Throwable ignored) { }
     }
 
     /** 配置备份：与跨端同步快照同格式，不含 Cookie / 代理 / 令牌 / 本机路径。 */
@@ -2500,6 +2570,14 @@ public class MainActivity extends Activity {
         final EditText urlBox = view.findViewById(R.id.auto_sub_url);
         final EditText titleBox = view.findViewById(R.id.auto_sub_title);
         final EditText intervalBox = view.findViewById(R.id.auto_sub_interval);
+        final EditText includeBox = view.findViewById(R.id.auto_sub_include);
+        final EditText excludeBox = view.findViewById(R.id.auto_sub_exclude);
+        final EditText minDurBox = view.findViewById(R.id.auto_sub_min_dur);
+        final EditText maxDurBox = view.findViewById(R.id.auto_sub_max_dur);
+        final EditText maxPerRunBox = view.findViewById(R.id.auto_sub_max_per_run);
+        final EditText nameTplBox = view.findViewById(R.id.auto_sub_name_template);
+        final CheckBox skipShortsBox = view.findViewById(R.id.auto_sub_skip_shorts);
+        final CheckBox skipLiveReplayBox = view.findViewById(R.id.auto_sub_skip_live_replay);
         final Switch enabledSw = view.findViewById(R.id.auto_sub_enabled);
         final Switch runNowSw = view.findViewById(R.id.auto_sub_run_now);
         final TextView errText = view.findViewById(R.id.auto_sub_error);
@@ -2525,6 +2603,14 @@ public class MainActivity extends Activity {
             urlBox.setText(editing.url == null ? "" : editing.url);
             titleBox.setText(editing.title == null ? "" : editing.title);
             intervalBox.setText(String.valueOf(editing.intervalMinutes));
+            includeBox.setText(keywordsText(editing.includeKeywords));
+            excludeBox.setText(keywordsText(editing.excludeKeywords));
+            minDurBox.setText(String.valueOf(Math.max(0, editing.minDurationSec)));
+            maxDurBox.setText(String.valueOf(Math.max(0, editing.maxDurationSec)));
+            maxPerRunBox.setText(String.valueOf(editing.maxPerRun <= 0 ? 50 : editing.maxPerRun));
+            nameTplBox.setText(editing.nameTemplate == null ? "" : editing.nameTemplate);
+            skipShortsBox.setChecked(editing.skipShorts);
+            skipLiveReplayBox.setChecked(editing.skipLiveReplay);
             enabledSw.setChecked(editing.enabled);
             runNowSw.setChecked(false);
             if ("audio".equalsIgnoreCase(editing.kind)) {
@@ -2533,6 +2619,9 @@ public class MainActivity extends Activity {
             }
         } else {
             intervalBox.setText("360");
+            minDurBox.setText("0");
+            maxDurBox.setText("0");
+            maxPerRunBox.setText("50");
             enabledSw.setChecked(true);
             runNowSw.setChecked(false);
         }
@@ -2569,12 +2658,47 @@ public class MainActivity extends Activity {
                     showDialogError(errText, "检查间隔需在 15–10080 分钟之间");
                     return;
                 }
+                int minDur, maxDur, maxPer;
+                try {
+                    String s = minDurBox.getText().toString().trim();
+                    minDur = s.isEmpty() ? 0 : Integer.parseInt(s);
+                    s = maxDurBox.getText().toString().trim();
+                    maxDur = s.isEmpty() ? 0 : Integer.parseInt(s);
+                    s = maxPerRunBox.getText().toString().trim();
+                    maxPer = s.isEmpty() ? 50 : Integer.parseInt(s);
+                } catch (Throwable t) {
+                    showDialogError(errText, "时长与每次条数需填写整数");
+                    return;
+                }
+                if (minDur < 0 || maxDur < 0 || minDur > 7 * 86400 || maxDur > 7 * 86400) {
+                    showDialogError(errText, "时长限制需在 0–604800 秒之间");
+                    return;
+                }
+                if (minDur > 0 && maxDur > 0 && maxDur < minDur) {
+                    showDialogError(errText, "最长时长不能小于最短时长");
+                    return;
+                }
+                if (maxPer < 1 || maxPer > 200) {
+                    showDialogError(errText, "每次最多条目需在 1–200 之间");
+                    return;
+                }
+                String nameTpl = nameTplBox.getText().toString().trim();
+                if (nameTpl.length() > 200) {
+                    showDialogError(errText, "命名模板不能超过 200 个字符");
+                    return;
+                }
                 final String finalUrl = url;
                 final String finalTitle = titleBox.getText().toString().trim();
                 final String finalKind = kindIdx[0] == 1 ? "audio" : "video";
                 final int finalInterval = interval;
                 final boolean enabled = enabledSw.isChecked();
                 final boolean runNow = runNowSw.isChecked();
+                final List<String> finalInclude = parseAutoKeywords(includeBox.getText().toString());
+                final List<String> finalExclude = parseAutoKeywords(excludeBox.getText().toString());
+                final int finalMinDur = minDur, finalMaxDur = maxDur, finalMaxPer = maxPer;
+                final boolean finalSkipShorts = skipShortsBox.isChecked();
+                final boolean finalSkipLive = skipLiveReplayBox.isChecked();
+                final String finalNameTpl = nameTpl;
                 final java.util.concurrent.atomic.AtomicReference<Automation.Sub> savedRef =
                         new java.util.concurrent.atomic.AtomicReference<>();
                 saving[0] = true;
@@ -2582,7 +2706,9 @@ public class MainActivity extends Activity {
                 Automation.run(() -> savedRef.set(Automation.saveSubscription(
                         this, editing, finalUrl, finalTitle, finalKind,
                         editing == null ? "" : editing.saveDir,
-                        finalInterval, enabled, runNow)), error -> {
+                        finalInterval, enabled, runNow, finalInclude, finalExclude,
+                        finalMinDur, finalMaxDur, finalSkipShorts, finalSkipLive,
+                        finalMaxPer, finalNameTpl)), error -> {
                     saving[0] = false;
                     saveBtn.setEnabled(true);
                     if (error != null) {
@@ -2865,12 +2991,74 @@ public class MainActivity extends Activity {
         return t.isEmpty() ? "定时下载" : t;
     }
 
+    private static List<String> parseAutoKeywords(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        String[] parts = raw.split("[,，;；\\r\\n]+");
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String part : parts) {
+            String k = part == null ? "" : part.replaceAll("\\s+", " ").trim();
+            if (k.isEmpty()) continue;
+            if (k.length() > 60) k = k.substring(0, 60);
+            String low = k.toLowerCase(Locale.ROOT);
+            if (!seen.add(low)) continue;
+            out.add(k);
+            if (out.size() >= 50) break;
+        }
+        return out;
+    }
+
+    private static String keywordsText(List<String> list) {
+        if (list == null || list.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String k : list) {
+            if (k == null || k.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(k.trim());
+        }
+        return sb.toString();
+    }
+
     private static String autoSubMetaText(Automation.Sub s) {
         StringBuilder sb = new StringBuilder();
         sb.append("audio".equalsIgnoreCase(s.kind) ? "仅音频" : "视频")
                 .append(" · 每 ").append(formatAutoInterval(s.intervalMinutes));
         if (!s.enabled) sb.append(" · 已停用");
         else if (s.nextRunAt > 0) sb.append(" · 下次 ").append(formatAutoTime(s.nextRunAt));
+        List<String> inc = s.includeKeywords == null ? Collections.emptyList() : s.includeKeywords;
+        List<String> exc = s.excludeKeywords == null ? Collections.emptyList() : s.excludeKeywords;
+        StringBuilder f = new StringBuilder();
+        if (!inc.isEmpty()) f.append("包含：").append(keywordsText(inc));
+        if (!exc.isEmpty()) {
+            if (f.length() > 0) f.append("；");
+            f.append("排除：").append(keywordsText(exc));
+        }
+        if (s.minDurationSec > 0 || s.maxDurationSec > 0) {
+            if (f.length() > 0) f.append("；");
+            if (s.minDurationSec > 0 && s.maxDurationSec > 0) {
+                f.append("时长 ").append(s.minDurationSec).append("–").append(s.maxDurationSec).append(" 秒");
+            } else if (s.minDurationSec > 0) {
+                f.append("时长 ≥ ").append(s.minDurationSec).append(" 秒");
+            } else {
+                f.append("时长 ≤ ").append(s.maxDurationSec).append(" 秒");
+            }
+        }
+        if (s.skipShorts) {
+            if (f.length() > 0) f.append("；");
+            f.append("跳过 Shorts");
+        }
+        if (s.skipLiveReplay) {
+            if (f.length() > 0) f.append("；");
+            f.append("跳过直播回放");
+        }
+        if (s.maxPerRun > 0 && s.maxPerRun != 50) {
+            if (f.length() > 0) f.append("；");
+            f.append("每次最多 ").append(s.maxPerRun).append(" 条");
+        }
+        if (f.length() > 0) sb.append("\n筛选：").append(f);
+        if (s.nameTemplate != null && !s.nameTemplate.trim().isEmpty()) {
+            sb.append("\n命名：").append(s.nameTemplate.trim());
+        }
         return sb.toString();
     }
 
@@ -7659,6 +7847,14 @@ public class MainActivity extends Activity {
         playerSubtitleText = playerPanel.findViewById(R.id.player_subtitle_text);
         playerSubtitleBtn = playerPanel.findViewById(R.id.player_subtitle);
         playerSubtitleBtn.setOnClickListener(v -> showSubtitleDialog());
+        playerChaptersBtn = playerPanel.findViewById(R.id.player_chapters);
+        if (playerChaptersBtn != null) {
+            playerChaptersBtn.setOnClickListener(v -> showChaptersDialog());
+        }
+        playerAudioTrackBtn = playerPanel.findViewById(R.id.player_audio_track);
+        if (playerAudioTrackBtn != null) {
+            playerAudioTrackBtn.setOnClickListener(v -> showAudioTrackDialog());
+        }
         playerQueueBtn = playerPanel.findViewById(R.id.player_queue);
         if (playerQueueBtn != null) {
             playerQueueBtn.setOnClickListener(v -> showQueueDialog());
@@ -11439,67 +11635,9 @@ public class MainActivity extends Activity {
         }, "vsp-audio-dl").start();
     }
 
-    /** 合集：先列出条目让用户确认，再逐条加入现有队列。 */
+    /** 合集：打开合集浏览器（频道信息 / 搜索 / 排序 / 分页 / 多选），勾选后加入下载队列。 */
     private void confirmPlaylistDownload() {
-        if (parsedData == null || !pyReady) {
-            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final String pageUrl = currentUrl;
-        Toast.makeText(this, "正在读取合集…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            JSONArray items = null;
-            String why = "";
-            try {
-                String raw = py.getModule("vsp")
-                        .callAttr("playlist_entries_json", pageUrl, 200).toString();
-                items = new JSONArray(raw);
-            } catch (Exception e) {
-                why = friendlyError(e);
-            }
-            final JSONArray list = items;
-            final String error = why;
-            ui.post(() -> {
-                if (list == null) {
-                    Toast.makeText(this, "合集读取失败：" + error, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                if (list.length() <= 1) {
-                    Toast.makeText(this, "这条链接没有合集，直接下载当前视频即可", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                final String[] labels = new String[list.length()];
-                final boolean[] checked = new boolean[list.length()];
-                for (int i = 0; i < list.length(); i++) {
-                    JSONObject item = list.optJSONObject(i);
-                    String t = item == null ? "" : item.optString("title", "").trim();
-                    String u = item == null ? "" : item.optString("url", "");
-                    if (t.length() > 60) t = t.substring(0, 60) + "…";
-                    labels[i] = (i + 1) + ". " + (t.isEmpty() ? u : t);
-                    checked[i] = true;
-                }
-                dialogBuilder()
-                        .setTitle("选择合集条目（共 " + list.length() + " 个）")
-                        .setMessage("默认已全选，取消勾选不需要的条目后点「加入所选」：")
-                        .setMultiChoiceItems(labels, checked,
-                                (d, which, isChecked) -> checked[which] = isChecked)
-                        .setPositiveButton("加入所选", (d, w) -> {
-                            JSONArray picked = new JSONArray();
-                            for (int i = 0; i < list.length(); i++) {
-                                if (!checked[i]) continue;
-                                JSONObject item = list.optJSONObject(i);
-                                if (item != null) picked.put(item);
-                            }
-                            if (picked.length() == 0) {
-                                Toast.makeText(this, "请至少选择一个条目", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-                            startPlaylistItemsDownload(picked);
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
-            });
-        }, "vsp-playlist-list").start();
+        showPlaylistBrowser(false);
     }
 
     private void startPlaylistItemsDownload(final JSONArray items) {
@@ -11987,6 +12125,232 @@ public class MainActivity extends Activity {
         }, "lan-enqueue").start();
     }
 
+    // ---------------- 播放器：章节 & 音轨 ----------------
+    /** 解析结果里的章节信息挂到格式上；图片 / 音频不需要。 */
+    private JSONObject withChaptersFromResult(JSONObject fmt, boolean video) {
+        if (fmt == null || !video || parsedData == null) return fmt;
+        JSONArray chs = fmt.optJSONArray("chapters");
+        if (chs != null && chs.length() > 0) return fmt;
+        JSONArray src = parsedData.optJSONArray("chapters");
+        if (src == null || src.length() == 0) return fmt;
+        try {
+            JSONObject copy = new JSONObject(fmt.toString());
+            copy.put("chapters", src);
+            return copy;
+        } catch (Throwable ignored) {
+            return fmt;
+        }
+    }
+
+    /** 把预览接口返回的章节 / 音轨列表复制到播放格式里。 */
+    private void putPreviewExtras(JSONObject target, JSONObject info) {
+        if (target == null || info == null) return;
+        try {
+            JSONArray chs = info.optJSONArray("chapters");
+            if (chs != null && chs.length() > 0) target.put("chapters", chs);
+            JSONArray tracks = info.optJSONArray("audioTracks");
+            if (tracks != null && tracks.length() > 0) target.put("audioTracks", tracks);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private List<String[]> parseChapterList(JSONObject fmt) {
+        JSONArray arr = fmt == null ? null : fmt.optJSONArray("chapters");
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<String[]> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            int start = Math.max(0, o.optInt("start", 0));
+            String title = o.optString("title", "").trim();
+            if (title.isEmpty()) title = "章节 " + (out.size() + 1);
+            out.add(new String[]{String.valueOf(start), title});
+        }
+        return out;
+    }
+
+    private List<String[]> parseAudioTrackList(JSONObject fmt) {
+        JSONArray arr = fmt == null ? null : fmt.optJSONArray("audioTracks");
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<String[]> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("formatId", "").trim();
+            if (id.isEmpty()) continue;
+            String label = o.optString("label", "").trim();
+            if (label.isEmpty()) label = id;
+            String lang = o.optString("language", "").trim();
+            if (!lang.isEmpty() && !label.toLowerCase(Locale.ROOT).contains(lang.toLowerCase(Locale.ROOT))) {
+                label = label + " (" + lang + ")";
+            }
+            int kbps = o.optInt("bitrate", 0);
+            if (kbps > 0) label = label + " · " + kbps + "kbps";
+            out.add(new String[]{id, label});
+        }
+        return out;
+    }
+
+    private static int safeInt(String text) {
+        try {
+            return Integer.parseInt(text == null ? "" : text.trim());
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private void seekPlayerToMs(long ms) {
+        long target = Math.max(0L, ms);
+        try {
+            if (exoActive && exoPlayer != null) {
+                exoPlayer.seekTo(target);
+                PlaybackService.updateProgress((int) target, currentPlaybackDuration());
+            } else if (currentMp != null) {
+                currentMp.seekTo((int) target);
+                PlaybackService.updateProgress((int) target, currentPlaybackDuration());
+            } else {
+                pendingPlayerSeek = (int) target;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showChaptersDialog() {
+        if (watchChapters.isEmpty()) {
+            Toast.makeText(this, "当前视频没有章节信息", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] labels = new String[watchChapters.size()];
+        for (int i = 0; i < watchChapters.size(); i++) {
+            String[] ch = watchChapters.get(i);
+            labels[i] = (i + 1) + ". " + fmtTime(safeInt(ch[0]) * 1000) + "  " + ch[1];
+        }
+        dialogBuilder()
+                .setTitle("章节（共 " + watchChapters.size() + " 段）")
+                .setItems(labels, (d, which) -> {
+                    seekPlayerToMs(safeInt(watchChapters.get(which)[0]) * 1000L);
+                    Toast.makeText(this, "跳到：" + watchChapters.get(which)[1], Toast.LENGTH_SHORT).show();
+                    showPlayerOverlay();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAudioTrackDialog() {
+        if (watchAudioTracks.size() <= 1) {
+            Toast.makeText(this, "当前视频只有一条音轨", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] labels = new String[watchAudioTracks.size()];
+        int checked = -1;
+        for (int i = 0; i < watchAudioTracks.size(); i++) {
+            labels[i] = watchAudioTracks.get(i)[1];
+            if (watchAudioTracks.get(i)[0].equals(watchAudioFormatId)) checked = i;
+        }
+        dialogBuilder()
+                .setTitle("选择音轨")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    switchAudioTrack(watchAudioTracks.get(which)[0]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String trackLabel(String trackId) {
+        for (String[] tr : watchAudioTracks) {
+            if (tr[0].equals(trackId)) return tr[1];
+        }
+        return trackId;
+    }
+
+    /** 切换独立音轨：重新向引擎要一份「画面 + 指定音轨」的播放信息，保留当前进度。 */
+    private void switchAudioTrack(final String trackId) {
+        if (trackId == null || trackId.isEmpty() || trackId.equals(watchAudioFormatId)) return;
+        if (!pyReady) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String page = previewPageUrl == null || previewPageUrl.isEmpty() ? currentUrl : previewPageUrl;
+        final String fid = previewFormatId == null ? "" : previewFormatId;
+        if (page == null || page.isEmpty()) {
+            Toast.makeText(this, "当前条目缺少页面地址，无法切换音轨", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int keepPos = Math.max(0, currentPlaybackPosition());
+        Toast.makeText(this, "正在切换音轨…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String raw = "";
+            String why = "";
+            try {
+                raw = py.getModule("vsp")
+                        .callAttr("get_preview_info", page, fid, "", true, trackId)
+                        .toString();
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final String json = raw == null ? "" : raw;
+            final String error = why;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || !exoActive) return;
+                JSONObject info = null;
+                try {
+                    info = new JSONObject(json);
+                } catch (Throwable ignored) {
+                }
+                String newUrl = info == null ? "" : info.optString("url", "");
+                if (newUrl.isEmpty()) {
+                    String err = info == null ? "" : info.optString("error", "");
+                    Toast.makeText(this, "切换音轨失败：" + (err.isEmpty() ? (error.isEmpty() ? "没有可用音轨" : error) : err),
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                JSONObject next = new JSONObject();
+                try {
+                    String audio = info.optString("audioUrl", "");
+                    next.put("formatId", fid);
+                    next.put("url", newUrl);
+                    next.put("kind", info.optString("kind", ""));
+                    next.put("audioUrl", audio);
+                    next.put("needsMerge", !audio.isEmpty());
+                    next.put("ext", info.optString("ext", ""));
+                    next.put("audioTrack", trackId);
+                    JSONArray chs = info.optJSONArray("chapters");
+                    if ((chs == null || chs.length() == 0) && watchFmtJson != null) {
+                        chs = watchFmtJson.optJSONArray("chapters");
+                    }
+                    if (chs != null) next.put("chapters", chs);
+                    JSONArray tracks = info.optJSONArray("audioTracks");
+                    if ((tracks == null || tracks.length() == 0) && watchFmtJson != null) {
+                        tracks = watchFmtJson.optJSONArray("audioTracks");
+                    }
+                    if (tracks != null) next.put("audioTracks", tracks);
+                } catch (Throwable ignored) {
+                }
+                watchFmtJson = next;
+                watchAudioFormatId = trackId;
+                watchChapters = parseChapterList(next);
+                watchAudioTracks = parseAudioTrackList(next);
+                if (!playQueue.isEmpty() && playQueueIndex >= 0 && playQueueIndex < playQueue.size()) {
+                    PlayQueueItem qi = playQueue.get(playQueueIndex);
+                    if (qi != null && !qi.local) {
+                        qi.source = newUrl;
+                        qi.fmt = next;
+                        qi.unresolved = false;
+                    }
+                }
+                exoSource = newUrl;
+                exoKind = previewKindOf(newUrl, next);
+                exoAudioUrl = next.optString("audioUrl", "");
+                exoTriedDropAudio = false;
+                exoTriedRefresh = false;
+                buildExoPlayer(exoSource, exoKind, exoAudioUrl);
+                if (keepPos > 0) seekPlayerToMs(keepPos);
+                Toast.makeText(this, "已切换音轨：" + trackLabel(trackId), Toast.LENGTH_SHORT).show();
+            });
+        }, "vsp-audio-track").start();
+    }
+
     /** 解析页预览：直接进入完整播放器，不再经过「竖屏预览 + 全屏播放按钮」。 */
     private void openPreviewPlayer(String source, int type, String title,
                                    List<MediaItem> siblings, int index, JSONObject fmt) {
@@ -12038,7 +12402,8 @@ public class MainActivity extends Activity {
         // 并不稳定，链接也会在这期间过期，表现就是「同一个视频有时能预览、有时不能」。
         String direct = fmt.optString("url", "").trim();
         if (direct.startsWith("http://") || direct.startsWith("https://")) {
-            openPreviewPlayer(direct, type, title, null, -1, fmt);
+            openPreviewPlayer(direct, type, title, null, -1,
+                    withChaptersFromResult(fmt, type == TYPE_VIDEO));
             return;
         }
 
@@ -12085,6 +12450,7 @@ public class MainActivity extends Activity {
                         built.put("audioUrl", audio);
                         built.put("needsMerge", !audio.isEmpty());
                         built.put("ext", info.optString("ext", ""));
+                        putPreviewExtras(built, info);
                     } catch (Throwable ignored) {
                     }
                     openPreviewPlayer(previewUrl, type, title, null, -1, built);
@@ -12389,6 +12755,18 @@ public class MainActivity extends Activity {
         }
         if (playerSubtitleBtn != null) {
             playerSubtitleBtn.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
+        }
+        watchFmtJson = fmt;
+        watchChapters = parseChapterList(fmt);
+        watchAudioTracks = parseAudioTrackList(fmt);
+        watchAudioFormatId = fmt == null ? "" : fmt.optString("audioTrack", "");
+        if (playerChaptersBtn != null) {
+            playerChaptersBtn.setVisibility(type == TYPE_VIDEO && !watchChapters.isEmpty()
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (playerAudioTrackBtn != null) {
+            playerAudioTrackBtn.setVisibility(type == TYPE_VIDEO && watchAudioTracks.size() > 1
+                    ? View.VISIBLE : View.GONE);
         }
         if (playerQueueBtn != null) {
             playerQueueBtn.setVisibility(type == TYPE_IMAGE ? View.GONE : View.VISIBLE);
@@ -15499,6 +15877,183 @@ public class MainActivity extends Activity {
     }
 
     private void startPlaylistQueue() {
+        showPlaylistBrowser(true);
+    }
+
+    // ------------------------------------------------------------ 合集浏览器
+    /** 合集里的一行：勾选状态跟着条目走，搜索 / 排序 / 加载更多都不会丢。 */
+    private static class PlaylistRow {
+        JSONObject raw;
+        String url = "";
+        String title = "";
+        String uploader = "";
+        String thumbnail = "";
+        String source = "";
+        int duration = 0;
+        boolean checked = true;
+    }
+
+    /** 合集浏览器适配器：保存全部条目，按搜索词与排序模式生成可见列表。 */
+    private class PlaylistBrowserAdapter extends android.widget.BaseAdapter {
+        final List<PlaylistRow> all = new ArrayList<>();
+        final List<PlaylistRow> shown = new ArrayList<>();
+        String query = "";
+        int sortMode = 0;
+        Runnable onStateChanged;
+
+        void addAll(JSONArray items) {
+            if (items == null) return;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject o = items.optJSONObject(i);
+                if (o == null) continue;
+                String u = o.optString("url", "").trim();
+                if (u.isEmpty()) continue;
+                PlaylistRow r = new PlaylistRow();
+                r.raw = o;
+                r.url = u;
+                r.title = o.optString("title", "").trim();
+                r.uploader = o.optString("uploader", "").trim();
+                r.thumbnail = o.optString("thumbnail", "").trim();
+                r.source = o.optString("source", "").trim();
+                r.duration = o.optInt("duration", 0);
+                all.add(r);
+            }
+            rebuild();
+        }
+
+        int allCount() {
+            return all.size();
+        }
+
+        void setQuery(String q) {
+            query = q == null ? "" : q.trim();
+            rebuild();
+        }
+
+        void setSortMode(int mode) {
+            sortMode = mode;
+            rebuild();
+        }
+
+        void rebuild() {
+            shown.clear();
+            String q = query.toLowerCase(Locale.ROOT);
+            for (PlaylistRow r : all) {
+                if (!q.isEmpty()) {
+                    String hay = (r.title + " " + r.uploader + " " + r.source).toLowerCase(Locale.ROOT);
+                    if (!hay.contains(q)) continue;
+                }
+                shown.add(r);
+            }
+            if (sortMode == 1) {
+                Collections.sort(shown, (a, b) -> a.title.compareToIgnoreCase(b.title));
+            } else if (sortMode == 2) {
+                Collections.sort(shown, (a, b) -> Integer.compare(
+                        a.duration <= 0 ? Integer.MAX_VALUE : a.duration,
+                        b.duration <= 0 ? Integer.MAX_VALUE : b.duration));
+            } else if (sortMode == 3) {
+                Collections.sort(shown, (a, b) -> Integer.compare(b.duration, a.duration));
+            }
+            notifyDataSetChanged();
+        }
+
+        int checkedCount() {
+            int n = 0;
+            for (PlaylistRow r : all) if (r.checked) n++;
+            return n;
+        }
+
+        void setAllChecked(boolean checked) {
+            for (PlaylistRow r : all) r.checked = checked;
+            notifyDataSetChanged();
+        }
+
+        JSONArray checkedItems() {
+            JSONArray out = new JSONArray();
+            for (PlaylistRow r : all) {
+                if (r.checked && r.raw != null) out.put(r.raw);
+            }
+            return out;
+        }
+
+        @Override public int getCount() { return shown.size(); }
+        @Override public Object getItem(int i) { return shown.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override
+        public View getView(int i, View convertView, ViewGroup parent) {
+            PlaylistRow r = shown.get(i);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+
+            CheckBox cb = new CheckBox(MainActivity.this);
+            cb.setChecked(r.checked);
+            cb.setClickable(false);
+            cb.setFocusable(false);
+            try { cb.setButtonTintList(ColorStateList.valueOf(P.accent)); } catch (Throwable ignored) { }
+            row.addView(cb, new LinearLayout.LayoutParams(dp(38), dp(34)));
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(MainActivity.this);
+            title.setText((i + 1) + ". " + (r.title.isEmpty() ? r.url : r.title));
+            title.setTextColor(P.text);
+            title.setTextSize(13);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView meta = new TextView(MainActivity.this);
+            StringBuilder mb = new StringBuilder();
+            if (r.duration > 0) mb.append(fmtTime(r.duration * 1000)).append(" · ");
+            if (!r.uploader.isEmpty()) mb.append(r.uploader).append(" · ");
+            mb.append(r.source.isEmpty() ? "合集条目" : r.source);
+            meta.setText(mb.toString());
+            meta.setTextColor(P.dim);
+            meta.setTextSize(11);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(title);
+            col.addView(meta);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.setOnClickListener(v -> {
+                r.checked = !r.checked;
+                notifyDataSetChanged();
+                if (onStateChanged != null) onStateChanged.run();
+            });
+            return row;
+        }
+    }
+
+    private void updatePlaylistHeader(View header, ImageView avatar, TextView titleView,
+                                      TextView metaView, JSONObject ch) {
+        String t = ch.optString("title", "").trim();
+        String up = ch.optString("uploader", "").trim();
+        String av = ch.optString("avatar", "").trim();
+        int total = ch.optInt("total", 0);
+        if (t.isEmpty() && up.isEmpty() && av.isEmpty() && total <= 0) {
+            header.setVisibility(View.GONE);
+            return;
+        }
+        header.setVisibility(View.VISIBLE);
+        titleView.setText(!t.isEmpty() ? t : (!up.isEmpty() ? up : "合集"));
+        StringBuilder sb = new StringBuilder();
+        if (!up.isEmpty() && !up.equals(titleView.getText().toString())) sb.append(up);
+        if (total > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("共 ").append(total).append(" 条");
+        }
+        metaView.setText(sb.toString());
+        if (!av.isEmpty()) {
+            avatar.setVisibility(View.VISIBLE);
+            loadThumb(avatar, av);
+        } else {
+            avatar.setVisibility(View.GONE);
+        }
+    }
+
+    /** 合集浏览器：频道信息 + 搜索 + 排序 + 每页 50 条加载更多 + 多选（下载或连播）。 */
+    private void showPlaylistBrowser(final boolean forPlay) {
         if (parsedData == null || !pyReady) {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
@@ -15506,25 +16061,178 @@ public class MainActivity extends Activity {
         final String pageUrl = currentUrl;
         Toast.makeText(this, "正在读取合集…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            JSONArray items = null;
+            JSONObject first = null;
             String why = "";
             try {
                 String raw = py.getModule("vsp")
-                        .callAttr("playlist_entries_json", pageUrl, 200).toString();
-                items = new JSONArray(raw);
+                        .callAttr("playlist_page_json", pageUrl, 50, 0, "").toString();
+                first = new JSONObject(raw);
             } catch (Exception e) {
                 why = friendlyError(e);
             }
-            final JSONArray list = items;
+            final JSONObject pageData = first;
             final String error = why;
             ui.post(() -> {
-                if (list == null || list.length() == 0) {
+                if (isFinishing() || isDestroyed()) return;
+                JSONArray items = pageData == null ? null : pageData.optJSONArray("items");
+                if (items == null) {
                     Toast.makeText(this, "合集读取失败：" + (error.isEmpty() ? "没有条目" : error), Toast.LENGTH_LONG).show();
                     return;
                 }
-                playPlaylistEntries(list);
+                if (items.length() == 0) {
+                    Toast.makeText(this, "合集读取失败：没有条目", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                boolean firstHasMore = pageData.optBoolean("hasMore", false);
+                if (items.length() <= 1 && !firstHasMore) {
+                    Toast.makeText(this, "这条链接没有合集，直接下载当前视频即可", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showPlaylistBrowserDialog(pageUrl, forPlay, pageData, items, firstHasMore);
             });
-        }, "vsp-playlist-play").start();
+        }, "vsp-playlist-open").start();
+    }
+
+    private void showPlaylistBrowserDialog(final String pageUrl, final boolean forPlay,
+                                           JSONObject pageData, JSONArray firstItems,
+                                           boolean firstHasMore) {
+        final View view = getLayoutInflater().inflate(R.layout.dialog_playlist_browser, null);
+        applyThemeToTree(view);
+        final View header = view.findViewById(R.id.pl_header);
+        final ImageView avatar = view.findViewById(R.id.pl_avatar);
+        final TextView chTitle = view.findViewById(R.id.pl_channel_title);
+        final TextView chMeta = view.findViewById(R.id.pl_channel_meta);
+        final EditText search = view.findViewById(R.id.pl_search);
+        final TextView sortBtn = view.findViewById(R.id.pl_sort);
+        final android.widget.ListView list = view.findViewById(R.id.pl_list);
+        final TextView hint = view.findViewById(R.id.pl_hint);
+        final TextView toggle = view.findViewById(R.id.pl_toggle);
+        final TextView more = view.findViewById(R.id.pl_more);
+        final TextView confirm = view.findViewById(R.id.pl_confirm);
+        confirm.setText(forPlay ? "播放所选" : "下载所选");
+
+        final PlaylistBrowserAdapter adapter = new PlaylistBrowserAdapter();
+        adapter.addAll(firstItems);
+        list.setAdapter(adapter);
+        JSONObject firstChannel = pageData.optJSONObject("channel");
+        if (firstChannel != null) updatePlaylistHeader(header, avatar, chTitle, chMeta, firstChannel);
+
+        final boolean[] loading = {false};
+        final boolean[] hasMore = {firstHasMore && !pageData.optString("nextCursor", "").isEmpty()};
+        final String[] cursor = {pageData.optString("nextCursor", "")};
+        final int[] totalCount = {firstChannel == null ? 0 : firstChannel.optInt("total", 0)};
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+
+        final Runnable refreshFooter = new Runnable() {
+            @Override
+            public void run() {
+                int checked = adapter.checkedCount();
+                toggle.setText(checked > 0 ? "清空所选" : "全选");
+                confirm.setAlpha(checked > 0 ? 1f : 0.45f);
+                StringBuilder sb = new StringBuilder();
+                sb.append("已加载 ").append(adapter.allCount());
+                if (totalCount[0] > 0) sb.append(" / 共 ").append(totalCount[0]).append(" 条");
+                else sb.append(" 条");
+                if (adapter.getCount() != adapter.allCount()) {
+                    sb.append(" · 匹配 ").append(adapter.getCount()).append(" 条");
+                }
+                if (checked > 0) sb.append(" · 已选 ").append(checked);
+                if (loading[0]) sb.append(" · 加载中…");
+                else if (!hasMore[0]) sb.append(" · 已全部加载");
+                hint.setText(sb.toString());
+                more.setVisibility(hasMore[0] ? View.VISIBLE : View.GONE);
+                more.setAlpha(loading[0] ? 0.45f : 1f);
+                more.setEnabled(!loading[0]);
+            }
+        };
+        adapter.onStateChanged = refreshFooter;
+
+        final Runnable loadMore = new Runnable() {
+            @Override
+            public void run() {
+                if (loading[0] || !hasMore[0]) return;
+                loading[0] = true;
+                refreshFooter.run();
+                final int offset = adapter.allCount();
+                final String cur = cursor[0];
+                new Thread(() -> {
+                    JSONObject page = null;
+                    String why = "";
+                    try {
+                        String raw = py.getModule("vsp")
+                                .callAttr("playlist_page_json", pageUrl, 50, offset, cur).toString();
+                        page = new JSONObject(raw);
+                    } catch (Exception e) {
+                        why = friendlyError(e);
+                    }
+                    final JSONObject pageObj = page;
+                    final String error = why;
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        loading[0] = false;
+                        if (pageObj == null) {
+                            refreshFooter.run();
+                            Toast.makeText(MainActivity.this, "加载更多失败：" + error, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        JSONArray moreItems = pageObj.optJSONArray("items");
+                        if (moreItems != null) adapter.addAll(moreItems);
+                        JSONObject ch = pageObj.optJSONObject("channel");
+                        if (ch != null) {
+                            updatePlaylistHeader(header, avatar, chTitle, chMeta, ch);
+                            int t = ch.optInt("total", 0);
+                            if (t > 0) totalCount[0] = t;
+                        }
+                        String next = pageObj.optString("nextCursor", "");
+                        hasMore[0] = pageObj.optBoolean("hasMore", false) && !next.isEmpty();
+                        cursor[0] = next;
+                        if (moreItems == null || moreItems.length() == 0) hasMore[0] = false;
+                        refreshFooter.run();
+                    });
+                }, "vsp-playlist-more").start();
+            }
+        };
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                adapter.setQuery(s == null ? "" : s.toString());
+                refreshFooter.run();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+
+        final String[] sortNames = {"默认", "标题", "时长↑", "时长↓"};
+        sortBtn.setOnClickListener(v -> {
+            adapter.setSortMode((adapter.sortMode + 1) % sortNames.length);
+            sortBtn.setText("排序：" + sortNames[adapter.sortMode]);
+            refreshFooter.run();
+        });
+        toggle.setOnClickListener(v -> {
+            boolean allChecked = adapter.allCount() > 0 && adapter.checkedCount() >= adapter.allCount();
+            adapter.setAllChecked(!allChecked);
+            refreshFooter.run();
+        });
+        more.setOnClickListener(v -> loadMore.run());
+        confirm.setOnClickListener(v -> {
+            JSONArray picked = adapter.checkedItems();
+            if (picked.length() == 0) {
+                Toast.makeText(this, "请至少选择一个条目", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (dlgRef[0] != null) dlgRef[0].dismiss();
+            if (forPlay) playPlaylistEntries(picked);
+            else startPlaylistItemsDownload(picked);
+        });
+
+        AlertDialog dialog = dialogBuilder()
+                .setView(view)
+                .setNegativeButton("取消", null)
+                .create();
+        dlgRef[0] = dialog;
+        dialog.show();
+        styleDialogPanel(dialog);
+        refreshFooter.run();
     }
 
     private void playPlaylistEntries(JSONArray entries) {
@@ -15604,6 +16312,7 @@ public class MainActivity extends Activity {
                         built.put("audioUrl", audio);
                         built.put("needsMerge", !audio.isEmpty());
                         built.put("ext", info.optString("ext", ""));
+                        putPreviewExtras(built, info);
                         item.fmt = built;
                     } catch (Throwable ignored) {
                     }
@@ -19758,6 +20467,17 @@ public class MainActivity extends Activity {
 
             h.title.setText(t.optString("title", ""));
             loadThumb(h.thumb, t.optString("thumb", ""));
+            String postNotes = t.optString("postNotes", "");
+            String postError = t.optString("postError", "");
+            String postText = "";
+            if (!postError.isEmpty()) postText = "后处理失败：" + postError;
+            else if (!postNotes.isEmpty()) postText = "后处理：" + postNotes;
+            if (postText.isEmpty()) {
+                h.post.setVisibility(View.GONE);
+            } else {
+                h.post.setText(postText);
+                h.post.setVisibility(View.VISIBLE);
+            }
 
             int myOwner = activeMode ? SEL_ACTIVE : SEL_FINISHED;
             boolean choosing = selectionMode && selectionOwner == myOwner;
@@ -19846,7 +20566,7 @@ public class MainActivity extends Activity {
         }
 
         class VH extends RecyclerView.ViewHolder {
-            TextView title, status, open, size, speed, pause;
+            TextView title, status, open, size, speed, pause, post;
             ImageView thumb;
             CheckBox check;
             ProgressBar progress;
@@ -19855,6 +20575,7 @@ public class MainActivity extends Activity {
                 super(v);
                 title = v.findViewById(R.id.t_title);
                 status = v.findViewById(R.id.t_status);
+                post = v.findViewById(R.id.t_post);
                 size = v.findViewById(R.id.t_size);
                 speed = v.findViewById(R.id.t_speed);
                 thumb = v.findViewById(R.id.t_thumb);

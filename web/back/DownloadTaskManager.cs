@@ -138,6 +138,7 @@ class DownloadTaskManager
 
     private readonly object _gate = new();
     private readonly WebStore _store;
+    private readonly TrashManager? _trash;
     private readonly string _defaultSaveDir;
     private readonly string _queueFile;
     private readonly Timer _saveTimer;
@@ -146,9 +147,10 @@ class DownloadTaskManager
     private int _active;
     private int _savePending;
 
-    public DownloadTaskManager(string defaultSaveDir, WebStore store)
+    public DownloadTaskManager(string defaultSaveDir, WebStore store, TrashManager? trash = null)
     {
         _store = store;
+        _trash = trash;
         _defaultSaveDir = defaultSaveDir;
         _queueFile = Path.Combine(store.DataDir, "web-queue.json");
         _saveTimer = new Timer(_ => SaveQueueNow(), null, Timeout.Infinite, Timeout.Infinite);
@@ -560,6 +562,23 @@ class DownloadTaskManager
             await Task.Delay(200, ct);
     }
 
+    public IEnumerable<(string Path, string Title)> CompletedMedia()
+    {
+        lock (_gate)
+        {
+            return _tasks.Where(t => !t.Ephemeral && t.Status == "done")
+                .Select(t =>
+                {
+                    var path = !string.IsNullOrWhiteSpace(t.FinalPath)
+                        ? t.FinalPath
+                        : (string.IsNullOrWhiteSpace(t.Filename) ? "" : Path.Combine(t.SavePath, t.Filename));
+                    return (path, t.Title);
+                })
+                .Where(x => !string.IsNullOrWhiteSpace(x.path))
+                .ToList();
+        }
+    }
+
     public List<object> Snapshot()
     {
         lock (_gate)
@@ -761,7 +780,12 @@ class DownloadTaskManager
                 var fp = !string.IsNullOrWhiteSpace(task.FinalPath)
                     ? task.FinalPath
                     : (string.IsNullOrEmpty(task.Filename) ? "" : Path.Combine(task.SavePath, task.Filename));
-                if (!string.IsNullOrEmpty(fp) && File.Exists(fp)) File.Delete(fp);
+                if (!string.IsNullOrEmpty(fp) && File.Exists(fp))
+                {
+                    // 删除任务时优先移入回收站，误删可恢复；未配置回收站时才直接删除。
+                    if (_trash is not null) _trash.MoveToTrash(fp, task.Title);
+                    else File.Delete(fp);
+                }
             }
             catch { }
         }
