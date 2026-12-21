@@ -1641,9 +1641,25 @@ public class MainActivity extends Activity {
      */
     private static boolean splashDone = false;
 
+    /** 启动页小图标：跟着应用图标配色走 */
+    private int splashMarkRes() {
+        if ("pink".equals(appIconKey)) return R.drawable.brand_mark_pink;
+        if ("graphite".equals(appIconKey)) return R.drawable.brand_mark_graphite;
+        return R.drawable.brand_mark;
+    }
+
+    /** 全屏进场图片：对应应用图标配色的整屏启动图 */
+    private int splashFullRes() {
+        if ("pink".equals(appIconKey)) return R.drawable.splash_full_pink;
+        if ("graphite".equals(appIconKey)) return R.drawable.splash_full_graphite;
+        return R.drawable.splash_full_amber;
+    }
+
     /**
-     * 仿系统 App 的开场：图标占 C 位、名称在下面，图标先淡入并轻微放大，
-     * 名称稍后跟上，停一拍再整层淡出。全程约 1.5 秒，不阻塞后面的初始化。
+     * 冷启动开场：
+     * - 开启「全屏进场图片」时，进场图片铺满整屏，只保留右上角跳过按钮；
+     * - 关闭时保持普通启动页：图标占 C 位、名称与副标题在下方。
+     * 图标先淡入并轻微放大，停一拍再整层淡出，全程约 1.5 秒，不阻塞后面的初始化。
      */
     private void showSplash(Bundle savedInstanceState) {
         if (splashDone || savedInstanceState != null) return;
@@ -1658,19 +1674,32 @@ public class MainActivity extends Activity {
             }
             final View splash = getLayoutInflater().inflate(R.layout.splash_overlay, decor, false);
             decor.addView(splash);
-            final View icon = splash.findViewById(R.id.splash_icon);
+            final View box = splash.findViewById(R.id.splash_box);
+            final ImageView fullImage = splash.findViewById(R.id.splash_full_image);
+            final ImageView icon = splash.findViewById(R.id.splash_icon);
             final View name = splash.findViewById(R.id.splash_name);
             final View tip = splash.findViewById(R.id.splash_tip);
-            // 自定义图标 / 名称在启动页同样生效
-            if (customIconBitmap != null && icon instanceof ImageView) {
-                ((ImageView) icon).setImageBitmap(customIconBitmap);
+            // 自定义图标 / 名称在启动页同样生效；未自定义时跟随应用图标配色
+            icon.setImageResource(splashMarkRes());
+            if (customIconBitmap != null) {
+                icon.setImageBitmap(customIconBitmap);
             }
             if (customAppName != null && !customAppName.isEmpty() && name instanceof TextView) {
                 ((TextView) name).setText(customAppName);
             }
             final TextView skip = splash.findViewById(R.id.splash_skip);
             if (fullscreenSplash) {
+                if (box != null) box.setVisibility(View.GONE);
+                if (fullImage != null) {
+                    fullImage.setVisibility(View.VISIBLE);
+                    if (customIconBitmap != null) {
+                        fullImage.setImageBitmap(customIconBitmap);
+                    } else {
+                        fullImage.setImageResource(splashFullRes());
+                    }
+                }
                 try {
+                    skip.setBackgroundResource(R.drawable.splash_skip_dark_bg);
                     android.view.ViewGroup.MarginLayoutParams slp =
                             (android.view.ViewGroup.MarginLayoutParams) skip.getLayoutParams();
                     slp.topMargin = dp(18);
@@ -1695,13 +1724,19 @@ public class MainActivity extends Activity {
                         }).start();
             };
             skip.setOnClickListener(v -> dismiss.run());
-            icon.setAlpha(0f);
-            icon.setScaleX(0.82f);
-            icon.setScaleY(0.82f);
-            name.setAlpha(0f);
-            name.setTranslationY(dp(10));
-            tip.setAlpha(0f);
-            tip.setTranslationY(dp(8));
+            if (fullscreenSplash && fullImage != null) {
+                fullImage.setAlpha(0f);
+                fullImage.setScaleX(1.06f);
+                fullImage.setScaleY(1.06f);
+            } else {
+                icon.setAlpha(0f);
+                icon.setScaleX(0.82f);
+                icon.setScaleY(0.82f);
+                name.setAlpha(0f);
+                name.setTranslationY(dp(10));
+                tip.setAlpha(0f);
+                tip.setTranslationY(dp(8));
+            }
             // 等第一帧真正挂到窗口后再开始计时和隐藏系统栏，避免冷启动卡顿时动画还没看到就被计时器收走
             splash.post(() -> {
                 if (closed[0]) return;
@@ -1711,12 +1746,18 @@ public class MainActivity extends Activity {
                 }
                 android.view.animation.Interpolator ease =
                         new android.view.animation.DecelerateInterpolator();
-                icon.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                        .setDuration(420).setInterpolator(ease).start();
-                name.animate().alpha(1f).translationY(0f)
-                        .setStartDelay(200).setDuration(300).setInterpolator(ease).start();
-                tip.animate().alpha(1f).translationY(0f)
-                        .setStartDelay(320).setDuration(300).start();
+                if (fullscreenSplash && fullImage != null) {
+                    // 全屏进场图片：轻微推近 + 淡入
+                    fullImage.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(520).setInterpolator(ease).start();
+                } else {
+                    icon.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(420).setInterpolator(ease).start();
+                    name.animate().alpha(1f).translationY(0f)
+                            .setStartDelay(200).setDuration(300).setInterpolator(ease).start();
+                    tip.animate().alpha(1f).translationY(0f)
+                            .setStartDelay(320).setDuration(300).start();
+                }
                 // 右上角显示剩余秒数（3 → 1），点「跳过」立刻收起
                 for (int s = 1; s <= 3; s++) {
                     final int remain = 3 - s;
@@ -1911,7 +1952,7 @@ public class MainActivity extends Activity {
             splashSwitch.setChecked(on);
             suppressSplashSwitch = false;
         }
-        Toast.makeText(this, on ? "全屏进场动画已开启，下次启动生效" : "全屏进场动画已关闭",
+        Toast.makeText(this, on ? "全屏进场图片已开启，下次启动生效" : "全屏进场图片已关闭，恢复普通进场动画",
                 Toast.LENGTH_SHORT).show();
     }
 
@@ -8524,7 +8565,7 @@ public class MainActivity extends Activity {
         View logo = findViewById(R.id.top_logo);
         if (logo != null) logo.setBackgroundResource(mark);
         ImageView splash = findViewById(R.id.splash_icon);
-        if (splash != null) splash.setImageResource(mark);
+        if (splash != null) splash.setImageResource(splashMarkRes());
     }
 
     /** 切换真实桌面图标：三个 activity-alias 只留一个启用 */

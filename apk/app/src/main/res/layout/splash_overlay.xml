@@ -9,6 +9,16 @@
     android:clickable="true"
     android:focusable="true">
 
+    <!-- 全屏进场图片：开启开关时铺满整屏，盖住普通启动页内容 -->
+    <ImageView
+        android:id="@+id/splash_full_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:src="@drawable/splash_full_amber"
+        android:contentDescription="全屏进场图片"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/splash_box"
         android:layout_width="wrap_content"
