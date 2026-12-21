@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.8.6**（versionCode 11806）｜桌面 **1.7.3**
+当前版本：Android **1.8.7**（versionCode 11807）｜桌面 **1.7.3**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -15,6 +15,7 @@
 
 - B 站走 `playurl` 合流接口（`fnval=1`），直接拿带音轨的 mp4；DASH 分离流留作备用
 - 抖音解析分享页 `_ROUTER_DATA` 里的 `play_addr`，`playwm` 换成 `play` 去水印，支持图集与原声；短链先跟随跳转
+- 支持 B 站 UP 主空间（`space.bilibili.com/<mid>`）与抖音用户主页（`/user/<sec_uid>` 及分享短链）：自动列出公开作品，可在合集 / 主页条目里勾选播放或批量入队，也可加入订阅更新；抖音未登录时先列出最新一页，导入 Cookie 后可继续翻页
 - 通用站点用 yt-dlp 兜底（桌面 UA + 按站点补 Referer），失败再走 HTML 兜底：抓页面、反转义、正则提取 `m3u8 / mp4 / m4v / webm / flv`、跟随一层 iframe、读 JSON-LD
 - 相对地址连查询串一起拼回，避免丢签名参数导致 403
 - 一次粘贴多条链接可批量解析（最多 12 条），视频 / 音频取第一条，图集保存全部图片
@@ -65,8 +66,9 @@
 
 ### 内置浏览器
 
-- 多窗口，窗口列表用真实网页缩略图，点缩略图直接切换，不用记标题
-- 地址栏、前进后退、主页与窗口管理都是图标按钮
+- Chrome 风格标签页总览：顶部新建标签、标签数量与网格/单列布局切换、搜索标签页；双列站点卡片支持点击切换和单卡关闭，关闭最后一个标签自动退出浏览器
+- 多标签页 WebView 常驻宿主只切换显隐，切换后网页不白屏、保留滚动位置与历史
+- 地址栏、前进后退、主页与窗口管理都是图标按钮；嗅探到的媒体资源点击后弹出「流畅播 / 下载 / 播放」底部操作层
 
 ### Web 端
 
