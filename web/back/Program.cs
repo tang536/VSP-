@@ -147,17 +147,37 @@ static string ResolveDataDir()
 
 static bool LooksLikeChannelUrl(string url) => PlaylistUrls.LooksLikeChannelUrl(url);
 
-static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistItemsAsync(string url, int limit, WebStore webStore)
+static string JsonStr(JsonElement e, string key)
+    => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+        ? v.GetString() ?? "" : "";
+
+static int JsonInt(JsonElement e, string key)
 {
-    var json = await VspBridge.PlaylistAsync(url, limit, webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+    if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(key, out var v)) return 0;
+    if (v.ValueKind == JsonValueKind.Number)
+    {
+        if (v.TryGetInt32(out var n)) return n;
+        if (v.TryGetDouble(out var d)) return (int)Math.Round(d);
+    }
+    if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var parsed)) return parsed;
+    return 0;
+}
+
+static bool JsonBool(JsonElement e, string key)
+    => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v)
+        && (v.ValueKind == JsonValueKind.True || (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n != 0));
+
+static async Task<(PlaylistPageResult? Page, string? Error)> FetchPlaylistPageAsync(
+    string url, int limit, int offset, string cursor, WebStore webStore)
+{
+    var json = await VspBridge.PlaylistAsync(url, limit, webStore.ProxyUrl, webStore.CookieFileOrEmpty,
+        Math.Max(0, offset), cursor ?? "");
     using var doc = JsonDocument.Parse(json);
     var root = doc.RootElement;
-    if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
-        st.GetString() == "error")
+    if (JsonStr(root, "status") == "error")
     {
-        var msg = root.TryGetProperty("error", out var ev) && ev.ValueKind == JsonValueKind.String
-            ? ev.GetString() : "读取合集失败";
-        return (new List<PlaylistItemDto>(), string.IsNullOrWhiteSpace(msg) ? "读取合集失败" : msg);
+        var msg = JsonStr(root, "error");
+        return (null, string.IsNullOrWhiteSpace(msg) ? "读取合集失败" : msg);
     }
     var list = new List<PlaylistItemDto>();
     if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
@@ -165,14 +185,35 @@ static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistIte
         foreach (var it in arr.EnumerateArray())
         {
             if (it.ValueKind != JsonValueKind.Object) continue;
-            string S(string k) => it.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
-                ? v.GetString() ?? "" : "";
-            var u = S("url");
-            if (!string.IsNullOrWhiteSpace(u)) list.Add(new PlaylistItemDto(u, S("title"), S("source")));
+            var u = JsonStr(it, "url");
+            if (string.IsNullOrWhiteSpace(u)) continue;
+            list.Add(new PlaylistItemDto(u, JsonStr(it, "title"), JsonStr(it, "source"),
+                Math.Max(0, JsonInt(it, "duration")), JsonBool(it, "liveReplay")));
         }
     }
     if (list.Count > limit) list = list.Take(limit).ToList();
-    return (list, null);
+    PlaylistChannelDto? channel = null;
+    if (root.TryGetProperty("channel", out var ch) && ch.ValueKind == JsonValueKind.Object)
+    {
+        channel = new PlaylistChannelDto(
+            JsonStr(ch, "title"), JsonStr(ch, "uploader"), JsonStr(ch, "avatar"),
+            Math.Max(0, JsonInt(ch, "total")), JsonStr(ch, "source"), JsonStr(ch, "url"),
+            JsonBool(ch, "hasMore"));
+    }
+    var page = new PlaylistPageResult(
+        list,
+        Math.Max(0, JsonInt(root, "offset")),
+        Math.Clamp(limit, 1, 500),
+        JsonBool(root, "hasMore"),
+        channel,
+        JsonStr(root, "nextCursor"));
+    return (page, null);
+}
+
+static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistItemsAsync(string url, int limit, WebStore webStore)
+{
+    var (page, error) = await FetchPlaylistPageAsync(url, limit, 0, "", webStore);
+    return (page?.Items ?? new List<PlaylistItemDto>(), error);
 }
 
 var dataDir = ResolveDataDir();
@@ -303,6 +344,12 @@ app.MapGet("/api/config", (WebStore webStore) => Results.Ok(new
     subtitleBg = webStore.SubtitleBg,
     subtitleBottomPct = webStore.SubtitleBottomPct,
     queueMode = webStore.QueueMode,
+    postArchiveDir = webStore.PostArchiveDir,
+    postConvertAudio = webStore.PostConvertAudio,
+    postExtractCover = webStore.PostExtractCover,
+    postWriteNfo = webStore.PostWriteNfo,
+    postWriteM3u = webStore.PostWriteM3u,
+    postCleanupTemp = webStore.PostCleanupTemp,
     cookieCount = webStore.GetCookieStats().Count,
     androidVersion = versions.Android,
     androidVersionCode = versions.AndroidCode,
@@ -334,6 +381,12 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
     if (req.SubtitleBg is bool subBg) webStore.SubtitleBg = subBg;
     if (req.SubtitleBottomPct is int subBottom) webStore.SubtitleBottomPct = subBottom;
     if (req.QueueMode is int queueMode) webStore.QueueMode = queueMode;
+    if (req.PostArchiveDir is not null) webStore.PostArchiveDir = req.PostArchiveDir;
+    if (req.PostConvertAudio is bool postAudio) webStore.PostConvertAudio = postAudio;
+    if (req.PostExtractCover is bool postCover) webStore.PostExtractCover = postCover;
+    if (req.PostWriteNfo is bool postNfo) webStore.PostWriteNfo = postNfo;
+    if (req.PostWriteM3u is bool postM3u) webStore.PostWriteM3u = postM3u;
+    if (req.PostCleanupTemp is bool postCleanup) webStore.PostCleanupTemp = postCleanup;
     return Results.Ok(new
     {
         ok = true,
@@ -351,6 +404,12 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
         subtitleBg = webStore.SubtitleBg,
         subtitleBottomPct = webStore.SubtitleBottomPct,
         queueMode = webStore.QueueMode,
+        postArchiveDir = webStore.PostArchiveDir,
+        postConvertAudio = webStore.PostConvertAudio,
+        postExtractCover = webStore.PostExtractCover,
+        postWriteNfo = webStore.PostWriteNfo,
+        postWriteM3u = webStore.PostWriteM3u,
+        postCleanupTemp = webStore.PostCleanupTemp,
         cookieCount = webStore.GetCookieStats().Count,
     });
 });
@@ -451,14 +510,46 @@ app.MapPost("/api/playlist", async (PlaylistReq req, WebStore webStore) =>
     try
     {
         var limit = Math.Clamp(req.Limit ?? 200, 1, 500);
-        var (items, error) = await FetchPlaylistItemsAsync(req.Url.Trim(), limit, webStore);
-        if (!string.IsNullOrWhiteSpace(error))
-            return Results.BadRequest(new { detail = error });
-        return Results.Ok(new { items, count = items.Count });
+        var offset = Math.Max(0, req.Offset ?? 0);
+        var cursor = (req.Cursor ?? "").Trim();
+        var (page, error) = await FetchPlaylistPageAsync(req.Url.Trim(), limit, offset, cursor, webStore);
+        if (!string.IsNullOrWhiteSpace(error) || page is null)
+            return Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(error) ? "读取合集失败" : error });
+        return Results.Ok(new
+        {
+            items = page.Items,
+            count = page.Items.Count,
+            offset = page.Offset,
+            limit = page.Limit,
+            hasMore = page.HasMore,
+            channel = page.Channel ?? new PlaylistChannelDto("", "", "", 0, "", req.Url.Trim(), false),
+            nextCursor = page.NextCursor,
+        });
     }
     catch (Exception ex)
     {
         return Results.BadRequest(new { detail = "读取合集失败：" + ex.Message });
+    }
+});
+
+app.MapPost("/api/danmaku", async (DanmakuReq req, WebStore webStore) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Url))
+        return Results.BadRequest(new { detail = "URL 不能为空" });
+    try
+    {
+        var json = await VspBridge.DanmakuJsonAsync(req.Url.Trim(), webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+        using var doc = JsonDocument.Parse(json);
+        if (JsonStr(doc.RootElement, "status") == "error")
+        {
+            var msg = JsonStr(doc.RootElement, "error");
+            return Results.BadRequest(new { detail = string.IsNullOrWhiteSpace(msg) ? "读取弹幕失败" : msg });
+        }
+        return Results.Text(json, "application/json");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "读取弹幕失败：" + ex.Message });
     }
 });
 
@@ -525,6 +616,10 @@ app.MapPost("/api/playlist/download", async (PlaylistDownloadReq req, DownloadTa
                 SaveDir = dir,
                 Source = string.IsNullOrWhiteSpace(item.Source) ? "playlist" : item.Source,
                 Uploader = req.Uploader ?? "",
+                MediaId = "",
+                NameTemplate = (req.NameTemplate ?? "").Trim(),
+                Priority = req.Priority ?? 0,
+                SpeedLimitKbps = req.SpeedLimitKbps ?? 0,
             }, dir);
             added++;
             taskIds.Add(task.TaskId);
@@ -964,7 +1059,11 @@ app.MapGet("/api/openapi.json", () => Results.Json(new
         },
         ["/api/playlist"] = new
         {
-            post = new { summary = "读取合集 / 频道", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+            post = new { summary = "读取合集 / 频道（支持 offset / cursor 分页与主页信息、条目时长，返回 hasMore / nextCursor）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" } } },
+        },
+        ["/api/danmaku"] = new
+        {
+            post = new { summary = "读取 B 站视频实时弹幕（返回按时间排序的弹幕事件，不落盘）", responses = new Dictionary<string, object> { ["200"] = new { description = "OK" }, ["400"] = new { description = "URL 为空或无弹幕" } } },
         },
         ["/api/quick-download"] = new
         {
@@ -1206,6 +1305,11 @@ app.MapPost("/api/retry", (string taskId, DownloadTaskManager mgr) =>
 
 app.MapPost("/api/move", (string taskId, int delta, DownloadTaskManager mgr) =>
     Results.Ok(new { ok = mgr.Move(taskId, delta) }));
+
+app.MapPost("/api/tasks/priority", (TaskPriorityReq req, DownloadTaskManager mgr) =>
+    mgr.SetPriority((req.TaskId ?? "").Trim(), req.Priority)
+        ? Results.Ok(new { ok = true })
+        : Results.NotFound(new { detail = "任务不存在" }));
 
 app.MapPost("/api/tasks/retry-failed", (DownloadTaskManager mgr) =>
     Results.Ok(new { count = mgr.RetryAllFailed() }));

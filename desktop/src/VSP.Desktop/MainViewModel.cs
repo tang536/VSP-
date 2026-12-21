@@ -1648,15 +1648,17 @@ public sealed class MainViewModel : BindableBase
     {
         if (_result is null) return;
         var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
-        var items = await FetchPlaylistItemsAsync(pageUrl);
-        if (items is null) return;
-        if (items.Count <= 1)
+        var page = await FetchPlaylistPageAsync(pageUrl);
+        if (page is null) return;
+        if (page.Items.Count <= 1 && !page.HasMore)
         {
             Status = "这条链接没有合集，直接下载当前视频即可";
             return;
         }
         if (MainWindowOrNull() is not { } owner) return;
-        var picker = new PlaylistWindow(items);
+        PlaylistPageLoader loader = (offset, cursor) =>
+            FetchPlaylistPageAsync(pageUrl, offset, cursor, silent: true);
+        var picker = new PlaylistWindow(page.Items, false, page.Channel, page.HasMore, page.NextCursor, loader);
         var picked = await picker.ShowDialog<List<(string Url, string Title)>?>(owner);
         if (picked is null) { Status = "已取消"; return; }
         if (picked.Count == 0) { Status = "未选择任何合集条目"; return; }
@@ -1679,15 +1681,17 @@ public sealed class MainViewModel : BindableBase
     {
         if (_result is null) return;
         var pageUrl = string.IsNullOrWhiteSpace(_result.WebpageUrl) ? Url : _result.WebpageUrl;
-        var items = await FetchPlaylistItemsAsync(pageUrl);
-        if (items is null) return;
-        if (items.Count == 0)
+        var page = await FetchPlaylistPageAsync(pageUrl);
+        if (page is null) return;
+        if (page.Items.Count == 0 && !page.HasMore)
         {
             Status = "这条链接没有合集条目";
             return;
         }
         if (MainWindowOrNull() is not { } owner) return;
-        var picker = new PlaylistWindow(items, playMode: true);
+        PlaylistPageLoader loader = (offset, cursor) =>
+            FetchPlaylistPageAsync(pageUrl, offset, cursor, silent: true);
+        var picker = new PlaylistWindow(page.Items, true, page.Channel, page.HasMore, page.NextCursor, loader);
         var picked = await picker.ShowDialog<List<(string Url, string Title)>?>(owner);
         if (picked is null) { Status = "已取消"; return; }
         if (picked.Count == 0) { Status = "未选择任何合集条目"; return; }
@@ -1696,33 +1700,72 @@ public sealed class MainViewModel : BindableBase
         await ShowPreviewQueueAsync(queue, 0);
     }
 
-    private async Task<List<(string Url, string Title)>?> FetchPlaylistItemsAsync(string pageUrl)
+    private async Task<PlaylistPageData?> FetchPlaylistPageAsync(
+        string pageUrl, int offset = 0, string cursor = "", bool silent = false)
     {
-        Status = "正在读取合集…";
+        if (!silent) Status = "正在读取合集…";
         try
         {
             var json = await _services.Engine.PlaylistAsync(
                 pageUrl, CancellationToken.None, 200,
-                _services.Settings.ProxyUrl, _services.Settings.CookieFile);
+                _services.Settings.ProxyUrl, _services.Settings.CookieFile,
+                Math.Max(0, offset), cursor ?? "");
             using var doc = System.Text.Json.JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.TryGetProperty("status", out var state) && state.GetString() == "error")
                 throw new Exception(root.TryGetProperty("error", out var err) ? err.GetString() : "读取失败");
-            var items = new List<(string Url, string Title)>();
+            var items = new List<PlaylistRowData>();
             if (root.TryGetProperty("items", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
             {
                 foreach (var item in arr.EnumerateArray())
                 {
                     var u = item.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
                     var t = item.TryGetProperty("title", out var tv) ? tv.GetString() ?? "" : "";
-                    if (!string.IsNullOrWhiteSpace(u)) items.Add((u, t));
+                    var src = item.TryGetProperty("source", out var sv) ? sv.GetString() ?? "" : "";
+                    var duration = 0;
+                    if (item.TryGetProperty("duration", out var dv))
+                    {
+                        if (dv.ValueKind == System.Text.Json.JsonValueKind.Number && dv.TryGetInt32(out var di)) duration = di;
+                        else if (dv.ValueKind == System.Text.Json.JsonValueKind.String && int.TryParse(dv.GetString(), out var ds)) duration = ds;
+                    }
+                    var liveReplay = item.TryGetProperty("liveReplay", out var lv) &&
+                        (lv.ValueKind == System.Text.Json.JsonValueKind.True ||
+                         (lv.ValueKind == System.Text.Json.JsonValueKind.Number && lv.TryGetInt32(out var li) && li != 0));
+                    if (!string.IsNullOrWhiteSpace(u))
+                        items.Add(new PlaylistRowData(u, t, Math.Max(0, duration), src, liveReplay));
                 }
             }
-            return items;
+            PlaylistChannelData? channel = null;
+            if (root.TryGetProperty("channel", out var ch) && ch.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                string S(string key) => ch.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? v.GetString() ?? "" : "";
+                var total = 0;
+                if (ch.TryGetProperty("total", out var tv2))
+                {
+                    if (tv2.ValueKind == System.Text.Json.JsonValueKind.Number && tv2.TryGetInt32(out var ti)) total = ti;
+                    else if (tv2.ValueKind == System.Text.Json.JsonValueKind.String && int.TryParse(tv2.GetString(), out var ts)) total = ts;
+                }
+                var chTitle = S("title");
+                var chUploader = S("uploader");
+                var chAvatar = S("avatar");
+                var chSource = S("source");
+                if (!string.IsNullOrWhiteSpace(chTitle) || !string.IsNullOrWhiteSpace(chUploader)
+                    || !string.IsNullOrWhiteSpace(chAvatar) || total > 0)
+                {
+                    channel = new PlaylistChannelData(chTitle, chUploader, chAvatar, total, chSource, false, "");
+                }
+            }
+            var hasMore = root.TryGetProperty("hasMore", out var hm) &&
+                (hm.ValueKind == System.Text.Json.JsonValueKind.True ||
+                 (hm.ValueKind == System.Text.Json.JsonValueKind.Number && hm.TryGetInt32(out var hi) && hi != 0));
+            var nextCursor = root.TryGetProperty("nextCursor", out var nc) && nc.ValueKind == System.Text.Json.JsonValueKind.String
+                ? nc.GetString() ?? "" : "";
+            return new PlaylistPageData(items, channel, hasMore, nextCursor);
         }
         catch (Exception ex)
         {
-            Status = "合集读取失败：" + ex.Message;
+            if (!silent) Status = "合集读取失败：" + ex.Message;
             return null;
         }
     }

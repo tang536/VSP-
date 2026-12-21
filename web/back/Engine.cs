@@ -157,7 +157,8 @@ class VspBridge
         return stdout;
     }
 
-    public static async Task<string> PlaylistAsync(string url, int limit = 200, string proxy = "", string cookieFile = "")
+    public static async Task<string> PlaylistAsync(string url, int limit = 200, string proxy = "", string cookieFile = "",
+        int offset = 0, string cursor = "")
     {
         var psi = MakePsi();
         psi.ArgumentList.Add(ScriptPath);
@@ -166,6 +167,8 @@ class VspBridge
         psi.ArgumentList.Add(Math.Clamp(limit, 1, 500).ToString());
         psi.ArgumentList.Add(proxy ?? ""); // 代理
         psi.ArgumentList.Add(cookieFile ?? ""); // cookie 文件
+        psi.ArgumentList.Add(Math.Max(0, offset).ToString()); // 绝对偏移
+        psi.ArgumentList.Add(cursor ?? ""); // 不透明续页游标
 
         using var proc = new Process { StartInfo = psi };
         proc.Start();
@@ -183,6 +186,69 @@ class VspBridge
         if (!stdout.StartsWith("{"))
         {
             var msg = string.IsNullOrEmpty(stderr) ? "读取播放列表失败" : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static async Task<string> DanmakuJsonAsync(string url, string proxy = "", string cookieFile = "")
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(VspBridge.ScriptPath);
+        psi.ArgumentList.Add("danmaku-json");
+        psi.ArgumentList.Add(url ?? "");
+        psi.ArgumentList.Add(proxy ?? "");
+        psi.ArgumentList.Add(cookieFile ?? "");
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(120000);
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("读取实时弹幕超时（120 秒）");
+        }
+        var stdout = (await outTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var stderr = (await errTask).Trim();
+            throw new Exception(string.IsNullOrEmpty(stderr) ? "读取实时弹幕失败" : stderr.Split('\n')[0].Trim());
+        }
+        return stdout;
+    }
+
+    public static async Task<string> PostprocessAsync(string payloadJson, int timeoutMs = 1800000)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add("postprocess");
+        psi.RedirectStandardInput = true;
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        try
+        {
+            await proc.StandardInput.WriteAsync(payloadJson ?? "{}");
+            proc.StandardInput.Close();
+        }
+        catch { }
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(Math.Max(5000, timeoutMs));
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception("下载后处理超时");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? "下载后处理失败" : stderr.Split('\n')[0].Trim();
             throw new Exception(msg);
         }
         return stdout;
@@ -347,8 +413,8 @@ class VspBridge
             psi.ArgumentList.Add(formatId);
             psi.ArgumentList.Add(title);
             psi.ArgumentList.Add(dir);
-            psi.ArgumentList.Add("0"); // 限速
-            psi.ArgumentList.Add(""); // 命名模板
+            psi.ArgumentList.Add(Math.Clamp(task.SpeedLimitKbps, 0, 1_000_000).ToString()); // 单任务限速（KB/s）
+            psi.ArgumentList.Add(task.NameTemplate ?? ""); // 命名模板
             psi.ArgumentList.Add(task.MediaId ?? "");
             psi.ArgumentList.Add(task.Uploader ?? "");
             psi.ArgumentList.Add(task.Source ?? "");

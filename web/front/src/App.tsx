@@ -52,6 +52,15 @@ type Task = {
   canMoveUp?: boolean
   canMoveDown?: boolean
   ephemeral?: boolean
+  priority?: number
+  speedLimitKbps?: number
+  nameTemplate?: string
+  finalPath?: string
+  audioPath?: string
+  coverPath?: string
+  nfoPath?: string
+  m3uPath?: string
+  postNotes?: string
 }
 
 type HistoryEntry = {
@@ -86,6 +95,34 @@ type PlaylistItem = {
   url: string
   title: string
   source: string
+  duration?: number
+  liveReplay?: boolean
+}
+
+type PlaylistChannel = {
+  title: string
+  uploader: string
+  avatar: string
+  total: number
+  source: string
+  url: string
+  hasMore: boolean
+}
+
+type DanmakuEvent = {
+  time: number
+  text: string
+  mode: number
+  color: number
+}
+
+type ActiveDanmaku = {
+  id: number
+  text: string
+  color: string
+  top: number
+  mode: number
+  duration: number
 }
 
 type SubtitleOption = {
@@ -308,6 +345,7 @@ type PreviewQueueItem = {
   source: string
   thumbnail: string
   subtitles: SubtitleOption[]
+  duration?: number
   resolved?: ResolvedPreviewMedia
 }
 
@@ -495,9 +533,47 @@ function App() {
   // 本次解析的原始链接，以及合集/频道选条目面板
   const [parsedUrl, setParsedUrl] = useState('')
   const [playlistItems, setPlaylistItems] = useState<PlaylistItem[] | null>(null)
+  const playlistItemsRef = useRef<PlaylistItem[] | null>(null)
   const [playlistChecked, setPlaylistChecked] = useState<boolean[]>([])
   const [playlistLoading, setPlaylistLoading] = useState(false)
+  const [playlistLoadingMore, setPlaylistLoadingMore] = useState(false)
   const [playlistAdding, setPlaylistAdding] = useState(false)
+  const [playlistChannel, setPlaylistChannel] = useState<PlaylistChannel | null>(null)
+  const [playlistHasMore, setPlaylistHasMore] = useState(false)
+  const [playlistNextCursor, setPlaylistNextCursor] = useState('')
+  const [playlistTarget, setPlaylistTarget] = useState('')
+  const [playlistQuery, setPlaylistQuery] = useState('')
+  const [playlistSort, setPlaylistSort] = useState<'default' | 'title' | 'duration-desc' | 'duration-asc'>('default')
+  const [playlistOnlyNew, setPlaylistOnlyNew] = useState(false)
+  // 下载完成后处理（归档 / 转音频 / 封面 / NFO / M3U / 清理临时文件）
+  const [postArchiveDir, setPostArchiveDir] = useState('')
+  const [postConvertAudio, setPostConvertAudio] = useState(false)
+  const [postExtractCover, setPostExtractCover] = useState(false)
+  const [postWriteNfo, setPostWriteNfo] = useState(false)
+  const [postWriteM3u, setPostWriteM3u] = useState(false)
+  const [postCleanupTemp, setPostCleanupTemp] = useState(false)
+  // 预览实时弹幕（B 站）：事件列表、显示透明度 / 滚动速度 / 屏蔽词
+  const [danmakuEnabled, setDanmakuEnabled] = useState(false)
+  const [danmakuLoading, setDanmakuLoading] = useState(false)
+  const [danmakuError, setDanmakuError] = useState('')
+  const [danmakuCount, setDanmakuCount] = useState(0)
+  const [danmakuOpacity, setDanmakuOpacity] = useState(() => {
+    const v = Number(localStorage.getItem('vsp.danmakuOpacity'))
+    return Number.isFinite(v) && v > 0 ? Math.min(1, Math.max(0.2, v)) : 0.85
+  })
+  const [danmakuSpeed, setDanmakuSpeed] = useState(() => {
+    const v = Number(localStorage.getItem('vsp.danmakuSpeed'))
+    return Number.isFinite(v) && v >= 4 ? Math.min(15, Math.max(4, v)) : 8
+  })
+  const [danmakuBlock, setDanmakuBlock] = useState(() => localStorage.getItem('vsp.danmakuBlock') || '')
+  const [danmakuReload, setDanmakuReload] = useState(0)
+  const [activeDanmaku, setActiveDanmaku] = useState<ActiveDanmaku[]>([])
+  const danmakuEventsRef = useRef<DanmakuEvent[]>([])
+  const danmakuLastTimeRef = useRef(0)
+  const danmakuSeqRef = useRef(0)
+  const danmakuKeyRef = useRef('')
+  const resumePendingRef = useRef(0)
+  const progressSavedRef = useRef(0)
   // 在线字幕语言列表 / 勾选 / 自动保存设置
   const [subtitleItems, setSubtitleItems] = useState<SubtitleOption[] | null>(null)
   const [subtitleChecked, setSubtitleChecked] = useState<boolean[]>([])
@@ -579,6 +655,12 @@ function App() {
     if (typeof d.subtitleBg === 'boolean') setSubtitleBg(d.subtitleBg)
     if (typeof d.subtitleBottomPct === 'number') setSubtitleBottomPct(d.subtitleBottomPct)
     if (typeof d.queueMode === 'number') setQueueMode(d.queueMode)
+    if (typeof d.postArchiveDir === 'string') setPostArchiveDir(d.postArchiveDir)
+    if (typeof d.postConvertAudio === 'boolean') setPostConvertAudio(d.postConvertAudio)
+    if (typeof d.postExtractCover === 'boolean') setPostExtractCover(d.postExtractCover)
+    if (typeof d.postWriteNfo === 'boolean') setPostWriteNfo(d.postWriteNfo)
+    if (typeof d.postWriteM3u === 'boolean') setPostWriteM3u(d.postWriteM3u)
+    if (typeof d.postCleanupTemp === 'boolean') setPostCleanupTemp(d.postCleanupTemp)
     if (typeof d.androidVersion === 'string') setAndroidVersion(d.androidVersion)
     if (typeof d.androidVersionCode === 'number') setAndroidVersionCode(d.androidVersionCode)
   }
@@ -718,8 +800,7 @@ function App() {
     setError('')
     setResult(null)
     setParsedUrl(link)
-    setPlaylistItems(null)
-    setPlaylistChecked([])
+    setPlaylistItemsBoth(null)
     setSubtitleItems(null)
     setSubtitleChecked([])
     setTab('videos')
@@ -742,8 +823,7 @@ function App() {
       }
       if (!r.ok) throw new Error(data?.detail || '解析失败')
       setResult(data)
-      setPlaylistItems(null)
-      setPlaylistChecked([])
+      setPlaylistItemsBoth(null)
       setSubtitleItems(null)
       setSubtitleChecked([])
       refreshHistory()
@@ -1173,6 +1253,62 @@ function App() {
     }
   }
 
+  function resetPlaylistState() {
+    playlistItemsRef.current = null
+    setPlaylistItems(null)
+    setPlaylistChecked([])
+    setPlaylistChannel(null)
+    setPlaylistHasMore(false)
+    setPlaylistNextCursor('')
+    setPlaylistTarget('')
+    setPlaylistQuery('')
+    setPlaylistSort('default')
+    setPlaylistOnlyNew(false)
+  }
+
+  function setPlaylistItemsBoth(next: PlaylistItem[] | null) {
+    if (next === null) {
+      resetPlaylistState()
+      return
+    }
+    playlistItemsRef.current = next
+    setPlaylistItems(next)
+  }
+
+  function normalizePlaylistItems(raw: any): PlaylistItem[] {
+    if (!Array.isArray(raw)) return []
+    const out: PlaylistItem[] = []
+    const seen = new Set<string>()
+    for (const it of raw) {
+      if (!it || typeof it !== 'object') continue
+      const u = String(it.url || '').trim()
+      if (!u || seen.has(u)) continue
+      seen.add(u)
+      out.push({
+        url: u,
+        title: String(it.title || ''),
+        source: String(it.source || ''),
+        duration: Number(it.duration) || 0,
+        liveReplay: !!it.liveReplay,
+      })
+    }
+    return out
+  }
+
+  function playlistChannelFrom(raw: any): PlaylistChannel | null {
+    if (!raw || typeof raw !== 'object') return null
+    const ch: PlaylistChannel = {
+      title: String(raw.title || ''),
+      uploader: String(raw.uploader || ''),
+      avatar: String(raw.avatar || ''),
+      total: Number(raw.total) || 0,
+      source: String(raw.source || ''),
+      url: String(raw.url || ''),
+      hasMore: !!raw.hasMore,
+    }
+    return ch.title || ch.uploader || ch.avatar || ch.total > 0 ? ch : null
+  }
+
   async function onLoadPlaylist() {
     const target = (result?.webpageUrl || parsedUrl || url).trim()
     if (!target) return
@@ -1181,14 +1317,28 @@ function App() {
       const r = await fetch(`${API}/api/playlist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: target, limit: 200 }),
+        body: JSON.stringify({ url: target, limit: 100, offset: 0 }),
       })
       const data = await readJson(r)
       if (!r.ok) throw new Error(data?.detail || '读取合集失败')
-      const items: PlaylistItem[] = Array.isArray(data.items) ? data.items : []
+      const items = normalizePlaylistItems(data.items)
+      const channel = playlistChannelFrom(data.channel)
+      playlistItemsRef.current = items
       setPlaylistItems(items)
       setPlaylistChecked(items.map(() => true))
-      setToast(items.length > 0 ? `已读取 ${items.length} 个条目，可勾选后加入队列` : '这个链接没有可选的合集条目')
+      setPlaylistChannel(channel)
+      setPlaylistHasMore(!!data.hasMore)
+      setPlaylistNextCursor(String(data.nextCursor || ''))
+      setPlaylistTarget(target)
+      setPlaylistQuery('')
+      setPlaylistSort('default')
+      setPlaylistOnlyNew(false)
+      const totalHint = channel && channel.total > items.length ? `，主页共 ${channel.total} 条` : ''
+      setToast(
+        items.length > 0
+          ? `已读取 ${items.length} 个条目${totalHint}${data.hasMore ? '，可加载更多' : ''}`
+          : '这个链接没有可选的合集条目',
+      )
     } catch (e: any) {
       setToast(`读取合集失败：${e?.message || '请重试'}`)
     } finally {
@@ -1196,17 +1346,78 @@ function App() {
     }
   }
 
+  async function onLoadMorePlaylist() {
+    if (!playlistTarget || playlistLoadingMore || !playlistHasMore) return
+    setPlaylistLoadingMore(true)
+    try {
+      const existing = playlistItemsRef.current || []
+      const r = await fetch(`${API}/api/playlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: playlistTarget,
+          limit: 100,
+          offset: existing.length,
+          cursor: playlistNextCursor || undefined,
+        }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '加载更多失败')
+      const incoming = normalizePlaylistItems(data.items)
+      const seen = new Set(existing.map(it => it.url))
+      const added = incoming.filter(it => {
+        if (seen.has(it.url)) return false
+        seen.add(it.url)
+        return true
+      })
+      if (added.length > 0) {
+        const merged = [...existing, ...added]
+        playlistItemsRef.current = merged
+        setPlaylistItems(merged)
+        setPlaylistChecked(prev => {
+          const base = prev.length === existing.length ? prev : existing.map(() => true)
+          return [...base, ...added.map(() => true)]
+        })
+      }
+      const channel = playlistChannelFrom(data.channel)
+      if (channel) setPlaylistChannel(channel)
+      const nextCursor = String(data.nextCursor || '')
+      setPlaylistNextCursor(nextCursor)
+      setPlaylistHasMore(!!data.hasMore && !(added.length === 0 && nextCursor === playlistNextCursor))
+      setToast(added.length > 0 ? `已加载 ${added.length} 个新条目` : '没有更多新条目')
+    } catch (e: any) {
+      setToast(`加载更多失败：${e?.message || '请重试'}`)
+    } finally {
+      setPlaylistLoadingMore(false)
+    }
+  }
+
   function togglePlaylistItem(index: number) {
-    setPlaylistChecked(prev => prev.map((v, i) => (i === index ? !v : v)))
+    setPlaylistChecked(prev => {
+      const next = (playlistItemsRef.current || []).map((_, i) => prev[i] ?? true)
+      next[index] = !next[index]
+      return next
+    })
   }
 
   function setAllPlaylist(value: boolean) {
-    setPlaylistChecked((playlistItems || []).map(() => value))
+    setPlaylistChecked((playlistItemsRef.current || []).map(() => value))
+  }
+
+  function setVisiblePlaylist(value: boolean) {
+    const visible = new Set(playlistVisible.map(v => v.index))
+    setPlaylistChecked(prev =>
+      (playlistItemsRef.current || []).map((_, i) => (visible.has(i) ? value : (prev[i] ?? true))),
+    )
+  }
+
+  function invertPlaylistSelection() {
+    setPlaylistChecked(prev => (playlistItemsRef.current || []).map((_, i) => !(prev[i] ?? true)))
   }
 
   async function onAddSelectedPlaylist() {
     if (!playlistItems) return
-    const picked = playlistItems.filter((_, i) => playlistChecked[i])
+    const picked = playlistItems.filter((_, i) => playlistChecked[i] ?? true)
     if (picked.length === 0) {
       setToast('请至少选择一个条目')
       return
@@ -1248,13 +1459,23 @@ function App() {
       formatId: '',
       hintUrl: '',
       quality: '',
-      uploader: '',
+      uploader: playlistChannel?.uploader || '',
       mediaId: '',
       source: it.source || '',
       thumbnail: '',
       subtitles: [],
+      duration: it.duration || 0,
     }))
-    openPreviewSession(items, 0)
+    let startIndex = 0
+    try {
+      const targetKey = playlistTarget || (result?.webpageUrl || parsedUrl || url || '').trim()
+      const lastUrl = targetKey ? localStorage.getItem(`vsp:coll:${targetKey}`) : ''
+      if (lastUrl) {
+        const idx = items.findIndex(it => it.pageUrl === lastUrl)
+        if (idx >= 0) startIndex = idx
+      }
+    } catch { /* ignore */ }
+    openPreviewSession(items, startIndex)
   }
 
   function commitPreview(next: PreviewSession | null) {
@@ -1492,6 +1713,93 @@ function App() {
     void loadPreviewSubtitle(s.id, s.index, s.subtitleLang || '', s.subtitleLabel || '在线字幕')
   }
 
+  function savePreviewProgressNow(ended = false) {
+    const s = previewRef.current
+    const media = mediaRef.current
+    if (!s || !media) return
+    const item = s.items[s.index]
+    if (!item || item.sourceKind !== 'playlist') return
+    try {
+      const t = media.currentTime
+      if (ended || media.ended || !Number.isFinite(t) || t < 3) {
+        localStorage.removeItem(`vsp:resume:${item.pageUrl}`)
+      } else {
+        localStorage.setItem(`vsp:resume:${item.pageUrl}`, String(Math.floor(t)))
+      }
+      const targetKey = playlistTarget || parsedUrl || url || ''
+      if (targetKey) localStorage.setItem(`vsp:coll:${targetKey}`, item.pageUrl)
+    } catch { /* ignore */ }
+  }
+
+  function clearDanmakuState(clearEvents = false) {
+    setActiveDanmaku([])
+    danmakuLastTimeRef.current = 0
+    if (clearEvents) {
+      danmakuEventsRef.current = []
+      danmakuKeyRef.current = ''
+      setDanmakuCount(0)
+    }
+    setDanmakuError('')
+  }
+
+  function togglePreviewDanmaku() {
+    const next = !danmakuEnabled
+    setDanmakuEnabled(next)
+    if (!next) {
+      setActiveDanmaku([])
+      danmakuLastTimeRef.current = 0
+    } else {
+      setDanmakuError('')
+    }
+  }
+
+  function retryPreviewDanmaku() {
+    danmakuKeyRef.current = ''
+    danmakuEventsRef.current = []
+    setActiveDanmaku([])
+    setDanmakuCount(0)
+    setDanmakuError('')
+    setDanmakuReload(n => n + 1)
+  }
+
+  function spawnDanmakuAt(timeSec: number) {
+    if (!danmakuEnabled) return
+    const events = danmakuEventsRef.current
+    const last = danmakuLastTimeRef.current
+    if (!events.length) {
+      danmakuLastTimeRef.current = timeSec
+      return
+    }
+    if (timeSec < last - 0.5 || timeSec - last > 2.5) {
+      danmakuLastTimeRef.current = timeSec
+      setActiveDanmaku([])
+      return
+    }
+    if (timeSec <= last) return
+    danmakuLastTimeRef.current = timeSec
+    const blocked = danmakuBlock
+      .split(/[,，;；\s]+/)
+      .map(x => x.trim().toLowerCase())
+      .filter(Boolean)
+    const due = events.filter(ev => ev.time > last && ev.time <= timeSec).slice(0, 24)
+    if (!due.length) return
+    const seq = ++danmakuSeqRef.current
+    const added: ActiveDanmaku[] = []
+    due.forEach((ev, i) => {
+      if (blocked.some(b => ev.text.toLowerCase().includes(b))) return
+      const hex = `#${(ev.color & 0xffffff).toString(16).padStart(6, '0')}`
+      added.push({
+        id: seq * 100 + i,
+        text: ev.text,
+        color: hex === '#000000' ? '#ffffff' : hex,
+        top: 4 + ((seq + i) % 9) * 9,
+        mode: ev.mode,
+        duration: danmakuSpeed + ((seq + i) % 3) * 0.6,
+      })
+    })
+    if (added.length) setActiveDanmaku(prev => [...prev.slice(-80), ...added])
+  }
+
   async function preparePreviewIndex(
     sessionId: number,
     index: number,
@@ -1503,6 +1811,9 @@ function App() {
     const item = start.items[safeIndex]
     const loadId = ++previewLoadSeq.current
     const keepSub = !!opts.keepSubtitle && start.index === safeIndex && start.subtitleCues.length > 0
+    savePreviewProgressNow()
+    resumePendingRef.current = 0
+    clearDanmakuState(true)
     try { mediaRef.current?.pause() } catch { /* ignore */ }
     try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
     if (!keepSub) previewSubtitleSeq.current++
@@ -1551,6 +1862,13 @@ function App() {
         canRetryFallback: resolved.usedHint && !!nextItem.hintUrl,
         subtitleText: '',
       })
+      resumePendingRef.current = 0
+      if (nextItem.sourceKind === 'playlist') {
+        try {
+          const saved = Number(localStorage.getItem(`vsp:resume:${nextItem.pageUrl}`) || 0)
+          if (saved > 5) resumePendingRef.current = saved
+        } catch { /* ignore */ }
+      }
       if (shouldAutoSubtitle && !keepSub) {
         const pref = preferredSubtitleIndex(nextItem.subtitles)
         const opt = pref >= 0 ? nextItem.subtitles[pref] : nextItem.subtitles[0]
@@ -1568,6 +1886,14 @@ function App() {
     if (items.length === 0) return
     previewLoadSeq.current++
     previewSubtitleSeq.current++
+    setActiveDanmaku([])
+    danmakuEventsRef.current = []
+    danmakuKeyRef.current = ''
+    danmakuLastTimeRef.current = 0
+    resumePendingRef.current = 0
+    progressSavedRef.current = 0
+    setDanmakuCount(0)
+    setDanmakuError('')
     try { mediaRef.current?.pause() } catch { /* ignore */ }
     try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
     const id = ++previewSessionSeq.current
@@ -1600,9 +1926,15 @@ function App() {
   }
 
   function closePreview() {
+    savePreviewProgressNow()
     previewLoadSeq.current++
     previewSubtitleSeq.current++
     previewSessionSeq.current++
+    resumePendingRef.current = 0
+    setActiveDanmaku([])
+    danmakuKeyRef.current = ''
+    danmakuEventsRef.current = []
+    danmakuLastTimeRef.current = 0
     try { mediaRef.current?.pause() } catch { /* ignore */ }
     try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
     mediaRef.current = null
@@ -1687,22 +2019,44 @@ function App() {
 
   function handlePreviewPause(e: SyntheticEvent<HTMLMediaElement>) {
     if (e.currentTarget !== mediaRef.current) return
+    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    savePreviewProgressNow()
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = previewRef.current?.loading ? 'none' : 'paused' } catch { /* ignore */ }
     }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
   }
 
   function handlePreviewTimeUpdate(e: SyntheticEvent<HTMLMediaElement>) {
     if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
     syncSubtitleText()
     syncSlaveAudio()
+    const media = e.currentTarget
+    spawnDanmakuAt(media.currentTime)
+    const now = Date.now()
+    if (now - progressSavedRef.current > 2000) {
+      progressSavedRef.current = now
+      savePreviewProgressNow()
+    }
   }
 
   function handlePreviewSeeked(e: SyntheticEvent<HTMLMediaElement>) {
     if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
+    const media = e.currentTarget
     syncSlaveAudio(true)
     syncSubtitleText()
+    const pending = resumePendingRef.current
+    if (pending > 0) {
+      resumePendingRef.current = 0
+      if (Number.isFinite(media.duration) && pending < media.duration - 3) {
+        try {
+          media.currentTime = pending
+          const s = previewRef.current
+          if (s) commitPreview({ ...s, notice: `已从上次位置 ${fmtDuration(Math.floor(pending))} 继续播放` })
+        } catch { /* ignore */ }
+      }
+    }
+    danmakuLastTimeRef.current = media.currentTime
+    setActiveDanmaku([])
   }
 
   function handlePreviewMediaError(e: SyntheticEvent<HTMLMediaElement>) {
@@ -1732,6 +2086,8 @@ function App() {
       try { navigator.mediaSession.playbackState = 'none' } catch { /* ignore */ }
     }
     try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    savePreviewProgressNow(true)
+    setActiveDanmaku([])
     if (s.stopAfterCurrent) {
       setSleepRemainingMs(0)
       commitPreview({
@@ -1921,6 +2277,22 @@ function App() {
     await postTask(`/api/move?taskId=${encodeURIComponent(taskId)}&delta=${delta}`)
   }
 
+  async function onSetPriority(taskId: string, priority: number) {
+    try {
+      const r = await fetch(`${API}/api/tasks/priority`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId, priority }),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '设置优先级失败')
+      setToast(priority > 0 ? '已设为高优先级' : '已取消高优先级')
+    } catch (e: any) {
+      setToast(`设置失败：${e?.message || '请重试'}`)
+    }
+    refreshTasks()
+  }
+
   async function onRetryFailed() {
     try {
       const r = await fetch(`${API}/api/tasks/retry-failed`, { method: 'POST' })
@@ -2064,6 +2436,31 @@ function App() {
     if (key === 'subtitleStroke') setSubtitleStroke(next)
     else setSubtitleBg(next)
     saveSafeConfig({ [key]: next }, next ? '字幕样式已开启' : '字幕样式已关闭')
+  }
+
+  function onTogglePostOption(
+    key: 'postConvertAudio' | 'postExtractCover' | 'postWriteNfo' | 'postWriteM3u' | 'postCleanupTemp',
+  ) {
+    const current = key === 'postConvertAudio' ? postConvertAudio
+      : key === 'postExtractCover' ? postExtractCover
+      : key === 'postWriteNfo' ? postWriteNfo
+      : key === 'postWriteM3u' ? postWriteM3u
+      : postCleanupTemp
+    const next = !current
+    const setter = key === 'postConvertAudio' ? setPostConvertAudio
+      : key === 'postExtractCover' ? setPostExtractCover
+      : key === 'postWriteNfo' ? setPostWriteNfo
+      : key === 'postWriteM3u' ? setPostWriteM3u
+      : setPostCleanupTemp
+    const labels: Record<string, string> = {
+      postConvertAudio: '完成后转音频',
+      postExtractCover: '完成后提取封面',
+      postWriteNfo: '完成后写入 NFO',
+      postWriteM3u: '完成后追加 M3U',
+      postCleanupTemp: '完成后清理临时文件',
+    }
+    setter(next)
+    saveSafeConfig({ [key]: next }, `${labels[key]}：${next ? '已开启' : '已关闭'}`)
   }
 
   function onConfigImported() {
@@ -2313,6 +2710,62 @@ function App() {
     queueModeRef.current = queueMode
   }, [queueMode])
 
+  // 实时弹幕：开启后按当前视频地址读取事件列表，切歌或失败时清理。
+  useEffect(() => {
+    if (!previewOpen || !preview || !previewCurrentItem || !danmakuEnabled) return
+    if (preview.mediaFormat !== 'video') return
+    const u = (previewCurrentItem.pageUrl || '').trim()
+    if (!u) return
+    if (!/bilibili\.com|b23\.tv|bili2233/i.test(u) && !/bili/i.test(previewCurrentItem.source || '')) {
+      danmakuEventsRef.current = []
+      danmakuKeyRef.current = u
+      setDanmakuCount(0)
+      setDanmakuLoading(false)
+      setDanmakuError('实时弹幕目前仅支持 B 站视频')
+      return
+    }
+    if (danmakuKeyRef.current === u && danmakuEventsRef.current.length > 0) return
+    const key = u
+    danmakuKeyRef.current = key
+    danmakuEventsRef.current = []
+    danmakuLastTimeRef.current = 0
+    setActiveDanmaku([])
+    setDanmakuCount(0)
+    setDanmakuLoading(true)
+    setDanmakuError('')
+    fetch(`${API}/api/danmaku`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: u }),
+    })
+      .then(async r => {
+        const data = await readJson(r)
+        if (!r.ok) throw new Error(data?.detail || '读取弹幕失败')
+        if (danmakuKeyRef.current !== key) return
+        const items: DanmakuEvent[] = Array.isArray(data.items)
+          ? data.items.map((it: any) => ({
+              time: Number(it.time) || 0,
+              text: String(it.text || ''),
+              mode: Number(it.mode) || 1,
+              color: Number(it.color) || 16777215,
+            })).filter((it: DanmakuEvent) => it.text)
+          : []
+        danmakuEventsRef.current = items
+        setDanmakuCount(items.length)
+      })
+      .catch((e: any) => {
+        if (danmakuKeyRef.current === key) {
+          danmakuEventsRef.current = []
+          setDanmakuError(e?.message || '读取弹幕失败')
+        }
+      })
+      .finally(() => {
+        if (danmakuKeyRef.current === key) setDanmakuLoading(false)
+      })
+    // 依赖当前条目地址与开关即可；preview / previewCurrentItem 由它们与索引推导
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOpen, danmakuEnabled, danmakuReload, preview?.index, preview?.mediaFormat, previewCurrentItem?.pageUrl, previewCurrentItem?.source])
+
   useEffect(() => {
     subtitleDelayRef.current = subtitleDelayMs
     syncSubtitleText()
@@ -2442,7 +2895,34 @@ function App() {
     }
   })
 
-  const selectedPlaylistCount = playlistChecked.filter(Boolean).length
+  const playlistDoneKeys = new Set<string>()
+  for (const t of tasks) {
+    if (t.status !== 'done') continue
+    if (t.url) playlistDoneKeys.add(t.url)
+    if (t.title) playlistDoneKeys.add(`t:${t.title}`)
+  }
+  const playlistVisible = (() => {
+    const q = playlistQuery.trim().toLowerCase()
+    const rows = (playlistItems || [])
+      .map((it, index) => ({ it, index }))
+      .filter(({ it }) => {
+        if (playlistOnlyNew && (playlistDoneKeys.has(it.url) || playlistDoneKeys.has(`t:${it.title}`))) return false
+        if (!q) return true
+        return `${it.title} ${it.source} ${it.url}`.toLowerCase().includes(q)
+      })
+    if (playlistSort === 'title') {
+      rows.sort((a, b) => (a.it.title || a.it.url).localeCompare(b.it.title || b.it.url, 'zh-CN'))
+    } else if (playlistSort === 'duration-desc') {
+      rows.sort((a, b) => (b.it.duration || 0) - (a.it.duration || 0))
+    } else if (playlistSort === 'duration-asc') {
+      rows.sort((a, b) => (a.it.duration || 0) - (b.it.duration || 0))
+    }
+    return rows
+  })()
+  const selectedPlaylistCount = (playlistItems || []).reduce(
+    (n, _, i) => n + (playlistChecked[i] ?? true ? 1 : 0),
+    0,
+  )
   const selectedSubtitleCount = subtitleChecked.filter(Boolean).length
   const canFetchSubtitles = !!result && ((result.subtitles?.length ?? 0) > 0
     || (result.source || '').toLowerCase().includes('bili'))
@@ -2614,32 +3094,99 @@ function App() {
 
               {playlistItems && (
                 <div className="playlist-panel">
+                  {playlistChannel && (
+                    <div className="playlist-channel">
+                      {playlistChannel.avatar && (
+                        <img
+                          className="playlist-channel-avatar"
+                          src={proxyUrl(playlistChannel.avatar, playlistChannel.url || result.webpageUrl)}
+                          alt=""
+                        />
+                      )}
+                      <div className="playlist-channel-main">
+                        <div className="playlist-channel-name">
+                          {playlistChannel.title || playlistChannel.uploader || '合集 / 主页'}
+                          {playlistChannel.source && <span className="playlist-chip">{playlistChannel.source}</span>}
+                          {playlistChannel.total > 0 && (
+                            <span className="playlist-chip">共 {playlistChannel.total} 条</span>
+                          )}
+                        </div>
+                        {playlistChannel.uploader && playlistChannel.uploader !== playlistChannel.title && (
+                          <div className="playlist-channel-sub">{playlistChannel.uploader}</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="playlist-head">
-                    <span className="playlist-title">合集条目 <span className="me-count">{playlistItems.length}</span></span>
+                    <span className="playlist-title">
+                      合集条目 <span className="me-count">{playlistItems.length}</span>
+                      {playlistVisible.length !== playlistItems.length && (
+                        <span className="playlist-hint"> · 当前显示 {playlistVisible.length}</span>
+                      )}
+                    </span>
                     <div className="toolbar">
-                      <button className="ghost-btn small" onClick={() => setAllPlaylist(true)}>全选</button>
-                      <button className="ghost-btn small" onClick={() => setAllPlaylist(false)}>全不选</button>
+                      <button className="ghost-btn small" onClick={() => setVisiblePlaylist(true)}>全选</button>
+                      <button className="ghost-btn small" onClick={() => setVisiblePlaylist(false)}>全不选</button>
+                      <button className="ghost-btn small" onClick={() => setAllPlaylist(true)}>全部</button>
+                      <button className="ghost-btn small" onClick={invertPlaylistSelection}>反选</button>
                       <button
                         className="ghost-btn small"
-                        onClick={() => { setPlaylistItems(null); setPlaylistChecked([]) }}
+                        onClick={() => resetPlaylistState()}
                       >
                         收起
                       </button>
                     </div>
                   </div>
-                  {playlistItems.length === 0 ? (
-                    <div className="empty">没有可选择的条目</div>
+                  <div className="playlist-tools">
+                    <input
+                      className="url-input slim playlist-search"
+                      placeholder="搜索标题、站点或链接"
+                      value={playlistQuery}
+                      onChange={e => setPlaylistQuery(e.target.value)}
+                      aria-label="搜索合集条目"
+                    />
+                    <select
+                      className="setting-select playlist-sort"
+                      value={playlistSort}
+                      onChange={e => setPlaylistSort(e.target.value as 'default' | 'title' | 'duration-desc' | 'duration-asc')}
+                      aria-label="合集排序"
+                    >
+                      <option value="default">默认顺序</option>
+                      <option value="title">按标题</option>
+                      <option value="duration-desc">时长从长到短</option>
+                      <option value="duration-asc">时长从短到长</option>
+                    </select>
+                    <label className="playlist-filter-check">
+                      <input
+                        type="checkbox"
+                        checked={playlistOnlyNew}
+                        onChange={e => setPlaylistOnlyNew(e.target.checked)}
+                      />
+                      <span>仅未下载</span>
+                    </label>
+                  </div>
+                  {playlistVisible.length === 0 ? (
+                    <div className="empty">
+                      {playlistItems.length === 0 ? '没有可选择的条目' : '没有符合筛选条件的条目'}
+                    </div>
                   ) : (
                     <div className="playlist-list">
-                      {playlistItems.map((it, i) => (
-                        <label className="playlist-row" key={`${it.url}-${i}`}>
+                      {playlistVisible.map(({ it, index }) => (
+                        <label className="playlist-row" key={`${it.url}-${index}`}>
                           <input
                             type="checkbox"
-                            checked={playlistChecked[i] ?? true}
-                            onChange={() => togglePlaylistItem(i)}
+                            checked={playlistChecked[index] ?? true}
+                            onChange={() => togglePlaylistItem(index)}
                           />
-                          <span className="playlist-index">{i + 1}</span>
+                          <span className="playlist-index">{index + 1}</span>
                           <span className="playlist-name" title={it.title || it.url}>{it.title || it.url}</span>
+                          <span className="playlist-meta">
+                            {it.liveReplay && <span className="playlist-chip">直播回放</span>}
+                            {it.source && <span className="playlist-chip">{it.source}</span>}
+                            {(it.duration || 0) > 0 && (
+                              <span className="playlist-duration">{fmtDuration(it.duration || 0)}</span>
+                            )}
+                          </span>
                         </label>
                       ))}
                     </div>
@@ -2648,6 +3195,15 @@ function App() {
                     <div className="playlist-foot">
                       <span className="playlist-count">已选择 {selectedPlaylistCount} / {playlistItems.length}</span>
                       <div className="toolbar">
+                        {playlistHasMore && (
+                          <button
+                            className="ghost-btn small"
+                            disabled={playlistLoadingMore}
+                            onClick={onLoadMorePlaylist}
+                          >
+                            {playlistLoadingMore ? '加载中…' : '加载更多'}
+                          </button>
+                        )}
                         <button
                           className="ghost-btn small"
                           disabled={selectedPlaylistCount === 0}
@@ -2911,7 +3467,10 @@ function App() {
               <div className="task" key={t.taskId}>
                 <div className="task-info">
                   <span className="task-title" title={t.title}>{t.title || t.url}</span>
-                  <span className={`task-status ${t.status}`}>{taskStatusText(t)}</span>
+                  <span className="task-info-right">
+                    {(t.priority || 0) >= 1 && <span className="task-priority">高优先级</span>}
+                    <span className={`task-status ${t.status}`}>{taskStatusText(t)}</span>
+                  </span>
                 </div>
                 <div className="task-bar-row">
                   <div className="bar">
@@ -2925,6 +3484,13 @@ function App() {
                   <div className="task-actions">
                     {t.status === 'queued' && (
                       <>
+                        <button
+                          className={`tiny-btn${(t.priority || 0) >= 1 ? ' active' : ''}`}
+                          onClick={() => onSetPriority(t.taskId, (t.priority || 0) >= 1 ? 0 : 1)}
+                          title="高优先级任务会先于普通任务开始"
+                        >
+                          {(t.priority || 0) >= 1 ? '普通' : '优先'}
+                        </button>
                         <button className="tiny-btn" disabled={!t.canMoveUp} onClick={() => onMoveTask(t.taskId, -1)} title="上移">↑</button>
                         <button className="tiny-btn" disabled={!t.canMoveDown} onClick={() => onMoveTask(t.taskId, 1)} title="下移">↓</button>
                         <button className="tiny-btn" onClick={() => onCancelTask(t.taskId)}>取消</button>
@@ -2957,6 +3523,16 @@ function App() {
                     )}
                   </div>
                 </div>
+                {t.status === 'done' && (t.postNotes || t.finalPath || t.audioPath || t.coverPath || t.nfoPath || t.m3uPath) && (
+                  <div className="task-post">
+                    {t.postNotes && <div className="task-post-note">{t.postNotes}</div>}
+                    {t.finalPath && <div className="task-post-path" title={t.finalPath}>归档位置：{t.finalPath}</div>}
+                    {t.audioPath && <div className="task-post-path" title={t.audioPath}>音频：{t.audioPath}</div>}
+                    {t.coverPath && <div className="task-post-path" title={t.coverPath}>封面：{t.coverPath}</div>}
+                    {t.nfoPath && <div className="task-post-path" title={t.nfoPath}>NFO：{t.nfoPath}</div>}
+                    {t.m3uPath && <div className="task-post-path" title={t.m3uPath}>播放列表：{t.m3uPath}</div>}
+                  </div>
+                )}
               </div>
             ))}
           </section>
@@ -3096,6 +3672,41 @@ function App() {
                 <option value={1}>列表循环</option>
                 <option value={2}>单曲循环</option>
               </select>
+            </div>
+            <div className="setting-row static">
+              <span className="setting-label">完成后归档目录</span>
+              <input
+                className="sync-input setting-input"
+                value={postArchiveDir}
+                placeholder="留空不归档"
+                onChange={e => setPostArchiveDir(e.target.value)}
+                onBlur={() => saveSafeConfig({ postArchiveDir }, '归档目录已保存')}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                aria-label="下载完成后归档目录"
+              />
+            </div>
+            <div className="setting-row" onClick={() => onTogglePostOption('postConvertAudio')}>
+              <span className="setting-label">完成后转为 MP3 音频</span>
+              <span className="setting-value">{postConvertAudio ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row" onClick={() => onTogglePostOption('postExtractCover')}>
+              <span className="setting-label">完成后提取封面</span>
+              <span className="setting-value">{postExtractCover ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row" onClick={() => onTogglePostOption('postWriteNfo')}>
+              <span className="setting-label">完成后写入 NFO 媒体信息</span>
+              <span className="setting-value">{postWriteNfo ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row" onClick={() => onTogglePostOption('postWriteM3u')}>
+              <span className="setting-label">完成后追加到 M3U 播放列表</span>
+              <span className="setting-value">{postWriteM3u ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="setting-row" onClick={() => onTogglePostOption('postCleanupTemp')}>
+              <span className="setting-label">完成后清理过期临时文件</span>
+              <span className="setting-value">{postCleanupTemp ? '已开启' : '已关闭'}</span>
+            </div>
+            <div className="sync-hint setting-hint">
+              下载完成后处理在任务完成时执行：归档保留条目的分类子目录，可转 MP3（缺少 ffmpeg 时自动降级为 M4A）、提取封面、写入 NFO、追加 M3U 播放列表，并清理过期的 .part / .ytdl / .tmp 临时文件。
             </div>
             {!isStandalone && (
               <div className="setting-row" onClick={onInstallClick}>
@@ -3374,6 +3985,25 @@ function App() {
                       {preview.subtitleText}
                     </div>
                   )}
+                  {danmakuEnabled && activeDanmaku.length > 0 && (
+                    <div className="danmaku-layer" style={{ opacity: danmakuOpacity }} aria-hidden="true">
+                      {activeDanmaku.map(d => (
+                        <span
+                          key={d.id}
+                          className={`danmaku-item${d.mode === 4 ? ' bottom' : d.mode === 5 ? ' top' : ''}`}
+                          style={{
+                            top: d.mode === 4 ? undefined : `${d.top}%`,
+                            bottom: d.mode === 4 ? `${6 + (d.top % 20)}%` : undefined,
+                            color: d.color,
+                            animationDuration: `${d.duration}s`,
+                          }}
+                          onAnimationEnd={() => setActiveDanmaku(prev => prev.filter(x => x.id !== d.id))}
+                        >
+                          {d.text}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {preview.audioUrl && (
                     <audio
                       key={`slave-${preview.id}-${preview.playbackKey}`}
@@ -3454,6 +4084,83 @@ function App() {
                       <span className="preview-queue-name">{it.title || it.pageUrl}</span>
                     </button>
                   ))}
+                </div>
+              )}
+              {preview.mediaFormat === 'video' && !preview.loading && !preview.error && (
+                <div className="preview-danmaku-panel">
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">实时弹幕</span>
+                    <button
+                      className={`preview-chip${danmakuEnabled ? ' active' : ''}`}
+                      onClick={togglePreviewDanmaku}
+                    >
+                      {danmakuEnabled ? '已开启' : '开启（B 站）'}
+                    </button>
+                    {danmakuEnabled && (
+                      <>
+                        {danmakuLoading && <span className="preview-control-value">加载中…</span>}
+                        {!danmakuLoading && !danmakuError && (
+                          <span className="preview-control-value">{danmakuCount} 条</span>
+                        )}
+                        {danmakuError && (
+                          <span className="preview-error-text">
+                            {danmakuError}
+                            <button className="link-btn" onClick={retryPreviewDanmaku}>重试</button>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {danmakuEnabled && (
+                    <>
+                      <div className="preview-control-row">
+                        <span className="preview-control-label">透明度</span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1}
+                          step={0.05}
+                          value={danmakuOpacity}
+                          onChange={e => {
+                            const v = Number(e.target.value)
+                            setDanmakuOpacity(v)
+                            try { localStorage.setItem('vsp.danmakuOpacity', String(v)) } catch { /* ignore */ }
+                          }}
+                          aria-label="弹幕透明度"
+                        />
+                        <span className="preview-control-value">{Math.round(danmakuOpacity * 100)}%</span>
+                        <span className="preview-control-label">速度</span>
+                        <input
+                          type="range"
+                          min={4}
+                          max={15}
+                          step={1}
+                          value={danmakuSpeed}
+                          onChange={e => {
+                            const v = Number(e.target.value)
+                            setDanmakuSpeed(v)
+                            try { localStorage.setItem('vsp.danmakuSpeed', String(v)) } catch { /* ignore */ }
+                          }}
+                          aria-label="弹幕滚动速度"
+                        />
+                        <span className="preview-control-value">{danmakuSpeed} 秒</span>
+                      </div>
+                      <div className="preview-control-row">
+                        <span className="preview-control-label">屏蔽词</span>
+                        <input
+                          className="sync-input setting-input compact"
+                          placeholder="多个词用逗号分隔"
+                          value={danmakuBlock}
+                          onChange={e => {
+                            const v = e.target.value
+                            setDanmakuBlock(v)
+                            try { localStorage.setItem('vsp.danmakuBlock', v) } catch { /* ignore */ }
+                          }}
+                          aria-label="弹幕屏蔽词"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               <div className="preview-control-row">

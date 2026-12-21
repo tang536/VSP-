@@ -32,6 +32,13 @@ partial class WebStore
         public bool SubtitleBg { get; set; } = true;
         public int SubtitleBottomPct { get; set; } = 46;
         public int QueueMode { get; set; } = 0;
+        // 下载完成后处理（仅本机生效，归档目录属于本机路径，不参与跨设备同步）。
+        public string PostArchiveDir { get; set; } = "";
+        public bool PostConvertAudio { get; set; }
+        public bool PostExtractCover { get; set; }
+        public bool PostWriteNfo { get; set; }
+        public bool PostWriteM3u { get; set; }
+        public bool PostCleanupTemp { get; set; }
         public List<SyncProgressItem> Progress { get; set; } = new();
         public string Theme { get; set; } = "dark";
         public string AccentTheme { get; set; } = "amber";
@@ -82,6 +89,8 @@ partial class WebStore
         _data.MaxConcurrentDownloads = Math.Clamp(_data.MaxConcurrentDownloads, 1, 6);
         _data.Theme = SyncRules.NormalizeTheme(_data.Theme);
         _data.AccentTheme = SyncRules.NormalizeAccent(_data.AccentTheme);
+        _data.PostArchiveDir = (_data.PostArchiveDir ?? "").Trim();
+        if (_data.PostArchiveDir.Length > 512) _data.PostArchiveDir = _data.PostArchiveDir[..512];
         _data.SettingsHash ??= "";
         if (_data.SettingsHash.Length == 0)
         {
@@ -276,6 +285,81 @@ partial class WebStore
                 TouchSettingsLocked(before);
                 SaveLocked();
             }
+        }
+    }
+
+    public string PostArchiveDir
+    {
+        get { lock (_gate) return (_data.PostArchiveDir ?? "").Trim(); }
+        set
+        {
+            lock (_gate)
+            {
+                var s = (value ?? "").Trim();
+                if (s.Length > 512) s = s[..512];
+                _data.PostArchiveDir = s;
+                SaveLocked();
+            }
+        }
+    }
+
+    public bool PostConvertAudio
+    {
+        get { lock (_gate) return _data.PostConvertAudio; }
+        set { lock (_gate) { _data.PostConvertAudio = value; SaveLocked(); } }
+    }
+
+    public bool PostExtractCover
+    {
+        get { lock (_gate) return _data.PostExtractCover; }
+        set { lock (_gate) { _data.PostExtractCover = value; SaveLocked(); } }
+    }
+
+    public bool PostWriteNfo
+    {
+        get { lock (_gate) return _data.PostWriteNfo; }
+        set { lock (_gate) { _data.PostWriteNfo = value; SaveLocked(); } }
+    }
+
+    public bool PostWriteM3u
+    {
+        get { lock (_gate) return _data.PostWriteM3u; }
+        set { lock (_gate) { _data.PostWriteM3u = value; SaveLocked(); } }
+    }
+
+    public bool PostCleanupTemp
+    {
+        get { lock (_gate) return _data.PostCleanupTemp; }
+        set { lock (_gate) { _data.PostCleanupTemp = value; SaveLocked(); } }
+    }
+
+    public bool PostprocessEnabled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return (_data.PostArchiveDir ?? "").Trim().Length > 0
+                    || _data.PostConvertAudio || _data.PostExtractCover
+                    || _data.PostWriteNfo || _data.PostWriteM3u || _data.PostCleanupTemp;
+            }
+        }
+    }
+
+    /// <summary>传给 vsp.py postprocess_media 的选项对象（键名与 Python 引擎一致）。</summary>
+    public Dictionary<string, object?> BuildPostprocessOptions()
+    {
+        lock (_gate)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["archiveDir"] = (_data.PostArchiveDir ?? "").Trim(),
+                ["convertAudio"] = _data.PostConvertAudio,
+                ["extractCover"] = _data.PostExtractCover,
+                ["writeNfo"] = _data.PostWriteNfo,
+                ["writeM3u"] = _data.PostWriteM3u,
+                ["cleanupTemp"] = _data.PostCleanupTemp,
+            };
         }
     }
 

@@ -41,6 +41,16 @@ class DownloadTask
     public string EngineTaskId { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public bool Ephemeral { get; set; }
+    public string NameTemplate { get; set; } = "";
+    public int Priority { get; set; }
+    public int SpeedLimitKbps { get; set; }
+    // 下载完成后处理（归档 / 转音频 / 封面 / NFO / M3U）的结果
+    public string FinalPath { get; set; } = "";
+    public string AudioPath { get; set; } = "";
+    public string CoverPath { get; set; } = "";
+    public string NfoPath { get; set; } = "";
+    public string M3uPath { get; set; } = "";
+    public string PostNotes { get; set; } = "";
 
     // 运行时字段（不随队列落盘）
     public Process? Proc { get; set; }
@@ -81,6 +91,15 @@ class DownloadTask
         canResume = !Ephemeral && Status == "paused",
         canMoveUp,
         canMoveDown,
+        priority = Priority,
+        speedLimitKbps = SpeedLimitKbps,
+        nameTemplate = NameTemplate,
+        finalPath = FinalPath,
+        audioPath = AudioPath,
+        coverPath = CoverPath,
+        nfoPath = NfoPath,
+        m3uPath = M3uPath,
+        postNotes = PostNotes,
         createdAt = CreatedAt,
     };
 }
@@ -106,6 +125,15 @@ class DownloadTaskManager
         public long Total { get; set; }
         public long Downloaded { get; set; }
         public DateTime CreatedAt { get; set; }
+        public string NameTemplate { get; set; } = "";
+        public int Priority { get; set; }
+        public int SpeedLimitKbps { get; set; }
+        public string FinalPath { get; set; } = "";
+        public string AudioPath { get; set; } = "";
+        public string CoverPath { get; set; } = "";
+        public string NfoPath { get; set; } = "";
+        public string M3uPath { get; set; } = "";
+        public string PostNotes { get; set; } = "";
     }
 
     private readonly object _gate = new();
@@ -141,6 +169,9 @@ class DownloadTaskManager
             MediaId = req.MediaId ?? "",
             Uploader = req.Uploader ?? "",
             Source = req.Source ?? "",
+            NameTemplate = (req.NameTemplate ?? "").Trim(),
+            Priority = Math.Clamp(req.Priority ?? 0, -1, 1),
+            SpeedLimitKbps = Math.Clamp(req.SpeedLimitKbps ?? 0, 0, 1_000_000),
             Status = "queued",
         };
         lock (_gate)
@@ -176,20 +207,48 @@ class DownloadTaskManager
             var capacity = Math.Max(1, _store.MaxConcurrentDownloads);
             while (_active < capacity && _pending.Count > 0)
             {
-                var id = _pending[0];
-                _pending.RemoveAt(0);
-                var task = _tasks.FirstOrDefault(t => t.TaskId == id);
-                if (task is null || task.Status != "queued") continue;
-                task.Status = "running";
-                task.Speed = "";
-                task.Error = "";
+                // 队列顺序内按优先级取最高（同优先级保持入队/拖动顺序）。
+                var bestIndex = -1;
+                DownloadTask? best = null;
+                for (var i = 0; i < _pending.Count; i++)
+                {
+                    var candidate = _tasks.FirstOrDefault(t => t.TaskId == _pending[i]);
+                    if (candidate is null || candidate.Status != "queued") continue;
+                    if (best is null || candidate.Priority > best.Priority)
+                    {
+                        best = candidate;
+                        bestIndex = i;
+                    }
+                }
+                if (best is null)
+                {
+                    _pending.Clear();
+                    break;
+                }
+                _pending.RemoveAt(bestIndex);
+                best.Status = "running";
+                best.Speed = "";
+                best.Error = "";
                 _active++;
-                starting.Add(task);
+                starting.Add(best);
             }
         }
         if (starting.Count > 0) ScheduleSave();
         foreach (var task in starting)
             _ = Task.Run(() => ExecuteAsync(task));
+    }
+
+    public bool SetPriority(string taskId, int priority)
+    {
+        lock (_gate)
+        {
+            var task = _tasks.FirstOrDefault(t => t.TaskId == taskId);
+            if (task is null || task.Ephemeral) return false;
+            task.Priority = Math.Clamp(priority, -1, 1);
+        }
+        ScheduleSave();
+        Pump();
+        return true;
     }
 
     public void Reschedule() => Pump();
@@ -342,6 +401,8 @@ class DownloadTaskManager
                     task.Error = "";
                 }
             }
+            if (!task.Ephemeral && task.Kind != "image" && _store.PostprocessEnabled)
+                await RunPostprocessAsync(task, string.IsNullOrWhiteSpace(task.SavePath) ? _defaultSaveDir : task.SavePath, runCts);
         }
         catch (OperationCanceledException)
         {
@@ -380,6 +441,65 @@ class DownloadTaskManager
     }
 
     private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
+
+    private async Task RunPostprocessAsync(DownloadTask task, string dir, CancellationTokenSource runCts)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(task.Cts, runCts) || task.Status != "done") return;
+        }
+        var filename = task.Filename ?? "";
+        if (string.IsNullOrWhiteSpace(filename)) return;
+        string sourcePath;
+        try { sourcePath = Path.IsPathRooted(filename) ? filename : Path.Combine(dir, filename); }
+        catch { return; }
+        if (!File.Exists(sourcePath)) return;
+        try
+        {
+            var options = _store.BuildPostprocessOptions();
+            var meta = new
+            {
+                title = task.Title ?? "",
+                url = task.Url ?? "",
+                source = task.Source ?? "",
+                uploader = task.Uploader ?? "",
+                date = DateTime.Now.ToString("yyyy-MM-dd"),
+            };
+            var payload = JsonSerializer.Serialize(new { path = sourcePath, saveDir = dir, options, meta });
+            var json = await VspBridge.PostprocessAsync(payload);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            string S(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "" : "";
+            var notes = new List<string>();
+            if (root.TryGetProperty("notes", out var na) && na.ValueKind == JsonValueKind.Array)
+                foreach (var n in na.EnumerateArray())
+                    if (n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString()))
+                        notes.Add(n.GetString()!);
+            var err = S("error");
+            if (!string.IsNullOrWhiteSpace(err)) notes.Add(err);
+            var finalPath = S("finalPath");
+            lock (_gate)
+            {
+                if (string.IsNullOrWhiteSpace(task.FinalPath)) task.FinalPath = sourcePath;
+                if (!string.IsNullOrWhiteSpace(finalPath)) task.FinalPath = finalPath;
+                task.AudioPath = S("audioPath");
+                task.CoverPath = S("coverPath");
+                task.NfoPath = S("nfoPath");
+                task.M3uPath = S("m3uPath");
+                task.PostNotes = Truncate(string.Join("；", notes.Distinct().Take(8)), 500);
+                if (!string.IsNullOrEmpty(finalPath)
+                    && !string.Equals(Path.GetFullPath(finalPath), Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase))
+                    task.Filename = Path.GetFileName(finalPath);
+            }
+            ScheduleSave();
+        }
+        catch (Exception ex)
+        {
+            lock (_gate) task.PostNotes = Truncate("后处理失败：" + ex.Message, 500);
+            ScheduleSave();
+        }
+    }
 
     private async Task DownloadImageAsync(DownloadTask task, CancellationToken ct)
     {
@@ -573,6 +693,12 @@ class DownloadTaskManager
             task.EngineTaskId = "";
             task.PauseSentFor = "";
             task.CancelSentFor = "";
+            task.FinalPath = "";
+            task.AudioPath = "";
+            task.CoverPath = "";
+            task.NfoPath = "";
+            task.M3uPath = "";
+            task.PostNotes = "";
             if (!_pending.Contains(task.TaskId)) _pending.Add(task.TaskId);
         }
         ScheduleSave();
@@ -628,12 +754,14 @@ class DownloadTaskManager
             _tasks.RemoveAll(t => t.TaskId == taskId);
         }
         if (active) CancelProcess(task);
-        if (!task.Ephemeral && !string.IsNullOrEmpty(task.Filename) && task.SavePath != "（浏览器下载）")
+        if (!task.Ephemeral && task.SavePath != "（浏览器下载）")
         {
             try
             {
-                var fp = Path.Combine(task.SavePath, task.Filename);
-                if (File.Exists(fp)) File.Delete(fp);
+                var fp = !string.IsNullOrWhiteSpace(task.FinalPath)
+                    ? task.FinalPath
+                    : (string.IsNullOrEmpty(task.Filename) ? "" : Path.Combine(task.SavePath, task.Filename));
+                if (!string.IsNullOrEmpty(fp) && File.Exists(fp)) File.Delete(fp);
             }
             catch { }
         }
@@ -677,6 +805,9 @@ class DownloadTaskManager
                 Uploader = t.Uploader, Source = t.Source, Status = t.Status,
                 Filename = t.Filename, Error = t.Error, Progress = t.Progress,
                 Total = t.Total, Downloaded = t.Downloaded, CreatedAt = t.CreatedAt,
+                NameTemplate = t.NameTemplate, Priority = t.Priority, SpeedLimitKbps = t.SpeedLimitKbps,
+                FinalPath = t.FinalPath, AudioPath = t.AudioPath, CoverPath = t.CoverPath,
+                NfoPath = t.NfoPath, M3uPath = t.M3uPath, PostNotes = t.PostNotes,
             }).ToList();
         }
         try
@@ -742,6 +873,15 @@ class DownloadTaskManager
                         Total = item.Total,
                         Downloaded = item.Downloaded,
                         CreatedAt = item.CreatedAt == default ? DateTime.Now : item.CreatedAt,
+                        NameTemplate = item.NameTemplate ?? "",
+                        Priority = Math.Clamp(item.Priority, -1, 1),
+                        SpeedLimitKbps = Math.Clamp(item.SpeedLimitKbps, 0, 1_000_000),
+                        FinalPath = item.FinalPath ?? "",
+                        AudioPath = item.AudioPath ?? "",
+                        CoverPath = item.CoverPath ?? "",
+                        NfoPath = item.NfoPath ?? "",
+                        M3uPath = item.M3uPath ?? "",
+                        PostNotes = item.PostNotes ?? "",
                     };
                     _tasks.Add(task);
                     if (status == "queued") _pending.Add(task.TaskId);

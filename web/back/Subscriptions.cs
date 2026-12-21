@@ -26,6 +26,14 @@ class SubscriptionEntry
     public string LastError { get; set; } = "";
     public int LastAdded { get; set; }
     public List<string> SeenUrls { get; set; } = new();
+    public List<string> IncludeKeywords { get; set; } = new();
+    public List<string> ExcludeKeywords { get; set; } = new();
+    public int MinDurationSec { get; set; }
+    public int MaxDurationSec { get; set; }
+    public bool SkipShorts { get; set; }
+    public bool SkipLiveReplay { get; set; }
+    public int MaxPerRun { get; set; } = 50;
+    public string NameTemplate { get; set; } = "";
 
     public SubscriptionEntry Clone() => new()
     {
@@ -44,6 +52,14 @@ class SubscriptionEntry
         LastError = LastError,
         LastAdded = LastAdded,
         SeenUrls = new List<string>(SeenUrls ?? new List<string>()),
+        IncludeKeywords = new List<string>(IncludeKeywords ?? new List<string>()),
+        ExcludeKeywords = new List<string>(ExcludeKeywords ?? new List<string>()),
+        MinDurationSec = MinDurationSec,
+        MaxDurationSec = MaxDurationSec,
+        SkipShorts = SkipShorts,
+        SkipLiveReplay = SkipLiveReplay,
+        MaxPerRun = MaxPerRun,
+        NameTemplate = NameTemplate,
     };
 }
 
@@ -90,6 +106,14 @@ class SubscriptionReq
     public int? IntervalMinutes { get; set; }
     public bool? Enabled { get; set; }
     public bool? RunNow { get; set; }
+    public List<string>? IncludeKeywords { get; set; }
+    public List<string>? ExcludeKeywords { get; set; }
+    public int? MinDurationSec { get; set; }
+    public int? MaxDurationSec { get; set; }
+    public bool? SkipShorts { get; set; }
+    public bool? SkipLiveReplay { get; set; }
+    public int? MaxPerRun { get; set; }
+    public string? NameTemplate { get; set; }
 }
 
 class SubscriptionRunReq
@@ -198,6 +222,51 @@ partial class WebStore
         return Math.Clamp(value, MinSubscriptionInterval, MaxSubscriptionInterval);
     }
 
+    private static List<string> NormalizeKeywordList(IEnumerable<string?>? values)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in values ?? Enumerable.Empty<string?>())
+        {
+            foreach (var piece in Regex.Split(raw ?? "", @"[,，;；\r\n]+"))
+            {
+                var k = Regex.Replace(piece.Trim(), @"\s+", " ");
+                if (k.Length == 0 || !seen.Add(k)) continue;
+                result.Add(k.Length > 60 ? k[..60] : k);
+                if (result.Count >= 50) return result;
+            }
+        }
+        return result;
+    }
+
+    internal static void NormalizeSubscriptionFilters(SubscriptionEntry s)
+    {
+        s.IncludeKeywords = NormalizeKeywordList(s.IncludeKeywords);
+        s.ExcludeKeywords = NormalizeKeywordList(s.ExcludeKeywords);
+        s.MinDurationSec = Math.Clamp(s.MinDurationSec, 0, 7 * 86400);
+        s.MaxDurationSec = Math.Clamp(s.MaxDurationSec, 0, 7 * 86400);
+        s.MaxPerRun = Math.Clamp(s.MaxPerRun <= 0 ? 50 : s.MaxPerRun, 1, 200);
+        s.NameTemplate = (s.NameTemplate ?? "").Trim();
+        if (s.NameTemplate.Length > 200) s.NameTemplate = s.NameTemplate[..200];
+    }
+
+    internal static void ApplySubscriptionFilters(SubscriptionEntry entry, SubscriptionReq req)
+    {
+        if (req.IncludeKeywords is not null) entry.IncludeKeywords = NormalizeKeywordList(req.IncludeKeywords);
+        if (req.ExcludeKeywords is not null) entry.ExcludeKeywords = NormalizeKeywordList(req.ExcludeKeywords);
+        if (req.MinDurationSec is int minDur) entry.MinDurationSec = Math.Clamp(minDur, 0, 7 * 86400);
+        if (req.MaxDurationSec is int maxDur) entry.MaxDurationSec = Math.Clamp(maxDur, 0, 7 * 86400);
+        if (req.SkipShorts is bool skipShorts) entry.SkipShorts = skipShorts;
+        if (req.SkipLiveReplay is bool skipLive) entry.SkipLiveReplay = skipLive;
+        if (req.MaxPerRun is int maxPerRun) entry.MaxPerRun = Math.Clamp(maxPerRun <= 0 ? 50 : maxPerRun, 1, 200);
+        if (req.NameTemplate is not null)
+        {
+            var tpl = req.NameTemplate.Trim();
+            entry.NameTemplate = tpl.Length > 200 ? tpl[..200] : tpl;
+        }
+        NormalizeSubscriptionFilters(entry);
+    }
+
     internal void NormalizeSubscriptionsLocked()
     {
         _data.Subscriptions ??= new List<SubscriptionEntry>();
@@ -217,6 +286,7 @@ partial class WebStore
             s.SeenUrls ??= new List<string>();
             if (s.SeenUrls.Count > MaxSeenUrls)
                 s.SeenUrls.RemoveRange(0, s.SeenUrls.Count - MaxSeenUrls);
+            NormalizeSubscriptionFilters(s);
         }
         _data.ScheduledDownloads ??= new List<ScheduledDownloadEntry>();
         _data.ScheduledDownloads.RemoveAll(s => s is null);
@@ -287,6 +357,7 @@ partial class WebStore
             else if (entry.NextRunAt <= 0) entry.NextRunAt = now + interval * 60000L;
             else if (entry.Enabled) entry.NextRunAt = Math.Min(entry.NextRunAt, now + interval * 60000L);
             entry.SeenUrls ??= new List<string>();
+            ApplySubscriptionFilters(entry, req);
             SaveLocked();
             return entry.Clone();
         }
@@ -435,6 +506,43 @@ partial class WebStore
     }
 }
 
+static class SubscriptionFilter
+{
+    private static readonly Regex ShortsToken = new(@"(^|[\s#])shorts($|[\s#])", RegexOptions.IgnoreCase);
+
+    public static bool Allows(SubscriptionEntry sub, PlaylistItemDto item)
+    {
+        var title = item.Title ?? "";
+        var url = item.Url ?? "";
+        var hay = (title + " " + url).ToLowerInvariant();
+        if (sub.IncludeKeywords is { Count: > 0 } include
+            && !include.Any(k => !string.IsNullOrWhiteSpace(k) && hay.Contains(k.ToLowerInvariant())))
+            return false;
+        if (sub.ExcludeKeywords is { Count: > 0 } exclude
+            && exclude.Any(k => !string.IsNullOrWhiteSpace(k) && hay.Contains(k.ToLowerInvariant())))
+            return false;
+        var duration = Math.Max(0, item.Duration);
+        if (sub.MinDurationSec > 0 && duration < sub.MinDurationSec) return false;
+        if (sub.MaxDurationSec > 0 && duration > sub.MaxDurationSec) return false;
+        if (sub.SkipShorts)
+        {
+            if (url.Contains("/shorts/", StringComparison.OrdinalIgnoreCase)
+                || title.Contains("#shorts", StringComparison.OrdinalIgnoreCase)
+                || ShortsToken.IsMatch(title))
+                return false;
+        }
+        if (sub.SkipLiveReplay)
+        {
+            if (item.LiveReplay) return false;
+            if (hay.Contains("直播回放") || hay.Contains("直播录像")
+                || hay.Contains("live replay") || hay.Contains("live_replay")
+                || hay.Contains("/replay/"))
+                return false;
+        }
+        return true;
+    }
+}
+
 sealed class SubscriptionService : IHostedService, IDisposable
 {
     private readonly WebStore _store;
@@ -532,7 +640,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
                 {
                     if (PlaylistUrls.IsPlaylistUrl(sub.Url))
                     {
-                        var (fetched, fetchError) = await _fetchPlaylist(sub.Url, 50);
+                        var (fetched, fetchError) = await _fetchPlaylist(sub.Url, 100);
                         items = fetched ?? new List<PlaylistItemDto>();
                         error = fetchError;
                     }
@@ -546,7 +654,8 @@ sealed class SubscriptionService : IHostedService, IDisposable
                     error = ex.Message;
                 }
 
-                int added = 0, skipped = 0, failed = 0;
+                int added = 0, skipped = 0, failed = 0, filtered = 0;
+                var maxPerRun = Math.Clamp(sub.MaxPerRun <= 0 ? 50 : sub.MaxPerRun, 1, 200);
                 var newlySeen = new List<string>();
                 var newItems = new List<FeedItem>();
                 if (string.IsNullOrEmpty(error))
@@ -556,10 +665,17 @@ sealed class SubscriptionService : IHostedService, IDisposable
                 }
                 if (string.IsNullOrEmpty(error))
                 {
-                    foreach (var item in items.Take(50))
+                    foreach (var item in items)
                     {
+                        if (added >= maxPerRun) break;
+                        if (item is null) continue;
                         var u = (item.Url ?? "").Trim();
                         if (!IsHttpUrlForService(u)) continue;
+                        if (!SubscriptionFilter.Allows(sub, item))
+                        {
+                            filtered++;
+                            continue;
+                        }
                         var seen = new HashSet<string>(sub.SeenUrls, StringComparer.OrdinalIgnoreCase);
                         foreach (var seenUrl in newlySeen) seen.Add(seenUrl);
                         if (seen.Contains(u)) { skipped++; continue; }
@@ -582,7 +698,9 @@ sealed class SubscriptionService : IHostedService, IDisposable
                                 Kind = kind,
                                 Title = title,
                                 SaveDir = dir,
+                                Uploader = sub.Title,
                                 Source = source,
+                                NameTemplate = sub.NameTemplate,
                             }, dir);
                             newlySeen.Add(u);
                             newItems.Add(new FeedItem
@@ -619,6 +737,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
                     status,
                     added,
                     skipped,
+                    filtered,
                     failed,
                     error = error ?? "",
                 });

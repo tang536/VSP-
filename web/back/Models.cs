@@ -20,12 +20,28 @@ using Microsoft.Extensions.Logging;
 // ---------------- 请求模型 ----------------
 record ParseReq(string Url);
 
-record PlaylistItemDto(string Url, string Title, string Source);
+record PlaylistItemDto(string Url, string Title, string Source, int Duration = 0, bool LiveReplay = false);
+
+record PlaylistChannelDto(string Title, string Uploader, string Avatar, int Total, string Source, string Url, bool HasMore);
+record PlaylistPageResult(List<PlaylistItemDto> Items, int Offset, int Limit, bool HasMore, PlaylistChannelDto? Channel, string NextCursor);
 
 class PlaylistReq
 {
     public string Url { get; set; } = "";
     public int? Limit { get; set; }
+    public int? Offset { get; set; }
+    public string? Cursor { get; set; }
+}
+
+class DanmakuReq
+{
+    public string Url { get; set; } = "";
+}
+
+class TaskPriorityReq
+{
+    public string TaskId { get; set; } = "";
+    public int Priority { get; set; }
 }
 
 class PlaylistDownloadReq
@@ -38,6 +54,9 @@ class PlaylistDownloadReq
     public string? SaveDir { get; set; }
     public string? TitlePrefix { get; set; }
     public string? Uploader { get; set; }
+    public string? NameTemplate { get; set; }
+    public int? Priority { get; set; }
+    public int? SpeedLimitKbps { get; set; }
 }
 
 class SubtitleReq
@@ -91,6 +110,9 @@ class DownloadReq
     public string? MediaId { get; set; }
     public string? Uploader { get; set; }
     public string? Source { get; set; }
+    public string? NameTemplate { get; set; }
+    public int? Priority { get; set; }
+    public int? SpeedLimitKbps { get; set; }
 }
 
 class QuickDownloadReq
@@ -122,6 +144,12 @@ class ConfigUpdateReq
     public bool? SubtitleBg { get; set; }
     public int? SubtitleBottomPct { get; set; }
     public int? QueueMode { get; set; }
+    public string? PostArchiveDir { get; set; }
+    public bool? PostConvertAudio { get; set; }
+    public bool? PostExtractCover { get; set; }
+    public bool? PostWriteNfo { get; set; }
+    public bool? PostWriteM3u { get; set; }
+    public bool? PostCleanupTemp { get; set; }
 }
 
 class SyncHostReq

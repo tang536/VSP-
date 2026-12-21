@@ -221,16 +221,49 @@ def cmd_record(page_url, title, out_dir, proxy="", cookie_file=""):
         time.sleep(0.5)
 
 
-def cmd_playlist(url, limit=200, proxy="", cookie_file=""):
-    """只列条目不下载：桌面端据此把合集逐条加入自己的队列。"""
+def cmd_playlist(url, limit=200, proxy="", cookie_file="", offset=0, cursor=""):
+    """只列条目不下载：桌面端/Web 据此把合集逐条加入自己的队列。"""
     vsp.set_network_options(proxy, cookie_file)
     try:
-        items = vsp.playlist_entries(url, limit)
+        page = vsp.playlist_page(url, limit, offset, cursor)
     except Exception as e:
-        emit({"status": "error", "error": str(e)[:200], "items": []})
+        emit({"status": "error", "error": str(e)[:200], "items": [], "count": 0,
+              "offset": int(offset or 0), "limit": int(limit or 200),
+              "hasMore": False, "channel": {}, "nextCursor": ""})
         return 2
-    emit({"status": "ok", "items": items, "count": len(items)})
+    page["status"] = "ok"
+    emit(page)
     return 0
+
+
+def cmd_danmaku_json(url, proxy="", cookie_file=""):
+    """实时弹幕：返回 B 站弹幕事件 JSON（不落盘）。"""
+    vsp.set_network_options(proxy, cookie_file)
+    try:
+        data = json.loads(vsp.bilibili_danmaku_json(url))
+    except Exception as e:
+        emit({"status": "error", "error": str(e)[:200], "items": [], "count": 0})
+        return 2
+    data["status"] = "ok"
+    emit(data)
+    return 0
+
+
+def cmd_postprocess_stdin():
+    """下载完成后处理：从 stdin 读取 {path, saveDir, options, meta}。"""
+    try:
+        data = _read_stdin_payload()
+        if not isinstance(data, dict):
+            raise Exception("参数格式不正确")
+        result = vsp.postprocess_media(
+            data.get("path") or "", data.get("saveDir") or "",
+            data.get("options") if isinstance(data.get("options"), dict) else {},
+            data.get("meta") if isinstance(data.get("meta"), dict) else {})
+        sys.stdout.write(result)
+        sys.stdout.flush()
+        return 0
+    except Exception as e:
+        return _command_error(e)
 
 
 def cmd_danmaku(url, title, out_dir, name_template="", quality="", uploader="",
@@ -581,7 +614,8 @@ def main(argv):
         sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
                          "download <pageUrl> <formatId> <title> <outDir> "
                          "[limitKBps] [nameTemplate] [id] [uploader] [source] [proxy] [cookieFile] | "
-                         "playlist <url> [limit] [proxy] [cookieFile] | "
+                         "playlist <url> [limit] [proxy] [cookieFile] [offset] [cursor] | "
+                         "danmaku-json <url> [proxy] [cookieFile] | postprocess (JSON via stdin) | "
                          "record <pageUrl> <title> <outDir> [proxy] [cookieFile] | "
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
                          "subtitles <url> <title> <lang> <outDir> [nameTemplate] [quality] [uploader] [id] [source] [proxy] [cookieFile] | "
@@ -611,10 +645,20 @@ def main(argv):
     if cmd == "playlist":
         if len(argv) < 3:
             return 64
-        limit = int(argv[3]) if len(argv) > 3 else 200
+        limit = int(argv[3]) if len(argv) > 3 and argv[3] else 200
         proxy = argv[4] if len(argv) > 4 else ""
         cookie_file = argv[5] if len(argv) > 5 else ""
-        return cmd_playlist(argv[2], limit, proxy, cookie_file)
+        offset = int(argv[6]) if len(argv) > 6 and argv[6] else 0
+        cursor = argv[7] if len(argv) > 7 else ""
+        return cmd_playlist(argv[2], limit, proxy, cookie_file, offset, cursor)
+    if cmd == "danmaku-json":
+        if len(argv) < 3:
+            return 64
+        proxy = argv[3] if len(argv) > 3 else ""
+        cookie_file = argv[4] if len(argv) > 4 else ""
+        return cmd_danmaku_json(argv[2], proxy, cookie_file)
+    if cmd == "postprocess":
+        return cmd_postprocess_stdin()
     if cmd == "record":
         if len(argv) < 5:
             return 64

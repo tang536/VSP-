@@ -43,6 +43,14 @@ type SubscriptionEntry = {
   lastError: string
   lastAdded: number
   seenUrls: string[]
+  includeKeywords?: string[]
+  excludeKeywords?: string[]
+  minDurationSec?: number
+  maxDurationSec?: number
+  skipShorts?: boolean
+  skipLiveReplay?: boolean
+  maxPerRun?: number
+  nameTemplate?: string
 }
 
 type ScheduledEntry = {
@@ -122,6 +130,14 @@ export default function MeNetworkPanel({
   const [subTitle, setSubTitle] = useState('')
   const [subKind, setSubKind] = useState<'video' | 'audio'>('video')
   const [subInterval, setSubInterval] = useState(360)
+  const [subInclude, setSubInclude] = useState('')
+  const [subExclude, setSubExclude] = useState('')
+  const [subMinDur, setSubMinDur] = useState(0)
+  const [subMaxDur, setSubMaxDur] = useState(0)
+  const [subSkipShorts, setSubSkipShorts] = useState(false)
+  const [subSkipLive, setSubSkipLive] = useState(false)
+  const [subMaxPerRun, setSubMaxPerRun] = useState(50)
+  const [subNameTemplate, setSubNameTemplate] = useState('')
   const [subBusy, setSubBusy] = useState('')
   const [subError, setSubError] = useState('')
   const [schedules, setSchedules] = useState<ScheduledEntry[]>([])
@@ -306,6 +322,19 @@ export default function MeNetworkPanel({
     return `上次检查 ${fmtDateTime(s.lastRunAt)} · ${added}`
   }
 
+  function subFilterSummary(s: SubscriptionEntry): string {
+    const parts: string[] = []
+    if (s.includeKeywords?.length) parts.push(`包含：${s.includeKeywords.join('、')}`)
+    if (s.excludeKeywords?.length) parts.push(`排除：${s.excludeKeywords.join('、')}`)
+    if (s.minDurationSec) parts.push(`≥${s.minDurationSec}秒`)
+    if (s.maxDurationSec) parts.push(`≤${s.maxDurationSec}秒`)
+    if (s.skipShorts) parts.push('跳过短视频')
+    if (s.skipLiveReplay) parts.push('跳过直播回放')
+    if (s.maxPerRun && s.maxPerRun !== 50) parts.push(`每次最多 ${s.maxPerRun}`)
+    if (s.nameTemplate) parts.push(`命名：${s.nameTemplate}`)
+    return parts.join(' · ')
+  }
+
   async function onSaveProxy() {
     if (proxySaving) return
     const next = proxyDraft.trim()
@@ -415,12 +444,28 @@ export default function MeNetworkPanel({
           title: subTitle.trim(),
           kind: subKind,
           intervalMinutes: subInterval,
+          includeKeywords: subInclude.split(/[,，;；\s]+/).map(s => s.trim()).filter(Boolean),
+          excludeKeywords: subExclude.split(/[,，;；\s]+/).map(s => s.trim()).filter(Boolean),
+          minDurationSec: Number(subMinDur) || 0,
+          maxDurationSec: Number(subMaxDur) || 0,
+          skipShorts: subSkipShorts,
+          skipLiveReplay: subSkipLive,
+          maxPerRun: Number(subMaxPerRun) || 50,
+          nameTemplate: subNameTemplate.trim(),
         }),
       })
       const data = await readJson(r)
       if (!r.ok) throw new Error(data?.detail || '添加失败')
       setSubUrl('')
       setSubTitle('')
+      setSubInclude('')
+      setSubExclude('')
+      setSubMinDur(0)
+      setSubMaxDur(0)
+      setSubSkipShorts(false)
+      setSubSkipLive(false)
+      setSubMaxPerRun(50)
+      setSubNameTemplate('')
       setToast('已添加订阅，后台会按间隔检查更新')
       await refreshSubscriptions()
     } catch (e: any) {
@@ -473,14 +518,16 @@ export default function MeNetworkPanel({
       if (!r.ok) throw new Error(data?.detail || '检查失败')
       const results = Array.isArray(data) ? data : []
       const added = results.reduce((n: number, item: any) => n + (Number(item?.added) || 0), 0)
+      const filtered = results.reduce((n: number, item: any) => n + (Number(item?.filtered) || 0), 0)
+      const filterNote = filtered > 0 ? `，按规则过滤 ${filtered} 条` : ''
       const errors = results.filter((item: any) => item?.status === 'error')
       if (errors.length > 0) {
         setSubError(String(errors[0]?.error || '部分订阅检查失败'))
-        setToast(`检查完成，新增 ${added} 个任务，${errors.length} 个订阅失败`)
+        setToast(`检查完成，新增 ${added} 个任务${filterNote}，${errors.length} 个订阅失败`)
       } else if (!sub && results.length === 0) {
         setToast('没有到期的订阅')
       } else {
-        setToast(`检查完成，新增 ${added} 个下载任务`)
+        setToast(`检查完成，新增 ${added} 个下载任务${filterNote}`)
       }
       await refreshSubscriptions()
     } catch (e: any) {
@@ -888,8 +935,91 @@ export default function MeNetworkPanel({
             {subBusy === 'add' ? '添加中…' : '添加订阅'}
           </button>
         </div>
+        <details className="sub-filter">
+          <summary>过滤与命名（可选）</summary>
+          <div className="sub-filter-grid">
+            <label>
+              <span>包含关键词</span>
+              <input
+                className="sync-input"
+                placeholder="多个用逗号分隔"
+                value={subInclude}
+                onChange={e => setSubInclude(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>排除关键词</span>
+              <input
+                className="sync-input"
+                placeholder="多个用逗号分隔"
+                value={subExclude}
+                onChange={e => setSubExclude(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>最短时长（秒）</span>
+              <input
+                className="sync-input"
+                type="number"
+                min={0}
+                max={604800}
+                value={subMinDur}
+                onChange={e => setSubMinDur(Number(e.target.value) || 0)}
+              />
+            </label>
+            <label>
+              <span>最长时长（秒）</span>
+              <input
+                className="sync-input"
+                type="number"
+                min={0}
+                max={604800}
+                value={subMaxDur}
+                onChange={e => setSubMaxDur(Number(e.target.value) || 0)}
+              />
+            </label>
+            <label>
+              <span>每次最多新增</span>
+              <input
+                className="sync-input"
+                type="number"
+                min={1}
+                max={200}
+                value={subMaxPerRun}
+                onChange={e => setSubMaxPerRun(Math.min(200, Math.max(1, Number(e.target.value) || 50)))}
+              />
+            </label>
+            <label>
+              <span>命名模板</span>
+              <input
+                className="sync-input"
+                placeholder="留空使用全局模板"
+                value={subNameTemplate}
+                onChange={e => setSubNameTemplate(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="sub-filter-checks">
+            <label>
+              <input
+                type="checkbox"
+                checked={subSkipShorts}
+                onChange={e => setSubSkipShorts(e.target.checked)}
+              />
+              <span>跳过 Shorts 短视频</span>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={subSkipLive}
+                onChange={e => setSubSkipLive(e.target.checked)}
+              />
+              <span>跳过直播回放</span>
+            </label>
+          </div>
+        </details>
         <div className="sync-hint">
-          后台每 30 秒检查到期订阅，自动展开频道 / 合集 / 播放列表，去重后只把新条目加入下载队列。
+          后台每 30 秒检查到期订阅，自动展开频道 / 合集 / 播放列表，按关键词、时长、Shorts / 直播回放和单次上限过滤后，只把新条目加入下载队列。
         </div>
         {subscriptions.length === 0 && <div className="sync-empty">尚未添加订阅。</div>}
         {subscriptions.length > 0 && (
@@ -904,6 +1034,9 @@ export default function MeNetworkPanel({
                     {sub.kind === 'audio' ? '音频' : '视频'} · 每 {fmtInterval(sub.intervalMinutes)}
                     {sub.seenUrls?.length ? ` · 已记录 ${sub.seenUrls.length} 条` : ''}
                   </div>
+                  {subFilterSummary(sub) && (
+                    <div className="sync-device-sub">过滤：{subFilterSummary(sub)}</div>
+                  )}
                   <div className="sync-device-sub">{subStatusText(sub)}</div>
                 </div>
                 <div className="sync-actions">

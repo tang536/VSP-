@@ -1,4 +1,4 @@
-import json, os, random, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib
+import json, os, random, threading, tempfile, shutil, re, time, struct, hashlib, gzip, zlib, base64, subprocess
 import calendar, datetime
 import html as _html
 import urllib.request, urllib.parse, urllib.error, http.client
@@ -1282,6 +1282,31 @@ def _douyin_user_posts_page(sec_uid, cursor, identity):
         "抖音用户主页接口", read_limit=8 * 1024 * 1024)
 
 
+def _douyin_entry_from_item(item):
+    """把抖音作品 JSON 转成合集条目；保留时长/直播回放标记供筛选与展示。"""
+    item_id = str(item.get("aweme_id") or "").strip()
+    title = re.sub(r"\s+", " ", str(item.get("desc") or "")).strip()
+    if not title:
+        title = "抖音作品 " + item_id
+    try:
+        kind = int(item.get("aweme_type") or 0)
+    except Exception:
+        kind = 0
+    has_images = bool(item.get("images")) or kind in (2, 68)
+    url = "https://www.douyin.com/%s/%s" % ("note" if has_images else "video", item_id)
+    duration = 0
+    if not has_images:
+        try:
+            duration = int(round(float((item.get("video") or {}).get("duration") or 0) / 1000.0))
+        except Exception:
+            duration = 0
+    entry = {"url": url, "title": title, "source": "douyin",
+             "duration": max(0, duration)}
+    if kind in (101, 102):
+        entry["liveReplay"] = True
+    return entry
+
+
 def _douyin_user_entries(sec_uid, limit):
     """列出抖音用户主页的公开作品；接口按时间倒序分页，限制由调用方给出。"""
     limit = max(1, int(limit or 1))
@@ -1315,17 +1340,7 @@ def _douyin_user_entries(sec_uid, limit):
                     if not item_id or not item_id.isdigit() or item_id in seen:
                         continue
                     seen.add(item_id)
-                    title = re.sub(r"\s+", " ", str(item.get("desc") or "")).strip()
-                    if not title:
-                        title = "抖音作品 " + item_id
-                    try:
-                        kind = int(item.get("aweme_type") or 0)
-                    except Exception:
-                        kind = 0
-                    has_images = bool(item.get("images")) or kind in (2, 68)
-                    url = "https://www.douyin.com/%s/%s" % (
-                        "note" if has_images else "video", item_id)
-                    out.append({"url": url, "title": title, "source": "douyin"})
+                    out.append(_douyin_entry_from_item(item))
                     added += 1
                     if len(out) >= limit:
                         break
@@ -1340,6 +1355,134 @@ def _douyin_user_entries(sec_uid, limit):
         except Exception as e:
             last = str(e)
     raise Exception("抖音用户主页解析失败：" + last[:160])
+
+
+def _douyin_user_entries_page(sec_uid, limit, offset=0, start_cursor="0", skip=0):
+    """从指定游标/偏移继续列抖音用户作品。
+
+    返回 {"items", "hasMore", "cursor", "skip"}，其中 cursor/skip 指向下一条未读作品。
+    游标翻页被拒时保留已获取的部分与已确认的续页游标；起始页无任何作品时抛错由上层决定是否降级。
+    """
+    limit = max(1, int(limit or 1))
+    offset = max(0, int(offset or 0))
+    skip = max(0, int(skip or 0))
+    cursor = str(start_cursor or "0")
+    last = ""
+    for force in (False, True):
+        try:
+            identity = _douyin_identity("", force=force)
+            out = []
+            seen = set()
+            has_more = False
+            next_cursor, next_skip = "", 0
+            for _page_no in range(80):
+                if len(out) >= limit:
+                    break
+                try:
+                    page = _douyin_user_posts_page(sec_uid, cursor, identity)
+                except Exception:
+                    if out:
+                        break
+                    raise
+                code = page.get("status_code")
+                if code not in (0, None):
+                    if out:
+                        break
+                    msg = page.get("status_msg") or page.get("status_code") or code
+                    raise Exception(str(msg))
+                unique = []
+                for item in page.get("aweme_list") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    item_id = str(item.get("aweme_id") or "").strip()
+                    if not item_id or not item_id.isdigit() or item_id in seen:
+                        continue
+                    seen.add(item_id)
+                    unique.append(item)
+                page_has_more = bool(page.get("has_more"))
+                page_next = str(page.get("max_cursor") or "")
+                pos = min(skip, len(unique))
+                take = unique[pos:pos + max(0, limit - len(out))]
+                for item in take:
+                    out.append(_douyin_entry_from_item(item))
+                consumed = pos + len(take)
+                if consumed < len(unique):
+                    has_more = True
+                    next_cursor, next_skip = cursor, consumed
+                    break
+                if page_has_more and page_next and page_next != cursor:
+                    has_more = True
+                    next_cursor, next_skip = page_next, 0
+                    cursor, skip = page_next, 0
+                    continue
+                has_more = False
+                next_cursor, next_skip = "", 0
+                break
+            if not out and not has_more and offset == 0:
+                raise Exception("抖音用户主页没有可列出的公开作品（可能需要登录或对方已设为私密）")
+            return {"items": out, "hasMore": bool(has_more and next_cursor),
+                    "cursor": str(next_cursor), "skip": int(next_skip)}
+        except Exception as e:
+            last = str(e)
+    raise Exception("抖音用户主页解析失败：" + last[:160])
+
+
+_DOUYIN_USER_META_CACHE = {}
+
+
+def _douyin_user_meta(sec_uid):
+    """从抖音主页 HTML 里尽力取昵称/头像；失败不影响列表本身。"""
+    sec = str(sec_uid or "").strip()
+    meta = {"title": "", "uploader": "", "avatar": "", "source": "douyin",
+            "url": "https://www.douyin.com/user/%s" % urllib.parse.quote(sec, safe="")}
+    if not sec:
+        return meta
+    cached = _DOUYIN_USER_META_CACHE.get(sec)
+    if cached and time.time() - cached[0] < 600:
+        return dict(cached[1])
+    try:
+        url = "https://www.douyin.com/user/%s" % urllib.parse.quote(sec, safe="")
+        jar = _douyin_imported_cookies()
+        _st, raw, _headers = _douyin_http(
+            url, jar=jar, extra={"Referer": "https://www.douyin.com/"},
+            read_limit=512 * 1024)
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+    except Exception:
+        text = ""
+    if text:
+        def _dec(raw_value):
+            try:
+                return json.loads('"' + raw_value + '"')
+            except Exception:
+                return raw_value
+
+        try:
+            m = re.search(r'"nickname"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+            if m:
+                nick = re.sub(r"\s+", " ", str(_dec(m.group(1)) or "")).strip()
+                if nick:
+                    meta["title"] = meta["uploader"] = nick[:80]
+            m = re.search(
+                r'"avatar_(?:thumb|medium|larger)"\s*:\s*\{\s*"url_list"\s*:\s*\[\s*"((?:[^"\\]|\\.)*)"',
+                text)
+            if m:
+                avatar = str(_dec(m.group(1)) or "").strip()
+                if avatar.startswith("//"):
+                    avatar = "https:" + avatar
+                if avatar.lower().startswith(("http://", "https://")):
+                    meta["avatar"] = avatar[:500]
+            if not meta["title"]:
+                m = re.search(r'<meta[^>]+(?:property|name)="og:title"[^>]+content="([^"]+)"', text)
+                if m:
+                    nick = _html.unescape(m.group(1)).strip()
+                    nick = re.sub(r"的抖音主页.*$", "", nick).strip()
+                    if nick:
+                        meta["title"] = meta["uploader"] = nick[:80]
+        except Exception:
+            pass
+    if meta["title"] or meta["avatar"]:
+        _DOUYIN_USER_META_CACHE[sec] = (time.time(), dict(meta))
+    return meta
 
 
 def _douyin_from_detail(detail, item_id, real):
@@ -1870,22 +2013,63 @@ def _bili_space_page(mid, pn, ps, mixin, cookie=""):
     raise Exception("B 站空间投稿读取失败（可能被风控，请稍后重试或导入 Cookie）：" + last)
 
 
-def _bili_space_entries(mid, limit):
-    """列出 UP 主空间投稿视频（按发布时间倒序，最多 limit 条）。"""
+def _parse_bili_length_sec(value):
+    """B 站空间 vlist.length 可能是 'mm:ss' / 'hh:mm:ss' 或秒数。"""
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    parts = [p for p in str(value or "").strip().split(":") if p != ""]
+    try:
+        nums = [int(float(p)) for p in parts]
+    except Exception:
+        return 0
+    if not nums:
+        return 0
+    sec = 0
+    for n in nums:
+        sec = sec * 60 + max(0, n)
+    return sec
+
+
+def _bili_space_entry_from_v(v):
+    bvid = str(v.get("bvid") or "").strip()
+    title = re.sub(r"\s+", " ", _html.unescape(str(v.get("title") or ""))).strip()
+    return {
+        "url": "https://www.bilibili.com/video/" + bvid,
+        "title": title or "B 站视频",
+        "source": "bilibili",
+        "duration": _parse_bili_length_sec(v.get("length")),
+    }
+
+
+def _bili_space_entries_page(mid, limit, offset=0, start_pn=1, skip=0):
+    """从指定页码/页内偏移继续列 UP 主空间投稿。
+
+    返回 {"items", "hasMore", "pn", "skip", "total"}，pn/skip 指向下一条未读投稿。
+    """
     limit = max(1, int(limit or 1))
+    offset = max(0, int(offset or 0))
+    ps = 30
+    pn = max(1, int(start_pn or 1))
+    skip = max(0, int(skip or 0))
     mixin = _bili_wbi_mixin()
     cookie = _bili_space_cookie()
     out = []
     seen = set()
-    ps = 30
-    pn = 1
-    while len(out) < limit and pn <= 100:
+    total = 0
+    has_more = False
+    next_pn, next_skip = pn, skip
+    for _page_no in range(100):
+        if len(out) >= limit or pn > 100:
+            break
         page = _bili_space_page(mid, pn, ps, mixin, cookie)
         data = page.get("data") or {}
         info = data.get("page") or {}
+        try:
+            total = int(info.get("count") or 0)
+        except Exception:
+            total = 0
         vlist = (data.get("list") or {}).get("vlist") or []
-        if not vlist:
-            break
+        unique = []
         for v in vlist:
             if not isinstance(v, dict):
                 continue
@@ -1893,28 +2077,76 @@ def _bili_space_entries(mid, limit):
             if not bvid or bvid in seen:
                 continue
             seen.add(bvid)
-            title = re.sub(r"\s+", " ", _html.unescape(str(v.get("title") or ""))).strip()
-            out.append({
-                "url": "https://www.bilibili.com/video/" + bvid,
-                "title": title or "B 站视频",
-                "source": "bilibili",
-            })
+            unique.append(v)
+        pos = min(skip, len(unique))
+        take = unique[pos:pos + max(0, limit - len(out))]
+        for v in take:
+            out.append(_bili_space_entry_from_v(v))
+        consumed = pos + len(take)
+        if consumed < len(unique):
+            has_more = True
+            next_pn, next_skip = pn, consumed
+            break
+        more = bool(vlist) and len(vlist) >= ps and (
+            (total > 0 and pn * ps < total) or total <= 0)
+        if more and pn < 100:
+            has_more = True
+            next_pn, next_skip = pn + 1, 0
             if len(out) >= limit:
                 break
-        if len(out) >= limit or len(vlist) < ps:
-            break
-        total = 0
-        try:
-            total = int(info.get("count") or 0)
-        except Exception:
-            total = 0
-        if total and pn * ps >= total:
-            break
-        pn += 1
-        time.sleep(0.25)
-    if not out:
+            pn += 1
+            skip = 0
+            time.sleep(0.25)
+            continue
+        has_more = False
+        next_pn, next_skip = 0, 0
+        break
+    if not out and offset == 0 and skip == 0 and not has_more:
         raise Exception("B 站空间里没有找到公开投稿（可能需要登录或对方已隐藏）")
-    return out
+    return {"items": out, "hasMore": bool(has_more and next_pn),
+            "pn": int(next_pn), "skip": int(next_skip), "total": int(total)}
+
+
+def _bili_space_entries(mid, limit):
+    """列出 UP 主空间投稿视频（按发布时间倒序，最多 limit 条）。"""
+    data = _bili_space_entries_page(mid, limit, offset=0, start_pn=1, skip=0)
+    if not data["items"]:
+        raise Exception("B 站空间里没有找到公开投稿（可能需要登录或对方已隐藏）")
+    return data["items"]
+
+
+_BILI_SPACE_META_CACHE = {}
+
+
+def _bili_space_meta(mid):
+    """UP 主昵称/头像（card 接口）；失败返回空字段，不阻塞投稿列表。"""
+    mid = str(mid or "").strip()
+    meta = {"title": "", "uploader": "", "avatar": "", "total": 0, "source": "bilibili",
+            "url": "https://space.bilibili.com/%s" % mid}
+    if not mid:
+        return meta
+    cached = _BILI_SPACE_META_CACHE.get(mid)
+    if cached and time.time() - cached[0] < 600:
+        return dict(cached[1])
+    try:
+        card = _bili_api("/x/web-interface/card", mid=mid)
+        data = card.get("data") or {}
+        info = data.get("card") or {}
+        name = re.sub(r"\s+", " ", _html.unescape(str(info.get("name") or ""))).strip()
+        face = str(info.get("face") or "").strip()
+        if face.startswith("//"):
+            face = "https:" + face
+        if name or face:
+            meta["title"] = meta["uploader"] = name[:80]
+            meta["avatar"] = face[:500]
+            try:
+                meta["total"] = max(0, int(data.get("follower") or 0))
+            except Exception:
+                meta["total"] = 0
+            _BILI_SPACE_META_CACHE[mid] = (time.time(), dict(meta))
+    except Exception:
+        pass
+    return meta
 
 
 def _bili_subtitle_options(bvid, cid):
@@ -2162,6 +2394,313 @@ def download_danmaku(url, title="", out_dir="", name_template="", quality="",
     return json.dumps({"path": path, "name": name, "count": count,
                        "title": real_title, "cid": cid, "page": page_no},
                       ensure_ascii=False)
+
+
+def danmaku_events(xml_text, max_items=20000):
+    """把 B 站弹幕 XML 转成播放器可实时叠加的事件列表。"""
+    events = []
+    for m in _DM_LINE_RE.finditer(xml_text or ""):
+        parts = (m.group(1) or "").split(",")
+        if len(parts) < 4:
+            continue
+        try:
+            start = float(parts[0])
+        except Exception:
+            continue
+        try:
+            mode = int(float(parts[1] or 1))
+        except Exception:
+            mode = 1
+        try:
+            color = int(parts[3]) & 0xFFFFFF
+        except Exception:
+            color = 0xFFFFFF
+        text = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2) or "")).strip()
+        text = text.replace("\r", " ").replace("\n", " ").strip()
+        if not text:
+            continue
+        events.append({"time": round(max(0.0, start), 3), "text": text[:200],
+                       "mode": mode, "color": color})
+    events.sort(key=lambda e: e["time"])
+    return events[:max(1, int(max_items or 20000))]
+
+
+def bilibili_danmaku_json(url, max_items=5000):
+    """读取 B 站视频弹幕并返回 JSON（不落盘），供播放器实时弹幕叠加。"""
+    bvid, cid, real_title, _pages, page_no = _bili_cid_for(url)
+    xml = _bili_danmaku_xml(cid)
+    if "<d " not in xml:
+        raise Exception("该视频没有可下载的弹幕")
+    events = danmaku_events(xml, max_items=max_items)
+    return json.dumps({
+        "title": real_title, "cid": int(cid), "page": int(page_no),
+        "count": len(events), "items": events,
+    }, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 下载后处理
+
+def _ffmpeg_exe():
+    cand = str(os.environ.get("VSP_FFMPEG") or "").strip()
+    if cand and os.path.isfile(cand):
+        return cand
+    for name in (cand or "ffmpeg", "ffmpeg"):
+        try:
+            found = shutil.which(name)
+            if found:
+                return found
+        except Exception:
+            pass
+    return ""
+
+
+def _run_ffmpeg(args, timeout=1800):
+    exe = _ffmpeg_exe()
+    if not exe:
+        return False, "未找到 ffmpeg，已跳过"
+    try:
+        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.run([exe] + list(args), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=timeout,
+                              creationflags=creation)
+        if proc.returncode == 0:
+            return True, ""
+        lines = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        return False, (lines[-1][:160] if lines else "ffmpeg 退出码 %d" % proc.returncode)
+    except Exception as e:
+        return False, str(e)[:160]
+
+
+def _unique_fs_path(path):
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    index = 2
+    while os.path.exists("%s (%d)%s" % (stem, index, ext)):
+        index += 1
+    return "%s (%d)%s" % (stem, index, ext)
+
+
+def cleanup_download_temp(save_dir, age_hours=24):
+    """清理保存目录里遗留的 .part / .ytdl / .tmp 临时文件，只删超过指定时间的。"""
+    removed = 0
+    root_dir = str(save_dir or "").strip()
+    cutoff = time.time() - max(0.0, float(age_hours or 0)) * 3600
+    if root_dir and os.path.isdir(root_dir):
+        for root, _dirs, files in os.walk(root_dir):
+            for name in files:
+                if not name.lower().endswith((".part", ".ytdl", ".tmp")):
+                    continue
+                fp = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(fp) <= cutoff:
+                        os.remove(fp)
+                        removed += 1
+                except Exception:
+                    pass
+    try:
+        cleanup_temp_artifacts(age_hours)
+    except Exception:
+        pass
+    return removed
+
+
+def _write_nfo_file(path, meta, media_path):
+    def esc(value):
+        return _html.escape(str(value or ""), quote=True)
+
+    title = str(meta.get("title") or os.path.splitext(os.path.basename(media_path))[0])
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        "<movie>",
+        "  <title>%s</title>" % esc(title),
+        "  <source>%s</source>" % esc(meta.get("source") or ""),
+        "  <uploader>%s</uploader>" % esc(meta.get("uploader") or ""),
+        "  <originalurl>%s</originalurl>" % esc(meta.get("url") or ""),
+        "  <plot>%s</plot>" % esc(meta.get("description") or ""),
+        "  <dateadded>%s</dateadded>" % esc(meta.get("date") or time.strftime("%Y-%m-%d")),
+        "  <duration>%s</duration>" % esc(int(float(meta.get("duration") or 0))),
+        "  <filename>%s</filename>" % esc(os.path.basename(media_path)),
+        "</movie>",
+    ]
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        return True
+    except Exception:
+        return False
+
+
+def _append_m3u_entry(m3u_path, media_path, title="", duration=0):
+    m3u = os.path.abspath(m3u_path)
+    try:
+        os.makedirs(os.path.dirname(m3u), exist_ok=True)
+        entries = []
+        if os.path.isfile(m3u):
+            with open(m3u, "r", encoding="utf-8-sig", errors="replace") as f:
+                entries = [line.rstrip("\r\n") for line in f if line.strip()]
+        if not entries or not entries[0].startswith("#EXTM3U"):
+            entries.insert(0, "#EXTM3U")
+        media_abs = os.path.abspath(media_path)
+        if media_abs not in entries:
+            label = (title or os.path.basename(media_abs)).replace("\n", " ").strip()
+            try:
+                dur = max(0, int(float(duration or 0)))
+            except Exception:
+                dur = 0
+            entries.append("#EXTINF:%d,%s" % (dur, label))
+            entries.append(media_abs)
+            tmp = m3u + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("\n".join(entries) + "\n")
+            os.replace(tmp, m3u)
+        return m3u
+    except Exception:
+        return ""
+
+
+def postprocess_media(path, save_dir="", options=None, meta=None):
+    """下载完成后的纯本地后处理，返回 JSON 字符串。
+
+    支持：归档移动（archiveDir）、转音频（convertAudio）、提取封面（extractCover）、
+    生成 Kodi NFO（writeNfo）、追加 M3U 播放列表（writeM3u）、清理临时文件（cleanupTemp）。
+    缺少 ffmpeg 时自动跳过需要转码的步骤并写入 notes，不阻塞已完成的任务。
+    """
+    opts = options if isinstance(options, dict) else {}
+    info = meta if isinstance(meta, dict) else {}
+    src = os.path.abspath(str(path or ""))
+    root_dir = os.path.abspath(str(save_dir or os.path.dirname(src) or "."))
+    result = {
+        "ok": False, "sourcePath": src, "path": src, "finalPath": src,
+        "audioPath": "", "coverPath": "", "nfoPath": "", "m3uPath": "",
+        "archived": False, "actions": [], "notes": [], "error": "",
+    }
+    if not src or not os.path.isfile(src):
+        result["error"] = "文件不存在，无法后处理"
+        return json.dumps(result, ensure_ascii=False)
+    result["ok"] = True
+    current = src
+    stem = os.path.splitext(os.path.basename(current))[0]
+
+    def log_note(msg):
+        if msg and msg not in result["notes"]:
+            result["notes"].append(msg)
+
+    # 1) 自动归档：保留相对保存目录的模板子目录结构
+    archive_dir = str(opts.get("archiveDir") or "").strip()
+    if archive_dir:
+        try:
+            archive_abs = os.path.abspath(archive_dir)
+            rel = os.path.relpath(current, root_dir)
+            if rel.startswith(".."):
+                rel = os.path.basename(current)
+            dest = os.path.abspath(os.path.join(archive_abs, rel))
+            if os.path.commonpath([archive_abs, os.path.dirname(dest)]) != archive_abs:
+                raise Exception("非法的归档路径")
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            dest = _unique_fs_path(dest)
+            if os.path.abspath(dest) != os.path.abspath(current):
+                shutil.move(current, dest)
+                current = dest
+                result["archived"] = True
+                result["actions"].append("archive")
+        except Exception as e:
+            log_note("归档失败：" + str(e)[:120])
+
+    result["finalPath"] = current
+    result["path"] = current
+    ext = os.path.splitext(current)[1].lower()
+    title = str(info.get("title") or stem).strip() or stem
+    audio_exts = (".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav", ".ogg", ".m4b", ".aiff")
+    is_video = ext in VIDEO_AUDIO_EXTS and ext not in audio_exts
+
+    # 2) 转音频
+    if opts.get("convertAudio"):
+        if ext in audio_exts:
+            result["audioPath"] = current
+            log_note("源文件已是音频，跳过转音频")
+        elif not _ffmpeg_exe():
+            log_note("未找到 ffmpeg，跳过转音频")
+        else:
+            base_no_ext = os.path.splitext(current)[0]
+            out_mp3 = _unique_fs_path(base_no_ext + ".mp3")
+            ok, err = _run_ffmpeg(["-y", "-i", current, "-vn", "-c:a", "libmp3lame", "-q:a", "2", out_mp3])
+            if ok and os.path.isfile(out_mp3) and os.path.getsize(out_mp3) > 0:
+                result["audioPath"] = out_mp3
+                result["actions"].append("audio")
+            else:
+                try:
+                    if os.path.exists(out_mp3):
+                        os.remove(out_mp3)
+                except Exception:
+                    pass
+                out_m4a = _unique_fs_path(base_no_ext + ".m4a")
+                ok2, err2 = _run_ffmpeg(["-y", "-i", current, "-vn", "-c:a", "aac", "-b:a", "192k", out_m4a])
+                if ok2 and os.path.isfile(out_m4a) and os.path.getsize(out_m4a) > 0:
+                    result["audioPath"] = out_m4a
+                    result["actions"].append("audio")
+                else:
+                    log_note("转音频失败：" + (err2 or err or "ffmpeg 执行失败")[:120])
+
+    # 3) 提取封面
+    if opts.get("extractCover"):
+        if not _ffmpeg_exe():
+            log_note("未找到 ffmpeg，跳过提取封面")
+        else:
+            cover_out = _unique_fs_path(os.path.splitext(current)[0] + ".cover.jpg")
+            ok, err = _run_ffmpeg(["-y", "-i", current, "-an", "-vcodec", "copy", "-frames:v", "1", cover_out])
+            if not ok or not os.path.isfile(cover_out) or os.path.getsize(cover_out) == 0:
+                try:
+                    if os.path.exists(cover_out):
+                        os.remove(cover_out)
+                except Exception:
+                    pass
+                if is_video:
+                    ok, err = _run_ffmpeg(["-y", "-ss", "1", "-i", current, "-an", "-frames:v", "1", cover_out])
+                else:
+                    ok = False
+            if ok and os.path.isfile(cover_out) and os.path.getsize(cover_out) > 0:
+                result["coverPath"] = cover_out
+                result["actions"].append("cover")
+            else:
+                log_note("提取封面失败：" + (err or "没有可用封面")[:120])
+
+    # 4) NFO 元数据
+    if opts.get("writeNfo"):
+        nfo = os.path.splitext(current)[0] + ".nfo"
+        meta = dict(info)
+        meta.setdefault("title", title)
+        meta.setdefault("uploader", "")
+        meta.setdefault("source", "")
+        meta.setdefault("url", "")
+        if _write_nfo_file(nfo, meta, current):
+            result["nfoPath"] = nfo
+            result["actions"].append("nfo")
+        else:
+            log_note("写入 NFO 失败")
+
+    # 5) M3U 播放列表
+    if opts.get("writeM3u"):
+        m3u_path = str(opts.get("m3uPath") or "").strip() or os.path.join(root_dir, "播放列表.m3u")
+        written = _append_m3u_entry(m3u_path, current, title, info.get("duration") or 0)
+        if written:
+            result["m3uPath"] = written
+            result["actions"].append("m3u")
+        else:
+            log_note("写入 M3U 失败")
+
+    # 6) 清理超过 24 小时的临时分片/临时文件
+    if opts.get("cleanupTemp"):
+        try:
+            age = float(opts.get("cleanupAgeHours") or 24)
+        except Exception:
+            age = 24.0
+        removed = cleanup_download_temp(root_dir, age)
+        if removed > 0:
+            result["actions"].append("cleanup")
+            log_note("已清理 %d 个临时文件" % removed)
+
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _srt_timestamp(seconds):
@@ -2836,38 +3375,142 @@ def parse(url):
     return finish(json.dumps(data, ensure_ascii=False))
 
 
-def playlist_entries(url, limit=200):
-    """列出播放列表 / 合集 / B 站多 P 的条目；单条视频返回自身。
+def _page_cursor_encode(obj):
+    try:
+        raw = json.dumps(obj or {}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    except Exception:
+        return ""
 
-    只做扁平提取（extract_flat），不解析每个条目的清晰度，几十条也能很快返回。
+
+def _page_cursor_decode(text):
+    s = str(text or "").strip()
+    if not s:
+        return {}
+    try:
+        s += "=" * (-len(s) % 4)
+        raw = base64.urlsafe_b64decode(s.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def playlist_page(url, limit=200, offset=0, cursor="", include_channel=True):
+    """播放列表 / 合集 / 频道 / UP 主主页的分页读取。
+
+    返回 {"items", "count", "offset", "limit", "hasMore", "channel", "nextCursor"}。
+    offset 是绝对偏移；cursor 是上次返回的不透明 nextCursor，可避免重复请求前几页。
     """
     url = _first_url(url)
     if not url.lower().startswith(("http://", "https://")):
         raise Exception("请输入完整的 http(s) 链接")
     real = _resolve_short(url) or url
     limit = max(1, min(int(limit or 200), 500))
-    out = []
-    seen = set()
+    try:
+        offset = max(0, int(offset or 0))
+    except Exception:
+        offset = 0
+    cursor = str(cursor or "").strip()
+    token = _page_cursor_decode(cursor)
+    used_cursor = bool(cursor) and bool(token)
 
-    def add(u, title, source):
-        u = (u or "").strip()
-        if not u or u in seen:
-            return
-        seen.add(u)
-        out.append({"url": u, "title": (title or "").strip(), "source": source})
+    def finish(items, has_more, next_token_obj, channel, abs_off):
+        next_cursor = _page_cursor_encode(next_token_obj) if (has_more and next_token_obj) else ""
+        more = bool(has_more and next_cursor)
+        if include_channel:
+            ch = dict(channel or {})
+            ch["source"] = ch.get("source") or ("channel" if _looks_channel_url(real) else "playlist")
+            ch["url"] = ch.get("url") or real
+            ch["hasMore"] = more
+            ch["count"] = len(items)
+        else:
+            ch = {}
+        return {
+            "items": items,
+            "count": len(items),
+            "offset": int(abs_off),
+            "limit": int(limit),
+            "hasMore": more,
+            "channel": ch,
+            "nextCursor": next_cursor,
+        }
 
-    # B 站 UP 主空间：WBI 接口分页列出投稿；抖音用户主页：签名接口分页列出作品。
+    # B 站 UP 主空间：WBI 接口分页列出投稿。
     if _host_is(real, "bilibili.com", "b23.tv"):
         mid = _bili_space_mid(real)
         if mid:
-            return _bili_space_entries(mid, limit)
+            tok = token if (used_cursor and token.get("k") == "bilibili"
+                            and str(token.get("mid") or "") == mid) else {}
+            if not cursor and offset == 0 and not include_channel:
+                items = _bili_space_entries(mid, limit)
+                has_more = len(items) >= limit
+                next_obj = {"k": "bilibili", "mid": mid, "abs": len(items)} if has_more else {}
+                return finish(items, has_more, next_obj, {}, 0)
+            if tok.get("pn") is not None and int(tok.get("pn") or 0) > 0:
+                start_pn = int(tok.get("pn") or 1)
+                skip = max(0, int(tok.get("skip") or 0))
+                abs_off = max(0, int(tok.get("abs") if tok.get("abs") is not None else offset))
+            else:
+                abs_off = max(0, int(tok.get("abs"))) if tok.get("abs") is not None else offset
+                start_pn = abs_off // 30 + 1
+                skip = abs_off % 30
+            page_data = _bili_space_entries_page(mid, limit, abs_off, start_pn, skip)
+            items = page_data["items"]
+            has_more = page_data["hasMore"]
+            nxt = {}
+            if has_more:
+                nxt = {"k": "bilibili", "mid": mid, "pn": page_data["pn"],
+                       "skip": page_data["skip"], "abs": abs_off + len(items)}
+            total = int(page_data.get("total") or 0)
+            channel = {"title": "", "uploader": "", "avatar": "", "total": total,
+                       "source": "bilibili",
+                       "url": "https://space.bilibili.com/%s" % mid}
+            if include_channel:
+                meta = _bili_space_meta(mid)
+                channel["title"] = channel["uploader"] = str(meta.get("title") or "")
+                channel["avatar"] = str(meta.get("avatar") or "")
+                if not total:
+                    channel["total"] = int(meta.get("total") or 0)
+            return finish(items, has_more, nxt, channel, abs_off)
+
+    # 抖音用户主页：签名接口分页列出作品。
     if _host_is(real, "douyin.com", "iesdouyin.com"):
         parsed = urllib.parse.urlparse(real)
         if re.search(r"/(?:share/)?user/[^/?#]+", parsed.path or "", re.I):
             sec_uid = _douyin_user_sec_uid(real)
             if not sec_uid:
                 raise Exception("抖音个人主页链接缺少用户 ID（/user/self 需要登录 Cookie，请改用对方主页链接）")
-            return _douyin_user_entries(sec_uid, limit)
+            tok = token if (used_cursor and token.get("k") == "douyin"
+                            and str(token.get("sec") or "") == sec_uid) else {}
+            if not cursor and offset == 0 and not include_channel:
+                items = _douyin_user_entries(sec_uid, limit)
+                has_more = len(items) >= limit
+                next_obj = {"k": "douyin", "sec": sec_uid, "abs": len(items)} if has_more else {}
+                return finish(items, has_more, next_obj, {}, 0)
+            if tok.get("c"):
+                start_cursor = str(tok.get("c") or "0")
+                skip = max(0, int(tok.get("skip") or 0))
+                abs_off = max(0, int(tok.get("abs") if tok.get("abs") is not None else offset))
+            else:
+                abs_off = max(0, int(tok.get("abs"))) if tok.get("abs") is not None else offset
+                start_cursor = "0"
+                skip = abs_off
+            page_data = _douyin_user_entries_page(sec_uid, limit, abs_off, start_cursor, skip)
+            items = page_data["items"]
+            has_more = page_data["hasMore"]
+            nxt = {}
+            if has_more:
+                nxt = {"k": "douyin", "sec": sec_uid, "c": page_data["cursor"],
+                       "skip": page_data["skip"], "abs": abs_off + len(items)}
+            channel = {"title": "", "uploader": "", "avatar": "", "total": 0,
+                       "source": "douyin",
+                       "url": "https://www.douyin.com/user/%s" % urllib.parse.quote(sec_uid, safe="")}
+            if include_channel:
+                meta = _douyin_user_meta(sec_uid)
+                channel["title"] = channel["uploader"] = str(meta.get("title") or "")
+                channel["avatar"] = str(meta.get("avatar") or "")
+            return finish(items, has_more, nxt, channel, abs_off)
 
     # B 站多 P 视频：yt-dlp 有时会当成单条视频，这里直接按 pages 展开。
     if _host_is(real, "bilibili.com", "b23.tv"):
@@ -2881,17 +3524,43 @@ def playlist_entries(url, limit=200):
                 pages = vd.get("pages") or []
                 if len(pages) > 1:
                     base_title = vd.get("title") or "B 站视频"
-                    for p in pages[:limit]:
-                        page_no = p.get("page") or (len(out) + 1)
+                    if used_cursor and token.get("k") == "bili-pages":
+                        abs_off = max(0, int(token.get("abs") if token.get("abs") is not None else offset))
+                    else:
+                        abs_off = offset
+                    window = pages[abs_off:abs_off + limit]
+                    items = []
+                    for idx, p in enumerate(window, start=abs_off + 1):
+                        page_no = p.get("page") or idx
                         part = (p.get("part") or "").strip()
-                        add("https://www.bilibili.com/video/%s?p=%d" % (bvid, page_no),
-                            (base_title + " P%d" % page_no + (" " + part if part else "")),
-                            "bilibili")
-                    return out
+                        items.append({
+                            "url": "https://www.bilibili.com/video/%s?p=%d" % (bvid, page_no),
+                            "title": (base_title + " P%d" % page_no + (" " + part if part else "")),
+                            "source": "bilibili",
+                            "duration": max(0, int(p.get("duration") or 0)),
+                        })
+                    has_more = abs_off + len(window) < len(pages)
+                    nxt = {"k": "bili-pages", "bvid": bvid,
+                           "abs": abs_off + len(window)} if has_more else {}
+                    owner = vd.get("owner") or {}
+                    face = str(owner.get("face") or "")
+                    if face.startswith("//"):
+                        face = "https:" + face
+                    channel = {"title": base_title, "uploader": str(owner.get("name") or ""),
+                               "avatar": face, "total": len(pages), "source": "bilibili",
+                               "url": real}
+                    return finish(items, has_more, nxt, channel, abs_off)
         except Exception:
             pass
 
     source = "channel" if _looks_channel_url(real) else "playlist"
+    if used_cursor and token.get("k") == "generic" and token.get("abs") is not None:
+        abs_off = max(0, int(token.get("abs")))
+    else:
+        abs_off = offset
+    need = abs_off + limit + 1
+    out = []
+    seen = set()
 
     def entry_url(e):
         u = (e.get("webpage_url") or e.get("url") or "").strip()
@@ -2909,7 +3578,7 @@ def playlist_entries(url, limit=200):
 
     def collect(entries, depth=0):
         for e in entries or []:
-            if len(out) >= limit:
+            if len(out) >= need:
                 return
             if not isinstance(e, dict):
                 continue
@@ -2918,7 +3587,20 @@ def playlist_entries(url, limit=200):
                 # 频道首页可能先返回 Tab / 合集列表，再嵌套真正的视频条目。
                 collect(sub, depth + 1)
                 continue
-            add(entry_url(e), e.get("title") or e.get("fulltitle") or "", source)
+            u = entry_url(e)
+            if not u or u in seen:
+                continue
+            seen.add(u)
+            try:
+                dur = max(0, int(float(e.get("duration") or 0)))
+            except Exception:
+                dur = 0
+            out.append({
+                "url": u,
+                "title": str(e.get("title") or e.get("fulltitle") or "").strip(),
+                "source": source,
+                "duration": dur,
+            })
 
     info = None
     try:
@@ -2928,14 +3610,53 @@ def playlist_entries(url, limit=200):
         info = None
     collect((info or {}).get("entries"))
     if not out:
-        add((info or {}).get("webpage_url") or real,
-            (info or {}).get("title") or "", "single")
-    return out
+        single_url = (info or {}).get("webpage_url") or real
+        try:
+            single_dur = max(0, int(float((info or {}).get("duration") or 0)))
+        except Exception:
+            single_dur = 0
+        out.append({
+            "url": single_url,
+            "title": str((info or {}).get("title") or "").strip(),
+            "source": "single",
+            "duration": single_dur,
+        })
+    total_entries = len(out)
+    window = out[abs_off:abs_off + limit]
+    has_more = abs_off + len(window) < total_entries
+    nxt = {"k": "generic", "abs": abs_off + len(window)} if has_more else {}
+    title = str((info or {}).get("title") or "").strip()
+    uploader = str((info or {}).get("uploader") or (info or {}).get("channel")
+                   or (info or {}).get("creator") or "").strip()
+    try:
+        total = int((info or {}).get("playlist_count") or 0)
+    except Exception:
+        total = 0
+    if not total:
+        total = total_entries
+    channel = {"title": title, "uploader": uploader, "avatar": "", "total": total,
+               "source": source, "url": real}
+    return finish(window, has_more, nxt, channel, abs_off)
+
+
+def playlist_entries(url, limit=200):
+    """列出播放列表 / 合集 / B 站多 P 的条目；单条视频返回自身。
+
+    只做扁平提取（extract_flat），不解析每个条目的清晰度，几十条也能很快返回。
+    需要分页/主页昵称头像时用 playlist_page。
+    """
+    return playlist_page(url, limit=limit, offset=0, cursor="", include_channel=False)["items"]
 
 
 def playlist_entries_json(url, limit=200):
     """给 Java / CLI 用的 JSON 包装：Python list 直接 toString 出来的不是 JSON。"""
     return json.dumps(playlist_entries(url, limit), ensure_ascii=False)
+
+
+def playlist_page_json(url, limit=200, offset=0, cursor=""):
+    """分页合集 JSON（含 count/offset/limit/hasMore/channel/nextCursor），给 Web/CLI 用。"""
+    return json.dumps(playlist_page(url, limit, offset, cursor, include_channel=True),
+                      ensure_ascii=False)
 
 
 def _queue_playlist_items(items, title_prefix="", audio_only=False):
@@ -5840,6 +6561,105 @@ class _AutomationFileLock:
         return False
 
 
+def _keyword_list(value):
+    """订阅关键词：支持字符串（逗号/分号/换行分隔）或数组，去空去重限长。"""
+    if isinstance(value, str):
+        raw = re.split(r"[,，;；\r\n]+", value)
+    elif isinstance(value, (list, tuple)):
+        raw = []
+        for v in value:
+            raw.extend(re.split(r"[,，;；\r\n]+", str(v or "")))
+    else:
+        raw = []
+    out = []
+    seen = set()
+    for item in raw:
+        k = re.sub(r"\s+", " ", str(item or "")).strip()
+        if not k:
+            continue
+        low = k.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        out.append(k[:60])
+        if len(out) >= 50:
+            break
+    return out
+
+
+def _normalize_subscription_filters(entry, source=None, only_present=False):
+    """规范化订阅过滤/后处理相关字段；only_present 用于更新时只改传入的字段。"""
+    src = source if isinstance(source, dict) else entry
+
+    def present(key):
+        return (not only_present) or (key in src)
+
+    if present("includeKeywords"):
+        entry["includeKeywords"] = _keyword_list(src.get("includeKeywords"))
+    if present("excludeKeywords"):
+        entry["excludeKeywords"] = _keyword_list(src.get("excludeKeywords"))
+    if present("minDurationSec"):
+        entry["minDurationSec"] = max(0, min(7 * 86400, _as_int(src.get("minDurationSec"), 0)))
+    if present("maxDurationSec"):
+        entry["maxDurationSec"] = max(0, min(7 * 86400, _as_int(src.get("maxDurationSec"), 0)))
+    if present("skipShorts"):
+        v = src.get("skipShorts")
+        entry["skipShorts"] = v if isinstance(v, bool) else _truthy(v)
+    if present("skipLiveReplay"):
+        v = src.get("skipLiveReplay")
+        entry["skipLiveReplay"] = v if isinstance(v, bool) else _truthy(v)
+    if present("maxPerRun"):
+        n = _as_int(src.get("maxPerRun"), 0)
+        entry["maxPerRun"] = max(1, min(200, n if n > 0 else 50))
+    if present("nameTemplate"):
+        entry["nameTemplate"] = str(src.get("nameTemplate") or "").strip()[:200]
+    return entry
+
+
+def _subscription_item_allowed(sub, item):
+    """按订阅过滤条件判断一条合集条目是否应下载。"""
+    if not isinstance(item, dict):
+        return False
+    if not isinstance(sub, dict):
+        return True
+    title = str(item.get("title") or "")
+    url = str(item.get("url") or "")
+    hay = (title + " " + url).lower()
+    include = _keyword_list(sub.get("includeKeywords"))
+    if include and not any(k.lower() in hay for k in include):
+        return False
+    exclude = _keyword_list(sub.get("excludeKeywords"))
+    if exclude and any(k.lower() in hay for k in exclude):
+        return False
+    try:
+        duration = int(float(item.get("duration") or 0))
+    except Exception:
+        duration = 0
+    try:
+        min_sec = max(0, int(sub.get("minDurationSec") or 0))
+    except Exception:
+        min_sec = 0
+    try:
+        max_sec = max(0, int(sub.get("maxDurationSec") or 0))
+    except Exception:
+        max_sec = 0
+    if min_sec > 0 and duration < min_sec:
+        return False
+    if max_sec > 0 and duration > max_sec:
+        return False
+    if _truthy(sub.get("skipShorts")):
+        low_title = title.lower()
+        if ("/shorts/" in url.lower() or "#shorts" in low_title
+                or re.search(r"(^|[\s#])shorts($|[\s#])", low_title)):
+            return False
+    if _truthy(sub.get("skipLiveReplay")):
+        if item.get("liveReplay"):
+            return False
+        if any(k in hay for k in ("直播回放", "直播录像", "live replay", "live_replay", "/replay/")):
+            return False
+    return True
+
+
 def _normalize_subscription(entry):
     if not isinstance(entry, dict):
         return None
@@ -5854,6 +6674,7 @@ def _normalize_subscription(entry):
     if isinstance(enabled, str):
         enabled = _truthy(enabled)
     e["enabled"] = True if enabled is None else bool(enabled)
+    _normalize_subscription_filters(e)
     for key in ("createdAt", "nextRunAt", "lastRunAt"):
         e[key] = _as_int(e.get(key), 0)
     updated_at = _as_int(e.get("updatedAt"), 0)
@@ -6310,6 +7131,7 @@ def upsert_subscription(req):
                 "nextRunAt": now if run_now else now + interval * 60000,
                 "seenUrls": [],
             })
+            _normalize_subscription_filters(entry, data, only_present=True)
             subs.append(entry)
         else:
             entry["updatedAt"] = max(now, _as_int(entry.get("updatedAt"), 0) + 1)
@@ -6320,6 +7142,7 @@ def upsert_subscription(req):
             entry["intervalMinutes"] = interval
             if enabled is not None:
                 entry["enabled"] = enabled
+            _normalize_subscription_filters(entry, data, only_present=True)
             if run_now:
                 entry["nextRunAt"] = now
             elif _as_int(entry.get("nextRunAt"), 0) <= 0:
@@ -6583,16 +7406,26 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
         except Exception as exc:
             error = str(exc)[:300]
 
-    added = skipped = failed = 0
+    added = skipped = failed = filtered = 0
     newly_seen = []
     new_jobs = []
     seen = {str(u).strip().lower() for u in (sub.get("seenUrls") or []) if str(u).strip()}
+    try:
+        max_per_run = int(sub.get("maxPerRun") or 50)
+    except Exception:
+        max_per_run = 50
+    max_per_run = max(1, min(200, max_per_run))
     if not error:
         for item in items[:50]:
             if not isinstance(item, dict):
                 continue
+            if added >= max_per_run:
+                break
             u = str(item.get("url") or "").strip()
             if not _is_http_url(u):
+                continue
+            if not _subscription_item_allowed(sub, item):
+                filtered += 1
                 continue
             ul = u.lower()
             if ul in seen:
@@ -6616,6 +7449,8 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
                 "source": source,
                 "subscriptionId": str(sub.get("id") or ""),
                 "scheduleId": "",
+                "nameTemplate": str(sub.get("nameTemplate") or ""),
+                "uploader": str(sub.get("title") or ""),
                 "createdAt": now,
             }
             new_jobs.append(job)
@@ -6633,6 +7468,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
         "status": status,
         "added": added,
         "skipped": skipped,
+        "filtered": filtered,
         "failed": failed,
         "error": error,
         "jobIds": job_ids,

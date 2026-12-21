@@ -172,10 +172,20 @@ public sealed class PythonEngine
         }
     }
 
-    /// <summary>读取播放列表 / 合集条目，不解析每个条目的清晰度。</summary>
+    /// <summary>读取播放列表 / 合集条目，不解析每个条目的清晰度；offset/cursor 用于加载更多。</summary>
     public Task<string> PlaylistAsync(string url, CancellationToken ct, int limit = 200,
-                                      string proxy = "", string cookieFile = "") =>
-        RunJsonCommandAsync(["playlist", url, limit.ToString(), proxy, cookieFile], ct, 120);
+                                      string proxy = "", string cookieFile = "",
+                                      int offset = 0, string cursor = "") =>
+        RunJsonCommandAsync(["playlist", url, limit.ToString(), proxy, cookieFile,
+                             Math.Max(0, offset).ToString(), cursor ?? ""], ct, 120);
+
+    /// <summary>读取 B 站视频实时弹幕事件（按时间排序，不落盘）。</summary>
+    public Task<string> DanmakuJsonAsync(string url, string proxy, string cookieFile, CancellationToken ct) =>
+        RunJsonCommandAsync(["danmaku-json", url, proxy ?? "", cookieFile ?? ""], ct, 120);
+
+    /// <summary>下载完成后处理：归档 / 转音频 / 封面 / NFO / M3U / 清理临时文件。</summary>
+    public Task<string> PostprocessAsync(string payloadJson, CancellationToken ct = default) =>
+        Task.Run(() => RunJsonCommandSync(["postprocess"], 1800, payloadJson ?? "{}"), ct);
 
     /// <summary>下载 B 站弹幕并转成 ASS 字幕，返回落盘路径的 JSON。</summary>
     public Task<string> DanmakuAsync(string url, string title, string dir, string nameTemplate,
