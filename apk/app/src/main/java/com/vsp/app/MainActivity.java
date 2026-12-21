@@ -11452,7 +11452,7 @@ public class MainActivity extends Activity {
             String why = "";
             try {
                 String raw = py.getModule("vsp")
-                        .callAttr("playlist_entries_json", pageUrl, 100).toString();
+                        .callAttr("playlist_entries_json", pageUrl, 200).toString();
                 items = new JSONArray(raw);
             } catch (Exception e) {
                 why = friendlyError(e);
@@ -15510,7 +15510,7 @@ public class MainActivity extends Activity {
             String why = "";
             try {
                 String raw = py.getModule("vsp")
-                        .callAttr("playlist_entries_json", pageUrl, 100).toString();
+                        .callAttr("playlist_entries_json", pageUrl, 200).toString();
                 items = new JSONArray(raw);
             } catch (Exception e) {
                 why = friendlyError(e);

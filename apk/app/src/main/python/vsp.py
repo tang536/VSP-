@@ -1102,10 +1102,12 @@ def _douyin_imported_cookies():
 def _douyin_mint_identity(item_id):
     jar = {"__ac_nonce": _DY_AC_NONCE, "__ac_signature": _DY_AC_SIGNATURE}
     last = ""
+    # 首页一次就能同时下发 UIFID_TEMP 和 ttwid；先访问首页可避免视频页 404
+    # 时多等两次请求（首次解析能快十几秒），首页失败再回退到分享页。
     pages = (
+        "https://www.douyin.com/",
         "https://www.douyin.com/video/%s" % item_id,
         "https://www.iesdouyin.com/share/video/%s/" % item_id,
-        "https://www.douyin.com/",
     )
     for page in pages:
         try:
@@ -1116,7 +1118,7 @@ def _douyin_mint_identity(item_id):
             last = str(e)
             continue
         _absorb_cookies(headers, jar)
-        if jar.get("UIFID") or jar.get("UIFID_TEMP"):
+        if (jar.get("UIFID") or jar.get("UIFID_TEMP")) and jar.get("ttwid"):
             break
     full = jar.get("UIFID") or ""
     temp = jar.get("UIFID_TEMP") or ""
@@ -1138,9 +1140,6 @@ def _douyin_mint_identity(item_id):
 
 def _douyin_identity(item_id, force=False):
     if not force:
-        cached = _douyin_load_identity()
-        if cached and time.time() - cached["at"] < _DY_IDENTITY_TTL:
-            return cached
         imported = _douyin_imported_cookies()
         uifid = (imported.get("UIFID") or imported.get("UIFID_TEMP")
                  or imported.get("uifid") or imported.get("uifid_temp") or "")
@@ -1155,6 +1154,9 @@ def _douyin_identity(item_id, force=False):
                 "at": time.time(),
                 "imported": True,
             }
+        cached = _douyin_load_identity()
+        if cached and time.time() - cached["at"] < _DY_IDENTITY_TTL:
+            return cached
     return _douyin_mint_identity(item_id)
 
 
@@ -1175,16 +1177,15 @@ def _douyin_api_params(item_id):
     ]
 
 
-def _douyin_signed_detail(item_id, identity):
+def _douyin_signed_json(path, params, identity, referer, label, read_limit=6 * 1024 * 1024):
     from abogus import ABogus, DEFAULT_BROWSER_INFO
     from websign import encode_pairs, sign
 
-    params = _douyin_api_params(item_id)
     query = encode_pairs(params)
     bogus = ABogus(_DY_WEB_UA, browser_info=DEFAULT_BROWSER_INFO).get_value(query)
     signed, _sig, _headers = sign(params + [("a_bogus", bogus)], identity["uifid"])
 
-    jar = {}
+    jar = dict(_douyin_imported_cookies())
     for name, value in (
             ("ttwid", identity.get("ttwid") or ""),
             ("UIFID", identity.get("full") or ""),
@@ -1193,31 +1194,152 @@ def _douyin_signed_detail(item_id, identity):
         if value:
             jar[name] = value
 
-    url = "https://www.douyin.com/aweme/v1/web/aweme/detail/?" + signed
+    url = "https://www.douyin.com" + path + "?" + signed
     headers = {
         "Accept": "application/json, text/plain, */*",
-        "Referer": "https://www.douyin.com/video/%s" % item_id,
+        "Referer": referer,
     }
     try:
         _st, raw, _h = _douyin_http(
-            url, jar, extra=headers, read_limit=6 * 1024 * 1024)
+            url, jar, extra=headers, read_limit=read_limit)
     except urllib.error.HTTPError as e:
         try:
             detail = e.read().decode("utf-8", "replace")[:160]
         except Exception:
             detail = ""
-        raise Exception("抖音详情接口 HTTP %s%s" % (e.code, (" " + detail) if detail else ""))
+        raise Exception("%s HTTP %s%s" % (label, e.code, (" " + detail) if detail else ""))
     if not raw:
-        raise Exception("抖音详情接口返回为空")
+        raise Exception(label + "返回为空")
     try:
         obj = json.loads(raw.decode("utf-8", "replace"))
     except Exception:
-        raise Exception("抖音详情接口返回的不是 JSON")
-    detail = obj.get("aweme_detail") if isinstance(obj, dict) else None
+        raise Exception(label + "返回的不是 JSON")
+    if not isinstance(obj, dict):
+        raise Exception(label + "返回格式不正确")
+    return obj
+
+
+def _douyin_signed_detail(item_id, identity):
+    obj = _douyin_signed_json(
+        "/aweme/v1/web/aweme/detail/", _douyin_api_params(item_id), identity,
+        "https://www.douyin.com/video/%s" % item_id, "抖音详情接口")
+    detail = obj.get("aweme_detail")
     if isinstance(detail, dict) and detail:
         return detail
-    msg = obj.get("status_msg") if isinstance(obj, dict) else ""
+    msg = obj.get("status_msg")
     raise Exception("抖音详情接口没有返回作品信息" + ("：" + str(msg) if msg else ""))
+
+
+def _douyin_user_sec_uid(url):
+    """从抖音用户主页链接里取 sec_uid；/user/self 或非用户主页返回空串。"""
+    try:
+        parsed = urllib.parse.urlparse(str(url or ""))
+    except Exception:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if not (host.endswith("douyin.com") or host.endswith("iesdouyin.com")):
+        return ""
+    m = re.search(r"/(?:share/)?user/([^/?#]+)", parsed.path or "", re.I)
+    if m:
+        uid = urllib.parse.unquote(m.group(1)).strip()
+        if uid and uid.lower() != "self":
+            return uid
+    q = urllib.parse.parse_qs(parsed.query or "")
+    uid = (q.get("sec_uid") or q.get("sec_user_id") or [""])[0].strip()
+    if uid and uid.lower() != "self":
+        return urllib.parse.unquote(uid)
+    return ""
+
+
+def _douyin_user_post_params(sec_uid, cursor, count):
+    token = "".join(random.choice(_DY_MS_ALPHABET) for _ in range(126)) + "=="
+    return [
+        ("device_platform", "webapp"), ("aid", "6383"), ("channel", "channel_pc_web"),
+        ("sec_user_id", str(sec_uid)), ("max_cursor", str(cursor)),
+        ("count", str(count)), ("publish_video_strategy_type", "2"),
+        ("from_user_page", "1"), ("locate_query", "false"),
+        ("need_time_list", "1"), ("show_live_replay_strategy", "1"),
+        ("time_list_query", "0"), ("whale_cut_token", ""),
+        ("request_source", "0"), ("origin_type", "user_page"),
+        ("update_version_code", "170400"), ("pc_client_type", "1"),
+        ("pc_libra_divert", "Windows"), ("support_h265", "1"), ("support_dash", "1"),
+        ("cpu_core_num", "8"), ("version_code", "190500"), ("version_name", "19.5.0"),
+        ("cookie_enabled", "true"), ("screen_width", "1920"), ("screen_height", "1080"),
+        ("browser_language", "zh-CN"), ("browser_platform", "Win32"),
+        ("browser_name", "Chrome"), ("browser_version", "120.0.0.0"),
+        ("browser_online", "true"), ("engine_name", "Blink"), ("engine_version", "120.0.0.0"),
+        ("os_name", "Windows"), ("os_version", "10"), ("device_memory", "8"),
+        ("platform", "PC"), ("downlink", "10"), ("effective_type", "4g"),
+        ("round_trip_time", "0"), ("msToken", token),
+    ]
+
+
+def _douyin_user_posts_page(sec_uid, cursor, identity):
+    return _douyin_signed_json(
+        "/aweme/v1/web/aweme/post/",
+        _douyin_user_post_params(sec_uid, cursor, 20), identity,
+        "https://www.douyin.com/user/%s" % urllib.parse.quote(str(sec_uid), safe=""),
+        "抖音用户主页接口", read_limit=8 * 1024 * 1024)
+
+
+def _douyin_user_entries(sec_uid, limit):
+    """列出抖音用户主页的公开作品；接口按时间倒序分页，限制由调用方给出。"""
+    limit = max(1, int(limit or 1))
+    last = ""
+    for force in (False, True):
+        try:
+            identity = _douyin_identity("", force=force)
+            out = []
+            seen = set()
+            cursor = "0"
+            while len(out) < limit:
+                try:
+                    page = _douyin_user_posts_page(sec_uid, cursor, identity)
+                except Exception:
+                    # 翻页中途被限流/拒绝时保留前面已拿到的作品，不整轮重来。
+                    if out:
+                        break
+                    raise
+                code = page.get("status_code")
+                if code not in (0, None):
+                    if out:
+                        break
+                    msg = page.get("status_msg") or page.get("status_code") or code
+                    raise Exception(str(msg))
+                items = page.get("aweme_list") or []
+                added = 0
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    item_id = str(item.get("aweme_id") or "").strip()
+                    if not item_id or not item_id.isdigit() or item_id in seen:
+                        continue
+                    seen.add(item_id)
+                    title = re.sub(r"\s+", " ", str(item.get("desc") or "")).strip()
+                    if not title:
+                        title = "抖音作品 " + item_id
+                    try:
+                        kind = int(item.get("aweme_type") or 0)
+                    except Exception:
+                        kind = 0
+                    has_images = bool(item.get("images")) or kind in (2, 68)
+                    url = "https://www.douyin.com/%s/%s" % (
+                        "note" if has_images else "video", item_id)
+                    out.append({"url": url, "title": title, "source": "douyin"})
+                    added += 1
+                    if len(out) >= limit:
+                        break
+                has_more = bool(page.get("has_more"))
+                next_cursor = str(page.get("max_cursor") or "")
+                if not items or not added or not has_more or not next_cursor or next_cursor == cursor:
+                    break
+                cursor = next_cursor
+            if not out:
+                raise Exception("抖音用户主页没有可列出的公开作品（可能需要登录或对方已设为私密）")
+            return out
+        except Exception as e:
+            last = str(e)
+    raise Exception("抖音用户主页解析失败：" + last[:160])
 
 
 def _douyin_from_detail(detail, item_id, real):
@@ -1600,6 +1722,199 @@ def _bili_api(path, **params):
         time.sleep(0.6 + attempt)
     raise Exception("B 站接口没有返回 JSON（可能被风控或网络拦截），请重试："
                     + (last or "空响应"))
+
+
+_BILI_MIXIN_TAB = (
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+    27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+    37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+    22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+)
+
+
+def _bili_wbi_mixin():
+    """取 B 站 WBI 签名所需的 mixin_key（游客态 nav 也会返回 wbi_img）。"""
+    nav = _bili_api("/x/web-interface/nav")
+    wbi = ((nav.get("data") or {}).get("wbi_img") or {})
+    def key(value):
+        name = str(value or "").split("?", 1)[0].rsplit("/", 1)[-1]
+        return name.split(".", 1)[0]
+    img, sub = key(wbi.get("img_url")), key(wbi.get("sub_url"))
+    if not img or not sub:
+        raise Exception("B 站空间接口没有返回 WBI 签名密钥")
+    raw = img + sub
+    return "".join(raw[i] for i in _BILI_MIXIN_TAB if i < len(raw))[:32]
+
+
+def _bili_wbi_sign(params, mixin_key, timestamp=None):
+    stamp = str(int(time.time() if timestamp is None else timestamp))
+    cleaned = {}
+    for k, v in params.items():
+        cleaned[str(k)] = "".join(ch for ch in str(v) if ch not in "!'()*")
+    cleaned["wts"] = stamp
+    query = urllib.parse.urlencode(sorted(cleaned.items()))
+    cleaned["w_rid"] = hashlib.md5((query + str(mixin_key)).encode("utf-8")).hexdigest()
+    return cleaned
+
+
+def _bili_space_mid(url):
+    try:
+        parsed = urllib.parse.urlparse(str(url or ""))
+    except Exception:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host.endswith("space.bilibili.com"):
+        m = re.match(r"/+(\d+)", parsed.path or "")
+        if m:
+            return m.group(1)
+    if host.endswith("bilibili.com"):
+        m = re.search(r"/space/(\d+)", parsed.path or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _bili_space_cookie():
+    try:
+        spi = _bili_api("/x/frontend/finger/spi")
+        data = spi.get("data") or {}
+        b3, b4 = str(data.get("b_3") or ""), str(data.get("b_4") or "")
+        if b3:
+            parts = ["buvid3=" + b3]
+            if b4:
+                parts.append("buvid4=" + b4)
+            parts.append("b_nut=" + str(int(time.time())))
+            return "; ".join(parts)
+    except Exception:
+        pass
+    return ""
+
+
+def _bili_space_cookie_header(extra):
+    """合并导入的 Cookie 与临时 buvid，避免重复的同名 Cookie 互相覆盖。"""
+    parts = []
+    seen = set()
+    for source in (_cookie_header_for("https://api.bilibili.com/"), extra or ""):
+        for piece in str(source or "").split(";"):
+            piece = piece.strip()
+            if not piece or "=" not in piece:
+                continue
+            name = piece.split("=", 1)[0].strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            parts.append(piece)
+    return "; ".join(parts)
+
+
+def _bili_space_page(mid, pn, ps, mixin, cookie=""):
+    """请求 B 站空间投稿一页；风控码自动换 buvid / 换签名重试。"""
+    params = {
+        "mid": str(mid), "ps": str(ps), "pn": str(pn),
+        "keyword": "", "order": "pubdate", "order_avoided": "true",
+        "platform": "web", "web_location": "1550101",
+        "dm_img_list": "[]",
+        "dm_img_str": "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ",
+        "dm_cover_img_str": ("QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwICgweDAwMDAzRTlCKSBEaXJlY3QzRDExIHZzXzVfMCBwc181XzAsIEQzRDExKUdvb2dsZSBJbmMuIChJbnRlbC"),
+        "dm_img_inter": '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}',
+    }
+    last = ""
+    extras = [cookie or "", "", "", ""]
+    for attempt in range(4):
+        if attempt == 2:
+            extras[2] = _bili_space_cookie()
+        extra = extras[attempt]
+        signed = _bili_wbi_sign(params, mixin)
+        url = "https://api.bilibili.com/x/space/wbi/arc/search?" + urllib.parse.urlencode(signed)
+        headers = {
+            "User-Agent": UA,
+            "Referer": "https://space.bilibili.com/%s/video" % mid,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        }
+        cookie_header = _bili_space_cookie_header(extra)
+        if cookie_header:
+            headers["Cookie"] = cookie_header
+        obj = None
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = _bili_decompress(r)
+            obj = json.loads(text)
+        except urllib.error.HTTPError as e:
+            try:
+                body = e.read().decode("utf-8", "replace")
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    obj = parsed
+                else:
+                    last = "HTTP %s" % e.code
+            except Exception:
+                last = "HTTP %s" % e.code
+        except Exception as e:
+            last = str(e)[:100]
+        if isinstance(obj, dict):
+            code = obj.get("code")
+            if code in (0, None):
+                return obj
+            msg = str(obj.get("message") or code)
+            last = msg
+            if code not in (-352, -412, -509, -799):
+                raise Exception("B 站空间接口返回：" + msg)
+        if attempt >= 3:
+            break
+        if obj is not None and obj.get("code") == -799:
+            time.sleep(2.0 + attempt * 1.5)
+        else:
+            time.sleep(0.7 + attempt * 0.5)
+    raise Exception("B 站空间投稿读取失败（可能被风控，请稍后重试或导入 Cookie）：" + last)
+
+
+def _bili_space_entries(mid, limit):
+    """列出 UP 主空间投稿视频（按发布时间倒序，最多 limit 条）。"""
+    limit = max(1, int(limit or 1))
+    mixin = _bili_wbi_mixin()
+    cookie = _bili_space_cookie()
+    out = []
+    seen = set()
+    ps = 30
+    pn = 1
+    while len(out) < limit and pn <= 100:
+        page = _bili_space_page(mid, pn, ps, mixin, cookie)
+        data = page.get("data") or {}
+        info = data.get("page") or {}
+        vlist = (data.get("list") or {}).get("vlist") or []
+        if not vlist:
+            break
+        for v in vlist:
+            if not isinstance(v, dict):
+                continue
+            bvid = str(v.get("bvid") or "").strip()
+            if not bvid or bvid in seen:
+                continue
+            seen.add(bvid)
+            title = re.sub(r"\s+", " ", _html.unescape(str(v.get("title") or ""))).strip()
+            out.append({
+                "url": "https://www.bilibili.com/video/" + bvid,
+                "title": title or "B 站视频",
+                "source": "bilibili",
+            })
+            if len(out) >= limit:
+                break
+        if len(out) >= limit or len(vlist) < ps:
+            break
+        total = 0
+        try:
+            total = int(info.get("count") or 0)
+        except Exception:
+            total = 0
+        if total and pn * ps >= total:
+            break
+        pn += 1
+        time.sleep(0.25)
+    if not out:
+        raise Exception("B 站空间里没有找到公开投稿（可能需要登录或对方已隐藏）")
+    return out
 
 
 def _bili_subtitle_options(bvid, cid):
@@ -2354,6 +2669,8 @@ def _looks_channel_url(url):
         return False
     if host.endswith("space.bilibili.com"):
         return True
+    if (host.endswith("bilibili.com") or host.endswith("b23.tv")) and re.search(r"/space/\d+", path):
+        return True
     if host.endswith("youtube.com") or host.endswith("youtu.be"):
         if path.startswith(("/@", "/channel/", "/c/", "/user/")):
             return True
@@ -2416,9 +2733,17 @@ def parse(url):
         return text
 
     errors = {}
+    channel_url = url
+    if not _looks_channel_url(channel_url):
+        try:
+            hint = _resolve_short(url)
+        except Exception:
+            hint = ""
+        if hint and hint != url and _looks_channel_url(hint):
+            channel_url = hint
     # 频道 / UP 主主页本身没有可下载的清晰度：先扁平列出条目，拿第一条做预览，
     # 同时把总数带给界面，用户点「合集」时可以勾选任意条目。
-    if _looks_channel_url(url):
+    if _looks_channel_url(channel_url):
         try:
             items = playlist_entries(url, 200)
             first = next((it.get("url") for it in items if it.get("url")), "")
@@ -2501,6 +2826,8 @@ def parse(url):
 
     data = _generic_parse(real)
     if not data["videos"] and not data["images"]:
+        if _looks_channel_url(channel_url) and errors.get("channel"):
+            raise Exception(errors["channel"])
         if "bilibili" in errors:
             raise Exception("B 站解析失败：" + errors["bilibili"])
         if "douyin" in errors:
@@ -2528,6 +2855,19 @@ def playlist_entries(url, limit=200):
             return
         seen.add(u)
         out.append({"url": u, "title": (title or "").strip(), "source": source})
+
+    # B 站 UP 主空间：WBI 接口分页列出投稿；抖音用户主页：签名接口分页列出作品。
+    if _host_is(real, "bilibili.com", "b23.tv"):
+        mid = _bili_space_mid(real)
+        if mid:
+            return _bili_space_entries(mid, limit)
+    if _host_is(real, "douyin.com", "iesdouyin.com"):
+        parsed = urllib.parse.urlparse(real)
+        if re.search(r"/(?:share/)?user/[^/?#]+", parsed.path or "", re.I):
+            sec_uid = _douyin_user_sec_uid(real)
+            if not sec_uid:
+                raise Exception("抖音个人主页链接缺少用户 ID（/user/self 需要登录 Cookie，请改用对方主页链接）")
+            return _douyin_user_entries(sec_uid, limit)
 
     # B 站多 P 视频：yt-dlp 有时会当成单条视频，这里直接按 pages 展开。
     if _host_is(real, "bilibili.com", "b23.tv"):
@@ -6142,12 +6482,14 @@ def _looks_like_playlist_url(url):
         return False
     if host.endswith("space.bilibili.com"):
         return True
+    if (host.endswith("bilibili.com") or host.endswith("b23.tv")) and re.search(r"/space/\d+", path):
+        return True
     if host.endswith("youtube.com") or host.endswith("youtu.be"):
         if path.startswith(("/@", "/channel/", "/c/", "/user/")) or path.endswith(
                 ("/videos", "/shorts", "/streams", "/playlists")):
             return True
     if host.endswith("douyin.com") or host.endswith("iesdouyin.com"):
-        if "/user/" in path:
+        if "/user/" in path and not _DY_QUERY_ID_RE.search(raw):
             return True
     if "/channel/" in path or "/@" in path:
         return True

@@ -2607,9 +2607,9 @@ function App() {
                   <span>一键入队最佳画质</span>
                 </button>
                 <button className="ghost-btn small" onClick={onLoadPlaylist} disabled={playlistLoading}>
-                  {playlistLoading ? '正在读取合集…' : '合集 / 频道选条目'}
+                  {playlistLoading ? '正在读取合集…' : '合集 / 主页选条目'}
                 </button>
-                <span className="playlist-hint">支持播放列表、合集、频道主页与 B 站多 P，可勾选后批量入队</span>
+                <span className="playlist-hint">支持播放列表、合集、频道主页、B 站 UP 主空间与抖音用户主页，可勾选后批量入队</span>
               </div>
 
               {playlistItems && (

@@ -117,12 +117,15 @@ static class PlaylistUrls
         var host = (uri.Host ?? "").ToLowerInvariant();
         var path = (uri.AbsolutePath ?? "").TrimEnd('/').ToLowerInvariant();
         if (host.EndsWith("space.bilibili.com")) return true;
+        if ((host.EndsWith("bilibili.com") || host.EndsWith("b23.tv"))
+            && Regex.IsMatch(path, @"/space/\d+")) return true;
         if (host.EndsWith("youtube.com") || host.EndsWith("youtu.be"))
             return path.StartsWith("/@") || path.StartsWith("/channel/") || path.StartsWith("/c/")
                 || path.StartsWith("/user/") || path.EndsWith("/videos") || path.EndsWith("/shorts")
                 || path.EndsWith("/streams") || path.EndsWith("/playlists");
         if (host.EndsWith("douyin.com") || host.EndsWith("iesdouyin.com"))
-            return path.Contains("/user/");
+            return path.Contains("/user/")
+                && !Regex.IsMatch((url ?? "").Trim(), @"[?&](?:modal_id|vid|aweme_id)=\d{15,25}(?:[&#]|$)", RegexOptions.IgnoreCase);
         return path.Contains("/channel/") || path.Contains("/@");
     }
 
