@@ -1,9 +1,9 @@
 {
-  "version": "1.8.5",
-  "versionCode": 11805,
-  "apk": "dist/VSP-Parse-v1.8.5.apk",
-  "size": 17684982,
-  "sha256": "1ed6ec79b790d688f9f836c85d2fe81325ef6909216fa0732e5585c7b2b5dae6",
-  "date": "2026-12-18",
-  "notes": "- 安全：默认禁止明文 HTTP，仅放行 localhost / 127.0.0.1 本机地址\n- 安全：云备份与设备迁移排除全部应用数据，局域网原始 Socket 仅接受回环与私网地址\n- 稳定：适配 Android 15+ 前台服务超时，下载超时会暂停并保留进度\n- 更新：下载完成后与安装前继续强制 SHA-256 校验，发布工作流自动校验 APK 签名\n- 发布：新版本发布后自动清理旧版本 Release 安装包"
+  "version": "1.8.6",
+  "versionCode": 11806,
+  "apk": "dist/VSP-Parse-v1.8.6.apk",
+  "size": 17815811,
+  "sha256": "5b1af03a754531f92009f24cfb67bba021528c1b82b4f1491a7aadcb4deb7100",
+  "date": "2026-12-21",
+  "notes": "- 预览：Android 支持后台音频播放、播放队列（顺序 / 列表循环 / 单曲循环）与睡眠定时（15 / 30 / 60 / 90 分钟或播完当前停止）\n- 字幕：Android 支持在线字幕（SRT / VTT / ASS / SSA）与延迟、字号、描边、背景、底部位置调节\n- 下载与本地：下载通知栏支持暂停 / 继续 / 取消 / 分享已完成文件；本地音频读取标题 / 艺术家 / 专辑标签并分组\n- 订阅与自动化：支持订阅更新、定时下载任务与 Web 端 RSS / OpenAPI / 定时任务\n- 互传与同步：Android 可把解析链接直接发送到已配对桌面端下载队列；已配对设备同步安全设置、定义与进度，并支持配置备份导入导出\n- 投屏：Android 支持把当前视频 / 音频投屏到同一局域网支持 UPnP AVTransport 的 DLNA 设备\n- 解析：抖音支持主页 / 搜索 / 精选链接中的 modal_id / vid 以及 slides、share/forward 链接"
 }
