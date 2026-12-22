@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态栏 / 通知小图标：白色单色圆角方块 + 镂空 V，与桌面应用图标同一套品牌识别 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M10,1h20a9,9 0 0 1 9,9v20a9,9 0 0 1 -9,9h-20a9,9 0 0 1 -9,-9v-20a9,9 0 0 1 9,-9z M10,11h6.4l3.6,10.2l3.6,-10.2h6.4l-6.8,18h-6.4z" />
+</vector>

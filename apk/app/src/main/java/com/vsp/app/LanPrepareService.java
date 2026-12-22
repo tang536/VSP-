@@ -50,7 +50,7 @@ public final class LanPrepareService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, 0, open, piFlags);
             Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_menu_view)
+                    .setSmallIcon(R.drawable.ic_stat_vsp)
                     .setContentTitle("全能工具箱")
                     .setContentText("正在等待屏幕共享授权…")
                     .setContentIntent(pi)

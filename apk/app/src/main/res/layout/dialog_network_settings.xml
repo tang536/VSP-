@@ -99,5 +99,6 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
+        <include layout="@layout/dialog_footer" />
     </LinearLayout>
 </ScrollView>

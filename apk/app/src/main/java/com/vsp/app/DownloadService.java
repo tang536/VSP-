@@ -560,7 +560,7 @@ public class DownloadService extends Service {
                                        int percent, String text) {
         int activeCount = runningCount + pausedCount;
         Notification.Builder b = newNotificationBuilder(CHANNEL);
-        b.setSmallIcon(R.drawable.ic_download)
+        b.setSmallIcon(R.drawable.ic_stat_vsp)
                 .setContentTitle(activeCount > 0
                         ? "VSP解析 · 下载队列（" + activeCount + " 个任务）"
                         : "VSP解析 · 正在下载")
@@ -636,7 +636,7 @@ public class DownloadService extends Service {
             text = done + " 个文件已保存，点按查看队列";
         }
         Notification.Builder b = newNotificationBuilder(DONE_CHANNEL);
-        b.setSmallIcon(R.drawable.ic_download)
+        b.setSmallIcon(R.drawable.ic_stat_vsp)
                 .setContentTitle("VSP解析 · " + title)
                 .setContentText(text)
                 .setContentIntent(openQueueIntent(1))

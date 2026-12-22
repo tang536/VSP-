@@ -1378,7 +1378,7 @@ public class UpdateService extends Service {
         else title = "正在下载 VSP 解析 v" + version;
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_update)
+                .setSmallIcon(R.drawable.ic_stat_vsp)
                 .setContentTitle(title)
                 .setContentText(sizeLine)
                 .setSubText(subLine)

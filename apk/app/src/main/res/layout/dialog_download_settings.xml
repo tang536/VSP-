@@ -173,5 +173,7 @@
                     android:layout_height="wrap_content" />
             </LinearLayout>
         </LinearLayout>
+
+        <include layout="@layout/dialog_footer" />
     </LinearLayout>
 </ScrollView>

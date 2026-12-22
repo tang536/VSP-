@@ -422,10 +422,11 @@ public class MainActivity extends Activity {
     private View clipPanel;
     private EditText clipStart, clipEnd;
     private CheckBox clipSplitChapters;
-    private TextView clipChaptersInfo;
+    private TextView clipChaptersInfo, clipToggle;
+    private View clipBody;
     private ImageView resultThumb;
     private RecyclerView formatList;
-    private boolean formatExpanded;
+    private boolean formatExpanded, clipExpanded;
     private String currentUrl = "", currentTab = "videos", currentThumb = "";
     private JSONObject parsedData;
     private List<JSONObject> currentFormats = new ArrayList<>();
@@ -1727,6 +1728,51 @@ public class MainActivity extends Activity {
         return R.drawable.splash_full_amber;
     }
 
+    /** 内置全屏启动页的铺底颜色，必须与对应 splash_full_* 背景一致 */
+    private int splashBgColor() {
+        if ("pink".equals(appIconKey)) return 0xFFFF6FA5;
+        if ("graphite".equals(appIconKey)) return 0xFF262523;
+        return 0xFFFFC400;
+    }
+
+    /** 自定义进场图按比例居中后，用图片边缘平均色补齐空白，避免黑边或拉伸 */
+    private int splashEdgeFillColor(Bitmap bmp) {
+        if (bmp == null) return 0xFF101216;
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w <= 0 || h <= 0) return 0xFF101216;
+            long r = 0, g = 0, b = 0, n = 0;
+            int stepX = Math.max(1, w / 48);
+            int stepY = Math.max(1, h / 48);
+            int[] pixels = new int[1];
+            for (int x = 0; x < w; x += stepX) {
+                pixels[0] = bmp.getPixel(x, 0);
+                if (Color.alpha(pixels[0]) >= 64) {
+                    r += Color.red(pixels[0]); g += Color.green(pixels[0]); b += Color.blue(pixels[0]); n++;
+                }
+                pixels[0] = bmp.getPixel(x, h - 1);
+                if (Color.alpha(pixels[0]) >= 64) {
+                    r += Color.red(pixels[0]); g += Color.green(pixels[0]); b += Color.blue(pixels[0]); n++;
+                }
+            }
+            for (int y = 0; y < h; y += stepY) {
+                pixels[0] = bmp.getPixel(0, y);
+                if (Color.alpha(pixels[0]) >= 64) {
+                    r += Color.red(pixels[0]); g += Color.green(pixels[0]); b += Color.blue(pixels[0]); n++;
+                }
+                pixels[0] = bmp.getPixel(w - 1, y);
+                if (Color.alpha(pixels[0]) >= 64) {
+                    r += Color.red(pixels[0]); g += Color.green(pixels[0]); b += Color.blue(pixels[0]); n++;
+                }
+            }
+            if (n <= 0) return 0xFF101216;
+            return Color.rgb((int) (r / n), (int) (g / n), (int) (b / n));
+        } catch (Throwable ignored) {
+            return 0xFF101216;
+        }
+    }
+
     /**
      * 冷启动开场：
      * - 开启「全屏进场图片」时，进场图片铺满整屏，只保留右上角跳过按钮；
@@ -1763,11 +1809,16 @@ public class MainActivity extends Activity {
             if (fullscreenSplash) {
                 if (box != null) box.setVisibility(View.GONE);
                 if (fullImage != null) {
+                    fullImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     fullImage.setVisibility(View.VISIBLE);
                     Bitmap fullBmp = loadCustomSplashBitmap();
                     if (fullBmp != null) {
+                        // 自定义进场图等比居中，四周用图片边缘色补齐
+                        splash.setBackgroundColor(splashEdgeFillColor(fullBmp));
                         fullImage.setImageBitmap(fullBmp);
                     } else {
+                        // 内置进场图：主题色铺满任意比例屏幕，中间 V 等比缩放不裁切
+                        splash.setBackgroundColor(splashBgColor());
                         fullImage.setImageResource(splashFullRes());
                     }
                 }
@@ -1799,8 +1850,6 @@ public class MainActivity extends Activity {
             skip.setOnClickListener(v -> dismiss.run());
             if (fullscreenSplash && fullImage != null) {
                 fullImage.setAlpha(0f);
-                fullImage.setScaleX(1.06f);
-                fullImage.setScaleY(1.06f);
             } else {
                 icon.setAlpha(0f);
                 icon.setScaleX(0.82f);
@@ -1820,9 +1869,9 @@ public class MainActivity extends Activity {
                 android.view.animation.Interpolator ease =
                         new android.view.animation.DecelerateInterpolator();
                 if (fullscreenSplash && fullImage != null) {
-                    // 全屏进场图片：轻微推近 + 淡入
-                    fullImage.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                            .setDuration(520).setInterpolator(ease).start();
+                    // 全屏进场图片：保持原始比例淡入，不做推近裁切
+                    fullImage.animate().alpha(1f)
+                            .setDuration(420).setInterpolator(ease).start();
                 } else {
                     icon.animate().alpha(1f).scaleX(1f).scaleY(1f)
                             .setDuration(420).setInterpolator(ease).start();
@@ -1879,6 +1928,15 @@ public class MainActivity extends Activity {
         clipEnd = pageHome.findViewById(R.id.clip_end);
         clipSplitChapters = pageHome.findViewById(R.id.clip_split_chapters);
         clipChaptersInfo = pageHome.findViewById(R.id.clip_chapters_info);
+        clipBody = pageHome.findViewById(R.id.clip_body);
+        clipToggle = pageHome.findViewById(R.id.clip_toggle);
+        View clipHeader = pageHome.findViewById(R.id.clip_header);
+        if (clipHeader != null) {
+            clipHeader.setOnClickListener(v -> {
+                clipExpanded = !clipExpanded;
+                updateClipPanelVisibility();
+            });
+        }
         if (clipSplitChapters != null) {
             clipSplitChapters.setOnCheckedChangeListener((b, checked) -> {
                 boolean hadTimes = (clipStart != null && clipStart.getText().length() > 0)
@@ -2090,16 +2148,22 @@ public class MainActivity extends Activity {
         if (lowBattery != null) lowBattery.setChecked(DownloadPolicy.pauseLowBattery(this));
         if (parseCache != null) parseCache.setChecked(prefs.getInt("parse_ttl", 600) > 0);
 
-        AlertDialog dialog = dialogBuilder()
+        final AlertDialog dialog = dialogBuilder()
                 .setView(view)
-                .setPositiveButton("保存", (d, which) -> applyDownloadSettings(
-                        wifiOnly != null && wifiOnly.isChecked(),
-                        chargingOnly != null && chargingOnly.isChecked(),
-                        lowBattery != null && lowBattery.isChecked(),
-                        parseCache != null && parseCache.isChecked()))
-                .setNeutralButton("恢复默认", (d, which) -> applyDownloadSettings(false, false, false, true))
-                .setNegativeButton("取消", null)
                 .create();
+        view.findViewById(R.id.dialog_btn_aux).setOnClickListener(v -> {
+            applyDownloadSettings(false, false, false, true);
+            dialog.dismiss();
+        });
+        view.findViewById(R.id.dialog_btn_cancel).setOnClickListener(v -> dialog.dismiss());
+        view.findViewById(R.id.dialog_btn_save).setOnClickListener(v -> {
+            applyDownloadSettings(
+                    wifiOnly != null && wifiOnly.isChecked(),
+                    chargingOnly != null && chargingOnly.isChecked(),
+                    lowBattery != null && lowBattery.isChecked(),
+                    parseCache != null && parseCache.isChecked());
+            dialog.dismiss();
+        });
         dialog.show();
         styleDialogPanel(dialog);
     }
@@ -2215,13 +2279,14 @@ public class MainActivity extends Activity {
         final boolean[] clearKey = {false};
         final boolean[] busy = {false};
 
+        final TextView saveButton = view.findViewById(R.id.dialog_btn_save);
+        final TextView testButton = view.findViewById(R.id.dialog_btn_aux);
+        final TextView cancelButton = view.findViewById(R.id.dialog_btn_cancel);
+        testButton.setText("测试连接");
         final AlertDialog dialog = dialogBuilder()
-                .setTitle("AI 字幕与摘要")
                 .setView(view)
-                .setPositiveButton("保存", null)
-                .setNeutralButton("测试连接", null)
-                .setNegativeButton("取消", null)
                 .create();
+        cancelButton.setOnClickListener(v -> dialog.dismiss());
         dialog.show();
         styleDialogPanel(dialog);
 
@@ -2261,8 +2326,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        final Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        final Button testButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         if (saveButton != null) {
             saveButton.setOnClickListener(v -> {
                 if (busy[0]) return;
@@ -2280,7 +2343,11 @@ public class MainActivity extends Activity {
                 }
                 busy[0] = true;
                 saveButton.setEnabled(false);
-                if (testButton != null) testButton.setEnabled(false);
+                saveButton.setAlpha(0.5f);
+                if (testButton != null) {
+                    testButton.setEnabled(false);
+                    testButton.setAlpha(0.5f);
+                }
                 statusView.setText("正在保存…");
                 new Thread(() -> {
                     String raw = "";
@@ -2296,7 +2363,11 @@ public class MainActivity extends Activity {
                         busy[0] = false;
                         if (isFinishing() || isDestroyed()) return;
                         saveButton.setEnabled(true);
-                        if (testButton != null) testButton.setEnabled(true);
+                        saveButton.setAlpha(1f);
+                        if (testButton != null) {
+                            testButton.setEnabled(true);
+                            testButton.setAlpha(1f);
+                        }
                         if (!error.isEmpty()) {
                             statusView.setText("保存失败：" + error);
                             return;
@@ -2331,8 +2402,12 @@ public class MainActivity extends Activity {
                     return;
                 }
                 busy[0] = true;
-                if (saveButton != null) saveButton.setEnabled(false);
+                if (saveButton != null) {
+                    saveButton.setEnabled(false);
+                    saveButton.setAlpha(0.5f);
+                }
                 testButton.setEnabled(false);
+                testButton.setAlpha(0.5f);
                 statusView.setText("正在测试连接…");
                 new Thread(() -> {
                     String savedRaw = "";
@@ -2351,8 +2426,12 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         busy[0] = false;
                         if (isFinishing() || isDestroyed()) return;
-                        if (saveButton != null) saveButton.setEnabled(true);
+                        if (saveButton != null) {
+                            saveButton.setEnabled(true);
+                            saveButton.setAlpha(1f);
+                        }
                         testButton.setEnabled(true);
+                        testButton.setAlpha(1f);
                         if (!saved.isEmpty()) {
                             try {
                                 applyAiConfigToDialog(new JSONObject(saved), baseUrlInput, keyInput,
@@ -2654,39 +2733,40 @@ public class MainActivity extends Activity {
         cookieValue.setText(parseCookiePath == null || parseCookiePath.isEmpty()
                 ? "未选择" : new File(parseCookiePath).getName());
 
-        AlertDialog dialog = dialogBuilder()
+        final AlertDialog dialog = dialogBuilder()
                 .setView(view)
-                .setPositiveButton("保存", (d, which) -> {
-                    parseProxy = proxyInput.getText().toString().trim();
-                    SecretPrefs.saveProxy(prefs, parseProxy);
-                    applyParseNetworkOptions();
-                    Toast.makeText(this, "解析网络设置已保存", Toast.LENGTH_SHORT).show();
-                })
-                .setNeutralButton("关闭", null)
-                .setNegativeButton("重置", (d, which) -> {
-                    parseProxy = "";
-                    parseCookiePath = "";
-                    SecretPrefs.clearProxy(prefs);
-                    prefs.edit().remove("parse_cookie").apply();
-                    applyParseNetworkOptions();
-                    Toast.makeText(this, "已恢复直连、清除 Cookie", Toast.LENGTH_SHORT).show();
-                })
                 .create();
-
-        dialog.setOnShowListener(d -> {
-            view.findViewById(R.id.pick_cookie).setOnClickListener(v -> {
-                // 先记住当前代理输入，选完 Cookie 回来重新打开弹窗时不会丢。
-                parseProxy = proxyInput.getText().toString().trim();
-                SecretPrefs.saveProxy(prefs, parseProxy);
-                dialog.dismiss();
-                pickCookieFile();
-            });
-            view.findViewById(R.id.clear_cookie).setOnClickListener(v -> {
-                parseCookiePath = "";
-                prefs.edit().remove("parse_cookie").apply();
-                applyParseNetworkOptions();
-                cookieValue.setText("未选择");
-            });
+        view.findViewById(R.id.pick_cookie).setOnClickListener(v -> {
+            // 先记住当前代理输入，选完 Cookie 回来重新打开弹窗时不会丢。
+            parseProxy = proxyInput.getText().toString().trim();
+            SecretPrefs.saveProxy(prefs, parseProxy);
+            dialog.dismiss();
+            pickCookieFile();
+        });
+        view.findViewById(R.id.clear_cookie).setOnClickListener(v -> {
+            parseCookiePath = "";
+            prefs.edit().remove("parse_cookie").apply();
+            applyParseNetworkOptions();
+            cookieValue.setText("未选择");
+        });
+        TextView networkAux = view.findViewById(R.id.dialog_btn_aux);
+        networkAux.setText("重置");
+        networkAux.setOnClickListener(v -> {
+            parseProxy = "";
+            parseCookiePath = "";
+            SecretPrefs.clearProxy(prefs);
+            prefs.edit().remove("parse_cookie").apply();
+            applyParseNetworkOptions();
+            Toast.makeText(this, "已恢复直连、清除 Cookie", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        view.findViewById(R.id.dialog_btn_cancel).setOnClickListener(v -> dialog.dismiss());
+        view.findViewById(R.id.dialog_btn_save).setOnClickListener(v -> {
+            parseProxy = proxyInput.getText().toString().trim();
+            SecretPrefs.saveProxy(prefs, parseProxy);
+            applyParseNetworkOptions();
+            Toast.makeText(this, "解析网络设置已保存", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
         });
         dialog.show();
         styleDialogPanel(dialog);
@@ -2766,7 +2846,13 @@ public class MainActivity extends Activity {
         downloadingAdapter = new TaskAdapter(new ArrayList<>(), true);
         downloadingList.setAdapter(downloadingAdapter);
         // 下载队列与下载文件合并为同一入口下的两个分段
-        pageQueue.findViewById(R.id.dl_back).setOnClickListener(v -> switchPage(PAGE_FILES));
+        pageQueue.findViewById(R.id.dl_back).setOnClickListener(v -> {
+            if (selectionMode && (selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED)) {
+                exitSelection();
+            } else {
+                switchPage(PAGE_FILES);
+            }
+        });
         View tabFiles = pageQueue.findViewById(R.id.queue_tab_downloads);
         if (tabFiles != null) tabFiles.setOnClickListener(v -> switchPage(PAGE_FILES));
         View tabQueue = pageQueue.findViewById(R.id.queue_tab_queue);
@@ -3723,7 +3809,10 @@ public class MainActivity extends Activity {
         filesList.setItemAnimator(null);
         fileAdapter = new FileAdapter(new ArrayList<>());
         filesList.setAdapter(fileAdapter);
-        pageFiles.findViewById(R.id.files_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        pageFiles.findViewById(R.id.files_back).setOnClickListener(v -> {
+            if (selectionMode && selectionOwner == PAGE_FILES) exitSelection();
+            else switchPage(PAGE_ME);
+        });
         View tabDownloads = pageFiles.findViewById(R.id.files_tab_downloads);
         if (tabDownloads != null) tabDownloads.setOnClickListener(v -> { });
         View tabQueue = pageFiles.findViewById(R.id.files_tab_queue);
@@ -4152,7 +4241,7 @@ public class MainActivity extends Activity {
         stCount = pageStorage.findViewById(R.id.st_count);
         stSize = pageStorage.findViewById(R.id.st_size);
         stCache = pageStorage.findViewById(R.id.st_cache);
-        pageStorage.findViewById(R.id.storage_back).setOnClickListener(v -> switchPage(PAGE_ME));
+        pageStorage.findViewById(R.id.storage_back).setOnClickListener(v -> switchPage(PAGE_SETTINGS));
         btnClearCache = pageStorage.findViewById(R.id.btn_clear_cache);
         btnClearAll = pageStorage.findViewById(R.id.btn_clear_all);
         clearCacheProgress = pageStorage.findViewById(R.id.clear_cache_progress);
@@ -6257,7 +6346,7 @@ public class MainActivity extends Activity {
             PendingIntent pi = PendingIntent.getActivity(this, 1, open, flags);
             androidx.core.app.NotificationCompat.Builder b =
                     new androidx.core.app.NotificationCompat.Builder(this, channel)
-                            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                            .setSmallIcon(R.drawable.ic_stat_vsp)
                             .setContentTitle("附近有设备可以连接")
                             .setContentText("打开「互传与远控」查看附近设备")
                             .setContentIntent(pi)
@@ -6971,7 +7060,7 @@ public class MainActivity extends Activity {
             PendingIntent pi = PendingIntent.getActivity(this, name.hashCode() & 0x7fffffff, open, flags);
             androidx.core.app.NotificationCompat.Builder b =
                     new androidx.core.app.NotificationCompat.Builder(this, channel)
-                            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                            .setSmallIcon(R.drawable.ic_stat_vsp)
                             .setContentTitle("已收到文件：" + name)
                             .setContentText((size > 0 ? formatSize(size) + " · " : "") + "点击预览")
                             .setContentIntent(pi)
@@ -9402,7 +9491,8 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {
         }
-        return customIconBitmap;
+        // 没有独立进场图时回退到内置主题进场图，不能把方形应用图标拉伸成整屏
+        return null;
     }
 
     /** 直接复制原图字节，保留原始分辨率与画质 */
@@ -9500,121 +9590,172 @@ public class MainActivity extends Activity {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(0));
         }
 
-        LinearLayout row = view.findViewById(R.id.icon_row);
-        addIconCell(row, dialog, "amber", R.mipmap.ic_launcher);
-        addIconCell(row, dialog, "pink", R.mipmap.ic_launcher_pink);
-        addIconCell(row, dialog, "graphite", R.mipmap.ic_launcher_graphite);
+        final List<Runnable> refreshers = new ArrayList<>();
+        final ImageView preview = view.findViewById(R.id.custom_icon_preview);
+        final TextView customValue = view.findViewById(R.id.custom_icon_value);
+        final LinearLayout customRow = view.findViewById(R.id.row_custom_icon);
+        final TextView nameValue = view.findViewById(R.id.app_name_value);
+        final Runnable refreshAll = () -> {
+            for (Runnable r : refreshers) r.run();
+            if (customIconBitmap != null) {
+                preview.setImageBitmap(customIconBitmap);
+                customValue.setText("已选择 · 点击更换 ›");
+            } else {
+                preview.setImageResource(iconRes(appIconKey));
+                customValue.setText("从相册选择 ›");
+            }
+            nameValue.setText((customAppName.isEmpty() ? getString(R.string.app_name) : customAppName) + " ›");
+        };
 
-        // 弹窗里的 VSP 图标与顶栏 / 桌面图标保持同一套设置
+        // 桌面图标三选一：等宽三列，选中项描边高亮，点击后原位刷新，不再关掉重开
+        LinearLayout iconRow = view.findViewById(R.id.icon_row);
+        final String[] iconKeys = {"amber", "pink", "graphite"};
+        final int[] iconResIds = {R.mipmap.ic_launcher, R.mipmap.ic_launcher_pink, R.mipmap.ic_launcher_graphite};
+        for (int i = 0; i < iconKeys.length; i++) {
+            final String key = iconKeys[i];
+            final LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(dp(4), dp(10), dp(4), dp(8));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            cell.setLayoutParams(lp);
+            cell.setClickable(true);
+            cell.setFocusable(true);
+
+            ImageView iv = new ImageView(this);
+            int side = dp(52);
+            iv.setLayoutParams(new LinearLayout.LayoutParams(side, side));
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setImageResource(iconResIds[i]);
+            cell.addView(iv);
+
+            final TextView label = new TextView(this);
+            label.setText(iconLabel(key));
+            label.setTextSize(11);
+            label.setGravity(android.view.Gravity.CENTER);
+            label.setPadding(0, dp(6), 0, 0);
+            cell.addView(label);
+
+            final Runnable style = () -> {
+                boolean active = key.equals(appIconKey) && customIconBitmap == null;
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(16));
+                bg.setColor(active ? P.soft : P.card);
+                bg.setStroke(dp(active ? 2 : 1), active ? P.accent : P.divider);
+                cell.setBackground(bg);
+                cell.setClipToOutline(true);
+                label.setTextColor(active ? P.accentInk : P.dim);
+                label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            };
+            refreshers.add(style);
+
+            cell.setOnClickListener(v -> {
+                boolean clearedCustom = false;
+                if (customIconBitmap != null) {
+                    try { customIconFile().delete(); } catch (Throwable ignored) { }
+                    customIconBitmap = null;
+                    clearedCustom = true;
+                }
+                if (!key.equals(appIconKey)) setAppIcon(key);
+                if (clearedCustom) updateAppIconLabel();
+                refreshAll.run();
+            });
+            iconRow.addView(cell);
+        }
+
+        // 主题色二选一：与图标区同样的分栏与圆角卡片，带色板、边框和勾选标记
         LinearLayout themeRow = view.findViewById(R.id.theme_row);
-        if (themeRow != null) {
-            addThemeCell(themeRow, false, dialog);
-            addThemeCell(themeRow, true, dialog);
+        for (int i = 0; i < 2; i++) {
+            final boolean pink = i == 1;
+            final LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.HORIZONTAL);
+            cell.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            cell.setPadding(dp(12), 0, dp(10), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            cell.setLayoutParams(lp);
+            cell.setClickable(true);
+            cell.setFocusable(true);
+
+            final View swatch = new View(this);
+            int sw = dp(24);
+            swatch.setLayoutParams(new LinearLayout.LayoutParams(sw, sw));
+            cell.addView(swatch);
+
+            final TextView label = new TextView(this);
+            label.setText(pink ? "樱花粉" : "琥珀黄");
+            label.setTextSize(13);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMarginStart(dp(8));
+            cell.addView(label, tlp);
+
+            final TextView check = new TextView(this);
+            check.setText("✓");
+            check.setTextSize(15);
+            check.setTypeface(null, Typeface.BOLD);
+            cell.addView(check);
+
+            final Runnable style = () -> {
+                boolean active = pinkTheme == pink;
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(14));
+                bg.setColor(active ? P.soft : P.card);
+                bg.setStroke(dp(active ? 2 : 1), active ? P.accent : P.divider);
+                cell.setBackground(bg);
+                cell.setClipToOutline(true);
+                GradientDrawable dot = new GradientDrawable();
+                dot.setShape(GradientDrawable.OVAL);
+                dot.setColor(pink ? 0xFFFF6FA5 : 0xFFFFC400);
+                dot.setStroke(dp(1), active ? P.accentInk : P.divider);
+                swatch.setBackground(dot);
+                label.setTextColor(active ? P.text : P.dim);
+                label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+                check.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+                check.setTextColor(P.accentInk);
+            };
+            refreshers.add(style);
+
+            cell.setOnClickListener(v -> {
+                if (pinkTheme != pink) {
+                    setAccentTheme(pink);
+                    applyThemeToTree(view);
+                    refreshAll.run();
+                }
+            });
+            themeRow.addView(cell);
         }
-        ImageView preview = view.findViewById(R.id.custom_icon_preview);
-        TextView customValue = view.findViewById(R.id.custom_icon_value);
-        if (customIconBitmap != null) {
-            preview.setImageBitmap(customIconBitmap);
-            customValue.setText("点击更换 ›");
-        } else {
-            preview.setImageResource(iconRes(appIconKey));
-            customValue.setText("从相册选择 ›");
-        }
-        view.findViewById(R.id.row_custom_icon).setOnClickListener(v -> {
+
+        // 自定义图标行：已设置时高亮提示
+        final Runnable styleCustomRow = () -> {
+            boolean active = customIconBitmap != null;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            bg.setColor(active ? P.soft : Color.TRANSPARENT);
+            if (active) bg.setStroke(dp(1), P.accent);
+            customRow.setBackground(bg);
+            customRow.setClipToOutline(true);
+        };
+        refreshers.add(styleCustomRow);
+        refreshAll.run();
+
+        customRow.setOnClickListener(v -> {
             dialog.dismiss();
             pickCustomIcon();
         });
-
-        TextView nameValue = view.findViewById(R.id.app_name_value);
-        nameValue.setText((customAppName.isEmpty() ? getString(R.string.app_name) : customAppName) + " ›");
         view.findViewById(R.id.row_app_name).setOnClickListener(v -> {
             dialog.dismiss();
             editCustomAppName();
         });
-
         view.findViewById(R.id.btn_pin).setOnClickListener(v -> pinAppShortcut());
         view.findViewById(R.id.btn_close).setOnClickListener(v -> dialog.dismiss());
 
         dialog.show();
         if (dialog.getWindow() != null) {
-            int w = (int) (getResources().getDisplayMetrics().widthPixels * 0.92f);
-            dialog.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            dialog.getWindow().setLayout(Math.min((int) (screenW * 0.92f), dp(440)),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-    }
-
-    /** 主题与图标面板顶部的主题色选择格：点一下立即换主题并刷新面板 */
-    private void addThemeCell(LinearLayout row, boolean pink, Dialog dialog) {
-        boolean active = pinkTheme == pink;
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(android.view.Gravity.CENTER);
-        cell.setPadding(0, dp(6), 0, dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cell.setLayoutParams(lp);
-        cell.setBackground(active ? softPill() : null);
-
-        View swatch = new View(this);
-        int side = dp(36);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(side, side);
-        swatch.setLayoutParams(slp);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(pink ? 0xFFFFB3D1 : 0xFFFFC400);
-        bg.setStroke(dp(active ? 3 : 1), active ? P.accentInk : P.divider);
-        swatch.setBackground(bg);
-        cell.addView(swatch);
-
-        TextView label = new TextView(this);
-        label.setText(pink ? "樱花粉" : "琥珀黄");
-        label.setTextSize(12);
-        label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-        label.setTextColor(active ? P.accentInk : P.text);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(6);
-        cell.addView(label, tlp);
-
-        cell.setOnClickListener(v -> {
-            if (pinkTheme != pink) setAccentTheme(pink);
-            dialog.dismiss();
-            showAppIconDialog();
-        });
-        row.addView(cell);
-    }
-
-    private void addIconCell(LinearLayout row, final Dialog dialog, final String key, int res) {
-        boolean active = key.equals(appIconKey);
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageView iv = new ImageView(this);
-        int size = dp(56);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iv.setImageResource(res);
-        GradientDrawable ring = new GradientDrawable();
-        ring.setCornerRadius(dp(16));
-        ring.setColor(active ? P.soft : Color.TRANSPARENT);
-        ring.setStroke(dp(active ? 2 : 1), active ? P.accent : P.divider);
-        iv.setBackground(ring);
-
-        TextView tv = new TextView(this);
-        tv.setText(iconLabel(key));
-        tv.setTextSize(11);
-        tv.setGravity(android.view.Gravity.CENTER);
-        tv.setPadding(0, dp(6), 0, 0);
-        tv.setTextColor(active ? P.accentInk : P.dim);
-
-        cell.addView(iv);
-        cell.addView(tv);
-        cell.setOnClickListener(v -> {
-            dialog.dismiss();
-            setAppIcon(key);
-            showAppIconDialog();
-        });
-        row.addView(cell);
     }
 
     private void pickCustomIcon() {
@@ -10351,8 +10492,11 @@ public class MainActivity extends Activity {
             switchPage(PAGE_FILES);
             return;
         }
-        if (currentPage == PAGE_STORAGE || currentPage == PAGE_AUTOMATION
-                || currentPage == PAGE_PRIVACY) {
+        if (currentPage == PAGE_STORAGE) {
+            switchPage(PAGE_SETTINGS);
+            return;
+        }
+        if (currentPage == PAGE_AUTOMATION || currentPage == PAGE_PRIVACY) {
             switchPage(PAGE_ME);
             return;
         }
@@ -12638,6 +12782,8 @@ public class MainActivity extends Activity {
         currentUrl = "";
         currentThumb = "";
         pendingReparse = false;
+        formatExpanded = false;
+        clipExpanded = false;
         urlInput.setText("");
         errorText.setVisibility(View.GONE);
         resultMeta.setVisibility(View.GONE);
@@ -12733,6 +12879,7 @@ public class MainActivity extends Activity {
                     if (token != parseGeneration) return;
                     parseGeneration++;
                     setParsing(false);
+                    dismissKeyboard();
                     parsedData = data;
                     currentThumb = data.optString("thumbnail", "");
                     resultMeta.setVisibility(View.VISIBLE);
@@ -12740,8 +12887,8 @@ public class MainActivity extends Activity {
                     tabs.setVisibility(View.VISIBLE);
                     refreshParseActions(data);
                     formatExpanded = false;
+                    clipExpanded = false;
                     resultTitle.setText(data.optString("title", ""));
-                    resultUploader.setText(data.optString("uploader", ""));
                     loadThumb(resultThumb, currentThumb);
                     saveRecent(target, data.optString("title", ""), currentThumb);
                     recordHistory(target, data.optString("title", ""),
@@ -13044,9 +13191,9 @@ public class MainActivity extends Activity {
         }
         if (formatHint != null) {
             if (multiClip) {
-                // 明确告诉用户这是 N 段并列视频，而不是只解析出了列表里的前几条。
+                // 简洁标明并列段数，列表本身就是全部段落，不再重复长句说明
                 formatHint.setVisibility(View.VISIBLE);
-                formatHint.setText("共 " + items.size() + " 段视频，已全部列出");
+                formatHint.setText("共 " + items.size() + " 段视频");
             } else {
                 formatHint.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
                 if (items.isEmpty()) formatHint.setText("这个分类下暂无可用格式");
@@ -13446,11 +13593,12 @@ public class MainActivity extends Activity {
         return "";
     }
 
-    /** 解析结果变化时刷新「仅音频 / 合集 / 弹幕 / 字幕」按钮，不显示无效入口。 */
+    /** 解析结果变化时刷新「仅音频」（推荐下载标题行内）及合集 / 录制 / 弹幕 / 字幕等次要操作。 */
     private void refreshParseActions(JSONObject data) {
         if (actionRow == null) return;
         if (data == null) {
             actionRow.setVisibility(View.GONE);
+            if (actionAudio != null) actionAudio.setVisibility(View.GONE);
             return;
         }
         int videos = data.optJSONArray("videos") == null ? 0 : data.optJSONArray("videos").length();
@@ -13460,12 +13608,16 @@ public class MainActivity extends Activity {
         boolean bilibili = "bilibili".equalsIgnoreCase(data.optString("source", ""));
         boolean hasSubs = bilibili || (subs != null && subs.length() > 0);
         boolean live = data.optBoolean("isLive", false) || currentUrl.contains(".m3u8");
-        actionAudio.setVisibility(videos > 0 || audios > 0 ? View.VISIBLE : View.GONE);
-        actionPlaylist.setVisibility(playlist > 1 ? View.VISIBLE : View.GONE);
+        boolean showAudio = videos > 0 || audios > 0;
+        boolean showPlaylist = playlist > 1;
+        boolean showDanmaku = bilibili;
+        if (actionAudio != null) actionAudio.setVisibility(showAudio ? View.VISIBLE : View.GONE);
+        actionPlaylist.setVisibility(showPlaylist ? View.VISIBLE : View.GONE);
         actionRecord.setVisibility(live ? View.VISIBLE : View.GONE);
-        actionDanmaku.setVisibility(bilibili ? View.VISIBLE : View.GONE);
+        actionDanmaku.setVisibility(showDanmaku ? View.VISIBLE : View.GONE);
         actionSubtitles.setVisibility(hasSubs ? View.VISIBLE : View.GONE);
-        actionRow.setVisibility(videos > 0 || audios > 0 || playlist > 1 || hasSubs || live
+        // 仅音频已放到「推荐下载」标题行，其余操作都隐藏时不再单独占一行
+        actionRow.setVisibility(showPlaylist || live || showDanmaku || hasSubs
                 ? View.VISIBLE : View.GONE);
     }
 
@@ -13677,10 +13829,13 @@ public class MainActivity extends Activity {
         boolean show = parsedData != null && videoTab && videos > 0 && !live;
         clipPanel.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
+        if (clipBody != null) clipBody.setVisibility(clipExpanded ? View.VISIBLE : View.GONE);
+        if (clipToggle != null) clipToggle.setText(clipExpanded ? "收起 ▴" : "展开 ▾");
         JSONArray chs = homeChaptersArray();
         boolean hasChapters = chs != null && chs.length() > 0;
         if (clipChaptersInfo != null) {
             if (hasChapters) {
+                clipChaptersInfo.setVisibility(View.VISIBLE);
                 StringBuilder sb = new StringBuilder("共 " + chs.length() + " 章：");
                 int max = Math.min(chs.length(), 6);
                 for (int i = 0; i < max; i++) {
@@ -13695,10 +13850,12 @@ public class MainActivity extends Activity {
                 if (chs.length() > max) sb.append(" …");
                 clipChaptersInfo.setText(sb.toString());
             } else {
-                clipChaptersInfo.setText("当前视频没有章节信息，无法按章节拆分");
+                // 没有章节时不摆一个灰色的不可用选项，直接收起相关说明
+                clipChaptersInfo.setVisibility(View.GONE);
             }
         }
         if (clipSplitChapters != null) {
+            clipSplitChapters.setVisibility(hasChapters ? View.VISIBLE : View.GONE);
             clipSplitChapters.setEnabled(hasChapters);
             clipSplitChapters.setAlpha(hasChapters ? 1f : 0.5f);
             if (!hasChapters && clipSplitChapters.isChecked()) {
@@ -20044,6 +20201,7 @@ public class MainActivity extends Activity {
             tabs.setVisibility(View.VISIBLE);
             refreshParseActions(data);
             formatExpanded = false;
+            clipExpanded = false;
             resultTitle.setText(data.optString("title", ""));
             resultUploader.setText(data.optString("uploader", ""));
             loadThumb(resultThumb, currentThumb);
@@ -23209,7 +23367,7 @@ public class MainActivity extends Activity {
         if (show) showUpdateProgress();
     }
 
-    /** 顶部滑入的轻提示：只用于「已是最新版」这类不需要用户决策的反馈 */
+    /** 顶部滑入的轻提示：带当前应用图标的主题化胶囊，只用于不需要用户决策的反馈 */
     private void showTopHint(String msg) {
         try {
             ViewGroup host = findViewById(android.R.id.content);
@@ -23217,29 +23375,55 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
                 return;
             }
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setPadding(dp(10), dp(8), dp(18), dp(8));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(P != null ? P.card : 0xFFFFFFFF);
+            bg.setCornerRadius(dp(22));
+            bg.setStroke(dp(1), P != null ? P.divider : 0xFFE6E5E0);
+            box.setBackground(bg);
+            box.setElevation(dp(6));
+
+            ImageView icon = new ImageView(this);
+            int size = dp(26);
+            icon.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            GradientDrawable iconClip = new GradientDrawable();
+            iconClip.setCornerRadius(dp(7));
+            iconClip.setColor(Color.TRANSPARENT);
+            icon.setBackground(iconClip);
+            icon.setClipToOutline(true);
+            if (customIconBitmap != null) icon.setImageBitmap(customIconBitmap);
+            else icon.setImageResource(iconRes(appIconKey));
+            box.addView(icon);
+
             TextView tv = new TextView(this);
             tv.setText(msg);
             tv.setTextSize(13);
-            tv.setTextColor(0xFFFFFFFF);
-            tv.setGravity(android.view.Gravity.CENTER);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor(0xF01F232C);
-            bg.setCornerRadius(dp(22));
-            tv.setBackground(bg);
-            tv.setPadding(dp(18), dp(10), dp(18), dp(10));
+            tv.setTextColor(P != null ? P.text : 0xFF1C1C1A);
+            tv.setGravity(Gravity.CENTER_VERTICAL);
+            tv.setMaxLines(2);
+            tv.setMaxWidth(dp(280));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMarginStart(dp(8));
+            box.addView(tv, tlp);
+
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.topMargin = dp(64);
-            tv.setAlpha(0f);
-            tv.setTranslationY(-dp(12));
-            host.addView(tv, lp);
-            tv.animate().alpha(1f).translationY(0f).setDuration(180).start();
-            ui.postDelayed(() -> tv.animate().alpha(0f).translationY(-dp(12))
+            box.setAlpha(0f);
+            box.setTranslationY(-dp(12));
+            host.addView(box, lp);
+            box.animate().alpha(1f).translationY(0f).setDuration(180).start();
+            ui.postDelayed(() -> box.animate().alpha(0f).translationY(-dp(12))
                     .setDuration(220)
                     .withEndAction(() -> {
                         try {
-                            host.removeView(tv);
+                            host.removeView(box);
                         } catch (Throwable ignored) {
                         }
                     }).start(), 2000);

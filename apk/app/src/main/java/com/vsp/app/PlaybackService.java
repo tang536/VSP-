@@ -529,7 +529,7 @@ public class PlaybackService extends Service {
         boolean hasSession = session != null;
         Notification.Builder b = newNotificationBuilder(CHANNEL);
         String text = sub == null || sub.isEmpty() ? "VSP解析" : sub;
-        b.setSmallIcon(R.drawable.ic_music)
+        b.setSmallIcon(R.drawable.ic_stat_vsp)
                 .setContentTitle(title == null || title.isEmpty() ? "正在播放" : title)
                 .setContentText(text)
                 .setContentIntent(contentIntent())
