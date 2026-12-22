@@ -618,6 +618,32 @@ button { font-family: inherit; touch-action: manipulation; }
 .me-name { font-size: 18px; font-weight: 600; }
 .me-subtitle { font-size: 13px; color: var(--ink-dim); margin-top: 2px; }
 
+.queue-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 2px 0 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.queue-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font-size: 13px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.queue-tab span { opacity: 0.75; margin-left: 3px; font-size: 12px; }
+.queue-tab.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
 .me-section { margin-bottom: 32px; }
 .me-title {
   font-size: 13px; font-weight: 600;

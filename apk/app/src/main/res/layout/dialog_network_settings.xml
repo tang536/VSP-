@@ -31,16 +31,6 @@
             android:textSize="14sp"
             android:layout_marginTop="18dp" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="需要科学上网或局域网代理时填写，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。留空表示直连。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
         <EditText
             android:id="@+id/proxy_input"
             android:layout_width="match_parent"
@@ -63,16 +53,6 @@
             android:tag="text"
             android:textSize="14sp"
             android:layout_marginTop="20dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="需要登录才能解析的站点，可选择浏览器导出的 Netscape 格式 cookies.txt。文件会复制到应用内部，卸载前一直有效。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
 
         <TextView
             android:id="@+id/cookie_value"

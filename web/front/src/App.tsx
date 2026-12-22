@@ -518,6 +518,7 @@ function App() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'videos' | 'audios' | 'images'>('videos')
   const [tasks, setTasks] = useState<Task[]>([])
+  const [queueTab, setQueueTab] = useState<'queue' | 'done'>('queue')
   const [preview, setPreview] = useState<PreviewSession | null>(null)
   const previewRef = useRef<PreviewSession | null>(null)
   const previewSessionSeq = useRef(0)
@@ -654,6 +655,9 @@ function App() {
     ? `https://github.com/tang536/VSP-/releases/download/${androidTag}/VSP-Parse-${androidTag}.apk`
     : ''
   const tr = (zh: string, en: string) => (lang === 'en' ? en : zh)
+  const activeQueueTasks = tasks.filter(t => t.status !== 'done')
+  const doneQueueTasks = tasks.filter(t => t.status === 'done')
+  const visibleQueueTasks = queueTab === 'done' ? doneQueueTasks : activeQueueTasks
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
@@ -2609,13 +2613,6 @@ function App() {
     saveSafeConfig({ [key]: next }, `${labels[key]}：${next ? '已开启' : '已关闭'}`)
   }
 
-  function onConfigImported() {
-    refreshConfig()
-    refreshHistory()
-    refreshSyncStatus()
-    refreshTasks()
-  }
-
   async function onSyncDiscover() {
     if (syncBusy) return
     setSyncBusy('discover')
@@ -2833,7 +2830,7 @@ function App() {
       return `${t.progress.toFixed(0)}%${sp ? ` · ${sp}` : ''}${t.eta ? ` · 剩余 ${t.eta}` : ''}`
     }
     if (t.status === 'paused') return `已暂停 · ${t.progress.toFixed(0)}%`
-    if (t.status === 'done') return '已完成'
+    if (t.status === 'done') return '已下载'
     return t.error || '失败'
   }
 
@@ -3603,7 +3600,7 @@ function App() {
               </div>
             )}
             {history.length === 0 && (
-              <div className="empty history-empty">暂无解析历史，解析过的链接会自动记录在这里</div>
+              <div className="empty history-empty">暂无解析历史</div>
             )}
             {history.length > 0 && filteredHistory.length === 0 && (
               <div className="empty history-empty">没有匹配的历史记录</div>
@@ -3652,26 +3649,52 @@ function App() {
 
           <section className="me-section" aria-labelledby="queue-title">
             <div className="section-head">
-              <h2 className="me-title" id="queue-title">{tr('下载队列', 'Download queue')} <span className="me-count">{tasks.length}</span></h2>
+              <h2 className="me-title" id="queue-title">{tr('下载与文件', 'Downloads')} <span className="me-count">{visibleQueueTasks.length}</span></h2>
               <div className="toolbar">
-                <button
-                  className="ghost-btn small"
-                  disabled={!tasks.some(t => !t.ephemeral && t.status === 'error' && t.error !== '已取消')}
-                  onClick={onRetryFailed}
-                >
-                  {tr('重试失败', 'Retry failed')}
-                </button>
-                <button
-                  className="ghost-btn small"
-                  disabled={!tasks.some(t => t.status === 'done' || t.status === 'error')}
-                  onClick={onClearFinished}
-                >
-                  {tr('清理已结束', 'Clear finished')}
-                </button>
+                {queueTab === 'queue' && (
+                  <button
+                    className="ghost-btn small"
+                    disabled={!tasks.some(t => !t.ephemeral && t.status === 'error' && t.error !== '已取消')}
+                    onClick={onRetryFailed}
+                  >
+                    {tr('重试失败', 'Retry failed')}
+                  </button>
+                )}
+                {queueTab === 'done' && (
+                  <button
+                    className="ghost-btn small"
+                    disabled={doneQueueTasks.length === 0}
+                    onClick={onClearFinished}
+                  >
+                    {tr('清理已完成', 'Clear downloaded')}
+                  </button>
+                )}
               </div>
             </div>
-            {tasks.length === 0 && <div className="empty">{tr('暂无下载任务', 'No download tasks')}</div>}
-            {tasks.map(t => (
+            <div className="queue-tabs" role="tablist" aria-label={tr('下载与文件', 'Downloads')}>
+              <button
+                className={`queue-tab ${queueTab === 'queue' ? 'active' : ''}`}
+                role="tab"
+                aria-selected={queueTab === 'queue'}
+                onClick={() => setQueueTab('queue')}
+              >
+                {tr('下载队列', 'Queue')} <span>{activeQueueTasks.length}</span>
+              </button>
+              <button
+                className={`queue-tab ${queueTab === 'done' ? 'active' : ''}`}
+                role="tab"
+                aria-selected={queueTab === 'done'}
+                onClick={() => setQueueTab('done')}
+              >
+                {tr('已下载', 'Downloaded')} <span>{doneQueueTasks.length}</span>
+              </button>
+            </div>
+            {visibleQueueTasks.length === 0 && (
+              <div className="empty">
+                {queueTab === 'done' ? tr('暂无已下载任务', 'No downloaded items') : tr('暂无下载任务', 'No download tasks')}
+              </div>
+            )}
+            {visibleQueueTasks.map(t => (
               <div className="task" key={t.taskId}>
                 <div className="task-info">
                   <span className="task-title" title={t.title}>{t.title || t.url}</span>
@@ -3942,7 +3965,6 @@ function App() {
             setToast={setToast}
             iconBolt={Icon.bolt}
             iconClose={Icon.close}
-            onConfigImported={onConfigImported}
           />
 
           <MaintenancePanel setToast={setToast} lang={lang} />
@@ -4077,11 +4099,7 @@ function App() {
               <span className="setting-label">更新说明</span>
               <span className="setting-value">{androidTag || '—'}</span>
             </div>
-            <div className="about-note">
-              解析历史与下载队列自动保存在本机，支持收藏、搜索、CSV 导出、并发与暂停/继续；
-              支持批量粘贴、拖拽导入与一键入队，可安装为 PWA 并离线打开应用外壳；
-              与 App 共用解析和下载引擎，版本号取自 version.json。
-            </div>
+            <div className="about-note">与 App 共用解析和下载引擎，版本号取自 version.json。</div>
           </section>
 
           <div className="me-footer">VSP 解析 {androidTag || '—'} · 基于 yt-dlp</div>

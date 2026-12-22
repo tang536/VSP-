@@ -53,7 +53,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="支持 B 站合集 / UP 主主页、YouTube 播放列表等；每次最多检查 50 条，已下载过的链接不会重复下载。单条视频链接也会按新内容检查。"
+            android:text="支持合集、主页、播放列表与单条视频。"
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="11sp"
@@ -150,7 +150,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="15–10080 分钟，默认 360（6 小时）。到期后检查新内容并加入下载队列。"
+            android:text="15–10080 分钟，默认 360。"
             android:textColor="#8b909a"
             android:tag="dim"
             android:textSize="11sp"

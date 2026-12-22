@@ -1704,49 +1704,65 @@ def _douyin_user_meta(sec_uid):
     return meta
 
 
-def _douyin_from_detail(detail, item_id, real):
-    video = detail.get("video") or {}
-    desc = (detail.get("desc") or detail.get("title") or "").strip()
-    author = ((detail.get("author") or {}).get("nickname") or "抖音").strip()
+def _douyin_is_audio_url(url, node=None):
+    """抖音 slides 的顶层 video 常被塞成背景音乐，按 mime/后缀识别并过滤。"""
+    if isinstance(node, dict):
+        mime = str(node.get("mime_type") or node.get("mimeType") or "").lower()
+        if mime.startswith("audio/"):
+            return True
     try:
-        duration = int(round(float(video.get("duration") or detail.get("duration") or 0) / 1000.0))
+        path = urllib.parse.urlparse(url or "").path.lower()
     except Exception:
-        duration = 0
+        path = str(url or "").lower().split("?", 1)[0]
+    return path.endswith((".mp3", ".m4a", ".aac", ".ogg", ".wav", ".flac"))
 
-    cover_node = video.get("cover") or video.get("origin_cover") or video.get("dynamic_cover") or {}
-    cover_urls = _url_list(cover_node)
-    cover = cover_urls[0] if cover_urls else ""
 
-    music = _url_list((detail.get("music") or {}).get("play_url"))
+def _douyin_live_video(img):
+    """从抖音实况图条目里取出内嵌短视频的直链与尺寸信息。"""
+    if not isinstance(img, dict):
+        return None
+    vid = img.get("video")
+    if not isinstance(vid, dict):
+        return None
+    addr = (vid.get("play_addr") or vid.get("playAddr")
+            or vid.get("play_addr_h264") or vid.get("play_addr_265") or {})
+    if not isinstance(addr, dict):
+        return None
+    urls = [u.replace("/playwm/", "/play/") for u in _url_list(addr)
+            if not _douyin_is_audio_url(u, addr)]
+    if not urls:
+        return None
+    try:
+        duration_ms = int(vid.get("duration") or img.get("duration") or 0)
+    except Exception:
+        duration_ms = 0
+    return {
+        "url": urls[0],
+        "width": int(addr.get("width") or vid.get("width") or img.get("width") or 0),
+        "height": int(addr.get("height") or vid.get("height") or img.get("height") or 0),
+        "size": addr.get("data_size") or 0,
+        "duration_ms": duration_ms,
+    }
 
-    images_raw = detail.get("images") or []
-    if not images_raw:
-        image_post = detail.get("image_post_info") or {}
-        if isinstance(image_post, dict):
-            images_raw = image_post.get("images") or []
 
-    images = []
-    seen_images = set()
-
-    def add_image(url, label, width=0, height=0):
-        url = (url or "").strip()
-        if not url or url in seen_images:
-            return
-        seen_images.add(url)
-        item = _image_format(url, label, len(images))
-        if width:
-            item["width"] = int(width)
-        if height:
-            item["height"] = int(height)
-        images.append(item)
-
-    if cover:
-        add_image(cover, "封面", cover_node.get("width") or 0, cover_node.get("height") or 0)
-    for index, img in enumerate(images_raw):
-        if not isinstance(img, dict):
-            if isinstance(img, str):
-                add_image(img, "图集 %d" % (index + 1))
+def _douyin_parse_images(images_raw):
+    """把 images 里的静态图 / 实况图统一拆成图片地址与内嵌短视频。"""
+    image_urls = []
+    seen_urls = set()
+    live_entries = []
+    for index, img in enumerate(images_raw or []):
+        if isinstance(img, str):
+            url = img.strip()
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                image_urls.append((url, "图集 %d" % (index + 1), 0, 0))
             continue
+        if not isinstance(img, dict):
+            continue
+        live = _douyin_live_video(img)
+        if live:
+            live["quality"] = "实况 %d" % (len(live_entries) + 1)
+            live_entries.append(live)
         urls = _url_list(img)
         if not urls:
             for key in ("display_image", "owner_watermark_image", "download_url_list"):
@@ -1754,13 +1770,69 @@ def _douyin_from_detail(detail, item_id, real):
                 if urls:
                     break
         if urls:
-            add_image(urls[0], "图集 %d" % (index + 1),
-                      img.get("width") or 0, img.get("height") or 0)
-        if len(images) >= 40:
+            url = urls[0]
+            if url not in seen_urls:
+                seen_urls.add(url)
+                image_urls.append((url, "图集 %d" % (len(image_urls) + 1),
+                                   img.get("width") or 0, img.get("height") or 0))
+        if len(image_urls) >= 40:
             break
+    return image_urls, live_entries
+
+
+def _douyin_from_detail(detail, item_id, real):
+    video = detail.get("video") or {}
+    desc = (detail.get("desc") or detail.get("title") or "").strip()
+    author = ((detail.get("author") or {}).get("nickname") or "抖音").strip()
+
+    images_raw = detail.get("images") or []
+    if not images_raw:
+        image_post = detail.get("image_post_info") or {}
+        if isinstance(image_post, dict):
+            images_raw = image_post.get("images") or []
+    is_slides = bool(images_raw) or int(detail.get("aweme_type") or 0) == 68 or bool(detail.get("is_slides"))
+
+    cover_node = video.get("cover") or video.get("origin_cover") or video.get("dynamic_cover") or {}
+    cover_urls = _url_list(cover_node)
+    cover = cover_urls[0] if cover_urls else ""
+
+    music = _url_list((detail.get("music") or {}).get("play_url"))
+
+    image_urls, live_entries = _douyin_parse_images(images_raw)
+    images = []
+    for url, label, width, height in image_urls:
+        item = _image_format(url, label, len(images))
+        if width:
+            item["width"] = int(width)
+        if height:
+            item["height"] = int(height)
+        images.append(item)
+
+    # 图集 / slides 本身就是图片列表，不再额外插一张「封面」造成多一条。
+    if cover and not images_raw:
+        item = _image_format(cover, "封面", len(images))
+        if cover_node.get("width"):
+            item["width"] = int(cover_node.get("width"))
+        if cover_node.get("height"):
+            item["height"] = int(cover_node.get("height"))
+        images.insert(0, item)
+    if not cover and images:
+        cover = images[0].get("url") or ""
+
+    live_duration_ms = sum(int(e.get("duration_ms") or 0) for e in live_entries)
+    try:
+        duration_ms = float(video.get("duration") or detail.get("duration") or 0)
+    except Exception:
+        duration_ms = 0.0
+    if is_slides and live_duration_ms:
+        duration_ms = float(live_duration_ms)
+    try:
+        duration = int(round(duration_ms / 1000.0))
+    except Exception:
+        duration = 0
 
     main = video.get("play_addr") or video.get("playAddr") or {}
-    main_urls = _url_list(main)
+    main_urls = [u for u in _url_list(main) if not _douyin_is_audio_url(u, main)]
     main_height = int(main.get("height") or 0)
     main_width = int(main.get("width") or 0)
     main_rate = 0
@@ -1773,13 +1845,13 @@ def _douyin_from_detail(detail, item_id, real):
     entries = []
     seen_heights = set()
 
-    def add_video(url, quality, width=0, height=0, rate=0, size=0):
+    def add_video(url, quality, width=0, height=0, rate=0, size=0, dedupe_height=True):
         url = (url or "").strip().replace("/playwm/", "/play/")
-        if not url:
+        if not url or _douyin_is_audio_url(url):
             return
-        if height and height in seen_heights:
+        if dedupe_height and height and height in seen_heights:
             return
-        if height:
+        if dedupe_height and height:
             seen_heights.add(height)
         entries.append({
             "url": url, "quality": quality, "width": int(width or 0),
@@ -1796,7 +1868,7 @@ def _douyin_from_detail(detail, item_id, real):
         if int(br.get("is_h265") or 0) == 1:
             continue
         addr = br.get("play_addr") or {}
-        urls = _url_list(addr)
+        urls = [u for u in _url_list(addr) if not _douyin_is_audio_url(u, addr)]
         height = int(addr.get("height") or br.get("height") or 0)
         if not urls or not height:
             continue
@@ -1815,6 +1887,17 @@ def _douyin_from_detail(detail, item_id, real):
         fmt["width"] = entry["width"] or None
         fmt["height"] = entry["height"] or None
         fmt["bitrate"] = int(entry["rate"] / 1000) if entry["rate"] else 0
+        fmt["size"] = human_size(entry["size"])
+        fmt["vcodec"] = "h264"
+        videos.append(fmt)
+
+    # 实况图的内嵌短视频保留各自尺寸与「实况 N」标签，不与主视频按高度去重。
+    for entry in live_entries[:40]:
+        fmt = _direct_format(entry["url"], len(videos))
+        fmt["quality"] = entry["quality"]
+        fmt["width"] = entry["width"] or None
+        fmt["height"] = entry["height"] or None
+        fmt["bitrate"] = 0
         fmt["size"] = human_size(entry["size"])
         fmt["vcodec"] = "h264"
         videos.append(fmt)
@@ -1896,73 +1979,118 @@ def _url_list(node):
 
 
 def _douyin_from_page(item_id, real):
-    html = ""
-    for page in ("https://www.iesdouyin.com/share/video/%s/" % item_id,
-                 "https://www.douyin.com/video/%s" % item_id):
+    pages = (
+        "https://www.iesdouyin.com/share/video/%s/",
+        "https://www.iesdouyin.com/share/slides/%s/",
+        "https://www.iesdouyin.com/share/note/%s/",
+        "https://www.douyin.com/video/%s",
+        "https://www.douyin.com/slides/%s",
+        "https://www.douyin.com/note/%s",
+    )
+    errors = []
+    for pattern in pages:
+        page = pattern % item_id
         try:
             html = _fetch(page, referer="https://www.douyin.com/")
-            if html:
-                break
-        except Exception:
+        except Exception as e:
+            errors.append(str(e))
             continue
-    if not html:
-        raise Exception("抖音页面打不开，可能需要登录或该视频已删除")
+        if not html:
+            continue
+        try:
+            data = _js_json(html, "_ROUTER_DATA") or _js_json(html, "RENDER_DATA")
+            item = None
+            if data:
+                item = _walk_find(data, lambda d: isinstance(d, dict) and (
+                    (isinstance(d.get("images"), list) and bool(d.get("images")))
+                    or (("desc" in d or "aweme_id" in d or "aweme_type" in d)
+                        and (isinstance(d.get("video"), dict) or "images" in d))))
+                if item is None:
+                    item = _walk_find(
+                        data, lambda d: ("video" in d and isinstance(d.get("video"), dict))
+                        or "play_addr" in d or "playAddr" in d)
+            play, cover, music, desc, duration_ms, images_raw = [], [], [], "", 0.0, []
+            if item:
+                desc = item.get("desc") or item.get("title") or ""
+                try:
+                    duration_ms = float((item.get("video") or {}).get("duration")
+                                        or item.get("duration") or 0)
+                except Exception:
+                    duration_ms = 0.0
+                vid = item.get("video") or {}
+                main = vid.get("play_addr") or vid.get("playAddr") or {}
+                play = [u for u in _url_list(main) if not _douyin_is_audio_url(u, main)]
+                cover = _url_list(vid.get("cover") or vid.get("origin_cover") or vid.get("dynamic_cover"))
+                music = _url_list((item.get("music") or {}).get("play_url"))
+                images_raw = item.get("images") or []
+                if not images_raw:
+                    image_post = item.get("image_post_info") or {}
+                    if isinstance(image_post, dict):
+                        images_raw = image_post.get("images") or []
+            image_urls, live_entries = _douyin_parse_images(images_raw)
+            if not play and not image_urls and not live_entries:
+                # 页面里直接带的视频地址（部分分享页是平铺的）
+                for u in _scan_media(html):
+                    if not isinstance(u, str) or _douyin_is_audio_url(u):
+                        continue
+                    if "douyin" in u or "snssdk" in u or "byteimg" in u or ".mp4" in u:
+                        play.append(u)
+            if not play and not image_urls and not live_entries:
+                continue
 
-    data = _js_json(html, "_ROUTER_DATA") or _js_json(html, "RENDER_DATA")
-    item = None
-    if data:
-        item = _walk_find(data, lambda d: ("video" in d and isinstance(d.get("video"), dict))
-                          or "play_addr" in d or "playAddr" in d)
-    play, cover, music, desc, duration, images = [], [], [], "", 0, []
-
-    if item:
-        desc = item.get("desc") or item.get("title") or ""
-        duration = int((item.get("video") or {}).get("duration") or item.get("duration") or 0)
-        vid = item.get("video") or {}
-        play = _url_list(vid.get("play_addr") or vid.get("playAddr"))
-        cover = _url_list(vid.get("cover") or vid.get("origin_cover") or vid.get("dynamic_cover"))
-        music = _url_list((item.get("music") or {}).get("play_url"))
-        for img in (item.get("images") or []):
-            images.extend(_url_list(img))
-
-    if not play:
-        # 页面里直接带的视频地址（部分分享页是平铺的）
-        for u in _scan_media(html):
-            if "douyin" in u or "snssdk" in u or "byteimg" in u or ".mp4" in u:
-                play.append(u)
-    if not play:
-        raise Exception("没有从抖音页面里找到播放地址（可能需要登录或用手机分享的短链）")
-
-    # playwm 是带水印版本，换成 play 即无水印
-    clean = []
-    for u in play:
-        u2 = u.replace("/playwm/", "/play/").replace("playwm", "play")
-        if u2 not in clean:
-            clean.append(u2)
-
-    if not desc:
-        m2 = _OG_RE("og:title").search(html)
-        desc = (m2.group(1).strip() if m2 else "抖音视频")
-    thumb = cover[0] if cover else ""
-    videos = [_direct_format(u, i) for i, u in enumerate(clean[:6])]
-    for v in videos:
-        v["quality"] = "抖音原画" if v is videos[0] else "抖音备用线路"
-    audios = []
-    if music:
-        f = _direct_format(music[0], 0)
-        f["quality"] = "原声"
-        audios.append(f)
-    imgs = []
-    for i, u in enumerate(images[:12]):
-        imgs.append(_image_format(u, "图集 %d" % (i + 1), i))
-    if thumb:
-        imgs.insert(0, _image_format(thumb, "封面"))
-    return {
-        "title": desc, "id": item_id, "uploader": "抖音",
-        "duration": duration, "thumbnail": thumb, "description": "",
-        "webpageUrl": real, "videos": videos, "audios": audios, "images": imgs,
-        "source": "douyin",
-    }
+            clean = []
+            for u in play:
+                u2 = u.replace("/playwm/", "/play/").replace("playwm", "play")
+                if u2 not in clean:
+                    clean.append(u2)
+            if live_entries and not duration_ms:
+                duration_ms = float(sum(int(e.get("duration_ms") or 0) for e in live_entries))
+            duration = int(round(duration_ms / 1000.0)) if duration_ms else 0
+            if not desc:
+                m2 = _OG_RE("og:title").search(html)
+                desc = (m2.group(1).strip() if m2 else "抖音视频")
+            thumb = cover[0] if cover else ""
+            videos = [_direct_format(u, i) for i, u in enumerate(clean[:6])]
+            for v in videos:
+                v["quality"] = "抖音原画" if v is videos[0] else "抖音备用线路"
+            for entry in live_entries[:40]:
+                fmt = _direct_format(entry["url"].replace("/playwm/", "/play/"), len(videos))
+                fmt["quality"] = entry["quality"]
+                fmt["width"] = entry["width"] or None
+                fmt["height"] = entry["height"] or None
+                fmt["size"] = human_size(entry["size"])
+                fmt["vcodec"] = "h264"
+                videos.append(fmt)
+            audios = []
+            if music:
+                f = _direct_format(music[0], 0)
+                f["quality"] = "原声"
+                audios.append(f)
+            imgs = []
+            for i, (u, label, width, height) in enumerate(image_urls[:40]):
+                f = _image_format(u, label, i)
+                if width:
+                    f["width"] = int(width)
+                if height:
+                    f["height"] = int(height)
+                imgs.append(f)
+            # 有图集/幻灯片时封面就是其中一张，不再额外插一条「封面」。
+            if thumb and not imgs:
+                imgs.insert(0, _image_format(thumb, "封面"))
+            if not thumb and imgs:
+                thumb = imgs[0].get("url") or ""
+            return {
+                "title": desc, "id": item_id, "uploader": "抖音",
+                "duration": duration, "thumbnail": thumb, "description": "",
+                "webpageUrl": real, "videos": videos, "audios": audios, "images": imgs,
+                "source": "douyin",
+            }
+        except Exception as e:
+            errors.append(str(e))
+            continue
+    if errors:
+        raise Exception("没有从抖音页面里找到可用的视频或图片：" + errors[-1][:120])
+    raise Exception("没有从抖音页面里找到播放地址或图片（可能需要登录或用手机分享的短链）")
 
 
 def _douyin_item_id(url):

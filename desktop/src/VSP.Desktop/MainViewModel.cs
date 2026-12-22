@@ -516,7 +516,7 @@ public sealed class MainViewModel : BindableBase
         App.SetTrayHint("已识别剪贴板链接");
     }
     public string EngineStatus => _services.Engine.IsReady
-        ? "解析引擎已就绪（内嵌 Python 3.13 + yt-dlp，与 App / Web 同源）"
+        ? "解析引擎已就绪"
         : "解析引擎缺失：请重新安装本程序";
     public bool IsDarkTheme
     {
@@ -583,7 +583,7 @@ public sealed class MainViewModel : BindableBase
     public double UpdateProgress { get => _updateProgress; private set => Set(ref _updateProgress, value); }
     private double _updateProgress;
 
-    public bool HasNoTasks => TaskItems.Count == 0;
+    public bool HasNoTasks => TaskItems.Count(i => !i.IsDone) == 0;
     public bool HasNoLocal => LocalItems.Count == 0;
     public bool HasRecent => RecentItems.Count > 0;
     public bool HasRecentPlayed => RecentPlayedItems.Count > 0;
@@ -642,20 +642,19 @@ public sealed class MainViewModel : BindableBase
     {
         get
         {
-            var tasks = _services.Downloads.Tasks;
+            // 已完成（已下载）文件在「已下载」页查看，队列摘要只统计仍在队列中的任务
+            var tasks = _services.Downloads.Tasks.Where(t => t.Status != "done").ToList();
             if (tasks.Count == 0) return "暂无任务";
             var running = tasks.Count(t => t.Status == "running");
             var queued = tasks.Count(t => t.Status == "queued");
             var paused = tasks.Count(t => t.Status == "paused");
             var failed = tasks.Count(t => t.Status == "error" && t.Error != "已取消");
             var canceled = tasks.Count(t => t.Status == "error" && t.Error == "已取消");
-            var done = tasks.Count(t => t.Status == "done");
             var parts = new List<string>();
             if (running > 0) parts.Add($"{running} 下载中");
             if (queued > 0) parts.Add($"{queued} 等待中");
             if (paused > 0) parts.Add($"{paused} 已暂停");
             if (failed > 0) parts.Add($"{failed} 失败");
-            if (done > 0) parts.Add($"{done} 已完成");
             if (canceled > 0) parts.Add($"{canceled} 已取消");
             return parts.Count > 0 ? string.Join(" · ", parts) : $"{tasks.Count} 个任务";
         }
@@ -805,11 +804,15 @@ public sealed class MainViewModel : BindableBase
     private bool _lanDevicePageVisible;
     public string SelectedLanMeta => _selectedLan is null
         ? ""
-        : (IsSelectedLanConnected ? "已连接 · " : "未连接 · ") + _selectedLan.Ip
-          + " · " + (_selectedLan.IsAndroid ? "手机" : "电脑");
+        : _selectedLan.Ip + " · " + (_selectedLan.IsAndroid ? "手机" : "电脑");
     public string LanLocalIp => _lan?.LocalIp ?? "启动中…";
-    public string LanStatus { get => _lanStatus; private set => Set(ref _lanStatus, value); }
+    public string LanStatus
+    {
+        get => _lanStatus;
+        private set { if (Set(ref _lanStatus, value)) Raise(nameof(HasLanStatus)); }
+    }
     private string _lanStatus = "正在发现附近设备…";
+    public bool HasLanStatus => !string.IsNullOrEmpty(LanStatus);
     /// <summary>一次性结果（未响应、被拒绝、断开等）用 5 秒浮层提示，不常驻页面。</summary>
     public string LanToastText { get => _lanToastText; private set => Set(ref _lanToastText, value); }
     private string _lanToastText = "";
@@ -2096,6 +2099,7 @@ public sealed class MainViewModel : BindableBase
         {
             // 一个任务出队后，其余等待项的“第 N 位”和上移/下移可用性都要刷新。
             foreach (var item in TaskItems) item.RefreshQueueState();
+            Raise(nameof(HasNoTasks));
             Raise(nameof(TaskSummary));
             Raise(nameof(HasFailedTasks));
         }
@@ -3042,7 +3046,6 @@ public sealed class MainViewModel : BindableBase
                     try
                     {
                         ApplySyncedSettingsUi();
-                        LanSyncStatus = $"已同步 {DateTime.Now:HH:mm}";
                     }
                     catch { }
                 });
@@ -3076,7 +3079,8 @@ public sealed class MainViewModel : BindableBase
             {
                 LanTransferring = false;
                 LanTransferProgress = 0;
-                LanStatus = $"已接收：{name}";
+                LanStatus = "";
+                ShowLanToast($"已接收：{name}");
                 LanNotification?.Invoke($"已接收：{name}", Path.Combine(_lan.ShareRoot, name));
                 if (LanFilesVisible) LoadReceivedFiles();
                 RefreshLocal();
@@ -3086,7 +3090,8 @@ public sealed class MainViewModel : BindableBase
                 _ = SetClipboardTextAsync(text);
                 var shown = (text ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
                 if (shown.Length > 40) shown = shown[..40] + "…";
-                LanStatus = $"收到文本，已复制到剪贴板：{shown}";
+                LanStatus = "";
+                ShowLanToast("收到文本，已复制到剪贴板");
                 LanNotification?.Invoke($"收到文本：{shown}", null);
             });
             _lan.EnqueueRequested += req => Dispatch(() =>
@@ -3142,13 +3147,15 @@ public sealed class MainViewModel : BindableBase
                 : $"手机入队：{result.Title} · 已在队列中";
             if (duplicate > 0 && added > 0) msg += $"（{duplicate} 个重复）";
             Status = msg;
-            LanStatus = msg;
+            LanStatus = "";
+            ShowLanToast(msg);
             LanNotification?.Invoke(msg, null);
         }
         catch (Exception ex)
         {
             Status = "手机入队失败：" + ex.Message;
-            LanStatus = "入队失败：" + ex.Message;
+            LanStatus = "";
+            ShowLanToast("入队失败：" + ex.Message);
             LanNotification?.Invoke("入队失败：" + ex.Message, null);
         }
     }
@@ -3184,7 +3191,7 @@ public sealed class MainViewModel : BindableBase
         if (_lan.IsConnectedTo(dev.Id))
         {
             SelectedLanDevice = dev;
-            LanStatus = $"已连接 {dev.Name}，可互传文件或远程控制";
+            LanStatus = "";
             RequestCloseLanDevices?.Invoke();
             return;
         }
@@ -3257,7 +3264,7 @@ public sealed class MainViewModel : BindableBase
             LanDisconnectConfirmVisible = false;
             // 连接成功自动跳到独立设备页（与手机端一致），不再把列表和设备详情并排显示。
             LanDevicePageVisible = true;
-            LanStatus = $"已连接 {peer.Name}，可互传文件或远程控制";
+            LanStatus = "";
             RequestCloseLanDevices?.Invoke();
             if (IsSelectedLanConnected) _ = RefreshLanFilesAsync();
             LanSyncStatus = "";
@@ -3335,7 +3342,7 @@ public sealed class MainViewModel : BindableBase
             if (gen != _lanSyncGeneration) return;
             if (merged is null)
             {
-                LanSyncStatus = "同步失败";
+                LanSyncStatus = "";
                 if (manual || !_lanSyncFailureToastShown)
                 {
                     _lanSyncFailureToastShown = true;
@@ -3350,8 +3357,7 @@ public sealed class MainViewModel : BindableBase
                 ApplySyncedSettingsUi();
                 var history = _services.Settings.History;
                 var fav = history.Count(h => h.Favorite);
-                LanSyncStatus = $"已同步 {DateTime.Now:HH:mm} · {history.Count} 条"
-                    + (fav > 0 ? $" · {fav} 收藏" : "");
+                LanSyncStatus = "";
                 _lanSyncFailureToastShown = false;
                 if (manual)
                     ShowLanToast($"同步完成：{history.Count} 条历史" + (fav > 0 ? $"，{fav} 条收藏" : ""));
@@ -3361,7 +3367,7 @@ public sealed class MainViewModel : BindableBase
         {
             if (gen == _lanSyncGeneration)
             {
-                LanSyncStatus = "同步失败";
+                LanSyncStatus = "";
                 if (manual) ShowLanToast("同步失败：" + ex.Message);
             }
         }
@@ -3430,7 +3436,11 @@ public sealed class MainViewModel : BindableBase
     /// <summary>失败/断开的结果交给浮层后，页面状态回到中性，不留下过期提示。</summary>
     private void ResetLanStatus()
     {
-        if (_lan?.ConnectedPeer is not null) return;
+        if (_lan?.ConnectedPeer is not null)
+        {
+            LanStatus = "";
+            return;
+        }
         LanStatus = LanDevices.Count == 0 ? "正在发现附近设备…" : "点设备发起连接";
     }
 

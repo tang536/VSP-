@@ -55,8 +55,6 @@
                          PlaceholderText="http://127.0.0.1:7890（留空直连）" />
 
                 <TextBlock Text="Cookie 文件" Classes="h2" Margin="0,16,0,0" />
-                <TextBlock Classes="sub" TextWrapping="Wrap"
-                           Text="需要登录才能解析的站点，可选择浏览器导出的 Netscape 格式 cookies.txt。" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBox x:Name="CookieBox" Classes="setting" Height="34"
                              PlaceholderText="选择 cookies.txt（可留空）" />
@@ -64,8 +62,6 @@
                             Click="BrowseCookie_Click" />
                 </Grid>
 
-                <TextBlock Classes="dim" TextWrapping="Wrap" Margin="0,14,0,0"
-                           Text="提示：修改只影响之后发起的下载、解析与播放，不会重命名已经下载好的文件。代理与 Cookie 仅保存在本机，不随跨设备同步。" />
             </StackPanel>
         </ScrollViewer>
 

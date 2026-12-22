@@ -24,15 +24,6 @@
             android:textStyle="bold" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="只保留常用开关，按需要打开即可"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:layout_marginTop="4dp" />
-
-        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="下载条件"
@@ -128,15 +119,6 @@
                     android:layout_height="wrap_content" />
             </LinearLayout>
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="不满足条件时自动暂停，条件恢复后继续下载。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:layout_marginTop="6dp" />
 
         <TextView
             android:layout_width="wrap_content"

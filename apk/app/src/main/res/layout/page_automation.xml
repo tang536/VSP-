@@ -111,17 +111,6 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/auto_hint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="订阅更新会定期检查合集、主页或播放列表的新内容；定时下载在指定时间把链接加入队列。"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginTop="10dp" />
-
             <LinearLayout
                 android:id="@+id/auto_subs_panel"
                 android:layout_width="match_parent"
@@ -148,7 +137,7 @@
                     android:id="@+id/auto_subs_empty"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="还没有订阅\n可以订阅 B 站合集、UP 主主页或播放列表，定时检查新视频并自动下载"
+                    android:text="还没有订阅\n点「＋ 新建订阅」添加"
                     android:textColor="#8b909a"
                     android:tag="dim"
                     android:textSize="13sp"
@@ -193,7 +182,7 @@
                     android:id="@+id/auto_scheds_empty"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="还没有定时任务\n可以设置单次执行时间，或用 cron 表达式按天 / 每周重复下载"
+                    android:text="还没有定时任务\n点「＋ 新建定时下载」添加"
                     android:textColor="#8b909a"
                     android:tag="dim"
                     android:textSize="13sp"

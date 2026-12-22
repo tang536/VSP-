@@ -175,15 +175,6 @@
                 android:focusable="true"
                 android:layout_marginTop="8dp" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="点击选择日期与时间；过去的时间会按立即执行处理，最长可设一年内。"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginTop="4dp" />
         </LinearLayout>
 
         <LinearLayout
@@ -221,7 +212,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="例如 0 20 * * * 表示每天 20:00；*/30 * * * * 表示每 30 分钟；0 9 * * 1-5 表示工作日 9:00。"
+                android:text="cron：分 时 日 月 周，例如 0 20 * * *"
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="11sp"
@@ -257,7 +248,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="IANA 时区名，如 Asia/Shanghai；也支持 UTC、UTC+8 或 Windows 时区名。"
+                android:text="例如 Asia/Shanghai 或 UTC+8"
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="11sp"

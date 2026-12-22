@@ -12,8 +12,6 @@
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0" Spacing="3">
                 <TextBlock Text="订阅与定时下载" Classes="h1" />
-                <TextBlock Classes="sub" TextWrapping="Wrap"
-                           Text="和 App / Web 共用同一份解析引擎。桌面端每 30 秒检查一次到期任务，自动加入下载队列；订阅按链接去重，已下载条目不会重复入队。" />
             </StackPanel>
             <Button Grid.Column="1" x:Name="CheckNowButton" Classes="ghost small"
                     VerticalAlignment="Center" Content="立即检查" Click="CheckNow_Click" />

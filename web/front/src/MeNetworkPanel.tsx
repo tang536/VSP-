@@ -110,12 +110,10 @@ export default function MeNetworkPanel({
   setToast,
   iconBolt,
   iconClose,
-  onConfigImported,
 }: {
   setToast: (msg: string) => void
   iconBolt: ReactNode
   iconClose: ReactNode
-  onConfigImported?: () => void
 }) {
   const [activeProxyUrl, setActiveProxyUrl] = useState('')
   const [proxyDraft, setProxyDraft] = useState('')
@@ -159,8 +157,6 @@ export default function MeNetworkPanel({
   const [tokenScope, setTokenScope] = useState<'read' | 'write'>('read')
   const [newToken, setNewToken] = useState('')
   const [tokenBusy, setTokenBusy] = useState('')
-  const [configBusy, setConfigBusy] = useState(false)
-  const [configError, setConfigError] = useState('')
 
   const refreshConfig = () => {
     return fetch(`${API}/api/config`)
@@ -248,60 +244,6 @@ export default function MeNetworkPanel({
     return () => window.removeEventListener('vsp:subscriptions', onLiveSubscriptions)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  async function onExportConfig() {
-    setConfigBusy(true)
-    setConfigError('')
-    try {
-      const r = await fetch(`${API}/api/config/export`)
-      if (!r.ok) throw new Error('导出失败')
-      const blob = await r.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      const today = new Date()
-      const stamp = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
-      a.download = `VSP配置-${stamp}.json`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
-      setToast('已导出配置备份（不含 Cookie / 代理 / 令牌）')
-    } catch (e: any) {
-      setConfigError(e?.message || '导出失败')
-    } finally {
-      setConfigBusy(false)
-    }
-  }
-
-  async function onImportConfigFile(file: File | null) {
-    if (!file) return
-    setConfigBusy(true)
-    setConfigError('')
-    try {
-      if (file.size > 4 * 1024 * 1024) throw new Error('配置文件过大')
-      const text = await file.text()
-      const r = await fetch(`${API}/api/config/import`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: text,
-      })
-      const data = await readJson(r)
-      if (!r.ok) throw new Error(data?.detail || '导入失败')
-      setToast(
-        `已导入配置：历史 ${data.history ?? 0} 条，收藏 ${data.favorites ?? 0} 条，` +
-        `订阅 ${data.subscriptions ?? 0} 条，定时 ${data.schedules ?? 0} 条，进度 ${data.progress ?? 0} 条`,
-      )
-      refreshConfig()
-      refreshSubscriptions()
-      refreshSchedules()
-      onConfigImported?.()
-    } catch (e: any) {
-      setConfigError(e?.message || '导入失败')
-    } finally {
-      setConfigBusy(false)
-    }
-  }
 
   function toLocalDateTimeInput(ms: number): string {
     const d = new Date(ms)
@@ -821,9 +763,6 @@ export default function MeNetworkPanel({
         />
       </div>
       <div className="sync-card">
-        <div className="sync-hint">
-          代理仅支持 http / https / socks5，仅影响后续解析与下载，不影响历史同步。
-        </div>
         <div className="setting-row static cookie-row">
           <span className="setting-label">Cookie 登录态</span>
           <span className="setting-value">
@@ -852,40 +791,7 @@ export default function MeNetworkPanel({
             清除 Cookie
           </button>
         </div>
-        <div className="sync-hint">
-          支持 Netscape cookies.txt（含 #HttpOnly_ 行）或浏览器导出的 Cookie JSON；
-          仅保存在本机数据目录，不回显 Cookie 值，也不会随跨设备同步发送。
-        </div>
-      </div>
-    </section>
-
-    <section className="me-section">
-      <h2 className="me-title">配置备份</h2>
-      <div className="sync-card">
-        <div className="sync-hint">
-          导出与跨端同步快照同格式：包含安全设置、解析历史与收藏、播放进度、订阅、定时任务与站点规则；
-          不包含 Cookie、代理、通知渠道、API 令牌与下载路径等本机私有项。导入按合并处理，不会覆盖较新的本机设置。
-        </div>
-        <div className="config-backup-actions">
-          <button className="primary-btn small" disabled={configBusy} onClick={onExportConfig}>
-            {configBusy ? '处理中…' : '导出配置'}
-          </button>
-          <label className={`ghost-btn small config-backup-label ${configBusy ? 'disabled' : ''}`}>
-            导入配置
-            <input
-              type="file"
-              accept=".json,application/json"
-              hidden
-              disabled={configBusy}
-              onChange={e => {
-                const file = e.target.files?.[0] || null
-                e.target.value = ''
-                onImportConfigFile(file)
-              }}
-            />
-          </label>
-        </div>
-        {configError && <div className="sync-error">{configError}</div>}
+        <div className="sync-hint">仅保存在本机，不随跨设备同步。</div>
       </div>
     </section>
 
@@ -1028,10 +934,7 @@ export default function MeNetworkPanel({
             </label>
           </div>
         </details>
-        <div className="sync-hint">
-          后台每 30 秒检查到期订阅，自动展开频道 / 合集 / 播放列表，按关键词、时长、Shorts / 直播回放和单次上限过滤后，只把新条目加入下载队列。
-        </div>
-        {subscriptions.length === 0 && <div className="sync-empty">尚未添加订阅。</div>}
+          {subscriptions.length === 0 && <div className="sync-empty">尚未添加订阅。</div>}
         {subscriptions.length > 0 && (
           <div className="sync-device-list">
             {subscriptions.map(sub => (
@@ -1165,10 +1068,6 @@ export default function MeNetworkPanel({
             {subBusy === 'schedule-add' ? '添加中…' : '添加定时'}
           </button>
         </div>
-        <div className="sync-hint">
-          支持单次与 5 段 cron 循环（分 时 日 月 周，带时区）；到点后自动加入下载队列，
-          停机期间错过的到期任务会在恢复后补跑一次。
-        </div>
         {schedules.length === 0 && <div className="sync-empty">尚未添加定时下载。</div>}
         {schedules.length > 0 && (
           <div className="sync-device-list">
@@ -1247,10 +1146,7 @@ export default function MeNetworkPanel({
             {notifyBusy === 'save' ? '保存中…' : '保存通知'}
           </button>
         </div>
-        <div className="sync-hint">
-          订阅发现新条目时发送通知。ntfy / Bark / Telegram / 企业微信 / Webhook（带签名事件体的 JSON）
-          均可用；通知地址含密钥，不会随跨设备同步发送。
-        </div>
+        <div className="sync-hint">通知地址含密钥，不随跨设备同步。</div>
         {notify.lastNotifyError && <div className="sync-error">最近通知失败：{notify.lastNotifyError}</div>}
         <div className="sync-manual" style={{ marginTop: 10 }}>
           <button className="ghost-btn small" disabled={!!notifyBusy} onClick={onToggleFeed}>
@@ -1323,10 +1219,7 @@ export default function MeNetworkPanel({
             {tokenBusy === 'create' ? '创建中…' : '创建令牌'}
           </button>
         </div>
-        <div className="sync-hint">
-          供脚本 / 浏览器扩展调用 /api/*；请求头使用 Authorization: Bearer &lt;令牌&gt;。
-          只读令牌只能 GET，写令牌可调用解析、下载、订阅等接口；明文仅创建时显示一次。
-        </div>
+        <div className="sync-hint">请求头：Authorization: Bearer &lt;令牌&gt;</div>
         {newToken && (
           <div className="sync-hint token-mono">
             新令牌：{newToken}{' '}
@@ -1379,10 +1272,6 @@ export default function MeNetworkPanel({
         </button>
       </div>
       <div className="paste-body">
-        <div className="sync-hint">
-          支持 Netscape cookies.txt（含 #HttpOnly_ 行）或浏览器导出的 Cookie JSON。
-          导入内容仅保存在本机数据目录，不会回显 Cookie 值，也不会随跨设备同步发送。
-        </div>
         <input
           className="cookie-file"
           type="file"

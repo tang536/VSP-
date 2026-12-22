@@ -75,7 +75,7 @@
                         <StackPanel Spacing="3">
                             <TextBlock Text="附近设备" Classes="h2" />
                             <TextBlock Text="{Binding LanStatus}" Classes="dim"
-                                       TextWrapping="Wrap" />
+                                       TextWrapping="Wrap" IsVisible="{Binding HasLanStatus}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
                                     VerticalAlignment="Center">
@@ -377,7 +377,7 @@
                                        VerticalAlignment="Center"
                                        IsVisible="{Binding HasLanSyncStatus}" />
                             <TextBlock Text="{Binding LanStatus}" Classes="dim"
-                                       VerticalAlignment="Center" />
+                                       VerticalAlignment="Center" IsVisible="{Binding HasLanStatus}" />
                         </StackPanel>
                     </Grid>
 

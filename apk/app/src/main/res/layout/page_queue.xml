@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 下载队列：顶部居中标题 + 分割线；下方分「下载中 / 已完成」两组卡片 -->
+<!-- 下载队列：仅显示进行中的任务；已下载文件在「已下载」页 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -49,22 +49,6 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/dl_clear"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="8dp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="清空记录"
-            android:textColor="#ffc400"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/dl_select_all"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
@@ -81,7 +65,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-            <LinearLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="40dp"
         android:layout_marginStart="16dp"
@@ -140,7 +124,7 @@
                 android:id="@+id/queue_empty"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="还没有下载任务\n去首页粘贴链接即可开始解析"
+                android:text="暂无下载任务\n去首页粘贴链接即可开始解析"
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="13sp"
@@ -154,7 +138,7 @@
                 android:id="@+id/queue_active_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="下载中"
+                android:text="进行中"
                 android:textColor="#e8eaed"
                 android:tag="text"
                 android:textSize="15sp"
@@ -165,55 +149,6 @@
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/downloading_list"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:nestedScrollingEnabled="false" />
-
-            <LinearLayout
-                android:id="@+id/queue_done_header"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingStart="4dp"
-                android:paddingEnd="2dp"
-                android:paddingTop="12dp"
-                android:paddingBottom="8dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/queue_done_title"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="已完成"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <TextView
-                    android:id="@+id/queue_sort"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:gravity="center"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="4dp"
-                    android:text="按下载时间降序 ⌄"
-                    android:textColor="#8b909a"
-                    android:tag="dim"
-                    android:textSize="12sp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="?android:attr/selectableItemBackgroundBorderless" />
-            </LinearLayout>
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/task_list"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:nestedScrollingEnabled="false" />
