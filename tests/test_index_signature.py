@@ -135,8 +135,17 @@ class IndexSignatureTests(unittest.TestCase):
         pinned = match.group(1)
         index = json.loads((ROOT / "desktop" / "dist" / "latest.json").read_text(encoding="utf-8"))
         self.assertTrue(sig.verify_index(index, pinned), "desktop/dist/latest.json signature invalid")
-        self.assertEqual(index["version"], json.loads(
-            (ROOT / "version.json").read_text(encoding="utf-8"))["desktop"]["version"])
+        expected = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["desktop"]["version"]
+        if index["version"] != expected:
+            # version.json 在发布提交中先于安装包构建更新；标签触发的发布流程
+            # 提交新的已签名索引之前，仓库内索引仍指向上一版安装包。
+            # 允许索引短暂落后，但绝不允许索引领先于代码版本或指向其他版本。
+            self.assertLess(
+                tuple(int(part) for part in index["version"].split(".")),
+                tuple(int(part) for part in expected.split(".")),
+                f"desktop index {index['version']} is ahead of version.json {expected}",
+            )
+            self.assertIn(f"v{index['version']}.msi", index.get("msi", ""))
 
 
 if __name__ == "__main__":
