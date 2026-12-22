@@ -1,17 +1,17 @@
 {
   "platform": "desktop",
-  "version": "1.7.3",
-  "msi": "dist/Toolbox-Setup-v1.7.3.msi",
-  "size": 76641276,
-  "sha256": "d6908763e64a234d467cff71a28b26002155d7dc940a57bd4b4f153b827344e9",
-  "notes": "- 预览：新增播放队列（顺序 / 列表循环 / 单曲循环）、睡眠定时与在线字幕（SRT / VTT / ASS / SSA）及延迟 / 样式调整\n- 合集：桌面端合集窗口支持「播放合集」，Web 端可勾选条目后「播放所选」进入预览队列\n- 媒体键：桌面端响应系统媒体键，控制预览播放 / 暂停 / 上一首 / 下一首\n- 解析：抖音支持主页 / 搜索 / 精选链接里的 modal_id 以及 slides 图集链接\n- 同步：已配对设备同步安全设置、定义与进度，并支持配置备份导入导出",
+  "version": "1.7.4",
+  "msi": "dist/Toolbox-Setup-v1.7.4.msi",
+  "size": 76710908,
+  "sha256": "410033674410f7fac561a8e366d5b482bf195304a0cd2f869d99b4ee46f53328",
+  "notes": "- 下载队列支持任意片段裁剪与章节拆分（起止时间校验、章节输出目录、多文件任务管理、删除、重试与队列恢复）\n- 新增 AI 设置窗口：支持 OpenAI 兼容接口配置、API Key 脱敏保存/清除、连接测试，密钥不落明文界面\n- 预览窗口支持导出当前片段或按章节拆分，并新增 AI 转写字幕、字幕翻译（可双语）与视频摘要\n- 首页、播放器、队列与「我的」页面接入片段、章节与 AI 字幕/翻译/摘要入口\n- 复用共享 Python 引擎的片段/章节与 AI 能力，统一任务持久化、输出文件与错误处理",
   "mirrors": [
-    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.3/Toolbox-Setup-v1.7.3.msi",
-    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.3/Toolbox-Setup-v1.7.3.msi"
+    "https://gitee.com/tang-rongqiang/VSP/releases/download/desktop-v1.7.4/Toolbox-Setup-v1.7.4.msi",
+    "https://github.com/tang536/VSP-/releases/download/desktop-v1.7.4/Toolbox-Setup-v1.7.4.msi"
   ],
-  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.3",
+  "page": "https://gitee.com/tang-rongqiang/VSP/releases/tag/desktop-v1.7.4",
   "signature": {
     "alg": "ES256",
-    "value": "MEUCIQCqSu6eYTubKCSDH9T/5Bgt9PIYxJpFYEhC6MZm++KTUwIgTu9cueaOJcgw6ARik3kgXXuIpsb4Nn/ozx0XyAzMVyw="
+    "value": "MEUCIQD7Zl8wEQl9E7pGdz1ipnS5ADd6auPqLhsLyZE7bhWf6wIgOhaFuQMacoECVkf1x22Kh9HWmL48AVgSDPO0A5hmSMg="
   }
 }
