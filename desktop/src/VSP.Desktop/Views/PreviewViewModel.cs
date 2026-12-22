@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -12,7 +14,8 @@ using VSP.Core;
 namespace VSP.Desktop.Views;
 
 public sealed record PreviewRequest(string Title, string Url, bool IsImage,
-    bool IsAudio = false, string CoverUrl = "", string ResumeKey = "", string AudioUrl = "");
+    bool IsAudio = false, string CoverUrl = "", string ResumeKey = "", string AudioUrl = "",
+    string PageUrl = "", string LocalPath = "", IReadOnlyList<ChapterInfo>? Chapters = null);
 
 /// <summary>队列条目：直链条目直接返回请求；合集条目在轮到它时才解析。</summary>
 public sealed class PreviewQueueItem : INotifyPropertyChanged
@@ -92,6 +95,19 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     private double _playbackRate = 1.0;
     private string _snapshotMessage = "";
     private readonly DispatcherTimer _snapshotMessageTimer;
+    private readonly PythonEngine? _engine;
+    private readonly string _proxy;
+    private readonly string _cookieFile;
+    private string _clipStartInput = "";
+    private string _clipEndInput = "";
+    private bool _splitChapters;
+    private bool _clipExporting;
+    private bool _aiBusy;
+    private string _aiNotice = "";
+    private string _aiTargetLang = "zh-CN";
+    private bool _aiBilingual;
+    private string _aiSubtitleInput = "";
+    private string _aiResultText = "";
 
     private static readonly double[] PlaybackRates = [1.0, 1.25, 1.5, 2.0, 0.75];
 
@@ -131,6 +147,10 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public ICommand StopAfterCurrentCommand { get; }
     public ICommand CancelSleepCommand { get; }
     public ICommand AdjustSubtitleCommand { get; }
+    public ICommand SplitChaptersCommand { get; }
+    public ICommand AiTranscribeCommand { get; }
+    public ICommand AiTranslateCommand { get; }
+    public ICommand AiSummarizeCommand { get; }
 
     public IReadOnlyList<PreviewQueueItem> Queue => _queue;
     public bool HasQueue => _queue.Count > 1;
@@ -234,6 +254,95 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public string SnapshotDirectory { get; set; } = "";
     public string SnapshotMessage { get => _snapshotMessage; private set { if (Set(ref _snapshotMessage, value)) Raise(nameof(HasSnapshotMessage)); } }
     public bool HasSnapshotMessage => !string.IsNullOrEmpty(SnapshotMessage);
+
+    // ---------------- 片段导出 / 章节拆分 ----------------
+    public string ClipStartInput
+    {
+        get => _clipStartInput;
+        set => Set(ref _clipStartInput, value ?? "");
+    }
+    public string ClipEndInput
+    {
+        get => _clipEndInput;
+        set => Set(ref _clipEndInput, value ?? "");
+    }
+    public bool SplitChapters
+    {
+        get => _splitChapters;
+        set
+        {
+            if (!Set(ref _splitChapters, value)) return;
+            if (value)
+            {
+                _clipStartInput = "";
+                _clipEndInput = "";
+                Raise(nameof(ClipStartInput));
+                Raise(nameof(ClipEndInput));
+            }
+        }
+    }
+    public bool CanClip => !IsImage;
+    public IReadOnlyList<ChapterInfo> Chapters => _request.Chapters ?? Array.Empty<ChapterInfo>();
+    public bool HasChapters => Chapters.Count > 0;
+    public bool ClipExporting
+    {
+        get => _clipExporting;
+        private set
+        {
+            if (Set(ref _clipExporting, value))
+            {
+                Raise(nameof(ClipActionText));
+                Raise(nameof(SplitActionText));
+            }
+        }
+    }
+    public string ClipActionText => _clipExporting ? "正在导出…" : "导出片段";
+    public string SplitActionText => _clipExporting ? "正在拆分…" : "按章节拆分";
+    private string OutputDirectory
+    {
+        get
+        {
+            var dir = _settings?.DownloadDir;
+            if (!string.IsNullOrWhiteSpace(dir)) return dir;
+            return string.IsNullOrWhiteSpace(SnapshotDirectory)
+                ? Path.Combine(Path.GetTempPath(), "VSP解析") : SnapshotDirectory;
+        }
+    }
+
+    // ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+    public bool CanUseAi => !IsImage;
+    public bool AiBusy
+    {
+        get => _aiBusy;
+        private set => Set(ref _aiBusy, value);
+    }
+    public string AiNotice
+    {
+        get => _aiNotice;
+        private set { if (Set(ref _aiNotice, value ?? "")) Raise(nameof(HasAiNotice)); }
+    }
+    public bool HasAiNotice => !string.IsNullOrEmpty(AiNotice);
+    public string AiTargetLang
+    {
+        get => _aiTargetLang;
+        set => Set(ref _aiTargetLang, value ?? "");
+    }
+    public bool AiBilingual
+    {
+        get => _aiBilingual;
+        set => Set(ref _aiBilingual, value);
+    }
+    public string AiSubtitleInput
+    {
+        get => _aiSubtitleInput;
+        set => Set(ref _aiSubtitleInput, value ?? "");
+    }
+    public string AiResultText
+    {
+        get => _aiResultText;
+        private set { if (Set(ref _aiResultText, value ?? "")) Raise(nameof(HasAiResult)); }
+    }
+    public bool HasAiResult => !string.IsNullOrEmpty(AiResultText);
 
     public bool HasSubtitle => !string.IsNullOrEmpty(_subtitlePath);
     public string SubtitleText => HasSubtitle ? $"字幕：{Path.GetFileName(_subtitlePath)}" : "未加载字幕";
@@ -399,11 +508,15 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public PreviewViewModel(PreviewRequest request, PlaybackStore? store = null,
         SettingsService? settings = null,
-        IReadOnlyList<PreviewQueueItem>? queue = null, int queueIndex = 0)
+        IReadOnlyList<PreviewQueueItem>? queue = null, int queueIndex = 0,
+        PythonEngine? engine = null, string proxy = "", string cookieFile = "")
     {
         _request = request;
         _store = store;
         _settings = settings;
+        _engine = engine;
+        _proxy = proxy ?? "";
+        _cookieFile = cookieFile ?? "";
         _queue = queue is { Count: > 0 } ? queue : [new PreviewQueueItem(request.Title)];
         _queueIndex = Math.Clamp(queueIndex, 0, _queue.Count - 1);
         for (var i = 0; i < _queue.Count; i++)
@@ -481,6 +594,10 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
             _snapshotMessageTimer.Start();
         });
         AdjustSubtitleCommand = new RelayCommand(AdjustSubtitle);
+        SplitChaptersCommand = new RelayCommand(() => _ = SplitChaptersAsync());
+        AiTranscribeCommand = new RelayCommand(() => _ = AiTranscribeAsync());
+        AiTranslateCommand = new RelayCommand(() => _ = AiTranslateAsync());
+        AiSummarizeCommand = new RelayCommand(() => _ = AiSummarizeAsync());
 
         _hideControlsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _hideControlsTimer.Tick += (_, _) => HideControlsIfIdle();
@@ -711,6 +828,12 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
             ImageBitmap = null;
             CoverBitmap = null;
             SnapshotMessage = "";
+            _clipStartInput = ""; _clipEndInput = ""; _splitChapters = false;
+            _aiNotice = ""; _aiResultText = ""; _aiSubtitleInput = ""; _aiBusy = false;
+            Raise(nameof(ClipStartInput)); Raise(nameof(ClipEndInput)); Raise(nameof(SplitChapters));
+            Raise(nameof(AiNotice)); Raise(nameof(HasAiNotice));
+            Raise(nameof(AiResultText)); Raise(nameof(HasAiResult));
+            Raise(nameof(AiSubtitleInput)); Raise(nameof(AiBusy));
             UpdateCurrentItemFlags();
             RaiseSourceProperties();
             SourceChanged?.Invoke();
@@ -734,6 +857,10 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         Raise(nameof(HasCover));
         Raise(nameof(QueueText));
         Raise(nameof(HasQueue));
+        Raise(nameof(Chapters));
+        Raise(nameof(HasChapters));
+        Raise(nameof(CanClip));
+        Raise(nameof(CanUseAi));
     }
 
     private void StartSleepTimer(int minutes)
@@ -1028,54 +1155,448 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         NotifyPointerActivity();
     }
 
-    /// <summary>用 LibVLC 的 sout 把当前位置起 15 秒直接封装成 mp4（不重编码）。</summary>
-    private async Task ExportClipAsync()
+    private void FlashNotice(string message)
     {
-        if (_player is null || _libvlc is null || IsImage)
+        SnapshotMessage = message;
+        _snapshotMessageTimer.Stop();
+        _snapshotMessageTimer.Start();
+        NotifyPointerActivity();
+    }
+
+    private static string UniqueOutputPath(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path)) return path;
+        var dir = Path.GetDirectoryName(path) ?? "";
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        for (var i = 2; i < 10000; i++)
         {
-            SnapshotMessage = "当前媒体不支持片段截取";
-            return;
+            var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
+            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
         }
+        return path;
+    }
 
-        var start = Math.Max(0.0, Math.Min(_player.Length / 1000.0 - 15, _player.Time / 1000.0));
-        var end = start + 15;
-        var outPath = Path.Combine(SnapshotDirectory, $"clip-{DateTime.Now:yyyyMMdd-HHmmss}.mp4");
+    private static string FormatClockForFile(double seconds)
+    {
+        var total = Math.Max(0, seconds);
+        var h = (int)(total / 3600);
+        var m = (int)((total % 3600) / 60);
+        var s = (int)(total % 60);
+        return h > 0 ? $"{h:00}-{m:00}-{s:00}" : $"{m:00}-{s:00}";
+    }
 
+    /// <summary>用 LibVLC 的 sout 把任意起止区间封装成 mp4（不重编码）。</summary>
+    private async Task<bool> RenderClipWithVlcAsync(double? start, double? end, string outPath)
+    {
+        if (_libvlc is null) return false;
         try
         {
-            Directory.CreateDirectory(SnapshotDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+            var options = new List<string>();
+            if (start is > 0) options.Add($":start-time={start.Value:0.000}");
+            if (end.HasValue) options.Add($":stop-time={end.Value:0.000}");
             var dst = outPath.Replace('\\', '/');
-            string[] options =
-            [
-                $":start-time={start:0.000}",
-                $":stop-time={end:0.000}",
-                $":sout=#std{{access=file,mux=mp4,dst={dst}}}",
-                ":sout-all",
-                ":sout-keep",
-            ];
-
-            using var media = new Media(_libvlc, new Uri(Url), options);
+            options.Add($":sout=#std{{access=file,mux=mp4,dst={dst}}}");
+            options.Add(":sout-all");
+            options.Add(":sout-keep");
+            using var media = new Media(_libvlc, new Uri(Url), options.ToArray());
             using var clipPlayer = new MediaPlayer(_libvlc);
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             clipPlayer.EndReached += (_, _) => done.TrySetResult(true);
             clipPlayer.EncounteredError += (_, _) => done.TrySetResult(false);
             clipPlayer.Play(media);
-            SnapshotMessage = $"正在截取 15 秒片段：{Path.GetFileName(outPath)}";
-            _snapshotMessageTimer.Stop();
+            var timeoutSeconds = start.HasValue && end.HasValue
+                ? Math.Clamp((end.Value - start.Value) * 2 + 60, 60, 1800)
+                : 1800;
+            var finished = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds)));
+            if (finished != done.Task)
+            {
+                try { clipPlayer.Stop(); } catch { }
+                return false;
+            }
+            if (!done.Task.Result) return false;
+            return File.Exists(outPath) && new FileInfo(outPath).Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
-            var finished = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(40)));
-            if (finished == done.Task && done.Task.Result)
-                SnapshotMessage = $"片段已保存：{outPath}";
+    /// <summary>本地文件走引擎裁剪/拆分（ffmpeg 无损或 Android 媒体工具回退）；在线媒体走 LibVLC。</summary>
+    private async Task ExportClipAsync()
+    {
+        if (IsImage) { FlashNotice("图片不支持片段裁剪"); return; }
+        if (_clipExporting) return;
+        if (!ClipTime.TryParseOptional(ClipStartInput, out var startOpt, out var err) ||
+            !ClipTime.TryParseOptional(ClipEndInput, out var endOpt, out err))
+        {
+            FlashNotice(err);
+            return;
+        }
+        var start = startOpt;
+        if (!start.HasValue && _player is { Length: > 0 } && _player.Time >= 0)
+            start = _player.Time / 1000.0;
+        var startSec = Math.Max(0, start ?? 0);
+        var endSec = endOpt;
+        if (!endSec.HasValue && _player is { Length: > 0 })
+            endSec = _player.Length / 1000.0;
+        if (endSec.HasValue && endSec.Value <= startSec)
+        {
+            FlashNotice("片段结束时间必须大于开始时间");
+            return;
+        }
+        if (_player is { Length: > 0 } && startSec >= _player.Length / 1000.0)
+        {
+            FlashNotice("开始时间超出媒体时长");
+            return;
+        }
+        ClipExporting = true;
+        try
+        {
+            var outputDir = OutputDirectory;
+            Directory.CreateDirectory(outputDir);
+            string saved;
+            var local = _request.LocalPath;
+            if (!string.IsNullOrWhiteSpace(local) && File.Exists(local) && _engine is not null)
+            {
+                var payload = new Dictionary<string, object?>
+                {
+                    ["source"] = local,
+                    ["saveDir"] = outputDir,
+                    ["title"] = Title,
+                    ["startSec"] = Math.Round(startSec, 3),
+                    ["endSec"] = endSec.HasValue ? Math.Round(endSec.Value, 3) : null,
+                };
+                var json = await _engine.ClipLocalAsync(JsonSerializer.Serialize(payload));
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                var ok = root.TryGetProperty("ok", out var okProp) && okProp.ValueKind == JsonValueKind.True;
+                if (!ok)
+                    throw new Exception(root.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String
+                        ? e.GetString() ?? "导出失败" : "导出失败");
+                saved = root.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String
+                    ? p.GetString() ?? "" : "";
+                if (string.IsNullOrEmpty(saved)) saved = outputDir;
+            }
             else
-                SnapshotMessage = "片段截取超时或失败";
+            {
+                var endLabel = endSec.HasValue ? FormatClockForFile(endSec.Value) : "结尾";
+                var outPath = UniqueOutputPath(Path.Combine(outputDir,
+                    $"{MediaUtil.SafeFileName(Title)} - 片段 {FormatClockForFile(startSec)}-{endLabel}.mp4"));
+                if (!await RenderClipWithVlcAsync(startSec, endSec, outPath))
+                    throw new Exception("片段截取超时或失败");
+                saved = outPath;
+            }
+            FlashNotice($"片段已保存：{saved}");
         }
         catch (Exception ex)
         {
-            SnapshotMessage = "片段截取失败：" + ex.Message;
+            FlashNotice("片段截取失败：" + ex.Message);
         }
+        finally
+        {
+            ClipExporting = false;
+        }
+    }
 
-        _snapshotMessageTimer.Start();
-        NotifyPointerActivity();
+    private async Task SplitChaptersAsync()
+    {
+        if (IsImage) { FlashNotice("图片不支持章节拆分"); return; }
+        if (_clipExporting) return;
+        var chapters = Chapters;
+        if (chapters.Count == 0)
+        {
+            FlashNotice("当前视频没有章节信息，无法拆分");
+            return;
+        }
+        ClipExporting = true;
+        try
+        {
+            var outputDir = OutputDirectory;
+            Directory.CreateDirectory(outputDir);
+            var local = _request.LocalPath;
+            if (!string.IsNullOrWhiteSpace(local) && File.Exists(local) && _engine is not null)
+            {
+                var payload = new Dictionary<string, object?>
+                {
+                    ["source"] = local,
+                    ["saveDir"] = outputDir,
+                    ["title"] = Title,
+                    ["splitChapters"] = true,
+                    ["chapters"] = chapters.Select(c => new Dictionary<string, object?>
+                    {
+                        ["start"] = c.Start,
+                        ["end"] = c.End,
+                        ["title"] = c.Title,
+                    }).ToList(),
+                };
+                var json = await _engine.ClipLocalAsync(JsonSerializer.Serialize(payload));
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                var ok = root.TryGetProperty("ok", out var okProp) && okProp.ValueKind == JsonValueKind.True;
+                if (!ok)
+                    throw new Exception(root.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String
+                        ? e.GetString() ?? "拆分失败" : "拆分失败");
+                var outDir = root.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String
+                    ? p.GetString() ?? "" : outputDir;
+                var count = root.TryGetProperty("count", out var c) && c.TryGetInt32(out var ci) ? ci : chapters.Count;
+                var failed = 0;
+                if (root.TryGetProperty("errors", out var errs) && errs.ValueKind == JsonValueKind.Array)
+                    failed = errs.GetArrayLength();
+                FlashNotice($"已按章节拆分 {count} 个文件：{outDir}" + (failed > 0 ? $"（{failed} 个失败）" : ""));
+            }
+            else
+            {
+                if (_libvlc is null) throw new Exception("当前媒体不支持章节拆分");
+                var dir = UniqueOutputPath(Path.Combine(outputDir,
+                    $"{MediaUtil.SafeFileName(Title)} - 章节"));
+                Directory.CreateDirectory(dir);
+                int count = 0, failed = 0;
+                for (var i = 0; i < chapters.Count; i++)
+                {
+                    var ch = chapters[i];
+                    var end = ch.End > ch.Start ? ch.End : (double?)null;
+                    var name = $"{i + 1:00} {MediaUtil.SafeFileName(string.IsNullOrWhiteSpace(ch.Title) ? $"章节 {i + 1}" : ch.Title, 60)} [{FormatClockForFile(ch.Start)}-{(end.HasValue ? FormatClockForFile(end.Value) : "结尾")}].mp4";
+                    var outPath = UniqueOutputPath(Path.Combine(dir, name));
+                    if (await RenderClipWithVlcAsync(ch.Start, end, outPath)) count++;
+                    else failed++;
+                }
+                if (count == 0) throw new Exception(failed > 0 ? "章节拆分失败" : "没有可导出的章节");
+                FlashNotice($"已按章节拆分 {count} 个文件：{dir}" + (failed > 0 ? $"（{failed} 个失败）" : ""));
+            }
+        }
+        catch (Exception ex)
+        {
+            FlashNotice("章节拆分失败：" + ex.Message);
+        }
+        finally
+        {
+            ClipExporting = false;
+        }
+    }
+
+    // ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+
+    private static string JsonString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? "" : "";
+
+    private void FillAiSource(Dictionary<string, object?> payload)
+    {
+        payload["title"] = Title;
+        var local = _request.LocalPath;
+        if (!string.IsNullOrWhiteSpace(local) && File.Exists(local))
+        {
+            payload["path"] = local;
+            return;
+        }
+        if (Uri.TryCreate(Url, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath))
+        {
+            payload["path"] = uri.LocalPath;
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(_request.PageUrl) &&
+            _request.PageUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            payload["url"] = _request.PageUrl;
+            return;
+        }
+        if (Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            payload["url"] = Url;
+    }
+
+    private async Task<JsonDocument?> ExecuteAiAsync(Dictionary<string, object?> payload)
+    {
+        if (_engine is null)
+        {
+            AiNotice = "AI 功能需要解析引擎支持";
+            return null;
+        }
+        AiBusy = true;
+        AiNotice = "";
+        try
+        {
+            var json = await _engine.AiOperationAsync(JsonSerializer.Serialize(payload), _proxy, _cookieFile);
+            var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var ok = true;
+            if (root.TryGetProperty("ok", out var okProp))
+                ok = okProp.ValueKind == JsonValueKind.True ||
+                    (okProp.ValueKind == JsonValueKind.Number && okProp.TryGetInt32(out var n) && n != 0);
+            if (!ok)
+            {
+                var msg = JsonString(root, "error");
+                AiNotice = string.IsNullOrWhiteSpace(msg) ? "AI 操作失败" : msg;
+                doc.Dispose();
+                return null;
+            }
+            return doc;
+        }
+        catch (Exception ex)
+        {
+            AiNotice = "AI 请求失败：" + ex.Message;
+            return null;
+        }
+        finally
+        {
+            AiBusy = false;
+        }
+    }
+
+    private string CurrentSubtitleSource()
+    {
+        var typed = AiSubtitleInput.Trim();
+        if (typed.Length > 0) return typed;
+        if (!string.IsNullOrWhiteSpace(_subtitlePath) && File.Exists(_subtitlePath))
+        {
+            try { return File.ReadAllText(_subtitlePath); } catch { }
+        }
+        return "";
+    }
+
+    private async Task AiTranscribeAsync()
+    {
+        if (IsImage || AiBusy) return;
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "transcribe",
+            ["save"] = true,
+            ["outputDir"] = OutputDirectory,
+        };
+        FillAiSource(payload);
+        if (!payload.ContainsKey("path") && !payload.ContainsKey("url"))
+        {
+            AiNotice = "找不到可用的媒体文件或链接";
+            return;
+        }
+        AiResultText = "";
+        using var doc = await ExecuteAiAsync(payload);
+        if (doc is null) return;
+        var root = doc.RootElement;
+        var srt = JsonString(root, "srt");
+        if (string.IsNullOrWhiteSpace(srt))
+        {
+            AiNotice = "AI 转写没有返回可用字幕";
+            return;
+        }
+        AiSubtitleInput = srt;
+        AiResultText = srt;
+        var filename = JsonString(root, "filename");
+        var savedPath = JsonString(root, "savedPath");
+        AiNotice = "AI 字幕已生成" + (filename.Length > 0 ? $"并保存：{filename}" : "");
+        if (savedPath.Length > 0 && File.Exists(savedPath) && _player is not null && !IsImage)
+            SetSubtitle(savedPath);
+    }
+
+    private async Task AiTranslateAsync()
+    {
+        if (IsImage || AiBusy) return;
+        var source = CurrentSubtitleSource();
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            AiNotice = "请先加载字幕文件、粘贴 SRT 内容或生成 AI 字幕，再执行翻译";
+            return;
+        }
+        var lang = string.IsNullOrWhiteSpace(AiTargetLang) ? "zh-CN" : AiTargetLang.Trim();
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "translate",
+            ["srt"] = source,
+            ["targetLang"] = lang,
+            ["bilingual"] = AiBilingual,
+            ["save"] = true,
+            ["outputDir"] = OutputDirectory,
+            ["title"] = Title,
+        };
+        AiResultText = "";
+        using var doc = await ExecuteAiAsync(payload);
+        if (doc is null) return;
+        var root = doc.RootElement;
+        var srt = JsonString(root, "srt");
+        if (string.IsNullOrWhiteSpace(srt))
+        {
+            AiNotice = "AI 翻译没有返回可用字幕";
+            return;
+        }
+        AiSubtitleInput = srt;
+        AiResultText = srt;
+        var filename = JsonString(root, "filename");
+        var savedPath = JsonString(root, "savedPath");
+        var targetLabel = JsonString(root, "targetLabel");
+        if (targetLabel.Length == 0) targetLabel = lang;
+        AiNotice = $"AI 翻译已完成（{targetLabel}{(AiBilingual ? " · 双语" : "")}）" +
+                   (filename.Length > 0 ? $"并保存：{filename}" : "");
+        if (savedPath.Length > 0 && File.Exists(savedPath) && _player is not null && !IsImage)
+            SetSubtitle(savedPath);
+    }
+
+    private async Task AiSummarizeAsync()
+    {
+        if (IsImage || AiBusy) return;
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "summarize",
+            ["language"] = "zh-CN",
+            ["save"] = true,
+            ["outputDir"] = OutputDirectory,
+        };
+        FillAiSource(payload);
+        var source = CurrentSubtitleSource();
+        if (source.Length > 0) payload["srt"] = source;
+        if (!payload.ContainsKey("path") && !payload.ContainsKey("url"))
+        {
+            AiNotice = "请先加载媒体或字幕内容，再生成摘要";
+            return;
+        }
+        AiResultText = "";
+        using var doc = await ExecuteAiAsync(payload);
+        if (doc is null) return;
+        var root = doc.RootElement;
+        var sb = new StringBuilder();
+        var summary = JsonString(root, "summary");
+        if (summary.Length > 0) sb.AppendLine("【摘要】").AppendLine(summary).AppendLine();
+        if (root.TryGetProperty("keyPoints", out var points) && points.ValueKind == JsonValueKind.Array)
+        {
+            var list = points.EnumerateArray()
+                .Where(x => x.ValueKind == JsonValueKind.String)
+                .Select(x => x.GetString() ?? "").Where(x => x.Trim().Length > 0).ToList();
+            if (list.Count > 0)
+            {
+                sb.AppendLine("【要点】");
+                foreach (var point in list) sb.AppendLine("• " + point);
+                sb.AppendLine();
+            }
+        }
+        if (root.TryGetProperty("chapters", out var chapters) && chapters.ValueKind == JsonValueKind.Array)
+        {
+            var items = chapters.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).ToList();
+            if (items.Count > 0)
+            {
+                sb.AppendLine("【内容章节】");
+                foreach (var ch in items)
+                {
+                    var title = JsonString(ch, "title");
+                    var start = ch.TryGetProperty("start", out var st) && st.TryGetDouble(out var sv) ? sv : 0;
+                    sb.AppendLine($"{MediaUtil.FormatDuration(Math.Max(0, start))}  {title}");
+                }
+                sb.AppendLine();
+            }
+        }
+        if (root.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Array)
+        {
+            var list = tags.EnumerateArray()
+                .Where(x => x.ValueKind == JsonValueKind.String)
+                .Select(x => x.GetString() ?? "").Where(x => x.Trim().Length > 0).ToList();
+            if (list.Count > 0) sb.AppendLine("【标签】" + string.Join(" ", list.Select(t => "#" + t)));
+        }
+        var savedName = JsonString(root, "filename");
+        var savedPath = JsonString(root, "savedPath");
+        if (sb.Length == 0) sb.AppendLine(savedPath.Length > 0 ? "已保存：" + savedPath : "AI 摘要已生成");
+        if (savedPath.Length > 0) sb.AppendLine().AppendLine("已保存：" + savedPath);
+        AiResultText = sb.ToString().TrimEnd();
+        AiNotice = "AI 摘要已生成" + (savedName.Length > 0 ? $"并保存：{savedName}" : "");
     }
 
     public void Dispose()

@@ -41,6 +41,60 @@ public sealed class MediaFormat
     }
 }
 
+public sealed class ChapterInfo
+{
+    public double Start { get; set; }
+    public double End { get; set; }
+    public string Title { get; set; } = "";
+
+    public string StartText => MediaUtil.FormatDuration(Math.Max(0, Start));
+    public string RangeText => End > Start
+        ? $"{MediaUtil.FormatDuration(Math.Max(0, Start))} - {MediaUtil.FormatDuration(Math.Max(0, End))}"
+        : MediaUtil.FormatDuration(Math.Max(0, Start));
+}
+
+/// <summary>片段起止时间输入解析：支持纯秒数或 mm:ss / hh:mm:ss。</summary>
+public static class ClipTime
+{
+    public static bool TryParseOptional(string? text, out double? seconds, out string error)
+    {
+        seconds = null;
+        error = "";
+        var raw = (text ?? "").Trim().Replace('，', '.').Replace(',', '.');
+        if (raw.Length == 0) return true;
+        if (!raw.Contains(':'))
+        {
+            if (!double.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var n) || n < 0)
+            {
+                error = $"时间格式不正确：{text}";
+                return false;
+            }
+            seconds = Math.Round(n, 3);
+            return true;
+        }
+        var parts = raw.Split(':');
+        if (parts.Length is < 2 or > 3)
+        {
+            error = $"时间格式不正确：{text}";
+            return false;
+        }
+        var total = 0.0;
+        foreach (var part in parts)
+        {
+            if (!double.TryParse(part.Trim(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var v) || v < 0)
+            {
+                error = $"时间格式不正确：{text}";
+                return false;
+            }
+            total = total * 60 + v;
+        }
+        seconds = Math.Round(total, 3);
+        return true;
+    }
+}
+
 public sealed class SubtitleOption
 {
     public string Code { get; set; } = "";
@@ -67,6 +121,7 @@ public sealed class ParseResult
     public int PlaylistCount { get; set; }
     public int PageCount { get; set; }
     public List<SubtitleOption> Subtitles { get; } = [];
+    public List<ChapterInfo> Chapters { get; } = [];
     public int SubtitleCount => Subtitles.Count;
     public List<MediaFormat> Videos { get; } = [];
     public List<MediaFormat> Audios { get; } = [];
@@ -107,6 +162,24 @@ public sealed class ParseResult
                     Name = Json.Str(item, "name"),
                     Auto = Json.Bool(item, "auto"),
                 });
+            }
+        }
+
+        if (root.TryGetProperty("chapters", out var chapters) && chapters.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in chapters.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var chapter = new ChapterInfo
+                {
+                    Start = Json.Num(item, "start"),
+                    End = Json.Num(item, "end"),
+                    Title = Json.Str(item, "title"),
+                };
+                if (string.IsNullOrWhiteSpace(chapter.Title))
+                    chapter.Title = $"章节 {result.Chapters.Count + 1}";
+                result.Chapters.Add(chapter);
+                if (result.Chapters.Count >= 100) break;
             }
         }
 

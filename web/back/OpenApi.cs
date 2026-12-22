@@ -48,6 +48,11 @@ static class OpenApiDocs
                 ("get", OptOk("导出配置备份（与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项）", "配置"))),
             ["/api/config/import"] = PathItem(
                 ("post", Op("导入配置备份（按合并处理，不覆盖较新本机设置，保留本机下载路径与任务运行态）", tag: "配置"))),
+            ["/api/ai/config"] = PathItem(
+                ("get", OkOp("读取 AI 配置（API Key 仅返回脱敏值）", tag: "AI")),
+                ("post", Op("保存 AI 配置（服务地址 / API Key / 对话模型 / 转写模型）", tag: "AI"))),
+            ["/api/ai/operation"] = PathItem(
+                ("post", Op("AI 操作（action: transcribe 转写字幕 / translate 翻译字幕 / summarize 摘要 / test 连接测试）", tag: "AI"))),
             ["/api/open-folder"] = PathItem(
                 ("get", OptOk("打开系统默认下载目录"))),
             ["/api/parse"] = PathItem(
@@ -123,12 +128,12 @@ static class OpenApiDocs
             ["/api/quick-download"] = PathItem(
                 ("post", Op("一键入队下载（自动展开合集）", tag: "下载队列"))),
             ["/api/download"] = PathItem(
-                ("post", Op("新建下载任务（支持优先级与限速）", tag: "下载队列"))),
+                ("post", Op("新建下载任务（支持优先级、限速、任意片段裁剪 startSec/endSec 与按章节拆分 splitChapters/chapters）", tag: "下载队列"))),
             ["/api/tasks"] = PathItem(
                 ("get", OkOp("下载队列快照", tag: "下载队列"))),
             ["/api/tasks/{id}"] = PathItem(
                 ("get", OptOk("获取单个下载任务", tag: "下载队列")),
-                ("delete", OptOk("删除任务（已完成文件移入回收站）", tag: "下载队列"))),
+                ("delete", OptOk("删除任务（已完成文件 / 拆分目录移入回收站）", tag: "下载队列"))),
             ["/api/pause"] = PathItem(
                 ("post", Op("暂停下载任务（taskId 查询参数）", tag: "下载队列"))),
             ["/api/resume"] = PathItem(

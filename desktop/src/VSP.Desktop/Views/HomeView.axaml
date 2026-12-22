@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:VSP.Desktop"
              xmlns:views="clr-namespace:VSP.Desktop.Views"
+             xmlns:core="clr-namespace:VSP.Core;assembly=VSP.Core"
              x:Class="VSP.Desktop.Views.HomeView"
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
@@ -107,6 +108,58 @@
                             IsVisible="{Binding CanFetchSubtitles}"
                             ToolTip.Tip="优先选择中文字幕" />
                 </StackPanel>
+
+                <!-- 片段裁剪 / 按章节拆分：图片不适用，片段与章节拆分互斥 -->
+                <Border Classes="card" Padding="14" Margin="0,14,0,0"
+                        IsVisible="{Binding CanClipDownload}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="12">
+                            <TextBlock Grid.Column="0" Text="片段 / 章节" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="开始" Classes="dim" VerticalAlignment="Center" />
+                                <TextBox Classes="setting" Width="112" Height="30"
+                                         Text="{Binding ClipStart, Mode=TwoWay}"
+                                         IsEnabled="{Binding !SplitChapters}"
+                                         PlaceholderText="00:10 或 10" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="结束" Classes="dim" VerticalAlignment="Center" />
+                                <TextBox Classes="setting" Width="112" Height="30"
+                                         Text="{Binding ClipEnd, Mode=TwoWay}"
+                                         IsEnabled="{Binding !SplitChapters}"
+                                         PlaceholderText="留空到结尾" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="4" Content="按章节拆分为多个文件"
+                                      IsChecked="{Binding SplitChapters, Mode=TwoWay}"
+                                      IsEnabled="{Binding HasResultChapters}"
+                                      Foreground="{DynamicResource Ink}"
+                                      VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="{Binding ClipOptionsHint}" Classes="sub" TextWrapping="Wrap" />
+                        <StackPanel Spacing="5" IsVisible="{Binding HasResultChapters}">
+                            <TextBlock Text="{Binding ResultChapterSummary}" Classes="dim"
+                                       TextWrapping="Wrap" />
+                            <ScrollViewer MaxHeight="92" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding ResultChapters}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="core:ChapterInfo">
+                                            <Border Classes="chip" Margin="0,0,6,6">
+                                                <TextBlock Classes="dim" FontSize="11"
+                                                           Text="{Binding Title}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
 
                 <!-- 推荐下载：首条格式单独一张卡片，其余收进展开列表 -->
                 <TextBlock Text="推荐下载" Classes="dim" Margin="2,20,0,8"

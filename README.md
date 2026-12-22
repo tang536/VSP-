@@ -6,7 +6,7 @@
 - **Windows 桌面端**：解析、下载队列、文件管理、与手机同网直连互传
 - **Web 端**：Vite + React 前端，ASP.NET Core 后端，浏览器里跑同一套解析引擎
 
-当前版本：Android **1.8.7**（versionCode 11807）｜桌面 **1.7.3**
+当前版本：Android **1.8.10**（versionCode 11810）｜桌面 **1.7.4**
 安装包见 [GitHub Releases](https://github.com/tang536/VSP-/releases/latest) 与 [Gitee Releases](https://gitee.com/tang-rongqiang/VSP/releases/latest)。
 
 ## 能做什么
@@ -233,6 +233,7 @@ Android 签名需要在仓库 Secrets 里配置 `ANDROID_KEYSTORE_BASE64`（`vsp
 
 版本号只在 `version.json` 里改，Gradle、MSBuild、安装包都从这里读。已发布的 tag 不移动、不复用；每次发版成功后自动清理旧版本 Release 安装包，只保留当前 Android / 桌面版本，历史 tag 继续保留。
 
+- 1.8.10 / 1.7.4：三端新增任意片段下载与章节拆分（起止时间校验、章节输出目录、多文件任务管理与删除、本地媒体裁剪/章节导出），共享 Python 引擎新增 `clip_local` 与片段/章节参数；Android、桌面与 Web 新增 OpenAI 兼容 AI 配置（Key 脱敏保存/清除、连接测试）与 AI 转写字幕、字幕翻译（可双语）、视频摘要及 Markdown 保存；Android 修复隐私空间密码设置/修改/关闭流程，新增播放器与首页片段/章节/AI 入口；Web 后端新增 AI 配置与操作接口，预览页支持章节跳转与 AI 面板
 - 1.8.6 / 1.7.3：Web 与桌面预览新增播放队列（顺序 / 列表循环 / 单曲循环）、睡眠定时、在线字幕正文解析（SRT / VTT / ASS / SSA）与延迟 / 字号 / 描边 / 背景 / 底部位置样式、合集「播放合集 / 播放所选」、桌面系统媒体键与 Web MediaSession；Web 后端新增 `/api/preview-info`、`/api/subtitle-body` 与内联 MIME 预览流；抖音解析支持主页 / 搜索 / 精选链接中的 `modal_id` / `vid` 以及 `slides`、`share/forward` 链接；Android 新增后台音频播放、播放队列与睡眠定时、字幕样式与延迟、下载通知操作、本地音频标签分组、订阅与定时下载、DLNA 投屏及向桌面队列发送链接；已配对设备间同步安全设置、定义与进度并支持配置备份导入导出
 - 1.8.5 / 1.7.2：Web 增加代理 / Cookie 管理、订阅与定时下载、PWA 分享目标；后端补齐 CSP 等安全头、Bearer / `X-VSP-Token` / HttpOnly Cookie 鉴权、同源 CSRF 校验与登录失败限速；Android 收紧明文流量与备份、处理 dataSync 前台服务超时并保留下载进度；桌面更新索引改用 ECDSA P-256 签名并在客户端验签；Gitee `main` 白名单同步接入发布流程；发布成功后自动清理旧版本 Release 安装包；新增 GitHub Actions CI、Python 跨端测试与桌面 xUnit 测试，Web 后端与前端网络面板拆分
 - 1.8.4 / 1.7.1：更新包增加 SHA-256 下载后与安装前双重校验；Android 支持仅 Wi-Fi / 仅充电 / 低电量暂停下载并自动恢复；代理配置改用 Keystore / DPAPI 本机加密；长按设置标题查看脱敏诊断信息、长按桌面图标直达解析剪贴板 / 下载队列；命名模板支持 `{site}`、`{date}`、`{index}` 与安全子目录；自定义解析规则支持正则 / JSON 路径；Web 后端默认仅监听本机并支持访问令牌；新增浏览器扩展与书签小工具，桌面端注册 `vsp://` 协议、右键「用 VSP 解析」与分享文案提取链接；发布流程支持 Gitee Release 自动同步

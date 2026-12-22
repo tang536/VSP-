@@ -124,6 +124,13 @@ class SubtitleBodyReq
     public string? Source { get; set; }
 }
 
+class ChapterReq
+{
+    public double Start { get; set; }
+    public double End { get; set; }
+    public string? Title { get; set; }
+}
+
 class DownloadReq
 {
     public string Url { get; set; } = "";
@@ -138,6 +145,20 @@ class DownloadReq
     public string? NameTemplate { get; set; }
     public int? Priority { get; set; }
     public int? SpeedLimitKbps { get; set; }
+    // 任意片段裁剪 / 按章节拆分（二者互斥）
+    public double? StartSec { get; set; }
+    public double? EndSec { get; set; }
+    public bool? SplitChapters { get; set; }
+    public List<ChapterReq>? Chapters { get; set; }
+}
+
+class AiConfigUpdateReq
+{
+    public string? BaseUrl { get; set; }
+    public string? ApiKey { get; set; }
+    public string? ChatModel { get; set; }
+    public string? TranscribeModel { get; set; }
+    public bool? ClearApiKey { get; set; }
 }
 
 class QuickDownloadReq

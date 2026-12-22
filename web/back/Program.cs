@@ -217,6 +217,8 @@ static async Task<(List<PlaylistItemDto> Items, string? Error)> FetchPlaylistIte
 }
 
 var dataDir = ResolveDataDir();
+if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VSP_STATE_DIR")))
+    Environment.SetEnvironmentVariable("VSP_STATE_DIR", Path.Combine(dataDir, "engine"));
 var store = new WebStore(dataDir);
 var versions = VersionInfo.Load(contentRoot);
 var trashManager = new TrashManager(dataDir);
@@ -417,6 +419,71 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
         postCleanupTemp = webStore.PostCleanupTemp,
         cookieCount = webStore.GetCookieStats().Count,
     });
+});
+
+// ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+
+app.MapGet("/api/ai/config", async () =>
+{
+    try
+    {
+        var json = await VspBridge.AiConfigGetAsync();
+        return Results.Text(json, "application/json; charset=utf-8");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = "读取 AI 配置失败：" + ex.Message });
+    }
+});
+
+app.MapPost("/api/ai/config", async (AiConfigUpdateReq req) =>
+{
+    try
+    {
+        var payload = new Dictionary<string, object?>();
+        if (req.BaseUrl is not null) payload["baseUrl"] = req.BaseUrl;
+        if (req.ApiKey is not null) payload["apiKey"] = req.ApiKey;
+        if (req.ChatModel is not null) payload["chatModel"] = req.ChatModel;
+        if (req.TranscribeModel is not null) payload["transcribeModel"] = req.TranscribeModel;
+        if (req.ClearApiKey is bool clear) payload["clearApiKey"] = clear;
+        var json = await VspBridge.AiConfigSetAsync(JsonSerializer.Serialize(payload));
+        return Results.Text(json, "application/json; charset=utf-8");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
+});
+
+app.MapPost("/api/ai/operation", async (HttpRequest request, WebStore webStore) =>
+{
+    try
+    {
+        if (request.ContentLength is > 12 * 1024 * 1024)
+            return Results.BadRequest(new { detail = "AI 请求内容过大" });
+        using var reader = new StreamReader(request.Body, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync();
+        if (body.Length > 12 * 1024 * 1024)
+            return Results.BadRequest(new { detail = "AI 请求内容过大" });
+        if (string.IsNullOrWhiteSpace(body))
+            return Results.BadRequest(new { detail = "AI 请求不能为空" });
+        try
+        {
+            using var check = JsonDocument.Parse(body);
+            if (check.RootElement.ValueKind != JsonValueKind.Object)
+                return Results.BadRequest(new { detail = "AI 请求参数格式不正确" });
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest(new { detail = "AI 请求参数不是有效 JSON" });
+        }
+        var json = await VspBridge.AiOperationAsync(body, webStore.ProxyUrl, webStore.CookieFileOrEmpty);
+        return Results.Text(json, "application/json; charset=utf-8");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
 });
 
 // 配置备份导出 / 导入（复用同步快照格式，只含安全字段，导入采用合并而非覆盖）。
@@ -1410,8 +1477,15 @@ app.MapPost("/api/download", (DownloadReq req, DownloadTaskManager mgr) =>
     var dir = string.IsNullOrWhiteSpace(req.SaveDir) ? saveDir : req.SaveDir!;
     try { Directory.CreateDirectory(dir); }
     catch (Exception ex) { return Results.BadRequest(new { detail = $"下载目录不可用：{ex.Message}" }); }
-    var task = mgr.Enqueue(req, dir);
-    return Results.Ok(new { taskId = task.TaskId });
+    try
+    {
+        var task = mgr.Enqueue(req, dir);
+        return Results.Ok(new { taskId = task.TaskId });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { detail = ex.Message });
+    }
 });
 
 app.MapGet("/api/tasks", (DownloadTaskManager mgr) => Results.Ok(mgr.Snapshot()));

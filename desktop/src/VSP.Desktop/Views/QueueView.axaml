@@ -48,8 +48,7 @@
                 <ItemsControl ItemsSource="{Binding TaskItems}" Margin="0,18,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:TaskItemViewModel">
-                            <Border Classes="card" Padding="16,13" Margin="0,0,0,8"
-                                    IsVisible="{Binding !IsDone}">
+                            <Border Classes="card" Padding="16,13" Margin="0,0,0,8">
                                 <StackPanel Spacing="9">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Grid.Column="0" Text="{Binding Title}" Classes="h2"
@@ -70,6 +69,10 @@
                                                    Margin="10,0,0,0" IsVisible="{Binding HasSpeed}" />
                                     </Grid>
                                     <ProgressBar Classes="bar" Value="{Binding Progress}" Maximum="100" />
+                                    <TextBlock Text="{Binding OutputLabel}" Classes="dim"
+                                               IsVisible="{Binding HasOutputLabel}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding PostNotes}" Classes="sub"
+                                               IsVisible="{Binding HasPostNotes}" TextWrapping="Wrap" />
 
                                     <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasError}">
                                         <TextBlock Grid.Column="0" Text="{Binding Error}" Classes="sub"
@@ -130,7 +133,7 @@
                                         <Button Classes="ghost small" Command="{Binding OpenFileCommand}">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <PathIcon Data="{StaticResource IconPlay}" Width="12" Height="12" />
-                                                <TextBlock Text="打开文件" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding OpenFileText}" FontSize="12" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
                                         <Button Classes="ghost small" Command="{Binding RemoveCommand}">

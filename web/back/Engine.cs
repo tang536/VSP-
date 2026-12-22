@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -480,6 +481,20 @@ class VspBridge
             psi.ArgumentList.Add(task.Source ?? "");
             psi.ArgumentList.Add(proxy ?? ""); // 代理
             psi.ArgumentList.Add(cookieFile ?? ""); // cookie 文件
+            psi.ArgumentList.Add(task.StartSec.HasValue
+                ? task.StartSec.Value.ToString("0.###", CultureInfo.InvariantCulture) : "");
+            psi.ArgumentList.Add(task.EndSec.HasValue
+                ? task.EndSec.Value.ToString("0.###", CultureInfo.InvariantCulture) : "");
+            psi.ArgumentList.Add(task.SplitChapters ? "1" : "0");
+            var chaptersJson = task.Chapters is { Count: > 0 }
+                ? JsonSerializer.Serialize(task.Chapters.Select(c => new
+                {
+                    start = c.Start,
+                    end = c.End,
+                    title = c.Title ?? "",
+                }))
+                : "";
+            psi.ArgumentList.Add(chaptersJson);
 
             var proc = new Process { StartInfo = psi };
             task.Proc = proc;
@@ -529,6 +544,25 @@ class VspBridge
                         ev.Total = (long)tt.GetDouble();
                     if (root.TryGetProperty("downloaded", out var dd) && dd.ValueKind == JsonValueKind.Number)
                         ev.Downloaded = (long)dd.GetDouble();
+                    if (root.TryGetProperty("outputKind", out var ok) && ok.ValueKind == JsonValueKind.String)
+                    {
+                        ev.OutputKind = ok.GetString() ?? "";
+                        ev.HasOutputKind = ev.OutputKind.Length > 0;
+                    }
+                    if (root.TryGetProperty("outputFiles", out var of) && of.ValueKind == JsonValueKind.Array)
+                    {
+                        ev.OutputFiles = of.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String)
+                            .Select(x => x.GetString() ?? "")
+                            .Where(x => x.Length > 0)
+                            .ToList();
+                        ev.HasOutputFiles = true;
+                    }
+                    if (root.TryGetProperty("postNotes", out var pn) && pn.ValueKind == JsonValueKind.String)
+                    {
+                        ev.PostNotes = pn.GetString() ?? "";
+                        ev.HasPostNotes = true;
+                    }
                     onEvent?.Invoke(ev);
                 }
                 catch { }
@@ -542,6 +576,62 @@ class VspBridge
         {
             return (-1, ex.Message);
         }
+    }
+
+    private static async Task<string> RunJsonStdinAsync(
+        string command, IEnumerable<string> args, string? stdinJson,
+        int timeoutMs, string fallbackError)
+    {
+        var psi = MakePsi();
+        psi.ArgumentList.Add(ScriptPath);
+        psi.ArgumentList.Add(command);
+        foreach (var arg in args) psi.ArgumentList.Add(arg ?? "");
+        if (stdinJson is not null) psi.RedirectStandardInput = true;
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+        if (stdinJson is not null)
+        {
+            try
+            {
+                await proc.StandardInput.WriteAsync(stdinJson);
+                proc.StandardInput.Close();
+            }
+            catch { }
+        }
+        var exitTask = proc.WaitForExitAsync();
+        var timeout = Task.Delay(Math.Max(3000, timeoutMs));
+        if (await Task.WhenAny(Task.WhenAll(outTask, errTask, exitTask), timeout) == timeout)
+        {
+            try { proc.Kill(true); } catch { }
+            throw new Exception(fallbackError + "超时");
+        }
+        var stdout = (await outTask).Trim();
+        var stderr = (await errTask).Trim();
+        if (!stdout.StartsWith("{"))
+        {
+            var msg = string.IsNullOrEmpty(stderr) ? fallbackError : stderr.Split('\n')[0].Trim();
+            throw new Exception(msg);
+        }
+        return stdout;
+    }
+
+    public static Task<string> AiConfigGetAsync()
+    {
+        return RunJsonStdinAsync("ai-config", Array.Empty<string>(), null, 30000, "读取 AI 配置失败");
+    }
+
+    public static Task<string> AiConfigSetAsync(string payloadJson)
+    {
+        return RunJsonStdinAsync("ai-config-set", Array.Empty<string>(), payloadJson ?? "{}", 30000, "保存 AI 配置失败");
+    }
+
+    public static Task<string> AiOperationAsync(string payloadJson, string proxy = "", string cookieFile = "")
+    {
+        return RunJsonStdinAsync("ai-op", new[] { "", proxy ?? "", cookieFile ?? "" },
+            string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson, 3_600_000, "AI 服务调用失败");
     }
 
     public static async Task ControlAsync(string action, string engineTaskId, string dir)
@@ -581,6 +671,12 @@ class EngineEvent
     public bool HasError { get; set; }
     public long Total { get; set; }
     public long Downloaded { get; set; }
+    public string OutputKind { get; set; } = "";
+    public bool HasOutputKind { get; set; }
+    public List<string> OutputFiles { get; set; } = new();
+    public bool HasOutputFiles { get; set; }
+    public string PostNotes { get; set; } = "";
+    public bool HasPostNotes { get; set; }
 }
 
 // ---------------- yt-dlp 调用 ----------------

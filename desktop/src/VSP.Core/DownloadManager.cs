@@ -38,6 +38,50 @@ public sealed class DownloadTaskInfo : BindableBase
     public string EngineTaskId { get; set; } = "";
     /// <summary>由订阅/定时任务创建的下载任务记录来源 jobId，完成/失败/取消后回传给引擎 ack。</summary>
     public string AutomationJobId { get; init; } = "";
+    /// <summary>片段裁剪起止秒；与章节拆分互斥。</summary>
+    public double? StartSec { get; init; }
+    public double? EndSec { get; init; }
+    public bool SplitChapters { get; init; }
+    public List<ChapterInfo> Chapters { get; init; } = [];
+    /// <summary>file=普通文件（含片段），directory=章节拆分输出目录。</summary>
+    private string _outputKind = "file";
+    public string OutputKind
+    {
+        get => _outputKind;
+        set
+        {
+            if (Set(ref _outputKind, string.IsNullOrWhiteSpace(value) ? "file" : value))
+            {
+                Raise(nameof(IsDirectoryOutput));
+                Raise(nameof(OutputLabel));
+                Raise(nameof(HasOutputLabel));
+            }
+        }
+    }
+    private List<string> _outputFiles = [];
+    public List<string> OutputFiles
+    {
+        get => _outputFiles;
+        set
+        {
+            _outputFiles = value ?? [];
+            Raise(nameof(OutputLabel));
+            Raise(nameof(HasOutputLabel));
+        }
+    }
+    private string _postNotes = "";
+    public string PostNotes
+    {
+        get => _postNotes;
+        set { if (Set(ref _postNotes, value ?? "")) { Raise(nameof(HasPostNotes)); Raise(nameof(OutputLabel)); } }
+    }
+    public bool IsDirectoryOutput => string.Equals(OutputKind, "directory", StringComparison.OrdinalIgnoreCase);
+    public bool IsClipOrSplit => StartSec.HasValue || EndSec.HasValue || SplitChapters;
+    public bool HasPostNotes => !string.IsNullOrWhiteSpace(PostNotes);
+    public string OutputLabel => IsDirectoryOutput
+        ? $"章节目录（{OutputFiles.Count} 个文件）"
+        : OutputFiles.Count > 1 ? $"{OutputFiles.Count} 个文件" : "";
+    public bool HasOutputLabel => !string.IsNullOrEmpty(OutputLabel);
 
     private string _status = "queued";
     public string Status
@@ -85,7 +129,9 @@ public sealed class DownloadTaskInfo : BindableBase
 
 public sealed record DownloadRequest(
     string Url, string FormatId, string DirectUrl, string Title, string Kind, string SaveDir,
-    string MediaId = "", string Uploader = "", string Source = "", string AutomationJobId = "");
+    string MediaId = "", string Uploader = "", string Source = "", string AutomationJobId = "",
+    double? StartSec = null, double? EndSec = null, bool SplitChapters = false,
+    IReadOnlyList<ChapterInfo>? Chapters = null);
 
 public sealed class DownloadManager
 {
@@ -131,6 +177,9 @@ public sealed class DownloadManager
             Title = request.Title, Kind = request.Kind, SaveDir = request.SaveDir,
             MediaId = request.MediaId, Uploader = request.Uploader, Source = request.Source,
             AutomationJobId = request.AutomationJobId ?? "",
+            StartSec = request.StartSec, EndSec = request.EndSec,
+            SplitChapters = request.SplitChapters,
+            Chapters = request.Chapters?.Select(c => new ChapterInfo { Start = c.Start, End = c.End, Title = c.Title }).ToList() ?? [],
             Status = "queued",
         };
         Track(task);
@@ -189,7 +238,10 @@ public sealed class DownloadManager
         {
             if (e.PropertyName is nameof(DownloadTaskInfo.Status)
                 or nameof(DownloadTaskInfo.Filename)
-                or nameof(DownloadTaskInfo.Error))
+                or nameof(DownloadTaskInfo.Error)
+                or nameof(DownloadTaskInfo.OutputKind)
+                or nameof(DownloadTaskInfo.OutputFiles)
+                or nameof(DownloadTaskInfo.PostNotes))
                 ScheduleSave();
         };
     }
@@ -228,19 +280,13 @@ public sealed class DownloadManager
                         : string.IsNullOrEmpty(request.DirectUrl) ? request.FormatId : "url:" + request.DirectUrl,
                     request.Title, request.SaveDir, p =>
                     {
-                        task.Status = p.Status;
-                        task.Progress = Math.Max(0, Math.Min(100, p.Progress));
-                        task.Speed = p.Speed;
-                        task.Filename = p.Filename;
-                        task.TotalBytes = p.Total;
-                        task.DownloadedBytes = p.Downloaded;
-                        if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
-                        if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
+                        ApplyProgress(task, p);
                     }, cts.Token, _settings.SpeedLimitKbps, _settings.NameTemplate,
                        request.MediaId, request.Uploader, request.Source,
-                       _settings.ProxyUrl, _settings.CookieFile);
+                       _settings.ProxyUrl, _settings.CookieFile,
+                       request.StartSec, request.EndSec, request.SplitChapters, request.Chapters);
             if (task.Status == "running") { task.Status = "done"; task.Progress = 100; task.Speed = ""; }
-            if (task.Status == "done" && _postProcess is not null)
+            if (task.Status == "done" && _postProcess is not null && !task.IsDirectoryOutput && !task.IsClipOrSplit)
             {
                 try { await _postProcess(task); } catch { }
             }
@@ -265,6 +311,21 @@ public sealed class DownloadManager
             ScheduleSave();
             Pump();
         }
+    }
+
+    private static void ApplyProgress(DownloadTaskInfo task, DownloadProgress p)
+    {
+        task.Status = p.Status;
+        task.Progress = Math.Max(0, Math.Min(100, p.Progress));
+        task.Speed = p.Speed;
+        task.Filename = p.Filename;
+        task.TotalBytes = p.Total;
+        task.DownloadedBytes = p.Downloaded;
+        if (!string.IsNullOrEmpty(p.TaskId)) task.EngineTaskId = p.TaskId;
+        if (!string.IsNullOrEmpty(p.Error)) task.Error = p.Error;
+        if (!string.IsNullOrWhiteSpace(p.OutputKind)) task.OutputKind = p.OutputKind;
+        if (p.OutputFiles is not null) task.OutputFiles = p.OutputFiles.ToList();
+        if (!string.IsNullOrEmpty(p.PostNotes)) task.PostNotes = p.PostNotes;
     }
 
     private async Task DownloadImageAsync(DownloadTaskInfo task, string url, CancellationToken ct)
@@ -324,6 +385,13 @@ public sealed class DownloadManager
         public double Progress { get; set; }
         public double TotalBytes { get; set; }
         public double DownloadedBytes { get; set; }
+        public double? StartSec { get; set; }
+        public double? EndSec { get; set; }
+        public bool SplitChapters { get; set; }
+        public List<ChapterInfo> Chapters { get; set; } = [];
+        public string OutputKind { get; set; } = "file";
+        public List<string> OutputFiles { get; set; } = [];
+        public string PostNotes { get; set; } = "";
     }
 
     private void ScheduleSave()
@@ -352,6 +420,9 @@ public sealed class DownloadManager
                 Uploader = t.Uploader, Source = t.Source, AutomationJobId = t.AutomationJobId,
                 Status = t.Status, Filename = t.Filename, Error = t.Error, Progress = t.Progress,
                 TotalBytes = t.TotalBytes, DownloadedBytes = t.DownloadedBytes,
+                StartSec = t.StartSec, EndSec = t.EndSec, SplitChapters = t.SplitChapters,
+                Chapters = t.Chapters.ToList(), OutputKind = t.OutputKind,
+                OutputFiles = t.OutputFiles.ToList(), PostNotes = t.PostNotes,
             }).ToList();
         }
         try
@@ -400,6 +471,12 @@ public sealed class DownloadManager
                     Progress = item.Progress,
                     TotalBytes = (long)item.TotalBytes,
                     DownloadedBytes = (long)item.DownloadedBytes,
+                    StartSec = item.StartSec, EndSec = item.EndSec,
+                    SplitChapters = item.SplitChapters,
+                    Chapters = item.Chapters ?? [],
+                    OutputKind = string.IsNullOrWhiteSpace(item.OutputKind) ? "file" : item.OutputKind,
+                    OutputFiles = item.OutputFiles ?? [],
+                    PostNotes = item.PostNotes ?? "",
                 };
                 Track(task);
                 Tasks.Add(task);
@@ -407,7 +484,7 @@ public sealed class DownloadManager
                 {
                     var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl,
                         task.Title, task.Kind, task.SaveDir, task.MediaId, task.Uploader, task.Source,
-                        task.AutomationJobId);
+                        task.AutomationJobId, task.StartSec, task.EndSec, task.SplitChapters, task.Chapters);
                     restored.Add(new QueueItem(task, request, new CancellationTokenSource()));
                 }
             }
@@ -489,9 +566,11 @@ public sealed class DownloadManager
         if (task is null || task.Status is "queued" or "running" or "paused") return;
         var request = new DownloadRequest(task.Url, task.FormatId, task.DirectUrl, task.Title,
                                           task.Kind, task.SaveDir, task.MediaId,
-                                          task.Uploader, task.Source, task.AutomationJobId);
+                                          task.Uploader, task.Source, task.AutomationJobId,
+                                          task.StartSec, task.EndSec, task.SplitChapters, task.Chapters);
         task.Status = "queued"; task.Error = ""; task.Progress = 0; task.Speed = "";
         task.DownloadedBytes = 0; task.TotalBytes = 0; task.EngineTaskId = "";
+        task.OutputKind = "file"; task.OutputFiles = []; task.PostNotes = "";
         lock (_queueLock)
             _pending.Add(new QueueItem(task, request, new CancellationTokenSource()));
         ScheduleSave();
@@ -561,16 +640,49 @@ public sealed class DownloadManager
             task = Tasks.FirstOrDefault(t => t.TaskId == taskId);
             if (task is not null) Tasks.Remove(task);
         }
-        if (!string.IsNullOrEmpty(task?.Filename))
+        if (task is not null)
         {
+            foreach (var path in CollectOutputPaths(task))
+            {
+                try
+                {
+                    if (Directory.Exists(path)) Directory.Delete(path, true);
+                    else if (File.Exists(path)) File.Delete(path);
+                }
+                catch { }
+            }
+        }
+        ScheduleSave();
+    }
+
+    /// <summary>列出任务实际产出（兼容旧版单文件、片段文件与章节拆分目录），只允许删保存目录内的内容。</summary>
+    private static List<string> CollectOutputPaths(DownloadTaskInfo task)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var root = Path.GetFullPath(task.SaveDir);
+        void Add(string? rel, bool allowDir)
+        {
+            if (string.IsNullOrWhiteSpace(rel)) return;
             try
             {
-                var path = Path.Combine(task.SaveDir, task.Filename);
-                if (File.Exists(path)) File.Delete(path);
+                var full = Path.IsPathRooted(rel) ? Path.GetFullPath(rel) : Path.GetFullPath(Path.Combine(root, rel));
+                if (!full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
+                if (!allowDir && Directory.Exists(full) && !File.Exists(full)) return;
+                if (seen.Add(full)) paths.Add(full);
             }
             catch { }
         }
-        ScheduleSave();
+        if (task.IsDirectoryOutput)
+        {
+            Add(task.Filename, true);
+            if (paths.Count > 0) return paths;
+            foreach (var rel in task.OutputFiles) Add(rel, true);
+            return paths;
+        }
+        Add(task.Filename, false);
+        foreach (var rel in task.OutputFiles) Add(rel, false);
+        return paths;
     }
 
     public void ClearFinished()

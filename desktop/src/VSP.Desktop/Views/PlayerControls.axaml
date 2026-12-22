@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:VSP.Desktop.Views"
+             xmlns:core="clr-namespace:VSP.Core;assembly=VSP.Core"
              x:Class="VSP.Desktop.Views.PlayerControls"
              x:DataType="vm:PreviewViewModel">
     <!-- 视频/音频共用控制层：上排进度（当前时间 / 进度条 / 总时长），下排播放与右侧功能 -->
@@ -59,7 +60,8 @@
                     FontSize="11" Command="{Binding DisableSubtitleCommand}"
                     IsVisible="{Binding HasSubtitle}" ToolTip.Tip="关闭当前字幕" />
             <Button Grid.Column="12" Classes="player" Height="34" Content="片段"
-                    FontSize="11" Command="{Binding ClipCommand}" ToolTip.Tip="截取当前位置起 15 秒" />
+                    FontSize="11" Command="{Binding ClipCommand}"
+                    IsVisible="{Binding CanClip}" ToolTip.Tip="按片段面板的起止时间导出" />
             <Button Grid.Column="13" Classes="player" Width="36" Height="36"
                     Command="{Binding ToggleFullScreenCommand}" ToolTip.Tip="{Binding FullScreenText}">
                 <PathIcon Data="{StaticResource IconFullscreen}" Width="18" Height="18" Foreground="#FFFFFF" />
@@ -116,6 +118,100 @@
                             <Button Classes="ghost small" Content="取消定时" HorizontalAlignment="Stretch"
                                     Command="{Binding CancelSleepCommand}" />
                         </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button Classes="player" Height="30" FontSize="11" Content="片段 / 章节"
+                    IsVisible="{Binding CanClip}" ToolTip.Tip="任意区间导出与按章节拆分">
+                <Button.Flyout>
+                    <Flyout Placement="Top">
+                        <ScrollViewer MaxHeight="440" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="8" Width="370">
+                                <TextBlock Text="任意区间导出" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Ink}" />
+                                <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="6" RowDefinitions="Auto" >
+                                    <TextBlock Grid.Column="0" Text="开始" Classes="dim" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Classes="setting" Height="28"
+                                             Text="{Binding ClipStartInput, Mode=TwoWay}"
+                                             IsEnabled="{Binding !SplitChapters}"
+                                             PlaceholderText="当前进度或 00:10" />
+                                    <TextBlock Grid.Column="2" Text="结束" Classes="dim" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="3" Classes="setting" Height="28"
+                                             Text="{Binding ClipEndInput, Mode=TwoWay}"
+                                             IsEnabled="{Binding !SplitChapters}"
+                                             PlaceholderText="留空到结尾" />
+                                </Grid>
+                                <TextBlock Classes="sub" TextWrapping="Wrap"
+                                           Text="支持秒数或 mm:ss / hh:mm:ss；开始留空使用当前播放进度，结束留空导出到结尾。输出到下载目录。" />
+                                <CheckBox Content="按章节拆分为多个文件" IsChecked="{Binding SplitChapters, Mode=TwoWay}"
+                                          IsEnabled="{Binding HasChapters}" Foreground="{DynamicResource Ink}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary small" Content="{Binding ClipActionText}"
+                                            Command="{Binding ClipCommand}" IsEnabled="{Binding !ClipExporting}" />
+                                    <Button Classes="ghost small" Content="{Binding SplitActionText}"
+                                            Command="{Binding SplitChaptersCommand}"
+                                            IsEnabled="{Binding HasChapters}" />
+                                </StackPanel>
+                                <StackPanel Spacing="4" IsVisible="{Binding HasChapters}">
+                                    <TextBlock Text="章节" FontSize="12" Foreground="{DynamicResource Ink}" />
+                                    <ScrollViewer MaxHeight="130" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding Chapters}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="core:ChapterInfo">
+                                                    <StackPanel Orientation="Horizontal" Spacing="7" Margin="0,1">
+                                                        <TextBlock Text="{Binding RangeText}" Classes="dim" FontSize="11" />
+                                                        <TextBlock Text="{Binding Title}" FontSize="12"
+                                                                   Foreground="{DynamicResource Ink}"
+                                                                   TextTrimming="CharacterEllipsis" MaxWidth="240" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button Classes="player" Height="30" FontSize="11" Content="AI 字幕"
+                    IsVisible="{Binding CanUseAi}" ToolTip.Tip="AI 转写字幕、翻译与内容摘要">
+                <Button.Flyout>
+                    <Flyout Placement="Top">
+                        <ScrollViewer MaxHeight="500" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="8" Width="410">
+                                <TextBlock Text="AI 字幕 / 翻译 / 摘要" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Ink}" />
+                                <TextBlock Classes="sub" TextWrapping="Wrap"
+                                           Text="请先在「我的 → AI 字幕与摘要」配置兼容接口。转写使用转写模型，翻译与摘要使用对话模型；结果会同时保存到下载目录。" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="翻译目标语言" Classes="dim" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Classes="setting" Height="28"
+                                             Text="{Binding AiTargetLang, Mode=TwoWay}"
+                                             PlaceholderText="zh-CN / en / ja ..." />
+                                </Grid>
+                                <CheckBox Content="双语字幕（原文 + 译文）" IsChecked="{Binding AiBilingual, Mode=TwoWay}"
+                                          Foreground="{DynamicResource Ink}" />
+                                <TextBlock Text="字幕内容（可选：加载字幕后自动读取，也可直接粘贴 SRT）"
+                                           Classes="dim" FontSize="11" />
+                                <TextBox Classes="setting" Height="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                         Text="{Binding AiSubtitleInput, Mode=TwoWay}"
+                                         PlaceholderText="留空时自动读取已加载的字幕文件" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary small" Content="转写字幕"
+                                            Command="{Binding AiTranscribeCommand}" IsEnabled="{Binding !AiBusy}" />
+                                    <Button Classes="ghost small" Content="翻译字幕"
+                                            Command="{Binding AiTranslateCommand}" IsEnabled="{Binding !AiBusy}" />
+                                    <Button Classes="ghost small" Content="生成摘要"
+                                            Command="{Binding AiSummarizeCommand}" IsEnabled="{Binding !AiBusy}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding AiNotice}" IsVisible="{Binding HasAiNotice}"
+                                           Foreground="{DynamicResource Accent}" FontSize="12" TextWrapping="Wrap" />
+                                <TextBox Text="{Binding AiResultText, Mode=OneWay}" IsVisible="{Binding HasAiResult}"
+                                         IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                         Classes="setting" MinHeight="70" MaxHeight="200" />
+                            </StackPanel>
+                        </ScrollViewer>
                     </Flyout>
                 </Button.Flyout>
             </Button>

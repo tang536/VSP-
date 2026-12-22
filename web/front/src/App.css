@@ -1704,6 +1704,174 @@ textarea:focus-visible,
   .maint-trash-row { flex-direction: column; align-items: stretch; }
   .maint-bar-row { grid-template-columns: minmax(60px, 110px) 1fr auto; }
 }
+/* 下载片段裁剪 / 章节拆分 */
+.download-options-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 12px;
+  margin: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.download-options-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.download-options-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.download-options-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.clip-time-input {
+  width: 128px;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.download-options-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.download-options-check input:disabled { cursor: not-allowed; }
+.download-options-hint { padding: 0; font-size: 11px; }
+
+.task-post-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin-top: 2px;
+}
+.task-post-file {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, Menlo, monospace;
+}
+
+/* AI 配置与预览操作 */
+.ai-status-badge {
+  font-size: 11px;
+  color: var(--ink-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.ai-status-badge.ready {
+  color: #2f9e66;
+  border-color: rgba(47, 158, 102, 0.55);
+}
+.ai-config-card { padding: 10px 12px 12px; }
+.ai-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 10px 0;
+}
+.ai-config-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.ai-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-key-state { padding: 0; margin-left: auto; font-size: 11px; }
+.preview-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.ai-lang-select {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.preview-ai-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+.preview-ai-notice {
+  font-size: 12px;
+  color: #2f9e66;
+  word-break: break-all;
+}
+.preview-ai-summary {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 260px;
+  overflow: auto;
+}
+.preview-ai-block-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.preview-ai-block p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.preview-ai-block ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.preview-ai-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preview-ai-saved {
+  font-size: 11px;
+  color: var(--ink-dim);
+  font-family: ui-monospace, Menlo, monospace;
+  word-break: break-all;
+}
+@media (max-width: 720px) {
+  .ai-config-grid { grid-template-columns: 1fr; }
+  .clip-time-input { width: 110px; }
+  .ai-key-state { margin-left: 0; width: 100%; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

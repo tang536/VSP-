@@ -47,6 +47,40 @@ sealed class TrashManager
 
     public string Root => _root;
 
+    private static long PathSize(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return new FileInfo(path).Length;
+            if (Directory.Exists(path))
+            {
+                long total = 0;
+                foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                {
+                    try { total += new FileInfo(file).Length; } catch { }
+                }
+                return total;
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    private static void CopyDirectory(string source, string dest)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            var target = Path.Combine(dest, Path.GetFileName(file));
+            File.Copy(file, target, overwrite: true);
+        }
+        foreach (var dir in Directory.EnumerateDirectories(source))
+        {
+            var target = Path.Combine(dest, Path.GetFileName(dir));
+            CopyDirectory(dir, target);
+        }
+    }
+
     private TrashEntryDto? ReadEntry(string dir)
     {
         try
@@ -56,7 +90,8 @@ sealed class TrashManager
             var meta = JsonSerializer.Deserialize<TrashMeta>(File.ReadAllText(metaFile), JsonOpts);
             if (meta is null || string.IsNullOrWhiteSpace(meta.Id)) return null;
             var file = Path.Combine(dir, meta.FileName);
-            var size = File.Exists(file) ? new FileInfo(file).Length : meta.Size;
+            var exists = File.Exists(file) || Directory.Exists(file);
+            var size = exists ? PathSize(file) : meta.Size;
             return new TrashEntryDto(meta.Id, meta.FileName, meta.OriginalPath, size, meta.Title, meta.DeletedAt);
         }
         catch { return null; }
@@ -81,7 +116,10 @@ sealed class TrashManager
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            var isFile = File.Exists(path);
+            var isDir = !isFile && Directory.Exists(path);
+            if (!isFile && !isDir) return false;
             var full = Path.GetFullPath(path);
             var name = Path.GetFileName(full);
             if (string.IsNullOrWhiteSpace(name)) return false;
@@ -93,22 +131,38 @@ sealed class TrashManager
                 var dir = Path.Combine(_root, id);
                 Directory.CreateDirectory(dir);
                 var dest = Path.Combine(dir, name);
-                try
+                if (isFile)
                 {
-                    File.Move(full, dest);
+                    try
+                    {
+                        File.Move(full, dest);
+                    }
+                    catch (IOException)
+                    {
+                        // 跨卷或目标已存在：复制后删除源文件。
+                        File.Copy(full, dest, overwrite: true);
+                        File.Delete(full);
+                    }
                 }
-                catch (IOException)
+                else
                 {
-                    // 跨卷或目标已存在：复制后删除源文件。
-                    File.Copy(full, dest, overwrite: true);
-                    File.Delete(full);
+                    try
+                    {
+                        Directory.Move(full, dest);
+                    }
+                    catch (IOException)
+                    {
+                        // 跨卷：递归复制后删除原目录。
+                        CopyDirectory(full, dest);
+                        Directory.Delete(full, true);
+                    }
                 }
                 var meta = new TrashMeta
                 {
                     Id = id,
                     FileName = name,
                     OriginalPath = full,
-                    Size = File.Exists(dest) ? new FileInfo(dest).Length : 0,
+                    Size = PathSize(dest),
                     Title = title ?? "",
                     DeletedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 };
@@ -143,31 +197,51 @@ sealed class TrashManager
                 var meta = JsonSerializer.Deserialize<TrashMeta>(File.ReadAllText(metaFile), JsonOpts);
                 if (meta is null) return (false, "", "回收站条目损坏");
                 var src = Path.Combine(dir, meta.FileName);
-                if (!File.Exists(src)) return (false, "", "回收站中的文件已丢失");
+                var srcIsDir = Directory.Exists(src);
+                if (!File.Exists(src) && !srcIsDir)
+                    return (false, "", "回收站中的文件已丢失");
                 var target = string.IsNullOrWhiteSpace(meta.OriginalPath)
                     ? src
                     : Path.GetFullPath(meta.OriginalPath);
                 var parent = Path.GetDirectoryName(target);
                 if (string.IsNullOrWhiteSpace(parent)) return (false, "", "原始路径无效");
                 Directory.CreateDirectory(parent);
-                if (File.Exists(target))
+                var n = 1;
+                if (srcIsDir)
                 {
-                    var stem = Path.GetFileNameWithoutExtension(target);
-                    var ext = Path.GetExtension(target);
-                    var n = 1;
-                    while (File.Exists(target))
+                    var baseName = Path.GetFileName(target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    while (File.Exists(target) || Directory.Exists(target))
+                        target = Path.Combine(parent, $"{baseName} (恢复 {n++})");
+                    try
                     {
-                        target = Path.Combine(parent, $"{stem} (恢复 {n++}){ext}");
+                        Directory.Move(src, target);
+                    }
+                    catch (IOException)
+                    {
+                        CopyDirectory(src, target);
+                        Directory.Delete(src, true);
                     }
                 }
-                try
+                else
                 {
-                    File.Move(src, target);
-                }
-                catch (IOException)
-                {
-                    File.Copy(src, target, overwrite: false);
-                    File.Delete(src);
+                    if (File.Exists(target) || Directory.Exists(target))
+                    {
+                        var stem = Path.GetFileNameWithoutExtension(target);
+                        var ext = Path.GetExtension(target);
+                        while (File.Exists(target) || Directory.Exists(target))
+                        {
+                            target = Path.Combine(parent, $"{stem} (恢复 {n++}){ext}");
+                        }
+                    }
+                    try
+                    {
+                        File.Move(src, target);
+                    }
+                    catch (IOException)
+                    {
+                        File.Copy(src, target, overwrite: false);
+                        File.Delete(src);
+                    }
                 }
                 try { Directory.Delete(dir, true); } catch { }
                 return (true, target, "");

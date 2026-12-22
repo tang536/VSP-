@@ -326,6 +326,22 @@
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:visibility="gone" />
 
+                <!-- 片段：任意区间裁剪 / 按章节拆分（本地直接导出，网络走下载队列） -->
+                <TextView
+                    android:id="@+id/player_clip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center"
+                    android:text="片段"
+                    android:textColor="#FFFFFF"
+                    android:tag="overlay_text"
+                    android:textSize="12sp"
+                    android:layout_marginStart="2dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:visibility="gone" />
+
                 <!-- 音轨：仅当检测到多条音轨时出现 -->
                 <TextView
                     android:id="@+id/player_audio_track"

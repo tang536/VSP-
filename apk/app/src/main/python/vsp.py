@@ -2828,6 +2828,478 @@ def _unique_fs_path(path):
     return "%s (%d)%s" % (stem, index, ext)
 
 
+def _unique_dir_path(path):
+    if not os.path.exists(path):
+        return path
+    index = 2
+    while os.path.exists("%s (%d)" % (path, index)):
+        index += 1
+    return "%s (%d)" % (path, index)
+
+
+# ---------------------------------------------------------------- 片段裁剪 / 章节拆分
+
+_android_context = [None]
+
+
+def set_android_context(ctx):
+    """由 Android 宿主注入 Application Context，供无 ffmpeg 时回退 MediaUtil。"""
+    _android_context[0] = ctx
+    return "ok"
+
+
+def _android_context_or_platform():
+    ctx = _android_context[0]
+    if ctx is not None:
+        return ctx
+    try:
+        from com.chaquo.python import Python
+        platform = Python.getPlatform()
+        if hasattr(platform, "getApplication"):
+            ctx = platform.getApplication()
+            _android_context[0] = ctx
+            return ctx
+    except Exception:
+        pass
+    return None
+
+
+def _coerce_optional_seconds(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        text = text.replace("，", ".").replace(",", ".")
+        if ":" in text:
+            parts = text.split(":")
+            try:
+                total = 0.0
+                for part in parts:
+                    total = total * 60.0 + float(part or 0)
+                value = total
+            except Exception:
+                raise Exception("时间格式不正确：" + text[:40])
+        else:
+            try:
+                value = float(text)
+            except Exception:
+                raise Exception("时间格式不正确：" + text[:40])
+    try:
+        seconds = float(value)
+    except Exception:
+        raise Exception("时间格式不正确")
+    if seconds != seconds or seconds in (float("inf"), float("-inf")):
+        raise Exception("时间格式不正确")
+    return seconds
+
+
+def _normalize_clip_bounds(start_sec=None, end_sec=None):
+    """返回 (start, end, clip_requested)。未传起止时返回 (None, None, False)。
+
+    传了起点（开始时间）但没有终点时表示截到结尾；只传终点时表示从 0 开始。
+    """
+    start = _coerce_optional_seconds(start_sec)
+    end = _coerce_optional_seconds(end_sec)
+    if start is None and end is None:
+        return None, None, False
+    if start is None:
+        start = 0.0
+    if start < 0:
+        raise Exception("开始时间不能小于 0")
+    if end is not None:
+        if end <= 0:
+            raise Exception("结束时间必须大于 0")
+        if end <= start:
+            raise Exception("结束时间必须大于开始时间")
+    return round(start, 3), (round(end, 3) if end is not None else None), True
+
+
+def _normalize_task_chapters(chapters):
+    """整理界面/解析传入的章节列表，输出 [{start,end,title}]。"""
+    if isinstance(chapters, str):
+        text = chapters.strip()
+        if not text:
+            return []
+        try:
+            chapters = json.loads(text)
+        except Exception:
+            return []
+    if isinstance(chapters, dict):
+        chapters = chapters.get("chapters") or []
+    if not isinstance(chapters, (list, tuple)):
+        return []
+    out = []
+    for item in chapters:
+        if isinstance(item, dict):
+            start = item.get("start", item.get("start_time", item.get("startTime", 0)))
+            end = item.get("end", item.get("end_time", item.get("endTime", 0)))
+            title = item.get("title", item.get("name", ""))
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            start, title = item[0], item[1]
+            end = item[2] if len(item) > 2 else 0
+        else:
+            continue
+        try:
+            start = float(start or 0)
+            end = float(end or 0)
+        except Exception:
+            continue
+        if start < 0 or (end and end <= start):
+            end = start
+        title = str(title or "").strip()[:120] or ("章节 %d" % (len(out) + 1))
+        out.append({"start": round(start, 3), "end": round(end, 3), "title": title})
+        if len(out) >= 100:
+            break
+    return out
+
+
+def _clip_options_from_task(task):
+    task = task or {}
+    try:
+        start = _coerce_optional_seconds(task.get("startSec"))
+    except Exception:
+        start = None
+    try:
+        end = _coerce_optional_seconds(task.get("endSec"))
+    except Exception:
+        end = None
+    clip_requested = bool(task.get("clipRequested"))
+    if task.get("startSec") is not None and task.get("startSec") != "":
+        clip_requested = True
+    if task.get("endSec") is not None and task.get("endSec") != "":
+        clip_requested = True
+    split = _truthy(task.get("splitChapters"))
+    chapters = _normalize_task_chapters(task.get("chapters"))
+    return {
+        "clip": clip_requested,
+        "start": max(0.0, start or 0.0) if clip_requested else None,
+        "end": end if end is not None and end > 0 else None,
+        "split": split,
+        "chapters": chapters,
+    }
+
+
+def _android_clip(source, out_path, start_sec, end_sec):
+    ctx = _android_context_or_platform()
+    if ctx is None:
+        return False, "Android 媒体工具不可用"
+    try:
+        from java import jclass
+        media_util = jclass("com.vsp.app.MediaUtil")
+        start_us = int(max(0.0, float(start_sec or 0)) * 1_000_000)
+        end_us = int(float(end_sec) * 1_000_000) if end_sec is not None else 9223372036854775807
+        ok = bool(media_util.clip(ctx, source, out_path, start_us, end_us))
+        if ok and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+            return True, ""
+        return False, "系统裁剪失败（可能是编码不兼容）"
+    except Exception as e:
+        return False, str(e)[:160]
+
+
+def _clip_media_file(source, out_path, start_sec=0, end_sec=None):
+    """把本地媒体按秒裁剪成新文件。优先 ffmpeg 无损复制，Android 回退 MediaUtil。"""
+    src = os.path.abspath(str(source or ""))
+    out = os.path.abspath(str(out_path or ""))
+    if not src or not os.path.isfile(src):
+        raise Exception("源文件不存在，无法裁剪")
+    start = float(start_sec or 0)
+    if start < 0:
+        raise Exception("开始时间不能小于 0")
+    end = _coerce_optional_seconds(end_sec)
+    if end is not None and end <= start:
+        raise Exception("结束时间必须大于开始时间")
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    for old in (out, out + ".part"):
+        try:
+            if os.path.exists(old):
+                os.remove(old)
+        except Exception:
+            pass
+    if start <= 0 and end is None:
+        shutil.copy2(src, out)
+        return "copy"
+    errors = []
+    if _ffmpeg_exe():
+        args = ["-y", "-ss", "%.3f" % start, "-i", src]
+        if end is not None:
+            args += ["-t", "%.3f" % max(0.001, end - start)]
+        args += ["-map", "0:v?", "-map", "0:a?", "-c", "copy",
+                 "-avoid_negative_ts", "make_zero", out]
+        ok, err = _run_ffmpeg(args, timeout=3600)
+        if ok and os.path.isfile(out) and os.path.getsize(out) > 0:
+            return "ffmpeg"
+        errors.append("ffmpeg: " + (err or "执行失败"))
+        try:
+            if os.path.exists(out):
+                os.remove(out)
+        except Exception:
+            pass
+    if _android_context_or_platform() is not None:
+        ok, err = _android_clip(src, out, start, end)
+        if ok:
+            return "android"
+        errors.append("MediaUtil: " + (err or "执行失败"))
+    if not _ffmpeg_exe() and not errors:
+        errors.append("未找到 ffmpeg")
+    raise Exception("裁剪失败：" + "；".join(errors)[:200])
+
+
+def _android_media_duration_seconds(src):
+    """Android 无 ffmpeg 时用 MediaMetadataRetriever 读取时长（秒）。"""
+    if _android_context_or_platform() is None:
+        return 0.0
+    retriever = None
+    try:
+        from java import jclass
+        retriever = jclass("android.media.MediaMetadataRetriever")()
+        retriever.setDataSource(src)
+        raw = retriever.extractMetadata(9)  # METADATA_KEY_DURATION
+        if raw is None:
+            return 0.0
+        ms = float(str(raw).strip())
+        return max(0.0, ms / 1000.0)
+    except Exception:
+        return 0.0
+    finally:
+        try:
+            if retriever is not None:
+                retriever.release()
+        except Exception:
+            pass
+
+
+def _media_duration_seconds(path):
+    """读取本地媒体时长（秒）；拿不到返回 0。"""
+    src = os.path.abspath(str(path or ""))
+    if not src or not os.path.isfile(src):
+        return 0.0
+    if _ffmpeg_exe():
+        try:
+            creation = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            proc = subprocess.run([_ffmpeg_exe(), "-i", src], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=60, creationflags=creation)
+            text = (proc.stderr or b"").decode("utf-8", "replace")
+            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+            if m:
+                return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        except Exception:
+            pass
+    return _android_media_duration_seconds(src)
+
+
+def _clip_output_extension(source_path):
+    ext = os.path.splitext(source_path)[1].lower()
+    if not re.match(r"^\.[0-9a-z]{1,10}$", ext or ""):
+        ext = ".mp4"
+    if _ffmpeg_exe():
+        return ext
+    if _android_context_or_platform() is not None:
+        audio_exts = (".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav", ".ogg", ".m4b", ".aiff")
+        return ".m4a" if ext in audio_exts else ".mp4"
+    return ext
+
+
+def _make_clip_output_path(source_path, target_dir, rel_source, start, end):
+    ext = _clip_output_extension(source_path)
+    rel_source = str(rel_source or os.path.basename(source_path)).replace("\\", "/")
+    parent = os.path.dirname(rel_source)
+    stem = os.path.splitext(os.path.basename(rel_source))[0] or "video"
+    label = "片段"
+    if end is not None:
+        label += " %s-%s" % (_clock_label_file(start), _clock_label_file(end))
+    elif start and start > 0:
+        label += " %s-结尾" % _clock_label_file(start)
+    name = _clean_segment("%s - %s" % (stem, label), 110, ext) or ("clip" + ext)
+    if not name.lower().endswith(ext):
+        name = _clean_segment(name + ext, 110, ext)
+    rel = (parent + "/" + name) if parent else name
+    out = _unique_fs_path(_safe_dest_path(target_dir, rel))
+    rel_out = os.path.relpath(out, target_dir).replace(os.sep, "/")
+    return out, rel_out
+
+
+def _clock_label(seconds):
+    try:
+        total = max(0, int(round(float(seconds or 0))))
+    except Exception:
+        total = 0
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return ("%d:%02d:%02d" % (h, m, s)) if h else ("%02d:%02d" % (m, s))
+
+
+def _clock_label_file(seconds):
+    """文件名安全的时钟标签：MM-SS 或 H-MM-SS（避免 Windows 不允许的冒号）。"""
+    try:
+        total = max(0, int(round(float(seconds or 0))))
+    except Exception:
+        total = 0
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return ("%d-%02d-%02d" % (h, m, s)) if h else ("%02d-%02d" % (m, s))
+
+
+def _split_chapters_file(source_path, target_dir, rel_source, chapters):
+    """按章节把本地媒体拆到一个子目录，返回 (目录绝对路径, 相对路径, 文件相对路径列表)。"""
+    chapters = _normalize_task_chapters(chapters)
+    if not chapters:
+        raise Exception("没有可用章节，无法拆分")
+    ext = _clip_output_extension(source_path)
+    rel_source = str(rel_source or os.path.basename(source_path)).replace("\\", "/")
+    parent = os.path.dirname(rel_source)
+    stem = os.path.splitext(os.path.basename(rel_source))[0] or "video"
+    folder_name = _clean_segment(stem + " - 章节", 100) or "chapters"
+    rel_dir = (parent + "/" + folder_name) if parent else folder_name
+    out_dir = _unique_dir_path(_safe_dest_path(target_dir, rel_dir))
+    rel_dir = os.path.relpath(out_dir, target_dir).replace(os.sep, "/")
+    os.makedirs(out_dir, exist_ok=True)
+    total_duration = _media_duration_seconds(source_path)
+    files = []
+    errors = []
+    try:
+        count = len(chapters)
+        for index, ch in enumerate(chapters, 1):
+            start = max(0.0, float(ch.get("start") or 0))
+            end = float(ch.get("end") or 0)
+            if end <= start:
+                if index < count:
+                    nxt = float(chapters[index].get("start") or 0)
+                    if nxt > start:
+                        end = nxt
+                elif total_duration > start:
+                    end = total_duration
+            if end <= start:
+                errors.append("第 %d 章时间范围无效" % index)
+                continue
+            title = str(ch.get("title") or ("章节 %d" % index)).strip() or ("章节 %d" % index)
+            base = _clean_segment("%02d - %s" % (index, title), 100, ext) or ("%02d%s" % (index, ext))
+            if not base.lower().endswith(ext):
+                base = _clean_segment(base + ext, 100, ext)
+            out = _unique_fs_path(os.path.join(out_dir, base))
+            try:
+                _clip_media_file(source_path, out, start, end)
+                files.append(os.path.relpath(out, target_dir).replace(os.sep, "/"))
+            except Exception as exc:
+                errors.append("第 %d 章：%s" % (index, str(exc)[:100]))
+        if not files:
+            raise Exception("章节拆分失败：" + ("；".join(errors)[:180] or "没有可输出片段"))
+        return out_dir, rel_dir, files, errors
+    except Exception:
+        if not files:
+            shutil.rmtree(out_dir, ignore_errors=True)
+        raise
+
+
+def _output_disk_size(path):
+    try:
+        if os.path.isfile(path):
+            return os.path.getsize(path)
+        if os.path.isdir(path):
+            total = 0
+            for root, _dirs, files in os.walk(path):
+                for name in files:
+                    try:
+                        total += os.path.getsize(os.path.join(root, name))
+                    except Exception:
+                        pass
+            return total
+    except Exception:
+        pass
+    return 0
+
+
+def _resolve_chapters_for_task(url, task_chapters):
+    chapters = _normalize_task_chapters(task_chapters)
+    if chapters:
+        return chapters
+    if not url:
+        return []
+    try:
+        data = json.loads(parse(url))
+        return _normalize_task_chapters(data.get("chapters"))
+    except Exception:
+        return []
+
+
+def _finish_download_output(tid, full_path, rel_final, target_dir):
+    """处理下载完成后的片段裁剪 / 章节拆分，返回 (路径, 相对路径, kind, files)。"""
+    with task_lock:
+        t = dict(tasks.get(tid) or {})
+    opts = _clip_options_from_task(t)
+    if not opts["clip"] and not opts["split"]:
+        return full_path, rel_final, "file", [rel_final]
+    ext = os.path.splitext(full_path)[1].lower()
+    if ext in IMAGE_EXTS:
+        raise Exception("图片不支持片段裁剪或章节拆分")
+    if opts["split"]:
+        chapters = opts["chapters"] or _resolve_chapters_for_task(t.get("url") or "", [])
+        if not chapters:
+            raise Exception("该视频没有章节信息，无法拆分")
+        out_dir, rel_dir, files, _errors = _split_chapters_file(
+            full_path, target_dir, rel_final, chapters)
+        try:
+            if os.path.abspath(full_path) != os.path.abspath(out_dir) and os.path.isfile(full_path):
+                os.remove(full_path)
+        except Exception:
+            pass
+        return out_dir, rel_dir, "directory", files
+    start = opts["start"] or 0.0
+    end = opts["end"]
+    out_path, rel_out = _make_clip_output_path(full_path, target_dir, rel_final, start, end)
+    try:
+        _clip_media_file(full_path, out_path, start, end)
+    except Exception:
+        try:
+            if os.path.exists(out_path):
+                os.remove(out_path)
+        except Exception:
+            pass
+        raise
+    try:
+        if os.path.abspath(full_path) != os.path.abspath(out_path) and os.path.isfile(full_path):
+            os.remove(full_path)
+    except Exception:
+        pass
+    return out_path, rel_out, "file", [rel_out]
+
+
+def _remove_path_safe(base_dir, rel_or_abs):
+    text = str(rel_or_abs or "").strip()
+    if not text:
+        return
+    try:
+        base = os.path.realpath(str(base_dir or "."))
+        fp = os.path.realpath(text if os.path.isabs(text) else os.path.join(base, text))
+        if fp == base or not fp.startswith(base + os.sep):
+            return
+        if os.path.isdir(fp):
+            shutil.rmtree(fp, ignore_errors=True)
+        elif os.path.exists(fp):
+            os.remove(fp)
+    except Exception:
+        pass
+
+
+def _remove_task_outputs(task, base_dir):
+    t = task or {}
+    paths = []
+    for p in (t.get("outputFiles") or []):
+        if p:
+            paths.append(p)
+    fn = t.get("filename") or ""
+    if fn:
+        paths.append(fn)
+    seen = set()
+    for p in paths:
+        norm = os.path.normcase(str(p))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        _remove_path_safe(base_dir, p)
+
+
 def cleanup_download_temp(save_dir, age_hours=24):
     """清理保存目录里遗留的 .part / .ytdl / .tmp 临时文件，只删超过指定时间的。"""
     removed = 0
@@ -3142,6 +3614,8 @@ def _apply_postprocess_to_task(tid, file_abs, rel_final, save_dir, meta=None):
             return
         if result.get("ok"):
             t["filename"] = filename
+            if t.get("outputFiles"):
+                t["outputFiles"] = [filename]
             t["postNotes"] = note_text
             t["postError"] = ""
         else:
@@ -4340,7 +4814,8 @@ TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
                  "id", "uploader", "source", "nameTemplate", "quality", "audioOnly",
-                 "index", "date", "postNotes", "postError")
+                 "index", "date", "postNotes", "postError", "startSec", "endSec",
+                 "clipRequested", "splitChapters", "chapters", "outputKind", "outputFiles")
 _last_save = [0.0]
 
 tasks = {}
@@ -4484,9 +4959,18 @@ def restore_tasks():
             tid = int(tid_str)
             t = dict(item)
             for k in _PERSIST_KEYS:
-                if k not in t:
-                    t[k] = False if k in ("needsMerge", "audioOnly") else (
-                        0 if k in ("progress", "total", "downloaded") else "")
+                if k in t:
+                    continue
+                if k in ("needsMerge", "audioOnly", "splitChapters", "clipRequested"):
+                    t[k] = False
+                elif k in ("chapters", "outputFiles"):
+                    t[k] = []
+                elif k in ("startSec", "endSec"):
+                    t[k] = None
+                elif k in ("progress", "total", "downloaded"):
+                    t[k] = 0
+                else:
+                    t[k] = ""
             t["taskId"] = tid_str
             t.pop("_worker", None)
             # 旧版本把临时文件名写进队列，实际落盘名却套了命名模板；
@@ -4644,7 +5128,13 @@ def _merge_av(video_path, audio_path, out_path):
 
 def start_download(url, format_id, title, thumb="", needs_merge=False,
                    media_id="", uploader="", source="", name_template="",
-                   audio_only=False, index=1, date=""):
+                   audio_only=False, index=1, date="",
+                   start_sec=None, end_sec=None, split_chapters=False, chapters=None):
+    clip_start, clip_end, clip_requested = _normalize_clip_bounds(start_sec, end_sec)
+    split_on = _truthy(split_chapters)
+    task_chapters = _normalize_task_chapters(chapters)
+    if split_on and clip_requested:
+        raise Exception("片段裁剪和章节拆分不能同时使用，请分两次下载")
     with task_lock:
         task_counter[0] += 1
         tid = task_counter[0]
@@ -4675,6 +5165,11 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
                       "index": task_index, "date": str(date or ""),
                       "needsMerge": bool(needs_merge),
                       "audioOnly": bool(audio_only or format_id.startswith(AUDIO_PREFIX)),
+                      "startSec": clip_start, "endSec": clip_end,
+                      "clipRequested": bool(clip_requested),
+                      "splitChapters": bool(split_on),
+                      "chapters": task_chapters,
+                      "outputKind": "", "outputFiles": [],
                       # 旧线程收尾时用它判断自己是否已被新一轮重试取代
                       "_worker": worker_token}
         cancel_flags[tid] = False
@@ -6007,6 +6502,9 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
 
 def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
     audio_only = format_id.startswith(AUDIO_PREFIX)
+    with task_lock:
+        _task_pre = dict(tasks.get(tid) or {})
+    _clip_pre = _clip_options_from_task(_task_pre)
     # 播放列表 / 合集条目没有预先解析清晰度，用 best 占位：
     # 这里按页面结果挑第一条视频（没有就取音频），再走正常的下载 / 合并流程。
     if format_id in ("best", "auto"):
@@ -6024,8 +6522,16 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             if real_title:
                 title = real_title
                 _set_task(tid, title=real_title)
+            if _clip_pre["split"] and not _clip_pre["chapters"]:
+                parsed_chapters = _normalize_chapters(data)
+                if parsed_chapters:
+                    _set_task(tid, chapters=parsed_chapters)
         except Exception:
             pass
+    elif _clip_pre["split"] and not _clip_pre["chapters"]:
+        parsed_chapters = _resolve_chapters_for_task(url, [])
+        if parsed_chapters:
+            _set_task(tid, chapters=parsed_chapters)
     direct = format_id[len(DIRECT_PREFIX):] if format_id.startswith(DIRECT_PREFIX) else ""
     target_url = direct or url
     merge = bool(needs_merge) and not direct
@@ -6254,15 +6760,48 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 if not abort_flags.get(tid):
                     _set_task(tid, status="error", error="已取消", speed="")
                 return
+            with task_lock:
+                clip_opts = _clip_options_from_task(tasks.get(tid) or {})
+            if clip_opts["split"]:
+                _set_task(tid, progress=97, speed="正在按章节拆分…")
+            elif clip_opts["clip"]:
+                _set_task(tid, progress=97, speed="正在裁剪片段…")
+            try:
+                out_abs, out_rel, out_kind, out_files = _finish_download_output(
+                    tid, dest, rel_final, target_dir)
+            except Exception:
+                if clip_opts["clip"] or clip_opts["split"]:
+                    try:
+                        if os.path.isfile(dest):
+                            os.remove(dest)
+                    except Exception:
+                        pass
+                raise
+            if abort_flags.get(tid) or cancel_flags.get(tid) or not _task_alive(tid):
+                try:
+                    if out_kind == "directory":
+                        shutil.rmtree(out_abs, ignore_errors=True)
+                    elif os.path.exists(out_abs):
+                        os.remove(out_abs)
+                except Exception:
+                    pass
+                if not abort_flags.get(tid):
+                    _set_task(tid, status="error", error="已取消", speed="")
+                return
+            out_size = _output_disk_size(out_abs)
             _set_task(tid, status="done", progress=100,
-                      total=os.path.getsize(dest), downloaded=os.path.getsize(dest),
-                      speed="", filename=rel_final)
-            _apply_postprocess_to_task(tid, dest, rel_final, target_dir, {
-                "title": (tasks.get(tid) or {}).get("title", ""),
-                "uploader": (tasks.get(tid) or {}).get("uploader", ""),
-                "source": (tasks.get(tid) or {}).get("source", ""),
-                "url": (tasks.get(tid) or {}).get("url", ""),
-            })
+                      total=out_size, downloaded=out_size, speed="",
+                      filename=out_rel, outputKind=out_kind, outputFiles=out_files)
+            if out_kind == "directory":
+                count = len(out_files)
+                _set_task(tid, postNotes="已按章节拆分为 %d 个文件（目录：%s）" % (count, out_rel))
+            else:
+                _apply_postprocess_to_task(tid, out_abs, out_rel, target_dir, {
+                    "title": (tasks.get(tid) or {}).get("title", ""),
+                    "uploader": (tasks.get(tid) or {}).get("uploader", ""),
+                    "source": (tasks.get(tid) or {}).get("source", ""),
+                    "url": (tasks.get(tid) or {}).get("url", ""),
+                })
             _save_tasks(True)
         except Exception as e:
             # 看门狗已经写过更准确的「网络长时间无响应」时不要覆盖；
@@ -6397,7 +6936,8 @@ def retry_task(task_id):
                 return "ok"
             worker_token = object()
             t.update(status="running", progress=0, speed="", filename="", error="",
-                     total=0, downloaded=0, _autoRetries=0, _worker=worker_token)
+                     total=0, downloaded=0, _autoRetries=0, _worker=worker_token,
+                     outputKind="", outputFiles=[])
             cancel_flags[tid] = False
             pause_flags[tid] = False
             pause_conds[tid] = threading.Condition()
@@ -6468,6 +7008,7 @@ def delete_task(task_id):
         with task_lock:
             t = tasks.pop(tid, None)
             fn = (t or {}).get("filename", "")
+            task_copy = dict(t or {})
             status = (t or {}).get("status", "")
             err = (t or {}).get("error", "")
             # 已完成 / 普通失败的任务没有下载线程会再来收尾，标记在这里清掉；
@@ -6478,13 +7019,8 @@ def delete_task(task_id):
                 pause_flags.pop(tid, None)
                 pause_conds.pop(tid, None)
             _write_tasks(_task_snapshot_locked(), True)
-        if fn:
-            fp = os.path.join(get_download_dir(), fn)
-            if os.path.exists(fp):
-                try:
-                    os.remove(fp)
-                except Exception:
-                    pass
+        if fn or task_copy.get("outputFiles"):
+            _remove_task_outputs(task_copy, get_download_dir())
         # 仍可能活跃任务的取消标记 / 暂停条件留给下载线程收尾时清理：
         # 这里提前 pop 会让正在下载的线程失去取消信号，继续白跑完整条链接。
     except Exception:
@@ -6554,6 +7090,12 @@ def get_tasks():
                 "downloaded": int(t.get("downloaded") or 0),
                 "postNotes": t.get("postNotes", ""),
                 "postError": t.get("postError", ""),
+                "startSec": t.get("startSec"),
+                "endSec": t.get("endSec"),
+                "splitChapters": bool(t.get("splitChapters")),
+                "chapters": t.get("chapters") or [],
+                "outputKind": t.get("outputKind", "file"),
+                "outputFiles": t.get("outputFiles") or [],
             })
     return json.dumps(result, ensure_ascii=False)
 
@@ -8621,3 +9163,1026 @@ def sync_defs_apply(merged):
              if str(s.get("status") or "pending") in ("pending", "queued")], []),
         "rules": merged_rules,
     }
+
+
+def clip_local(source, output_path="", start_sec=0, end_sec=None, split_chapters=False,
+               chapters=None, save_dir="", title=""):
+    """本地媒体裁剪/章节拆分（Android、Web、桌面共用）。返回 JSON 字符串。"""
+    try:
+        src = os.path.abspath(str(source or ""))
+        if not os.path.isfile(src):
+            raise Exception("源文件不存在")
+        out_root = str(save_dir or "").strip() or os.path.dirname(src)
+        os.makedirs(out_root, exist_ok=True)
+        src_name = os.path.basename(src)
+        if _truthy(split_chapters):
+            out_dir, rel_dir, files, errors = _split_chapters_file(
+                src, out_root, src_name, _normalize_task_chapters(chapters))
+            return json.dumps({
+                "ok": True, "kind": "directory", "path": out_dir, "filename": rel_dir,
+                "outputFiles": files, "errors": errors, "count": len(files),
+            }, ensure_ascii=False)
+        start, end, requested = _normalize_clip_bounds(start_sec, end_sec)
+        if not requested:
+            start, end = 0.0, None
+        if output_path:
+            out = os.path.abspath(str(output_path))
+            if os.path.isdir(out):
+                out = os.path.join(out, _safe_name(title or os.path.splitext(src_name)[0], ".mp4"))
+            rel_out = os.path.relpath(out, out_root).replace(os.sep, "/") if _is_under(out, out_root) else out
+        else:
+            out, rel_out = _make_clip_output_path(src, out_root, src_name, start, end)
+        _clip_media_file(src, out, start, end)
+        return json.dumps({
+            "ok": True, "kind": "file", "path": out, "filename": rel_out,
+            "outputFiles": [rel_out], "startSec": start, "endSec": end,
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)[:300]}, ensure_ascii=False)
+
+
+def _is_under(path, root):
+    try:
+        base = os.path.realpath(root)
+        target = os.path.realpath(path)
+        return os.path.commonpath([base, target]) == base
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- AI 字幕 / 翻译 / 摘要
+
+_AI_CONFIG_FILE = "vsp_ai.json"
+_AI_DEFAULT_CONFIG = {
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "chatModel": "gpt-4o-mini",
+    "transcribeModel": "whisper-1",
+}
+_ai_config_lock = threading.Lock()
+
+
+class _AiError(Exception):
+    def __init__(self, message, status=0):
+        super().__init__(message)
+        self.status = int(status or 0)
+
+
+def _ai_config_file():
+    return os.path.join(_internal_dir(), _AI_CONFIG_FILE)
+
+
+def _ai_normalize_base_url(value):
+    url = str(value or "").strip().rstrip("/")
+    if not url:
+        return _AI_DEFAULT_CONFIG["baseUrl"]
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise Exception("AI 服务地址必须以 http:// 或 https:// 开头")
+    if url.endswith("/chat/completions"):
+        url = url[:-len("/chat/completions")]
+    return url[:512]
+
+
+def _ai_read_config_raw():
+    cfg = dict(_AI_DEFAULT_CONFIG)
+    path = _ai_config_file()
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for k in cfg:
+                    if data.get(k) is not None:
+                        cfg[k] = str(data.get(k) or "")
+    except Exception:
+        pass
+    return cfg
+
+
+def _ai_mask_key(key):
+    key = str(key or "")
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "•" * len(key)
+    return key[:3] + "…" + key[-4:]
+
+
+def _ai_public_config(cfg):
+    base = (cfg.get("baseUrl") or _AI_DEFAULT_CONFIG["baseUrl"]).strip()
+    key = cfg.get("apiKey") or ""
+    host = ""
+    try:
+        host = (urllib.parse.urlparse(base).hostname or "").lower()
+    except Exception:
+        pass
+    needs_key = host.endswith("openai.com") or host.endswith("openai.azure.com")
+    return {
+        "configured": bool(base) and (bool(key) or not needs_key),
+        "hasKey": bool(key),
+        "apiKeyMasked": _ai_mask_key(key),
+        "baseUrl": base,
+        "chatModel": cfg.get("chatModel") or _AI_DEFAULT_CONFIG["chatModel"],
+        "transcribeModel": cfg.get("transcribeModel") or _AI_DEFAULT_CONFIG["transcribeModel"],
+    }
+
+
+def get_ai_config():
+    """读取 AI 配置（API Key 只返回脱敏值）。返回 JSON 字符串。"""
+    with _ai_config_lock:
+        cfg = _ai_read_config_raw()
+    return json.dumps(_ai_public_config(cfg), ensure_ascii=False)
+
+
+def set_ai_config(config):
+    """保存 AI 配置。apiKey 留空表示保留原 Key，clearApiKey=true 才清空。"""
+    if isinstance(config, str):
+        try:
+            config = json.loads(config) if config.strip() else {}
+        except Exception:
+            raise Exception("AI 配置格式不正确")
+    if not isinstance(config, dict):
+        raise Exception("AI 配置格式不正确")
+    with _ai_config_lock:
+        cfg = _ai_read_config_raw()
+        if "baseUrl" in config:
+            cfg["baseUrl"] = _ai_normalize_base_url(config.get("baseUrl"))
+        if config.get("clearApiKey") or config.get("clear_key"):
+            cfg["apiKey"] = ""
+        else:
+            incoming_key = config.get("apiKey")
+            if incoming_key is None:
+                incoming_key = config.get("api_key")
+            if incoming_key is not None and str(incoming_key).strip():
+                cfg["apiKey"] = str(incoming_key).strip()
+        if "chatModel" in config:
+            m = str(config.get("chatModel") or "").strip()[:120]
+            cfg["chatModel"] = m or _AI_DEFAULT_CONFIG["chatModel"]
+        if "transcribeModel" in config:
+            m = str(config.get("transcribeModel") or "").strip()[:120]
+            cfg["transcribeModel"] = m or _AI_DEFAULT_CONFIG["transcribeModel"]
+        path = _ai_config_file()
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+    return json.dumps(_ai_public_config(cfg), ensure_ascii=False)
+
+
+def _ai_ready_or_raise(cfg):
+    base = (cfg.get("baseUrl") or "").strip()
+    if not base:
+        raise _AiError("请先在设置中配置 AI 服务地址和 API Key")
+    host = ""
+    try:
+        host = (urllib.parse.urlparse(base).hostname or "").lower()
+    except Exception:
+        pass
+    needs_key = host.endswith("openai.com") or host.endswith("openai.azure.com")
+    if needs_key and not (cfg.get("apiKey") or "").strip():
+        raise _AiError("请先在设置中配置 AI API Key 和服务地址")
+
+
+def _ai_endpoint(cfg, path):
+    base = str(cfg.get("baseUrl") or _AI_DEFAULT_CONFIG["baseUrl"]).strip().rstrip("/")
+    return base + "/" + path.lstrip("/")
+
+
+def _ai_http(method, url, body=None, headers=None, timeout=180):
+    hdrs = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+    opener = None
+    if _net_proxy[0]:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({
+            "http": _net_proxy[0], "https": _net_proxy[0]}))
+    open_fn = opener.open if opener else urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=timeout) as r:
+            data = r.read()
+            return data, dict(r.headers or {})
+    except urllib.error.HTTPError as e:
+        raw = b""
+        try:
+            raw = e.read()
+        except Exception:
+            pass
+        detail = ""
+        try:
+            obj = json.loads(raw.decode("utf-8", "replace"))
+            if isinstance(obj, dict):
+                err = obj.get("error")
+                if isinstance(err, dict):
+                    detail = str(err.get("message") or err.get("code") or "")
+                elif err:
+                    detail = str(err)
+                detail = detail or str(obj.get("message") or obj.get("detail") or "")
+        except Exception:
+            detail = raw.decode("utf-8", "replace").strip()[:300]
+        status = int(getattr(e, "code", 0) or 0)
+        if status in (401, 403):
+            msg = "AI 服务认证失败，请检查 API Key"
+        elif status == 404:
+            msg = "AI 服务接口不存在，请检查服务地址是否包含 /v1"
+        elif status == 429:
+            msg = "AI 服务请求过于频繁或额度不足"
+        elif status >= 500:
+            msg = "AI 服务暂时不可用（%d）" % status
+        else:
+            msg = "AI 服务返回错误（%d）" % status
+        if detail:
+            msg += "：" + detail[:260]
+        raise _AiError(msg, status)
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        raise _AiError("无法连接 AI 服务：" + str(reason)[:200])
+    except Exception as e:
+        if isinstance(e, _AiError):
+            raise
+        raise _AiError("AI 服务请求失败：" + str(e)[:200])
+
+
+def _ai_chat(cfg, messages, temperature=0.2, timeout=180):
+    _ai_ready_or_raise(cfg)
+    model = str(cfg.get("chatModel") or _AI_DEFAULT_CONFIG["chatModel"]).strip()
+    if not model:
+        raise _AiError("请先配置 AI 对话模型")
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if (cfg.get("apiKey") or "").strip():
+        headers["Authorization"] = "Bearer " + cfg["apiKey"].strip()
+    body = json.dumps({
+        "model": model,
+        "messages": messages,
+        "temperature": float(temperature),
+        "stream": False,
+    }, ensure_ascii=False).encode("utf-8")
+    data, _ = _ai_http("POST", _ai_endpoint(cfg, "chat/completions"),
+                       body=body, headers=headers, timeout=timeout)
+    try:
+        parsed = json.loads(data.decode("utf-8", "replace"))
+    except Exception:
+        raise _AiError("AI 服务返回了无法解析的内容")
+    choices = parsed.get("choices") if isinstance(parsed, dict) else None
+    if not choices:
+        err = ""
+        if isinstance(parsed, dict):
+            eobj = parsed.get("error")
+            err = str(eobj.get("message") if isinstance(eobj, dict) else (eobj or ""))
+        raise _AiError("AI 服务没有返回结果" + ("：" + err[:200] if err else ""))
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    message = first.get("message") if isinstance(first.get("message"), dict) else {}
+    content = message.get("content")
+    if content is None:
+        content = first.get("text") or ""
+    if isinstance(content, list):
+        pieces = []
+        for part in content:
+            if isinstance(part, dict):
+                pieces.append(str(part.get("text") or ""))
+            elif isinstance(part, str):
+                pieces.append(part)
+        content = "".join(pieces)
+    return str(content or "").strip()
+
+
+def _ai_parse_timestamp(token):
+    text = str(token or "").strip().replace(",", ".")
+    m = re.match(r"^(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$", text)
+    if not m:
+        return None
+    if m.group(1) is not None:
+        h, mi, se, frac = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) or "0"
+    else:
+        h, mi, se, frac = 0, int(m.group(2)), int(m.group(3)), m.group(4) or "0"
+    ms = int((frac + "000")[:3])
+    return h * 3600 + mi * 60 + se + ms / 1000.0
+
+
+def parse_subtitle_cues(text):
+    """解析 SRT / WebVTT 为 [{start,end,text}]，尽力兼容不规范字幕。"""
+    raw = str(text or "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    cues = []
+
+    def parse_block(block):
+        lines = [ln.rstrip() for ln in block.strip("\n").split("\n") if ln.strip() != ""]
+        if not lines:
+            return None
+        # WebVTT 元数据块
+        if lines[0].strip().upper().startswith(("NOTE", "STYLE", "REGION", "WEBVTT")):
+            return None
+        timing_index = -1
+        for i, ln in enumerate(lines[:3]):
+            if "-->" in ln:
+                timing_index = i
+                break
+        if timing_index < 0:
+            return None
+        timing = lines[timing_index]
+        left, right = timing.split("-->", 1)
+        start = _ai_parse_timestamp(left.strip().split()[0] if left.strip() else "")
+        end_token = right.strip().split()[0] if right.strip() else ""
+        end = _ai_parse_timestamp(end_token)
+        if start is None:
+            return None
+        if end is None or end <= start:
+            end = start + 2.0
+        body = "\n".join(lines[timing_index + 1:]).strip()
+        body = re.sub(r"<[^>]+>", "", body)
+        body = re.sub(r"\{\\[^}]+\}", "", body)
+        body = _html.unescape(body).strip()
+        if not body:
+            return None
+        return {"start": round(start, 3), "end": round(end, 3), "text": body}
+
+    blocks = re.split(r"\n\s*\n", raw)
+    for block in blocks:
+        cue = parse_block(block)
+        if cue:
+            cues.append(cue)
+    if not cues:
+        # 容错：时间轴之间没有空行
+        lines = raw.split("\n")
+        current = None
+        for ln in lines:
+            if "-->" in ln:
+                if current:
+                    cues.append(current)
+                left, right = ln.split("-->", 1)
+                start = _ai_parse_timestamp(left.strip().split()[0] if left.strip() else "")
+                end = _ai_parse_timestamp(right.strip().split()[0] if right.strip() else "")
+                current = {"start": start if start is not None else 0.0,
+                           "end": end if end is not None else (start or 0.0) + 2.0,
+                           "text": ""}
+            elif current is not None:
+                stripped = ln.strip()
+                if not stripped:
+                    continue
+                if re.match(r"^\d+$", stripped) and not current["text"]:
+                    continue
+                txt = re.sub(r"<[^>]+>", "", _html.unescape(stripped)).strip()
+                if txt:
+                    current["text"] = (current["text"] + "\n" + txt).strip() if current["text"] else txt
+        if current:
+            cues.append(current)
+    cleaned = []
+    for cue in cues:
+        start = max(0.0, float(cue.get("start") or 0))
+        end = max(start + 0.2, float(cue.get("end") or start + 2))
+        text_value = str(cue.get("text") or "").strip()
+        if text_value:
+            cleaned.append({"start": round(start, 3), "end": round(end, 3), "text": text_value})
+    return cleaned
+
+
+def format_subtitle_cues(cues):
+    lines = []
+    for i, cue in enumerate(cues or [], 1):
+        start = max(0.0, float(cue.get("start") or 0))
+        end = max(start + 0.05, float(cue.get("end") or start + 1))
+        text_value = str(cue.get("text") or "").strip() or "…"
+        lines.extend([str(i), "%s --> %s" % (_srt_timestamp(start), _srt_timestamp(end)),
+                      text_value, ""])
+    return "\n".join(lines).rstrip() + ("\n" if lines else "")
+
+
+def _text_to_cues(text, language=""):
+    """把没有时间戳的纯文本切成近似时间轴的字幕。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    parts = []
+    for para in re.split(r"\n+", raw):
+        para = para.strip()
+        if not para:
+            continue
+        # 中文按句号/问号/叹号/分号切，英文按句末切；长句继续按长度切
+        pieces = re.split(r"(?<=[。！？!?；;])\s*|(?<=[.!?])\s+", para)
+        for piece in pieces:
+            piece = piece.strip()
+            if not piece:
+                continue
+            if len(piece) <= 48:
+                parts.append(piece)
+            else:
+                for i in range(0, len(piece), 42):
+                    parts.append(piece[i:i + 42].strip())
+    if not parts:
+        parts = [raw]
+    cues = []
+    cursor = 0.0
+    for part in parts:
+        cjk = len(re.findall(r"[\u3400-\u9fff]", part))
+        weight = cjk * 0.22 + max(0, len(part) - cjk) * 0.075
+        duration = max(1.6, min(9.0, round(weight, 2)))
+        cues.append({"start": round(cursor, 3), "end": round(cursor + duration, 3), "text": part})
+        cursor += duration + 0.08
+    return cues
+
+
+def _ai_decode_text(raw):
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except Exception:
+            pass
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _ai_read_text_source(path):
+    with open(path, "rb") as f:
+        return _ai_decode_text(f.read())
+
+
+def _ai_media_exts():
+    return set(VIDEO_AUDIO_EXTS) | {
+        ".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav", ".ogg", ".m4b", ".aiff",
+        ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".ts", ".flv", ".wmv"}
+
+
+def _ai_fetch_url_text(url):
+    req = urllib.request.Request(url, headers=_headers_for(url))
+    with urllib.request.urlopen(req, timeout=45) as r:
+        return _ai_decode_text(r.read())
+
+
+def _ai_download_remote_media(url, tmpdir):
+    """把远端页面/直链的媒体下载到临时目录，返回本地路径。"""
+    url = str(url or "").strip()
+    if not url:
+        raise _AiError("缺少媒体地址")
+    direct = url
+    if not url.lower().split("?", 1)[0].endswith(tuple(VIDEO_AUDIO_EXTS)):
+        # 先让 yt-dlp 处理常见站点；不支持的站点再用 vsp.parse 取直链
+        try:
+            outtmpl = os.path.join(tmpdir, "source.%(ext)s")
+            opts = _ydl_opts(url, noplaylist=True, skip_download=False,
+                             format="bestaudio[ext=m4a]/bestaudio/best",
+                             outtmpl=outtmpl, quiet=True, no_warnings=True, noprogress=True)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+            files = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir)]
+            picked = pick_media(files)
+            if picked:
+                return picked
+        except Exception:
+            pass
+        try:
+            parsed = json.loads(parse(url))
+        except Exception as exc:
+            raise _AiError("无法读取媒体：" + str(exc)[:180])
+        candidates = []
+        for key in ("audios", "videos"):
+            for f in parsed.get(key) or []:
+                if f.get("url") and not str(f.get("formatId") or "").startswith(("img:", "thumb")):
+                    candidates.append(f["url"])
+        if not candidates:
+            raise _AiError("该链接没有可提取的音频/视频")
+        direct = candidates[0]
+    try:
+        parsed_path = (urllib.parse.urlparse(direct).path or "").lower()
+        ext = os.path.splitext(parsed_path)[1].lower()
+        if ext not in _ai_media_exts():
+            ext = ".mp4"
+        dest = os.path.join(tmpdir, "source" + ext)
+        _http_stream(direct, dest, -1, headers=_play_headers(url))
+        return dest
+    except Exception as exc:
+        raise _AiError("下载媒体失败：" + str(exc)[:180])
+
+
+def _ai_resolve_media_source(payload, tmpdir):
+    payload = payload if isinstance(payload, dict) else {}
+    for key in ("path", "mediaPath", "source", "file", "mediaUrl"):
+        cand = str(payload.get(key) or "").strip()
+        if not cand:
+            continue
+        if cand.lower().startswith(("http://", "https://")):
+            return _ai_download_remote_media(cand, tmpdir)
+        if os.path.isfile(cand):
+            return os.path.abspath(cand)
+    url = str(payload.get("url") or payload.get("pageUrl") or "").strip()
+    if url:
+        if url.lower().startswith(("http://", "https://")):
+            return _ai_download_remote_media(url, tmpdir)
+        if os.path.isfile(url):
+            return os.path.abspath(url)
+    raise _AiError("找不到可用的媒体文件或链接")
+
+
+def _ai_extract_audio_for_upload(source, tmpdir):
+    """准备不超过 25MB 的上传音频；视频/大文件用 ffmpeg 压成 16k 单声道 mp3。"""
+    src = os.path.abspath(source)
+    ext = os.path.splitext(src)[1].lower()
+    size = os.path.getsize(src)
+    limit = 24 * 1024 * 1024
+    audio_exts = (".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav", ".ogg", ".m4b", ".aiff")
+    if ext in audio_exts and size <= limit:
+        return src
+    out = os.path.join(tmpdir, "ai-audio.mp3")
+    if _ffmpeg_exe():
+        ok, err = _run_ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+                               "-b:a", "32k", out], timeout=1800)
+        if not ok or not os.path.isfile(out) or os.path.getsize(out) == 0:
+            raise _AiError("提取音频失败：" + (err or "ffmpeg 执行失败"))
+    else:
+        alt = os.path.join(tmpdir, "ai-audio.m4a")
+        ok = False
+        ctx = _android_context_or_platform()
+        if ctx is not None:
+            try:
+                from java import jclass
+                media_util = jclass("com.vsp.app.MediaUtil")
+                ok = bool(media_util.extractAudio(ctx, src, alt))
+            except Exception:
+                ok = False
+        if not ok and size <= limit:
+            return src
+        if not ok or not os.path.isfile(alt) or os.path.getsize(alt) == 0:
+            raise _AiError("未找到 ffmpeg，无法从视频中提取音频用于转写")
+        out = alt
+    if os.path.getsize(out) > limit:
+        raise _AiError("音频超过 25MB，请尝试裁剪较短片段后再转写")
+    return out
+
+
+def _ai_multipart(fields, file_field, filename, content_type, file_bytes):
+    boundary = "----VSPAI" + os.urandom(12).hex()
+    chunks = []
+    for key, value in (fields or {}).items():
+        if value is None or value == "":
+            continue
+        chunks.append(("--%s\r\n" % boundary).encode("utf-8"))
+        chunks.append(('Content-Disposition: form-data; name="%s"\r\n\r\n' % key).encode("utf-8"))
+        chunks.append(str(value).encode("utf-8"))
+        chunks.append(b"\r\n")
+    chunks.append(("--%s\r\n" % boundary).encode("utf-8"))
+    safe_name = re.sub(r'["\r\n]', "_", str(filename or "audio.mp3"))
+    chunks.append(('Content-Disposition: form-data; name="%s"; filename="%s"\r\n' %
+                   (file_field, safe_name)).encode("utf-8"))
+    chunks.append(("Content-Type: %s\r\n\r\n" % content_type).encode("utf-8"))
+    chunks.append(file_bytes)
+    chunks.append(b"\r\n")
+    chunks.append(("--%s--\r\n" % boundary).encode("utf-8"))
+    return b"".join(chunks), "multipart/form-data; boundary=" + boundary
+
+
+def _ai_transcribe_core(payload, tmpdir):
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    source = _ai_resolve_media_source(payload, tmpdir)
+    audio_path = _ai_extract_audio_for_upload(source, tmpdir)
+    with open(audio_path, "rb") as f:
+        audio_bytes = f.read()
+    ext = os.path.splitext(audio_path)[1].lower()
+    mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "video/mp4",
+            ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+            ".webm": "audio/webm", ".flac": "audio/flac"}.get(ext, "application/octet-stream")
+    model = str(cfg.get("transcribeModel") or _AI_DEFAULT_CONFIG["transcribeModel"]).strip()
+    headers = {"Accept": "application/json, text/plain, */*"}
+    if (cfg.get("apiKey") or "").strip():
+        headers["Authorization"] = "Bearer " + cfg["apiKey"].strip()
+    url = _ai_endpoint(cfg, "audio/transcriptions")
+    language = str(payload.get("language") or "").strip()
+    prompt = str(payload.get("prompt") or "").strip()
+    fields = {"model": model, "response_format": "srt"}
+    if language:
+        fields["language"] = language
+    if prompt:
+        fields["prompt"] = prompt[:600]
+    body, ctype = _ai_multipart(fields, "file",
+                                os.path.basename(audio_path), mime, audio_bytes)
+    headers["Content-Type"] = ctype
+    response_text = ""
+    try:
+        raw, _ = _ai_http("POST", url, body=body, headers=headers, timeout=3600)
+        response_text = raw.decode("utf-8-sig", "replace")
+    except _AiError as first_err:
+        if first_err.status not in (400, 415, 422):
+            raise
+        fields["response_format"] = "json"
+        body, ctype = _ai_multipart(fields, "file",
+                                    os.path.basename(audio_path), mime, audio_bytes)
+        headers["Content-Type"] = ctype
+        raw, _ = _ai_http("POST", url, body=body, headers=headers, timeout=3600)
+        response_text = raw.decode("utf-8-sig", "replace")
+    cues = []
+    stripped = response_text.strip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("segments"), list):
+                for seg in parsed["segments"]:
+                    try:
+                        text_value = str(seg.get("text") or "").strip()
+                        if not text_value:
+                            continue
+                        cues.append({"start": round(float(seg.get("start") or 0), 3),
+                                     "end": round(float(seg.get("end") or (float(seg.get("start") or 0) + 2)), 3),
+                                     "text": text_value})
+                    except Exception:
+                        continue
+            plain = str(parsed.get("srt") or parsed.get("text") or "").strip()
+            if not cues and plain:
+                parsed_cues = parse_subtitle_cues(plain) if "-->" in plain else []
+                cues = parsed_cues or _text_to_cues(plain, language)
+    if not cues:
+        cues = parse_subtitle_cues(response_text)
+    if not cues:
+        plain = stripped.strip()
+        if not plain:
+            raise _AiError("AI 转写没有返回字幕内容")
+        cues = _text_to_cues(plain, language)
+    srt = format_subtitle_cues(cues)
+    return {"srt": srt, "cues": cues, "language": language, "model": model}
+
+
+def _ai_save_artifact(payload, content, suffix, default_stem=""):
+    """按 outputPath / outputDir 保存 AI 结果，返回 (绝对路径, 相对文件名)。"""
+    payload = payload if isinstance(payload, dict) else {}
+    output_path = str(payload.get("outputPath") or "").strip()
+    output_dir = str(payload.get("outputDir") or payload.get("saveDir") or "").strip()
+    if not output_path and not output_dir:
+        if not _truthy(payload.get("save")):
+            return "", ""
+        source = str(payload.get("path") or payload.get("mediaPath") or "").strip()
+        if source and os.path.isfile(source):
+            output_dir = os.path.dirname(os.path.abspath(source))
+            default_stem = default_stem or os.path.splitext(os.path.basename(source))[0]
+        else:
+            output_dir = get_download_dir()
+    title = str(payload.get("title") or default_stem or "video").strip()
+    stem = _clean_segment(title, 80) or "video"
+    if output_path:
+        path = os.path.abspath(output_path)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        out_dir = os.path.dirname(path)
+    else:
+        os.makedirs(output_dir, exist_ok=True)
+        name = _clean_segment(stem + suffix, 120, suffix) or ("video" + suffix)
+        if not name.lower().endswith(suffix.lower()):
+            name += suffix
+        path = _unique_fs_path(os.path.join(output_dir, name))
+        out_dir = output_dir
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    try:
+        rel = os.path.relpath(path, out_dir).replace(os.sep, "/")
+    except Exception:
+        rel = os.path.basename(path)
+    return path, rel
+
+
+def _ai_transcribe_operation(payload, tmpdir):
+    result = _ai_transcribe_core(payload, tmpdir)
+    suffix = ".ai.srt"
+    saved_path, saved_name = _ai_save_artifact(
+        payload, result["srt"], suffix,
+        default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
+    return {
+        "ok": True, "action": "transcribe", "srt": result["srt"],
+        "cues": len(result["cues"]), "language": result.get("language", ""),
+        "model": result.get("model", ""), "savedPath": saved_path,
+        "filename": saved_name,
+    }
+
+
+def _ai_read_subtitle_payload(payload, tmpdir=None):
+    payload = payload if isinstance(payload, dict) else {}
+    for key in ("srt", "subtitle", "subtitleText", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    for key in ("subtitlePath", "subtitleFile"):
+        cand = str(payload.get(key) or "").strip()
+        if cand and os.path.isfile(cand):
+            return _ai_read_text_source(cand)
+    for key in ("subtitleUrl", "subtitle_url"):
+        cand = str(payload.get(key) or "").strip()
+        if cand.lower().startswith(("http://", "https://")):
+            return _ai_fetch_url_text(cand)
+    cand = str(payload.get("path") or "").strip()
+    if cand and os.path.isfile(cand):
+        ext = os.path.splitext(cand)[1].lower()
+        if ext in (".srt", ".vtt", ".ass", ".ssa", ".txt", ".lrc"):
+            return _ai_read_text_source(cand)
+    url = str(payload.get("url") or "").strip()
+    if url.lower().split("?", 1)[0].endswith((".srt", ".vtt")):
+        return _ai_fetch_url_text(url)
+    return ""
+
+
+def _strip_code_fence(text):
+    raw = str(text or "").strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw)
+        raw = re.sub(r"\s*```\s*$", "", raw).strip()
+    return raw
+
+
+def _extract_json_value(text, expected_type):
+    raw = _strip_code_fence(text)
+    try:
+        value = json.loads(raw)
+        if isinstance(value, expected_type):
+            return value
+    except Exception:
+        pass
+    if expected_type is list:
+        start, end = raw.find("["), raw.rfind("]")
+    else:
+        start, end = raw.find("{"), raw.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            value = json.loads(raw[start:end + 1])
+            if isinstance(value, expected_type):
+                return value
+        except Exception:
+            pass
+    return None
+
+
+def _language_label(code):
+    c = str(code or "").strip().lower().replace("_", "-")
+    mapping = {
+        "zh": "简体中文", "zh-cn": "简体中文", "zh-hans": "简体中文",
+        "zh-tw": "繁體中文", "zh-hant": "繁體中文", "zh-hk": "繁體中文",
+        "en": "English", "en-us": "English", "en-gb": "English",
+        "ja": "日本語", "ja-jp": "日本語", "ko": "한국어", "ko-kr": "한국어",
+        "fr": "Français", "de": "Deutsch", "es": "Español", "ru": "Русский",
+    }
+    return mapping.get(c, str(code or "简体中文").strip() or "简体中文")
+
+
+def _ai_translate_operation(payload, tmpdir=None):
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    subtitle_text = _ai_read_subtitle_payload(payload, tmpdir)
+    if not subtitle_text.strip():
+        raise _AiError("请先提供需要翻译的字幕内容（SRT）")
+    cues = parse_subtitle_cues(subtitle_text)
+    if not cues:
+        raise _AiError("字幕内容不是有效的 SRT/VTT 格式")
+    target = str(payload.get("targetLang") or payload.get("target_lang") or
+                 payload.get("lang") or "zh-CN").strip() or "zh-CN"
+    target_label = _language_label(target)
+    source_hint = str(payload.get("sourceLang") or "").strip()
+    bilingual = _truthy(payload.get("bilingual"))
+    translated = []
+    batch_size = 28
+    system_prompt = (
+        "你是专业字幕翻译。请把用户提供的字幕条目翻译成%s（%s）。"
+        "保持口语自然、忠实原意；只输出 JSON 数组，格式为 "
+        "[{\"i\": 条目编号, \"text\": \"译文\"}]，不能遗漏或增加条目，不要输出解释。" %
+        (target_label, target))
+    for offset in range(0, len(cues), batch_size):
+        chunk = cues[offset:offset + batch_size]
+        items = [{"i": offset + i, "text": cue["text"]}
+                 for i, cue in enumerate(chunk)]
+        user_prompt = json.dumps(items, ensure_ascii=False)
+        if source_hint:
+            user_prompt = "源语言：%s\n%s" % (source_hint, user_prompt)
+        reply = _ai_chat(cfg, [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ], temperature=0.1, timeout=240)
+        parsed = _extract_json_value(reply, list)
+        batch_map = {}
+        if isinstance(parsed, list):
+            for pos, item in enumerate(parsed):
+                if isinstance(item, dict):
+                    idx = item.get("i", item.get("id", item.get("index", pos)))
+                    txt = item.get("text", item.get("translation", item.get("t")))
+                    try:
+                        idx = int(idx)
+                    except Exception:
+                        idx = offset + pos
+                    if txt is not None:
+                        batch_map[idx] = str(txt).strip()
+                elif isinstance(item, str):
+                    batch_map[offset + pos] = item.strip()
+        if not batch_map:
+            # 兼容模型逐行返回：只取非空行
+            raw_lines = [ln.strip() for ln in _strip_code_fence(reply).splitlines() if ln.strip()]
+            for pos, ln in enumerate(raw_lines[:len(chunk)]):
+                ln = re.sub(r"^\s*\d+\s*[\.\):：\-]\s*", "", ln)
+                batch_map[offset + pos] = ln
+        if not batch_map:
+            raise _AiError("AI 翻译结果格式不正确，请重试")
+        for i, cue in enumerate(chunk):
+            idx = offset + i
+            trans = batch_map.get(idx)
+            if trans is None:
+                trans = next((batch_map[k] for k in range(offset, offset + len(chunk)) if k in batch_map), "")
+            trans = str(trans or "").strip()
+            if bilingual:
+                text_value = (cue["text"] + "\n" + trans).strip()
+            else:
+                text_value = trans or cue["text"]
+            translated.append({"start": cue["start"], "end": cue["end"], "text": text_value})
+    srt = format_subtitle_cues(translated)
+    safe_lang = re.sub(r"[^0-9A-Za-z_-]+", "", target) or "translated"
+    suffix = ".ai.bilingual.srt" if bilingual else (".ai.%s.srt" % safe_lang)
+    saved_path, saved_name = _ai_save_artifact(
+        payload, srt, suffix,
+        default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
+    return {
+        "ok": True, "action": "translate", "srt": srt, "cues": len(translated),
+        "targetLang": target, "targetLabel": target_label, "bilingual": bilingual,
+        "savedPath": saved_path, "filename": saved_name,
+    }
+
+
+def _ai_subtitle_to_transcript(text):
+    cues = parse_subtitle_cues(text)
+    if cues:
+        lines = []
+        for cue in cues:
+            stamp = _clock_label(cue["start"])
+            lines.append("[%s] %s" % (stamp, cue["text"].replace("\n", " ")))
+        return "\n".join(lines), cues
+    return str(text or "").strip(), []
+
+
+def _ai_summary_markdown(result, title=""):
+    lines = []
+    if title:
+        lines.extend(["# " + title, ""])
+    lines.extend(["## 摘要", "", str(result.get("summary") or "").strip(), ""])
+    points = result.get("keyPoints") or []
+    if points:
+        lines.extend(["## 要点", ""])
+        lines.extend(["- " + str(p) for p in points])
+        lines.append("")
+    chapters = result.get("chapters") or []
+    if chapters:
+        lines.extend(["## 章节", ""])
+        for ch in chapters:
+            lines.append("- [%s] %s" % (_clock_label(ch.get("start") or 0), ch.get("title") or ""))
+        lines.append("")
+    tags = result.get("tags") or []
+    if tags:
+        lines.extend(["## 标签", "", "、".join(str(t) for t in tags), ""])
+    return "\n".join(lines).strip() + "\n"
+
+
+def _ai_summarize_operation(payload, tmpdir):
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    text_source = ""
+    for key in ("transcript", "subtitle", "srt", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            text_source = value
+            break
+    if not text_source:
+        text_source = _ai_read_subtitle_payload(payload, tmpdir)
+    if not text_source:
+        # 没给字幕时自动转写媒体（需要配置转写模型）
+        trans_result = _ai_transcribe_core(payload, tmpdir)
+        text_source = trans_result["srt"]
+    transcript, cues = _ai_subtitle_to_transcript(text_source)
+    if not transcript.strip():
+        raise _AiError("没有可用于摘要的字幕或文本内容")
+    language = str(payload.get("language") or "zh-CN").strip() or "zh-CN"
+    lang_label = _language_label(language)
+    trimmed = transcript
+    if len(trimmed) > 120000:
+        trimmed = trimmed[:120000] + "\n…（内容过长已截断）"
+    system_prompt = (
+        "你是视频内容分析助手。请根据带时间标记的字幕，用%s输出结构化内容。"
+        "只输出 JSON 对象，字段：summary（150-300 字摘要）、"
+        "keyPoints（3-8 条要点字符串数组）、"
+        "chapters（建议章节数组，每项 {\"start\": 起始秒数数字, \"title\": 标题}，最多 12 个）、"
+        "tags（3-8 个标签字符串数组）。不要输出 Markdown 代码块或额外解释。" % lang_label)
+    reply = _ai_chat(cfg, [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": trimmed},
+    ], temperature=0.25, timeout=300)
+    parsed = _extract_json_value(reply, dict)
+    if isinstance(parsed, dict):
+        summary = str(parsed.get("summary") or parsed.get("abstract") or "").strip()
+        raw_points = parsed.get("keyPoints", parsed.get("key_points", parsed.get("points")))
+        if isinstance(raw_points, str):
+            points = [ln.strip(" -•\t") for ln in raw_points.splitlines() if ln.strip(" -•\t")]
+        elif isinstance(raw_points, list):
+            points = [str(p).strip() for p in raw_points if str(p).strip()]
+        else:
+            points = []
+        raw_chapters = parsed.get("chapters") if isinstance(parsed.get("chapters"), list) else []
+        chapters = []
+        total_end = cues[-1]["end"] if cues else 0.0
+        for ch in raw_chapters:
+            if not isinstance(ch, dict):
+                continue
+            start_val = ch.get("start", ch.get("startTime", ch.get("time", 0)))
+            try:
+                if isinstance(start_val, str) and ":" in start_val:
+                    start_val = _coerce_optional_seconds(start_val) or 0
+                start_val = max(0.0, float(start_val or 0))
+            except Exception:
+                start_val = 0.0
+            title = str(ch.get("title") or ch.get("name") or "").strip()[:120]
+            if title:
+                chapters.append({"start": round(start_val, 3), "title": title})
+        chapters.sort(key=lambda c: c["start"])
+        for i, ch in enumerate(chapters):
+            ch["end"] = round(chapters[i + 1]["start"] if i + 1 < len(chapters) else total_end, 3)
+        raw_tags = parsed.get("tags")
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
+        if not summary and reply.strip():
+            summary = _strip_code_fence(reply).strip()
+    else:
+        summary = _strip_code_fence(reply).strip()
+        points, chapters, tags = [], [], []
+    result = {
+        "ok": True, "action": "summarize", "summary": summary,
+        "keyPoints": points, "chapters": chapters, "tags": tags,
+        "language": language, "model": cfg.get("chatModel", ""),
+    }
+    saved_path, saved_name = _ai_save_artifact(
+        payload, _ai_summary_markdown(result, str(payload.get("title") or "")),
+        ".ai.summary.md",
+        default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
+    result["savedPath"] = saved_path
+    result["filename"] = saved_name
+    result["markdown"] = _ai_summary_markdown(result, str(payload.get("title") or ""))
+    return result
+
+
+def _ai_test_operation(payload):
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    # 轻量校验：发一条最短对话，确认地址、Key、模型都可用
+    reply = _ai_chat(cfg, [
+        {"role": "system", "content": "只回复 OK"},
+        {"role": "user", "content": "ping"},
+    ], temperature=0, timeout=60)
+    return {"ok": True, "action": "test", "reply": reply[:80],
+            "chatModel": cfg.get("chatModel", ""),
+            "transcribeModel": cfg.get("transcribeModel", "")}
+
+
+def ai_transcribe(payload):
+    return ai_operation(dict(payload or {}, action="transcribe") if isinstance(payload, dict) else payload)
+
+
+def ai_translate_subtitle(payload):
+    return ai_operation(dict(payload or {}, action="translate") if isinstance(payload, dict) else payload)
+
+
+def ai_summarize(payload):
+    return ai_operation(dict(payload or {}, action="summarize") if isinstance(payload, dict) else payload)
+
+
+def ai_operation(payload):
+    """统一 AI 操作入口：action = transcribe | translate | summarize | test。"""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload) if payload.strip() else {}
+        except Exception:
+            return json.dumps({"ok": False, "error": "AI 请求参数不是有效 JSON"},
+                              ensure_ascii=False)
+    if not isinstance(payload, dict):
+        return json.dumps({"ok": False, "error": "AI 请求参数格式不正确"},
+                          ensure_ascii=False)
+    action = str(payload.get("action") or "").strip().lower()
+    action_alias = {
+        "transcribe": "transcribe", "asr": "transcribe", "subtitle": "transcribe",
+        "generate_subtitle": "transcribe", "translate": "translate",
+        "translate_subtitle": "translate", "translation": "translate",
+        "summarize": "summarize", "summary": "summarize", "test": "test",
+    }
+    action = action_alias.get(action, action)
+    tmpdir = tempfile.mkdtemp(prefix="vsp-ai-")
+    try:
+        if action == "transcribe":
+            result = _ai_transcribe_operation(payload, tmpdir)
+        elif action == "translate":
+            result = _ai_translate_operation(payload, tmpdir)
+        elif action == "summarize":
+            result = _ai_summarize_operation(payload, tmpdir)
+        elif action == "test":
+            result = _ai_test_operation(payload)
+        else:
+            raise _AiError("不支持的 AI 操作：" + (action or "未指定"))
+    except _AiError as exc:
+        result = {"ok": False, "action": action, "error": str(exc)}
+    except Exception as exc:
+        result = {"ok": False, "action": action, "error": str(exc)[:400]}
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return json.dumps(result, ensure_ascii=False)

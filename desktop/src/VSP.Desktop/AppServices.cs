@@ -22,7 +22,10 @@ public sealed class AppServices : IDisposable
     {
         Settings = new SettingsService();
         Directory.CreateDirectory(Settings.DownloadDir);
-        Engine = new PythonEngine(AppContext.BaseDirectory);
+        Engine = new PythonEngine(AppContext.BaseDirectory)
+        {
+            StateDirectory = Path.Combine(Settings.DataDir, "engine"),
+        };
         Metadata = new MetadataService(Settings);
         Downloads = new DownloadManager(Engine, Settings, Metadata.PostProcessAsync);
         // 自动化轮询在后台线程运行；下载队列绑定了 UI 集合，入队必须切回 UI 线程。

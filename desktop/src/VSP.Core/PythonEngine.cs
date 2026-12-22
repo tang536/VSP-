@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -6,7 +7,7 @@ namespace VSP.Core;
 
 public sealed record DownloadProgress(
     string Status, double Progress, string Speed, string Error, string Filename, long Total, long Downloaded,
-    string TaskId = "");
+    string TaskId = "", string OutputKind = "", IReadOnlyList<string>? OutputFiles = null, string PostNotes = "");
 
 /// <summary>
 /// Bridges to the same vsp.py engine used by the Android and Web builds.
@@ -17,6 +18,9 @@ public sealed class PythonEngine
     private readonly string _root;
 
     public PythonEngine(string appBaseDirectory) => _root = appBaseDirectory;
+
+    /// <summary>引擎状态目录（解析缓存、AI 配置、队列等），与 Web 端目录布局一致。</summary>
+    public string StateDirectory { get; set; } = "";
 
     public string ScriptPath => Path.Combine(_root, "python", "vsp_cli.py");
     public string BundledPython => Path.Combine(_root, "runtime", "python", "python.exe");
@@ -85,6 +89,8 @@ public sealed class PythonEngine
         };
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         psi.Environment["PYTHONUTF8"] = "1";
+        if (!string.IsNullOrWhiteSpace(StateDirectory))
+            psi.Environment["VSP_STATE_DIR"] = StateDirectory;
         return psi;
     }
 
@@ -264,11 +270,17 @@ public sealed class PythonEngine
     public Task<string> CronValidateAsync(string expression, CancellationToken ct = default) =>
         RunJsonCommandAsync(["cron-validate", expression ?? ""], ct, 30);
 
-    private async Task<string> RunJsonCommandAsync(string[] args, CancellationToken ct, int timeoutSeconds)
+    private async Task<string> RunJsonCommandAsync(string[] args, CancellationToken ct, int timeoutSeconds,
+        string? stdin = null)
     {
         var psi = CreatePsi();
         psi.ArgumentList.Add(ScriptPath);
         foreach (var arg in args) psi.ArgumentList.Add(arg);
+        if (stdin is not null)
+        {
+            psi.RedirectStandardInput = true;
+            psi.StandardInputEncoding = new UTF8Encoding(false);
+        }
         using var proc = new Process { StartInfo = psi };
         using var registration = ct.Register(() => Kill(proc));
         try
@@ -276,6 +288,15 @@ public sealed class PythonEngine
             proc.Start();
             var stdout = proc.StandardOutput.ReadToEndAsync();
             var stderr = proc.StandardError.ReadToEndAsync();
+            if (stdin is not null)
+            {
+                try
+                {
+                    await proc.StandardInput.WriteAsync(stdin);
+                    proc.StandardInput.Close();
+                }
+                catch { }
+            }
             var timeout = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds), ct);
             var finished = await Task.WhenAny(Task.WhenAll(stdout, stderr, proc.WaitForExitAsync()), timeout);
             if (finished == timeout)
@@ -297,6 +318,23 @@ public sealed class PythonEngine
             throw;
         }
     }
+
+    // ---------------- AI 字幕 / 翻译 / 摘要与本地片段导出（与 Web 共用 vsp_cli.py） ----------------
+
+    public Task<string> GetAiConfigAsync(CancellationToken ct = default) =>
+        RunJsonCommandAsync(["ai-config"], ct, 30);
+
+    public Task<string> SetAiConfigAsync(string payloadJson, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["ai-config-set"], ct, 30,
+            string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson);
+
+    public Task<string> AiOperationAsync(string payloadJson, string proxy = "", string cookieFile = "",
+        CancellationToken ct = default) =>
+        RunJsonCommandAsync(["ai-op", "", proxy ?? "", cookieFile ?? ""], ct, 3600,
+            string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson);
+
+    public Task<string> ClipLocalAsync(string payloadJson, CancellationToken ct = default) =>
+        RunJsonCommandAsync(["clip-local"], ct, 3600, payloadJson ?? "{}");
 
     /// <summary>录制 HLS 直播：进程一直输出状态，直到用户停止或流结束。</summary>
     public async Task RunRecordAsync(string pageUrl, string title, string dir,
@@ -350,7 +388,9 @@ public sealed class PythonEngine
                                        Action<DownloadProgress> report, CancellationToken ct,
                                         int speedLimitKbps = 0, string nameTemplate = "",
                                         string mediaId = "", string uploader = "", string source = "",
-                                        string proxy = "", string cookieFile = "")
+                                        string proxy = "", string cookieFile = "",
+                                        double? startSec = null, double? endSec = null,
+                                        bool splitChapters = false, IReadOnlyList<ChapterInfo>? chapters = null)
     {
         Directory.CreateDirectory(dir);
         var psi = CreatePsi();
@@ -367,6 +407,20 @@ public sealed class PythonEngine
         psi.ArgumentList.Add(source);
         psi.ArgumentList.Add(proxy);
         psi.ArgumentList.Add(cookieFile);
+        psi.ArgumentList.Add(startSec.HasValue
+            ? startSec.Value.ToString("0.###", CultureInfo.InvariantCulture) : "");
+        psi.ArgumentList.Add(endSec.HasValue
+            ? endSec.Value.ToString("0.###", CultureInfo.InvariantCulture) : "");
+        psi.ArgumentList.Add(splitChapters ? "1" : "0");
+        var chaptersJson = chapters is { Count: > 0 }
+            ? JsonSerializer.Serialize(chapters.Select(c => new
+            {
+                start = c.Start,
+                end = c.End,
+                title = c.Title ?? "",
+            }))
+            : "";
+        psi.ArgumentList.Add(chaptersJson);
 
         using var proc = new Process { StartInfo = psi };
         using var registration = ct.Register(() => Kill(proc));
@@ -382,11 +436,24 @@ public sealed class PythonEngine
                 {
                     using var doc = JsonDocument.Parse(s);
                     var root = doc.RootElement;
+                    string outputKind = "";
+                    string[]? outputFiles = null;
+                    string postNotes = "";
+                    if (root.TryGetProperty("outputKind", out var ok) && ok.ValueKind == JsonValueKind.String)
+                        outputKind = ok.GetString() ?? "";
+                    if (root.TryGetProperty("outputFiles", out var of) && of.ValueKind == JsonValueKind.Array)
+                        outputFiles = of.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String)
+                            .Select(x => x.GetString() ?? "")
+                            .Where(x => x.Length > 0)
+                            .ToArray();
+                    if (root.TryGetProperty("postNotes", out var pn) && pn.ValueKind == JsonValueKind.String)
+                        postNotes = pn.GetString() ?? "";
                     report(new DownloadProgress(
                         Json.Str(root, "status"), Json.Num(root, "progress"), Json.Str(root, "speed"),
                         Json.Str(root, "error"), Json.Str(root, "filename"),
                         (long)Json.Num(root, "total"), (long)Json.Num(root, "downloaded"),
-                        Json.Str(root, "taskId")));
+                        Json.Str(root, "taskId"), outputKind, outputFiles, postNotes));
                 }
                 catch { }
             }

@@ -79,6 +79,30 @@ type Task = {
   nfoPath?: string
   m3uPath?: string
   postNotes?: string
+  startSec?: number | null
+  endSec?: number | null
+  splitChapters?: boolean
+  outputKind?: 'file' | 'directory' | string
+  outputFiles?: string[]
+  outputPath?: string
+}
+
+type AiConfigState = {
+  configured: boolean
+  hasKey: boolean
+  apiKeyMasked: string
+  baseUrl: string
+  chatModel: string
+  transcribeModel: string
+}
+
+type PreviewAiSummary = {
+  summary: string
+  keyPoints: string[]
+  chapters: { start: number; end?: number; title: string }[]
+  tags: string[]
+  filename?: string
+  savedPath?: string
 }
 
 type HistoryEntry = {
@@ -511,6 +535,47 @@ function previewSleepLabel(remainingMs: number, stopAfterCurrent: boolean, deadl
   return '未设置定时'
 }
 
+/** 解析手动输入的片段时间：支持纯秒数或 mm:ss / hh:mm:ss，空字符串返回 null。 */
+function parseClipTimeInput(value: string): number | null {
+  const raw = (value || '').trim().replace('，', '.').replace(',', '.')
+  if (!raw) return null
+  if (!raw.includes(':')) {
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n < 0) throw new Error('时间格式不正确：' + raw)
+    return n
+  }
+  const parts = raw.split(':')
+  if (parts.length < 2 || parts.length > 3) throw new Error('时间格式不正确：' + raw)
+  const nums = parts.map(p => Number(p.trim()))
+  if (nums.some(n => !Number.isFinite(n) || n < 0)) throw new Error('时间格式不正确：' + raw)
+  const total = parts.length === 3
+    ? nums[0] * 3600 + nums[1] * 60 + nums[2]
+    : nums[0] * 60 + nums[1]
+  return Math.round(total * 1000) / 1000
+}
+
+function srtClock(seconds: number): string {
+  const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000))
+  const h = Math.floor(ms / 3600000)
+  const m = Math.floor((ms % 3600000) / 60000)
+  const s = Math.floor((ms % 60000) / 1000)
+  const r = ms % 1000
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(r).padStart(3, '0')}`
+}
+
+function cuesToSrt(cues: PreviewSubtitleCue[]): string {
+  const lines: string[] = []
+  ;(cues || []).forEach((cue, i) => {
+    const start = Math.max(0, Number(cue.start) || 0)
+    const end = Math.max(start + 0.05, Number(cue.end) || start + 2)
+    lines.push(String(i + 1))
+    lines.push(`${srtClock(start)} --> ${srtClock(end)}`)
+    lines.push(String(cue.text || '').trim() || '…')
+    lines.push('')
+  })
+  return lines.join('\n')
+}
+
 function App() {
   const [url, setUrl] = useState('')
   const [parsing, setParsing] = useState(false)
@@ -610,6 +675,32 @@ function App() {
   const [subtitleLoading, setSubtitleLoading] = useState(false)
   const [subtitleDownloading, setSubtitleDownloading] = useState(false)
   const [autoSubtitles, setAutoSubtitles] = useState(true)
+  // 片段裁剪 / 按章节拆分下载
+  const [clipStart, setClipStart] = useState('')
+  const [clipEnd, setClipEnd] = useState('')
+  const [splitChapters, setSplitChapters] = useState(false)
+  // AI 字幕 / 翻译 / 摘要：配置与预览结果
+  const [aiConfig, setAiConfig] = useState<AiConfigState>({
+    configured: false,
+    hasKey: false,
+    apiKeyMasked: '',
+    baseUrl: 'https://api.openai.com/v1',
+    chatModel: 'gpt-4o-mini',
+    transcribeModel: 'whisper-1',
+  })
+  const [aiBaseUrl, setAiBaseUrl] = useState('https://api.openai.com/v1')
+  const [aiApiKey, setAiApiKey] = useState('')
+  const [aiChatModel, setAiChatModel] = useState('gpt-4o-mini')
+  const [aiTranscribeModel, setAiTranscribeModel] = useState('whisper-1')
+  const [aiSaving, setAiSaving] = useState(false)
+  const [aiTesting, setAiTesting] = useState(false)
+  const [previewAiBusy, setPreviewAiBusy] = useState<'' | 'transcribe' | 'translate' | 'summarize'>('')
+  const [previewAiError, setPreviewAiError] = useState('')
+  const [previewAiNotice, setPreviewAiNotice] = useState('')
+  const [previewAiTargetLang, setPreviewAiTargetLang] = useState('zh-CN')
+  const [previewAiBilingual, setPreviewAiBilingual] = useState(true)
+  const [previewAiSummary, setPreviewAiSummary] = useState<PreviewAiSummary | null>(null)
+  const [previewSubtitleSourceSrt, setPreviewSubtitleSourceSrt] = useState('')
   // 跨端同步的安全设置：命名模板 / 解析缓存 / 字幕样式 / 播放队列
   const [nameTemplate, setNameTemplate] = useState('{title} [{quality}]')
   const [parseTtlSeconds, setParseTtlSeconds] = useState(600)
@@ -711,8 +802,32 @@ function App() {
       .catch(() => {})
   }
 
+  const applyAiConfig = (d: any) => {
+    if (!d || typeof d !== 'object') return
+    const next: AiConfigState = {
+      configured: !!d.configured,
+      hasKey: !!d.hasKey,
+      apiKeyMasked: String(d.apiKeyMasked || ''),
+      baseUrl: String(d.baseUrl || 'https://api.openai.com/v1'),
+      chatModel: String(d.chatModel || 'gpt-4o-mini'),
+      transcribeModel: String(d.transcribeModel || 'whisper-1'),
+    }
+    setAiConfig(next)
+    setAiBaseUrl(next.baseUrl)
+    setAiChatModel(next.chatModel)
+    setAiTranscribeModel(next.transcribeModel)
+  }
+
+  const refreshAiConfig = () => {
+    return fetch(`${API}/api/ai/config`)
+      .then(r => r.json())
+      .then(applyAiConfig)
+      .catch(() => {})
+  }
+
   useEffect(() => {
     refreshConfig()
+    refreshAiConfig()
   }, [])
 
   // 浏览器扩展 / 书签小工具打开：?url=... 或 ?text=... 自动填入并解析一次，
@@ -830,7 +945,10 @@ function App() {
 
 
   useEffect(() => {
-    if (page === 'me') refreshSyncStatus()
+    if (page === 'me') {
+      refreshSyncStatus()
+      refreshAiConfig()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
@@ -888,6 +1006,9 @@ function App() {
     setPlaylistItemsBoth(null)
     setSubtitleItems(null)
     setSubtitleChecked([])
+    setClipStart('')
+    setClipEnd('')
+    setSplitChapters(false)
     setTab('videos')
     setParsing(true)
     const ask = () =>
@@ -1297,29 +1418,104 @@ function App() {
     }
   }
 
+  async function onSaveAiConfig(clearKey = false) {
+    setAiSaving(true)
+    try {
+      const body: Record<string, any> = {
+        baseUrl: aiBaseUrl.trim(),
+        chatModel: aiChatModel.trim(),
+        transcribeModel: aiTranscribeModel.trim(),
+      }
+      if (clearKey) body.clearApiKey = true
+      else if (aiApiKey.trim()) body.apiKey = aiApiKey.trim()
+      const r = await fetch(`${API}/api/ai/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await readJson(r)
+      if (!r.ok) throw new Error(data?.detail || '保存 AI 配置失败')
+      applyAiConfig(data)
+      setAiApiKey('')
+      setToast(clearKey ? '已清除 AI API Key' : 'AI 配置已保存')
+    } catch (e: any) {
+      setToast(`保存 AI 配置失败：${e?.message || '请重试'}`)
+    } finally {
+      setAiSaving(false)
+    }
+  }
+
+  async function onTestAiConfig() {
+    setAiTesting(true)
+    try {
+      const r = await fetch(`${API}/api/ai/operation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test' }),
+      })
+      const data = await readJson(r)
+      if (!r.ok || data?.ok === false) throw new Error(data?.detail || data?.error || 'AI 连接测试失败')
+      setToast(`AI 连接正常：${data.chatModel || aiChatModel || ''}${data.reply ? `（${String(data.reply).slice(0, 24)}）` : ''}`)
+    } catch (e: any) {
+      setToast(`AI 连接测试失败：${e?.message || '请重试'}`)
+    } finally {
+      setAiTesting(false)
+    }
+  }
+
   async function onDownload(fmt: Format, kind: 'video' | 'audio' | 'image') {
     if (!result) return
     const key = rowKey(fmt)
+    const payload: Record<string, any> = {
+      url: result.webpageUrl || parsedUrl || url,
+      formatId: fmt.formatId,
+      kind,
+      directUrl: fmt.url,
+      title: result.title,
+      saveDir,
+      mediaId: result.id || '',
+      uploader: result.uploader || '',
+      source: result.source || '',
+    }
+    if (kind !== 'image') {
+      if (splitChapters) {
+        payload.splitChapters = true
+        if (result.chapters && result.chapters.length > 0) {
+          payload.chapters = result.chapters.map(ch => ({
+            start: Number(ch.start) || 0,
+            end: Number(ch.end) || 0,
+            title: ch.title || '',
+          }))
+        }
+      } else {
+        try {
+          const start = parseClipTimeInput(clipStart)
+          const end = parseClipTimeInput(clipEnd)
+          if (start !== null || end !== null) {
+            if (end !== null && end <= 0) throw new Error('结束时间必须大于 0')
+            if (start !== null && end !== null && end <= start) throw new Error('结束时间必须大于开始时间')
+            if (start !== null) payload.startSec = start
+            if (end !== null) payload.endSec = end
+          }
+        } catch (e: any) {
+          setToast(`片段设置不正确：${e?.message || '请检查开始/结束时间'}`)
+          return
+        }
+      }
+    }
     try {
       const r = await fetch(`${API}/api/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: result.webpageUrl || parsedUrl || url,
-          formatId: fmt.formatId,
-          kind,
-          directUrl: fmt.url,
-          title: result.title,
-          saveDir,
-          mediaId: result.id || '',
-          uploader: result.uploader || '',
-          source: result.source || '',
-        }),
+        body: JSON.stringify(payload),
       })
       const data = await readJson(r)
       if (!r.ok) throw new Error(data?.detail || '下载启动失败')
       setRowTasks(m => ({ ...m, [key]: data.taskId }))
-      setToast('已加入下载队列，进度就在这一行')
+      const modeNote = kind !== 'image'
+        ? (splitChapters ? '（按章节拆分）' : (payload.startSec !== undefined || payload.endSec !== undefined ? '（片段裁剪）' : ''))
+        : ''
+      setToast(`已加入下载队列${modeNote}，进度就在这一行`)
       refreshTasks()
       if (kind === 'video' && autoSubtitles && result.subtitles && result.subtitles.length > 0) {
         const idx = preferredSubtitleIndex(result.subtitles)
@@ -1762,6 +1958,7 @@ function App() {
         subtitleError: '',
         subtitleText: '',
       })
+      setPreviewSubtitleSourceSrt(cuesToSrt(cues))
       syncSubtitleText()
     } catch (e: any) {
       if (seq !== previewSubtitleSeq.current) return
@@ -1789,6 +1986,7 @@ function App() {
       subtitleLoading: false,
       subtitleError: '',
     })
+    setPreviewSubtitleSourceSrt('')
   }
 
   function choosePreviewSubtitle(lang: string) {
@@ -1807,6 +2005,180 @@ function App() {
     const s = previewRef.current
     if (!s) return
     void loadPreviewSubtitle(s.id, s.index, s.subtitleLang || '', s.subtitleLabel || '在线字幕')
+  }
+
+  // ---------------- 预览页 AI 字幕 / 翻译 / 摘要 ----------------
+
+  async function callAiOperation(payload: Record<string, any>): Promise<any> {
+    const r = await fetch(`${API}/api/ai/operation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await readJson(r)
+    if (!r.ok) throw new Error(data?.detail || 'AI 操作失败')
+    if (data?.ok === false) throw new Error(data?.error || data?.detail || 'AI 操作失败')
+    return data
+  }
+
+  function buildPreviewAiSource(): Record<string, any> {
+    const s = previewRef.current
+    const item = s?.items[s.index]
+    if (!item) return {}
+    const payload: Record<string, any> = { title: item.title || item.pageTitle || 'video' }
+    const page = (item.pageUrl || '').trim()
+    const hint = (item.hintUrl || '').trim()
+    if (/^https?:\/\//i.test(page)) payload.url = page
+    else if (/^https?:\/\//i.test(hint)) payload.url = hint
+    else if (hint) payload.mediaUrl = hint
+    return payload
+  }
+
+  function currentPreviewSubtitleSource(): string {
+    const direct = previewSubtitleSourceSrt.trim()
+    if (direct) return direct
+    const s = previewRef.current
+    if (s && s.subtitleCues.length > 0) return cuesToSrt(s.subtitleCues)
+    return ''
+  }
+
+  async function onPreviewAiTranscribe() {
+    const s = previewRef.current
+    if (!s || previewAiBusy) return
+    const sessionId = s.id
+    const itemIndex = s.index
+    setPreviewAiBusy('transcribe')
+    setPreviewAiError('')
+    setPreviewAiNotice('')
+    try {
+      const data = await callAiOperation({
+        ...buildPreviewAiSource(),
+        action: 'transcribe',
+        save: true,
+        outputDir: saveDir,
+      })
+      const latest = previewRef.current
+      if (!latest || latest.id !== sessionId || latest.index !== itemIndex) return
+      const srt = String(data?.srt || '')
+      const cues = parseSubtitleCues(srt, 'srt')
+      if (cues.length === 0) throw new Error('AI 转写没有返回可用字幕')
+      commitPreview({
+        ...latest,
+        subtitleName: String(data?.filename || 'AI 字幕'),
+        subtitleLabel: 'AI 转写字幕',
+        subtitleLang: 'ai',
+        subtitleCues: cues,
+        subtitleLoading: false,
+        subtitleError: '',
+        subtitleText: '',
+      })
+      setPreviewSubtitleSourceSrt(srt || cuesToSrt(cues))
+      syncSubtitleText()
+      setPreviewAiNotice(`AI 字幕已生成${data?.filename ? `并保存：${data.filename}` : ''}`)
+    } catch (e: any) {
+      setPreviewAiError(`AI 转写失败：${e?.message || '请重试'}`)
+    } finally {
+      setPreviewAiBusy('')
+    }
+  }
+
+  async function onPreviewAiTranslate() {
+    const s = previewRef.current
+    if (!s || previewAiBusy) return
+    const sourceSrt = currentPreviewSubtitleSource()
+    if (!sourceSrt.trim()) {
+      setPreviewAiError('请先加载在线字幕或生成 AI 字幕，再执行翻译')
+      return
+    }
+    const sessionId = s.id
+    const itemIndex = s.index
+    setPreviewAiBusy('translate')
+    setPreviewAiError('')
+    setPreviewAiNotice('')
+    try {
+      const item = s.items[s.index]
+      const data = await callAiOperation({
+        action: 'translate',
+        srt: sourceSrt,
+        targetLang: previewAiTargetLang,
+        bilingual: previewAiBilingual,
+        title: item?.title || item?.pageTitle || 'video',
+        save: true,
+        outputDir: saveDir,
+      })
+      const latest = previewRef.current
+      if (!latest || latest.id !== sessionId || latest.index !== itemIndex) return
+      const srt = String(data?.srt || '')
+      const cues = parseSubtitleCues(srt, 'srt')
+      if (cues.length === 0) throw new Error('AI 翻译没有返回可用字幕')
+      commitPreview({
+        ...latest,
+        subtitleName: String(data?.filename || 'AI 翻译字幕'),
+        subtitleLabel: `AI 翻译 · ${data?.targetLabel || previewAiTargetLang}${previewAiBilingual ? '（双语）' : ''}`,
+        subtitleLang: 'ai-translated',
+        subtitleCues: cues,
+        subtitleLoading: false,
+        subtitleError: '',
+        subtitleText: '',
+      })
+      syncSubtitleText()
+      setPreviewAiNotice(`AI 翻译已完成${data?.filename ? `并保存：${data.filename}` : ''}`)
+    } catch (e: any) {
+      setPreviewAiError(`AI 翻译失败：${e?.message || '请重试'}`)
+    } finally {
+      setPreviewAiBusy('')
+    }
+  }
+
+  async function onPreviewAiSummarize() {
+    const s = previewRef.current
+    if (!s || previewAiBusy) return
+    const sessionId = s.id
+    const itemIndex = s.index
+    const sourceSrt = currentPreviewSubtitleSource()
+    setPreviewAiBusy('summarize')
+    setPreviewAiError('')
+    setPreviewAiNotice('')
+    try {
+      const payload: Record<string, any> = {
+        ...buildPreviewAiSource(),
+        action: 'summarize',
+        language: 'zh-CN',
+        save: true,
+        outputDir: saveDir,
+      }
+      if (sourceSrt.trim()) payload.srt = sourceSrt
+      const data = await callAiOperation(payload)
+      const latest = previewRef.current
+      if (!latest || latest.id !== sessionId || latest.index !== itemIndex) return
+      const points = Array.isArray(data?.keyPoints)
+        ? data.keyPoints.map((p: any) => String(p || '').trim()).filter(Boolean)
+        : []
+      const chapters = Array.isArray(data?.chapters)
+        ? data.chapters.map((ch: any) => ({
+            start: Math.max(0, Number(ch?.start) || 0),
+            end: Math.max(0, Number(ch?.end) || 0),
+            title: String(ch?.title || '').trim(),
+          })).filter((ch: any) => ch.title)
+        : []
+      const tags = Array.isArray(data?.tags)
+        ? data.tags.map((t: any) => String(t || '').trim()).filter(Boolean)
+        : []
+      setPreviewAiSummary({
+        summary: String(data?.summary || ''),
+        keyPoints: points,
+        chapters,
+        tags,
+        filename: String(data?.filename || ''),
+        savedPath: String(data?.savedPath || ''),
+      })
+      setPreviewAiNotice(`AI 摘要已生成${data?.filename ? `并保存：${data.filename}` : ''}`)
+    } catch (e: any) {
+      if (e?.message === '__stale__') return
+      setPreviewAiError(`AI 摘要失败：${e?.message || '请重试'}`)
+    } finally {
+      setPreviewAiBusy('')
+    }
   }
 
   function savePreviewProgressNow(ended = false) {
@@ -1913,6 +2285,12 @@ function App() {
     try { mediaRef.current?.pause() } catch { /* ignore */ }
     try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
     if (!keepSub) previewSubtitleSeq.current++
+    if (!keepSub) {
+      setPreviewSubtitleSourceSrt('')
+      setPreviewAiError('')
+      setPreviewAiNotice('')
+      setPreviewAiSummary(null)
+    }
     const initialFormat: PreviewMediaFormat = item.sourceKind === 'images'
       ? 'image'
       : item.sourceKind === 'audios' ? 'audio' : 'video'
@@ -1998,6 +2376,10 @@ function App() {
     const safeIndex = Math.min(items.length - 1, Math.max(0, startIndex))
     const first = items[safeIndex]
     setSleepRemainingMs(0)
+    setPreviewSubtitleSourceSrt('')
+    setPreviewAiError('')
+    setPreviewAiNotice('')
+    setPreviewAiSummary(null)
     commitPreview({
       id,
       items: items.map(it => ({ ...it })),
@@ -2041,6 +2423,10 @@ function App() {
     slaveAudioRef.current = null
     commitPreview(null)
     setSleepRemainingMs(0)
+    setPreviewSubtitleSourceSrt('')
+    setPreviewAiError('')
+    setPreviewAiNotice('')
+    setPreviewAiSummary(null)
   }
 
   function stepPreview(delta: number) {
@@ -3279,6 +3665,59 @@ function App() {
                 </div>
               </div>
 
+              {result && (result.videos.length > 0 || result.audios.length > 0) && (
+                <div className="download-options-panel" role="group" aria-label={tr('片段裁剪与章节拆分', 'Clip and chapter split')}>
+                  <div className="download-options-row">
+                    <span className="download-options-label">{tr('片段 / 章节', 'Clip / Chapters')}</span>
+                    <label className="download-options-field">
+                      <span>{tr('开始', 'Start')}</span>
+                      <input
+                        className="sync-input clip-time-input"
+                        placeholder="00:10 或 10"
+                        value={clipStart}
+                        disabled={splitChapters}
+                        onChange={e => setClipStart(e.target.value)}
+                        aria-label={tr('片段开始时间', 'Clip start time')}
+                      />
+                    </label>
+                    <label className="download-options-field">
+                      <span>{tr('结束', 'End')}</span>
+                      <input
+                        className="sync-input clip-time-input"
+                        placeholder="留空到结尾"
+                        value={clipEnd}
+                        disabled={splitChapters}
+                        onChange={e => setClipEnd(e.target.value)}
+                        aria-label={tr('片段结束时间', 'Clip end time')}
+                      />
+                    </label>
+                    <label className="download-options-check">
+                      <input
+                        type="checkbox"
+                        checked={splitChapters}
+                        disabled={!(result.chapters?.length)}
+                        onChange={e => {
+                          const next = e.target.checked
+                          setSplitChapters(next)
+                          if (next) {
+                            setClipStart('')
+                            setClipEnd('')
+                          }
+                        }}
+                      />
+                      <span>{tr('按章节拆分为多个文件', 'Split by chapters')}</span>
+                    </label>
+                  </div>
+                  <div className="sync-hint download-options-hint">
+                    {splitChapters
+                      ? `将按当前解析到的 ${result.chapters?.length || 0} 个章节拆分为独立文件并放入同名子目录。`
+                      : (result.chapters?.length
+                        ? `可填写秒数或 mm:ss / hh:mm:ss 截取任意片段；留空表示完整下载。当前解析到 ${result.chapters.length} 个章节，可勾选拆分。`
+                        : '可填写秒数或 mm:ss / hh:mm:ss 截取任意片段；留空表示完整下载。当前未解析到章节，解析到章节后可勾选拆分。')}
+                  </div>
+                </div>
+              )}
+
               <div className="playlist-toolbar">
                 <button
                   className="primary-btn small quick-download-best"
@@ -3754,10 +4193,25 @@ function App() {
                     )}
                   </div>
                 </div>
-                {t.status === 'done' && (t.postNotes || t.finalPath || t.audioPath || t.coverPath || t.nfoPath || t.m3uPath) && (
+                {t.status === 'done' && (t.postNotes || t.finalPath || t.audioPath || t.coverPath || t.nfoPath || t.m3uPath || t.outputKind === 'directory' || (t.outputFiles?.length || 0) > 0) && (
                   <div className="task-post">
                     {t.postNotes && <div className="task-post-note">{t.postNotes}</div>}
-                    {t.finalPath && <div className="task-post-path" title={t.finalPath}>归档位置：{t.finalPath}</div>}
+                    {t.finalPath && (
+                      <div className="task-post-path" title={t.finalPath}>
+                        {t.outputKind === 'directory' ? '归档目录：' : '归档位置：'}{t.finalPath}
+                      </div>
+                    )}
+                    {t.outputKind === 'directory' && (t.outputFiles?.length || 0) > 0 && (
+                      <div className="task-post-files">
+                        已拆分为 {t.outputFiles!.length} 个文件：
+                        {t.outputFiles!.slice(0, 6).map((f, i) => (
+                          <span className="task-post-file" key={`${f}-${i}`} title={f}>{f}</span>
+                        ))}
+                        {t.outputFiles!.length > 6 && (
+                          <span className="task-post-file">等 {t.outputFiles!.length} 个</span>
+                        )}
+                      </div>
+                    )}
                     {t.audioPath && <div className="task-post-path" title={t.audioPath}>音频：{t.audioPath}</div>}
                     {t.coverPath && <div className="task-post-path" title={t.coverPath}>封面：{t.coverPath}</div>}
                     {t.nfoPath && <div className="task-post-path" title={t.nfoPath}>NFO：{t.nfoPath}</div>}
@@ -3959,6 +4413,92 @@ function App() {
                 <span className="setting-value">{installPrompt ? '点此安装' : '查看方法'}</span>
               </div>
             )}
+          </section>
+
+          <section className="me-section" aria-labelledby="ai-settings-title">
+            <div className="section-head">
+              <h2 className="me-title" id="ai-settings-title">AI 字幕与摘要</h2>
+              <span className={`ai-status-badge${aiConfig.configured ? ' ready' : ''}`}>
+                {aiConfig.configured ? '已配置' : '未配置'}
+              </span>
+            </div>
+            <div className="sync-card ai-config-card">
+              <div className="sync-hint">
+                使用 OpenAI 兼容接口完成语音转写字幕、字幕翻译（可双语）与内容摘要。API Key 仅保存在本机，页面只显示脱敏结果；可在预览页直接调用这些能力。
+              </div>
+              <div className="ai-config-grid">
+                <label>
+                  <span>服务地址（Base URL）</span>
+                  <input
+                    className="sync-input"
+                    placeholder="https://api.openai.com/v1"
+                    value={aiBaseUrl}
+                    onChange={e => setAiBaseUrl(e.target.value)}
+                    aria-label="AI 服务地址"
+                  />
+                </label>
+                <label>
+                  <span>API Key</span>
+                  <input
+                    className="sync-input"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={aiConfig.hasKey ? `已保存：${aiConfig.apiKeyMasked}（留空保持不变）` : 'sk-...'}
+                    value={aiApiKey}
+                    onChange={e => setAiApiKey(e.target.value)}
+                    aria-label="AI API Key"
+                  />
+                </label>
+                <label>
+                  <span>对话模型（翻译 / 摘要）</span>
+                  <input
+                    className="sync-input"
+                    placeholder="gpt-4o-mini"
+                    value={aiChatModel}
+                    onChange={e => setAiChatModel(e.target.value)}
+                    aria-label="AI 对话模型"
+                  />
+                </label>
+                <label>
+                  <span>转写模型（语音转字幕）</span>
+                  <input
+                    className="sync-input"
+                    placeholder="whisper-1"
+                    value={aiTranscribeModel}
+                    onChange={e => setAiTranscribeModel(e.target.value)}
+                    aria-label="AI 转写模型"
+                  />
+                </label>
+              </div>
+              <div className="sync-manual ai-config-actions">
+                <button
+                  className="primary-btn small"
+                  disabled={aiSaving}
+                  onClick={() => onSaveAiConfig(false)}
+                >
+                  {aiSaving ? '保存中…' : '保存 AI 配置'}
+                </button>
+                <button
+                  className="ghost-btn small"
+                  disabled={aiTesting}
+                  onClick={onTestAiConfig}
+                >
+                  {aiTesting ? '测试中…' : '测试连接'}
+                </button>
+                {aiConfig.hasKey && (
+                  <button
+                    className="ghost-btn small"
+                    disabled={aiSaving}
+                    onClick={() => onSaveAiConfig(true)}
+                  >
+                    清除 API Key
+                  </button>
+                )}
+                <span className="sync-hint ai-key-state">
+                  {aiConfig.hasKey ? `当前 Key：${aiConfig.apiKeyMasked}` : '尚未保存 API Key'}
+                </span>
+              </div>
+            </div>
           </section>
 
           <MeNetworkPanel
@@ -4575,6 +5115,124 @@ function App() {
                         <button className="ghost-btn small" onClick={() => changeSubtitleBottom(10)}>+</button>
                       </div>
                     </>
+                  )}
+                </div>
+              )}
+              {preview.mediaFormat !== 'image' && !preview.loading && !preview.error && (
+                <div className="preview-ai-panel" aria-label="AI 字幕与摘要">
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">AI 字幕</span>
+                    <button
+                      className="primary-btn small"
+                      disabled={!!previewAiBusy}
+                      onClick={onPreviewAiTranscribe}
+                    >
+                      {previewAiBusy === 'transcribe' ? '转写中…' : '语音转写字幕'}
+                    </button>
+                    <span className="preview-control-value">
+                      {aiConfig.configured ? '使用已配置的 AI 服务' : '需先在「我的 → AI 字幕与摘要」配置服务与 Key'}
+                    </span>
+                  </div>
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">AI 翻译</span>
+                    <select
+                      className="setting-select ai-lang-select"
+                      value={previewAiTargetLang}
+                      disabled={!!previewAiBusy}
+                      onChange={e => setPreviewAiTargetLang(e.target.value)}
+                      aria-label="AI 翻译目标语言"
+                    >
+                      <option value="zh-CN">简体中文</option>
+                      <option value="zh-TW">繁体中文</option>
+                      <option value="en">English</option>
+                      <option value="ja">日本語</option>
+                      <option value="ko">한국어</option>
+                    </select>
+                    <label className="preview-ai-check">
+                      <input
+                        type="checkbox"
+                        checked={previewAiBilingual}
+                        disabled={!!previewAiBusy}
+                        onChange={e => setPreviewAiBilingual(e.target.checked)}
+                      />
+                      <span>双语字幕（原文 + 译文）</span>
+                    </label>
+                    <button
+                      className="ghost-btn small"
+                      disabled={!!previewAiBusy}
+                      onClick={onPreviewAiTranslate}
+                    >
+                      {previewAiBusy === 'translate' ? '翻译中…' : '翻译当前字幕'}
+                    </button>
+                    <span className="preview-control-value">
+                      {previewSubtitleSourceSrt.trim() || preview.subtitleCues.length > 0
+                        ? '将基于当前加载或生成的 SRT 字幕翻译'
+                        : '请先加载在线字幕或转写 AI 字幕'}
+                    </span>
+                  </div>
+                  <div className="preview-control-row">
+                    <span className="preview-control-label">AI 摘要</span>
+                    <button
+                      className="ghost-btn small"
+                      disabled={!!previewAiBusy}
+                      onClick={onPreviewAiSummarize}
+                    >
+                      {previewAiBusy === 'summarize' ? '生成摘要中…' : '生成摘要 / 章节要点'}
+                    </button>
+                    <span className="preview-control-value">
+                      有字幕时基于字幕，否则自动提取音轨转写后总结
+                    </span>
+                  </div>
+                  {previewAiNotice && <div className="preview-ai-notice">{previewAiNotice}</div>}
+                  {previewAiError && <div className="preview-error-text">{previewAiError}</div>}
+                  {previewAiSummary && (
+                    <div className="preview-ai-summary">
+                      {previewAiSummary.summary && (
+                        <div className="preview-ai-block">
+                          <div className="preview-ai-block-title">内容摘要</div>
+                          <p>{previewAiSummary.summary}</p>
+                        </div>
+                      )}
+                      {previewAiSummary.keyPoints.length > 0 && (
+                        <div className="preview-ai-block">
+                          <div className="preview-ai-block-title">核心要点</div>
+                          <ul>
+                            {previewAiSummary.keyPoints.map((point, i) => (
+                              <li key={i}>{point}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {previewAiSummary.chapters.length > 0 && (
+                        <div className="preview-ai-block">
+                          <div className="preview-ai-block-title">内容章节</div>
+                          <div className="preview-sub-chips">
+                            {previewAiSummary.chapters.map((ch, i) => (
+                              <button
+                                key={`${ch.start}-${i}`}
+                                className="preview-chip"
+                                onClick={() => seekPreviewTo(ch.start)}
+                                title={`${fmtDuration(ch.start)} ${ch.title}`}
+                              >
+                                {fmtDuration(ch.start)} · {ch.title}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {previewAiSummary.tags.length > 0 && (
+                        <div className="preview-ai-tags">
+                          {previewAiSummary.tags.map((tag, i) => (
+                            <span className="playlist-chip" key={`${tag}-${i}`}>#{tag}</span>
+                          ))}
+                        </div>
+                      )}
+                      {previewAiSummary.filename && (
+                        <div className="preview-ai-saved" title={previewAiSummary.savedPath || previewAiSummary.filename}>
+                          已保存：{previewAiSummary.savedPath || previewAiSummary.filename}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

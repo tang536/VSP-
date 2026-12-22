@@ -75,6 +75,8 @@ final class EngineRuntime {
                     }
                 }
                 PyObject vsp = py.getModule("vsp");
+                // 注入 Application Context：无 ffmpeg 时裁剪/章节拆分与 AI 音频提取回退都要用
+                vsp.callAttr("set_android_context", app);
                 vsp.callAttr("set_private_dir", privateDir.getAbsolutePath());
                 vsp.callAttr("set_state_dir", privateDir.getAbsolutePath());
                 if (publicReady) vsp.callAttr("set_download_dir", publicDir.getAbsolutePath());

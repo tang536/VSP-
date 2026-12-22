@@ -243,6 +243,109 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- 片段 / 章节：可选，仅视频结果出现 -->
+        <LinearLayout
+            android:id="@+id/clip_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#ffffff"
+            android:tag="panel"
+            android:padding="12dp"
+            android:visibility="gone"
+            android:layout_marginTop="10dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="片段 / 章节（可选）"
+                android:textColor="#1c1c1a"
+                android:tag="text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginTop="8dp">
+
+                <EditText
+                    android:id="@+id/clip_start"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:hint="开始 如 00:10"
+                    android:textColorHint="#8b8b85"
+                    android:textColor="#1c1c1a"
+                    android:background="#f1f1ee"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:textSize="12sp"
+                    android:singleLine="true"
+                    android:inputType="text" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="至"
+                    android:textColor="#8b8b85"
+                    android:tag="dim"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/clip_end"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:hint="结束 不填到结尾"
+                    android:textColorHint="#8b8b85"
+                    android:textColor="#1c1c1a"
+                    android:background="#f1f1ee"
+                    android:tag="input"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:textSize="12sp"
+                    android:singleLine="true"
+                    android:inputType="text" />
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/clip_split_chapters"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="按章节拆分为多个文件"
+                android:textColor="#1c1c1a"
+                android:tag="text"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/clip_chapters_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#8b8b85"
+                android:tag="dim"
+                android:textSize="11sp"
+                android:maxLines="3"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/clip_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="不填起止时间即下载完整视频；片段裁剪与章节拆分不能同时使用。"
+                android:textColor="#8b8b85"
+                android:tag="dim"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <!-- 推荐格式 + 分类切换 -->
         <LinearLayout
             android:id="@+id/format_header"

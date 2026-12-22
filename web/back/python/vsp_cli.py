@@ -108,7 +108,8 @@ def cmd_parse(url, ttl=600, proxy="", cookie_file=""):
 
 def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
                  name_template="", media_id="", uploader="", source="",
-                 proxy="", cookie_file=""):
+                 proxy="", cookie_file="", start_sec="", end_sec="",
+                 split_chapters="", chapters_arg=""):
     init_state(out_dir or "")
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -117,9 +118,23 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
     vsp.set_network_options(proxy, cookie_file)
     install_patient_watchdog()
     seed_task_counter()
+    chapters = None
+    if str(chapters_arg or "").strip():
+        try:
+            decoded = _decode_json_payload(chapters_arg)
+            if isinstance(decoded, dict):
+                decoded = decoded.get("chapters")
+            if isinstance(decoded, list):
+                chapters = decoded
+        except Exception:
+            chapters = None
     tid = vsp.start_download(page_url, format_id, title or "download",
                              media_id=media_id, uploader=uploader, source=source,
-                             name_template=name_template)
+                             name_template=name_template,
+                             start_sec=start_sec if str(start_sec or "").strip() else None,
+                             end_sec=end_sec if str(end_sec or "").strip() else None,
+                             split_chapters=vsp._truthy(split_chapters),
+                             chapters=chapters)
     last_state = None
     last_bytes = 0
     last_bytes_at = time.time()
@@ -141,9 +156,11 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
             # 这里按「数据多久没涨」自己判，超过 20 秒就不再显示旧速度。
             if speed and time.time() - last_bytes_at > 3:
                 speed = "等待源站重试…"
+            output_files = me.get("outputFiles") or []
             state = (me.get("status"), round(float(me.get("progress") or 0), 1),
                      speed, me.get("error") or "", me.get("filename") or "",
-                     me.get("title") or "")
+                     me.get("title") or "", me.get("outputKind") or "",
+                     tuple(output_files), me.get("postNotes") or "")
             if state != last_state:
                 last_state = state
                 emit({
@@ -156,6 +173,9 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
                     "filename": me.get("filename") or "",
                     "total": int(me.get("total") or 0),
                     "downloaded": downloaded,
+                    "outputKind": me.get("outputKind") or "file",
+                    "outputFiles": output_files,
+                    "postNotes": me.get("postNotes") or "",
                 })
             if me.get("status") in ("done", "error"):
                 return 0 if me.get("status") == "done" else 2
@@ -630,12 +650,70 @@ def cmd_sync_defs_apply_stdin():
     return 0
 
 
+def cmd_clip_local_stdin():
+    """本地媒体裁剪/章节拆分：stdin {source, outputPath, startSec, endSec, splitChapters, chapters, saveDir, title}。"""
+    try:
+        data = _read_stdin_payload()
+        if not isinstance(data, dict):
+            raise Exception("参数格式不正确")
+        text = vsp.clip_local(
+            data.get("source") or data.get("path") or "",
+            data.get("outputPath") or data.get("output_path") or "",
+            data.get("startSec", data.get("start_sec", data.get("start", 0))),
+            data.get("endSec", data.get("end_sec", data.get("end"))),
+            data.get("splitChapters", data.get("split_chapters", False)),
+            data.get("chapters"),
+            data.get("saveDir") or data.get("save_dir") or "",
+            data.get("title") or "",
+        )
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return 0
+    except Exception as e:
+        return _command_error(e)
+
+
+def cmd_ai_config_get():
+    sys.stdout.write(vsp.get_ai_config())
+    sys.stdout.flush()
+    return 0
+
+
+def cmd_ai_config_set(payload_arg=None):
+    try:
+        payload = _decode_json_payload(payload_arg) if payload_arg else _read_stdin_payload()
+        if not isinstance(payload, dict):
+            raise Exception("AI 配置格式不正确")
+        text = vsp.set_ai_config(payload)
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return 0
+    except Exception as e:
+        return _command_error(e)
+
+
+def cmd_ai_op(payload_arg=None, proxy="", cookie_file=""):
+    try:
+        if proxy or cookie_file:
+            vsp.set_network_options(proxy or "", cookie_file or "")
+        payload = _decode_json_payload(payload_arg) if payload_arg else _read_stdin_payload()
+        text = vsp.ai_operation(payload)
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return 0
+    except Exception as e:
+        return _command_error(e)
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("usage: vsp_cli.py parse <url> [ttl] [proxy] [cookieFile] | "
                          "download <pageUrl> <formatId> <title> <outDir> "
-                         "[limitKBps] [nameTemplate] [id] [uploader] [source] [proxy] [cookieFile] | "
+                         "[limitKBps] [nameTemplate] [id] [uploader] [source] [proxy] [cookieFile] "
+                         "[startSec] [endSec] [splitChapters] [chaptersJSON] | "
                          "playlist <url> [limit] [proxy] [cookieFile] [offset] [cursor] | "
+                         "clip-local (JSON via stdin) | ai-config | ai-config-set [JSON|base64] (also stdin) | "
+                         "ai-op [JSON|base64] [proxy] [cookieFile] (also stdin) | "
                          "danmaku-json <url> [proxy] [cookieFile] | postprocess (JSON via stdin) | "
                          "record <pageUrl> <title> <outDir> [proxy] [cookieFile] | "
                          "danmaku <url> <title> <outDir> [nameTemplate] [quality] [uploader] [id] [source] | "
@@ -659,10 +737,20 @@ def main(argv):
     if cmd == "download":
         if len(argv) < 6:
             return 64
-        extra = argv[6:] + [""] * (7 - min(7, len(argv[6:])))
+        extra = argv[6:] + [""] * (11 - min(11, len(argv[6:])))
         return cmd_download(argv[2], argv[3], argv[4], argv[5],
                             extra[0], extra[1], extra[2], extra[3], extra[4],
-                            extra[5], extra[6])
+                            extra[5], extra[6], extra[7], extra[8], extra[9], extra[10])
+    if cmd == "clip-local":
+        return cmd_clip_local_stdin()
+    if cmd == "ai-config":
+        return cmd_ai_config_get()
+    if cmd == "ai-config-set":
+        return cmd_ai_config_set(argv[2] if len(argv) > 2 else None)
+    if cmd == "ai-op":
+        return cmd_ai_op(argv[2] if len(argv) > 2 else None,
+                         argv[3] if len(argv) > 3 else "",
+                         argv[4] if len(argv) > 4 else "")
     if cmd == "playlist":
         if len(argv) < 3:
             return 64

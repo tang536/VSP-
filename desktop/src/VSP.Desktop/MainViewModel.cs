@@ -113,6 +113,12 @@ public sealed class TaskItemViewModel : IDisposable
     public bool IsDone => Task.Status == "done";
     public bool HasError => !string.IsNullOrEmpty(Task.Error) || Task.Status == "error";
     public bool HasSpeed => !string.IsNullOrWhiteSpace(Task.Speed);
+    public string OutputLabel => Task.OutputLabel;
+    public bool HasOutputLabel => Task.HasOutputLabel;
+    public string PostNotes => Task.PostNotes;
+    public bool HasPostNotes => Task.HasPostNotes;
+    public bool IsDirectoryOutput => Task.IsDirectoryOutput;
+    public string OpenFileText => Task.IsDirectoryOutput ? "打开目录" : "打开文件";
     public int QueuePosition => _owner.QueuePositionFor(Task);
     public string QueuePositionText => IsQueued && QueuePosition > 0 ? $"第 {QueuePosition} 位" : "";
     public bool CanMoveUp => IsQueued && _owner.CanMoveTask(Task, -1);
@@ -168,6 +174,17 @@ public sealed class TaskItemViewModel : IDisposable
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Speed)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSpeed)));
+        }
+        if (e.PropertyName is nameof(DownloadTaskInfo.OutputKind) or nameof(DownloadTaskInfo.OutputFiles))
+        {
+            foreach (var name in new[] { nameof(OutputLabel), nameof(HasOutputLabel),
+                                         nameof(IsDirectoryOutput), nameof(OpenFileText) })
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        }
+        if (e.PropertyName == nameof(DownloadTaskInfo.PostNotes))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostNotes)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasPostNotes)));
         }
     }
 
@@ -294,6 +311,9 @@ public sealed class MainViewModel : BindableBase
     private UpdateInfo? _update;
     private string _historyQuery = "";
     private bool _historyFavoritesOnly;
+    private string _clipStart = "";
+    private string _clipEnd = "";
+    private bool _splitChapters;
 
     public ObservableCollection<FormatItemViewModel> CurrentFormats { get; } = [];
     /// <summary>当前分类里除推荐项之外的格式，只有展开时才显示。</summary>
@@ -303,6 +323,7 @@ public sealed class MainViewModel : BindableBase
     public ObservableCollection<RecentPlayedItemViewModel> RecentPlayedItems { get; } = [];
     public ObservableCollection<RecentItemViewModel> RecentItems { get; } = [];
     public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
+    public ObservableCollection<ChapterInfo> ResultChapters { get; } = [];
 
     public event Action? FormatTasksChanged;
     public event Action? HistoryItemPicked;
@@ -382,6 +403,81 @@ public sealed class MainViewModel : BindableBase
     /// <summary>推荐下载用的 quality 标签；字幕 / 弹幕要跟视频任务的命名模板对上。</summary>
     private string PrimaryQuality =>
         _result?.Videos.FirstOrDefault()?.Quality ?? _result?.Audios.FirstOrDefault()?.Quality ?? "";
+
+    // ---------------- 片段裁剪 / 章节拆分 ----------------
+    public string ClipStart
+    {
+        get => _clipStart;
+        set { if (Set(ref _clipStart, value ?? "")) Raise(nameof(ClipOptionsHint)); }
+    }
+    public string ClipEnd
+    {
+        get => _clipEnd;
+        set { if (Set(ref _clipEnd, value ?? "")) Raise(nameof(ClipOptionsHint)); }
+    }
+    public bool SplitChapters
+    {
+        get => _splitChapters;
+        set
+        {
+            if (!Set(ref _splitChapters, value)) return;
+            if (value)
+            {
+                _clipStart = "";
+                _clipEnd = "";
+                Raise(nameof(ClipStart));
+                Raise(nameof(ClipEnd));
+            }
+            Raise(nameof(ClipOptionsHint));
+        }
+    }
+    public bool CanClipDownload => HasResult && SelectedTab != 2 &&
+        (_result?.Videos.Count > 0 || _result?.Audios.Count > 0);
+    public bool HasResultChapters => ResultChapters.Count > 0;
+    public string ResultChapterSummary => ResultChapters.Count == 0
+        ? ""
+        : $"共 {ResultChapters.Count} 个章节：" + string.Join(" · ",
+            ResultChapters.Take(4).Select(c => $"{c.StartText} {c.Title}"))
+          + (ResultChapters.Count > 4 ? $" 等 {ResultChapters.Count} 个" : "");
+    public string ClipOptionsHint => SplitChapters
+        ? $"将按解析到的 {ResultChapters.Count} 个章节拆分为独立文件，放入同名子目录。"
+        : ResultChapters.Count > 0
+            ? $"可填写秒数或 mm:ss / hh:mm:ss 截取任意片段；留空表示完整下载。当前解析到 {ResultChapters.Count} 个章节，可勾选拆分。"
+            : "可填写秒数或 mm:ss / hh:mm:ss 截取任意片段；留空表示完整下载。当前未解析到章节。";
+
+    private bool TryBuildClipOptions(MediaFormat format, out double? startSec, out double? endSec,
+        out bool split, out IReadOnlyList<ChapterInfo>? chapters, out string error)
+    {
+        startSec = null; endSec = null; split = false; chapters = null; error = "";
+        if (format.IsImage || SelectedTab == 2) return true;
+        if (SplitChapters)
+        {
+            if (_result is null || _result.Chapters.Count == 0)
+            {
+                error = "当前视频没有章节信息，无法按章节拆分";
+                return false;
+            }
+            split = true;
+            chapters = _result.Chapters.Select(c => new ChapterInfo
+            {
+                Start = c.Start, End = c.End, Title = c.Title,
+            }).ToList();
+            return true;
+        }
+        if (!ClipTime.TryParseOptional(ClipStart, out startSec, out error)) return false;
+        if (!ClipTime.TryParseOptional(ClipEnd, out endSec, out error)) return false;
+        if (startSec.HasValue && endSec.HasValue && endSec.Value <= startSec.Value)
+        {
+            error = "片段结束时间必须大于开始时间";
+            return false;
+        }
+        if (!startSec.HasValue && endSec.HasValue && endSec.Value <= 0)
+        {
+            error = "片段结束时间必须大于 0";
+            return false;
+        }
+        return true;
+    }
     public ICommand SaveAllImagesCommand { get; private set; } = null!;
     public ICommand DownloadAudioCommand { get; private set; } = null!;
     public ICommand DownloadPlaylistCommand { get; private set; } = null!;
@@ -748,6 +844,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand ChangeAvatarCommand { get; }
     public ICommand ResetAvatarCommand { get; }
     public ICommand ShowDownloadSettingsCommand { get; }
+    public ICommand ShowAiSettingsCommand { get; }
     public ICommand ShowAutomationCommand { get; }
     public ICommand ExportConfigCommand { get; }
     public ICommand ImportConfigCommand { get; }
@@ -1251,6 +1348,7 @@ public sealed class MainViewModel : BindableBase
         ChangeAvatarCommand = new RelayCommand(() => _ = ChangeAvatarAsync());
         ResetAvatarCommand = new RelayCommand(ResetAvatar);
         ShowDownloadSettingsCommand = new RelayCommand(() => _ = ShowDownloadSettingsAsync());
+        ShowAiSettingsCommand = new RelayCommand(() => _ = ShowAiSettingsAsync());
         ShowAutomationCommand = new RelayCommand(() => _ = ShowAutomationAsync());
         ExportConfigCommand = new RelayCommand(() => _ = ExportConfigAsync());
         ImportConfigCommand = new RelayCommand(() => _ = ImportConfigAsync());
@@ -1340,12 +1438,17 @@ public sealed class MainViewModel : BindableBase
         foreach (var old in CurrentFormats) old.Dispose();
         CurrentFormats.Clear();
         OtherFormats.Clear();
+        ResultChapters.Clear();
+        _splitChapters = false; _clipStart = ""; _clipEnd = "";
         RecommendedFormat = null;
         _formatExpanded = false;
         Raise(nameof(HasResult)); RaiseTabs(); Raise(nameof(FormatCountText));
         Raise(nameof(HasMoreFormats)); Raise(nameof(FormatMoreText)); Raise(nameof(IsFormatExpanded));
         Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
         Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
+        Raise(nameof(CanClipDownload)); Raise(nameof(HasResultChapters));
+        Raise(nameof(ResultChapterSummary)); Raise(nameof(ClipOptionsHint));
+        Raise(nameof(SplitChapters)); Raise(nameof(ClipStart)); Raise(nameof(ClipEnd));
     }
 
     private void Go(int page)
@@ -1511,6 +1614,13 @@ public sealed class MainViewModel : BindableBase
     {
         _result = result;
         _formatTasks.Clear();
+        ResultChapters.Clear();
+        foreach (var chapter in result.Chapters) ResultChapters.Add(chapter);
+        if (ResultChapters.Count == 0)
+        {
+            _splitChapters = false;
+            Raise(nameof(SplitChapters));
+        }
         _services.Settings.AddRecent(Url.Trim(), result.Title, result.Uploader, result.Source);
         RebuildRecent();
         RebuildHistory();
@@ -1520,6 +1630,8 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(HasDuration)); Raise(nameof(ResultDescription)); Raise(nameof(HasDescription));
         Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
         Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
+        Raise(nameof(HasResultChapters)); Raise(nameof(ResultChapterSummary));
+        Raise(nameof(ClipOptionsHint)); Raise(nameof(CanClipDownload));
         // SelectedTab 首次解析时仍是默认值 0，setter 里的 Set 不会触发刷新，
         // 必须显式重建列表，否则第一次解析看不到任何格式项。
         _selectedTab = result.Videos.Count > 0 ? 0 : result.Audios.Count > 0 ? 1 : 2;
@@ -1567,6 +1679,8 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(HasMoreFormats));
         Raise(nameof(FormatMoreText));
         Raise(nameof(IsFormatExpanded));
+        Raise(nameof(CanClipDownload));
+        Raise(nameof(ClipOptionsHint));
     }
 
     public bool Download(MediaFormat format)
@@ -1576,9 +1690,16 @@ public sealed class MainViewModel : BindableBase
         if (format.IsImage && !string.IsNullOrWhiteSpace(format.Quality))
             baseTitle += " " + format.Quality;
         var title = MediaUtil.SafeFileName(baseTitle);
+        if (!TryBuildClipOptions(format, out var startSec, out var endSec, out var split,
+                out var chapters, out var clipError))
+        {
+            Status = "失败：" + clipError;
+            return false;
+        }
         var req = new DownloadRequest(_result?.WebpageUrl ?? Url, format.FormatId, format.Url, title,
                                       format.IsImage ? "image" : "video", DownloadDir,
-                                      _result?.Id ?? "", _result?.Uploader ?? "", _result?.Source ?? "");
+                                      _result?.Id ?? "", _result?.Uploader ?? "", _result?.Source ?? "",
+                                      "", startSec, endSec, split, chapters);
         if (_services.Downloads.Tasks.Any(t =>
                 (t.Status == "running" || t.Status == "paused")
                 && string.Equals(t.Url, req.Url, StringComparison.OrdinalIgnoreCase)
@@ -1586,7 +1707,8 @@ public sealed class MainViewModel : BindableBase
             return false;
         var task = _services.Downloads.Start(req);
         _formatTasks[format] = task.TaskId;
-        Status = "已加入下载队列：" + title;
+        Status = "已加入下载队列：" + title + (split ? "（按章节拆分）" :
+            startSec.HasValue || endSec.HasValue ? "（片段裁剪）" : "");
         RebuildTasks();
         FormatTasksChanged?.Invoke();
         if (!format.IsImage && _result is not null && _services.Settings.AutoSubtitles
@@ -1807,7 +1929,7 @@ public sealed class MainViewModel : BindableBase
                 !string.Equals(audio, direct, StringComparison.OrdinalIgnoreCase))
                 localAudio = _services.Preview.Register(audio, referer);
             var isAudio = MediaUtil.IsAudio(direct) || MediaUtil.IsAudio("x." + ext);
-            return new PreviewRequest(title, local, false, isAudio, "", url, localAudio);
+            return new PreviewRequest(title, local, false, isAudio, "", url, localAudio, url);
         });
     }
 
@@ -1962,7 +2084,8 @@ public sealed class MainViewModel : BindableBase
         var pageUrl = string.IsNullOrWhiteSpace(result.WebpageUrl) ? Url : result.WebpageUrl;
         var resumeKey = $"{pageUrl}#{format.FormatId}|{format.Quality}";
         return new PreviewRequest(format.DisplayName, localUrl, false, isAudio,
-            format.Thumbnail, resumeKey, audioUrl);
+            format.Thumbnail, resumeKey, audioUrl, pageUrl,
+            "", result.Chapters.Count > 0 ? result.Chapters.ToList() : null);
     }
 
     private PreviewRequest BuildLocalRequest(LocalMedia media)
@@ -1973,7 +2096,8 @@ public sealed class MainViewModel : BindableBase
         // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
         // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
         var url = new Uri(fullPath).AbsoluteUri;
-        return new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath);
+        return new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath,
+            "", "", fullPath);
     }
 
     public async Task PreviewLocalAsync(LocalMedia media)
@@ -2036,7 +2160,8 @@ public sealed class MainViewModel : BindableBase
     {
         DisposePreview();
         if (_page != 5) _returnPage = _page;
-        var vm = new PreviewViewModel(request, _services.Playback, _services.Settings, queue, queueIndex);
+        var vm = new PreviewViewModel(request, _services.Playback, _services.Settings, queue, queueIndex,
+            _services.Engine, _services.Settings.ProxyUrl, _services.Settings.CookieFile);
         vm.CloseRequested += ClosePreview;
         vm.PropertyChanged += (_, e) =>
         {
@@ -2291,9 +2416,44 @@ public sealed class MainViewModel : BindableBase
     }
     public void OpenFile(DownloadTaskInfo task)
     {
-        var path = Path.Combine(task.SaveDir, task.Filename);
-        if (File.Exists(path))
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true });
+        try
+        {
+            string? target = null;
+            if (task.IsDirectoryOutput)
+            {
+                var dir = Path.Combine(task.SaveDir, task.Filename);
+                if (Directory.Exists(dir)) target = dir;
+                else
+                {
+                    foreach (var rel in task.OutputFiles)
+                    {
+                        var p = Path.Combine(task.SaveDir, rel);
+                        if (File.Exists(p)) { target = Path.GetDirectoryName(p); break; }
+                    }
+                }
+                if (target is null && Directory.Exists(task.SaveDir)) target = task.SaveDir;
+            }
+            else
+            {
+                var path = Path.Combine(task.SaveDir, task.Filename);
+                if (File.Exists(path)) target = Path.GetFullPath(path);
+                else
+                {
+                    foreach (var rel in task.OutputFiles)
+                    {
+                        var p = Path.Combine(task.SaveDir, rel);
+                        if (File.Exists(p)) { target = Path.GetFullPath(p); break; }
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(target)) return;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = target,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) { Status = "打开失败：" + ex.Message; }
     }
 
     /// <summary>打开局域网收到的文件；文件列表与通知共用。</summary>
@@ -2946,6 +3106,42 @@ public sealed class MainViewModel : BindableBase
         SubtitleBottomPct = dialog.ResultSubtitleBottomPct;
         QueueMode = dialog.ResultQueueMode;
         Status = "下载、字幕与播放设置已保存";
+    }
+
+    /// <summary>AI 字幕 / 翻译 / 摘要设置：API Key 只显示脱敏结果，留空保存时保留旧 Key。</summary>
+    private async Task ShowAiSettingsAsync()
+    {
+        var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var owner = lifetime?.MainWindow;
+        if (owner is null) return;
+        var baseUrl = "https://api.openai.com/v1";
+        var chatModel = "gpt-4o-mini";
+        var transcribeModel = "whisper-1";
+        var hasKey = false;
+        var masked = "";
+        try
+        {
+            var json = await _services.Engine.GetAiConfigAsync();
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("baseUrl", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.String)
+                baseUrl = b.GetString() ?? baseUrl;
+            if (root.TryGetProperty("chatModel", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.String)
+                chatModel = c.GetString() ?? chatModel;
+            if (root.TryGetProperty("transcribeModel", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String)
+                transcribeModel = t.GetString() ?? transcribeModel;
+            if (root.TryGetProperty("hasKey", out var h) &&
+                (h.ValueKind == System.Text.Json.JsonValueKind.True ||
+                 (h.ValueKind == System.Text.Json.JsonValueKind.Number && h.TryGetInt32(out var hi) && hi != 0)))
+                hasKey = true;
+            if (root.TryGetProperty("apiKeyMasked", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.String)
+                masked = m.GetString() ?? "";
+        }
+        catch { }
+        var dialog = new Views.AiSettingsWindow(_services.Engine, _services.Settings.ProxyUrl,
+            _services.Settings.CookieFile, baseUrl, hasKey, masked, chatModel, transcribeModel);
+        var saved = await dialog.ShowDialog<bool>(owner);
+        if (saved) Status = "AI 配置已保存";
     }
 
     /// <summary>导出配置备份：与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项。</summary>

@@ -208,6 +208,21 @@
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 
+                        <Button Classes="row" Command="{Binding ShowAiSettingsCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <PathIcon Grid.Column="0" Data="{StaticResource IconTune}"
+                                          Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Margin="14,0,16,0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="AI 字幕与摘要" FontSize="14" Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Text="OpenAI 兼容接口 · 语音转写、字幕翻译、内容摘要" Classes="sub" />
+                                </StackPanel>
+                                <PathIcon Grid.Column="2" Data="{StaticResource IconChevron}" Width="12" Height="12"
+                                          Classes="rowArrow" />
+                            </Grid>
+                        </Button>
+
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
+
                         <Button Classes="row" Command="{Binding ShowRulesCommand}">
                             <Grid ColumnDefinitions="Auto,*,Auto">
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconSearch}"

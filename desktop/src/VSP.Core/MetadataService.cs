@@ -19,6 +19,8 @@ public sealed class MetadataService
     public async Task PostProcessAsync(DownloadTaskInfo task)
     {
         if (!_settings.ClassifyAfterDownload) return;
+        // 章节拆分目录与片段裁剪结果保持用户选择的输出位置，不参与自动归档。
+        if (task.IsDirectoryOutput || task.IsClipOrSplit) return;
 
         var current = Path.Combine(task.SaveDir, task.Filename);
         if (!File.Exists(current)) return;

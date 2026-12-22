@@ -44,6 +44,10 @@ class DownloadTask
     public string NameTemplate { get; set; } = "";
     public int Priority { get; set; }
     public int SpeedLimitKbps { get; set; }
+    public double? StartSec { get; set; }
+    public double? EndSec { get; set; }
+    public bool SplitChapters { get; set; }
+    public List<ChapterReq> Chapters { get; set; } = new();
     // 下载完成后处理（归档 / 转音频 / 封面 / NFO / M3U）的结果
     public string FinalPath { get; set; } = "";
     public string AudioPath { get; set; } = "";
@@ -51,6 +55,8 @@ class DownloadTask
     public string NfoPath { get; set; } = "";
     public string M3uPath { get; set; } = "";
     public string PostNotes { get; set; } = "";
+    public string OutputKind { get; set; } = "file";
+    public List<string> OutputFiles { get; set; } = new();
 
     // 运行时字段（不随队列落盘）
     public Process? Proc { get; set; }
@@ -100,8 +106,23 @@ class DownloadTask
         nfoPath = NfoPath,
         m3uPath = M3uPath,
         postNotes = PostNotes,
+        startSec = StartSec,
+        endSec = EndSec,
+        splitChapters = SplitChapters,
+        chapters = Chapters.Select(c => new { start = c.Start, end = c.End, title = c.Title ?? "" }).ToList(),
+        outputKind = string.IsNullOrWhiteSpace(OutputKind) ? "file" : OutputKind,
+        outputFiles = OutputFiles,
+        outputPath = ResolveOutputPath(),
         createdAt = CreatedAt,
     };
+
+    public string ResolveOutputPath()
+    {
+        if (!string.IsNullOrWhiteSpace(FinalPath)) return FinalPath;
+        if (string.IsNullOrWhiteSpace(Filename)) return "";
+        try { return Path.IsPathRooted(Filename) ? Filename : Path.Combine(SavePath, Filename); }
+        catch { return ""; }
+    }
 }
 
 class DownloadTaskManager
@@ -134,6 +155,12 @@ class DownloadTaskManager
         public string NfoPath { get; set; } = "";
         public string M3uPath { get; set; } = "";
         public string PostNotes { get; set; } = "";
+        public double? StartSec { get; set; }
+        public double? EndSec { get; set; }
+        public bool SplitChapters { get; set; }
+        public List<ChapterReq> Chapters { get; set; } = new();
+        public string OutputKind { get; set; } = "file";
+        public List<string> OutputFiles { get; set; } = new();
     }
 
     private readonly object _gate = new();
@@ -160,12 +187,52 @@ class DownloadTaskManager
 
     public DownloadTask Enqueue(DownloadReq req, string dir)
     {
+        var clip = req.StartSec.HasValue || req.EndSec.HasValue;
+        var split = req.SplitChapters ?? false;
+        if (clip && split)
+            throw new ArgumentException("片段裁剪和章节拆分不能同时使用，请分两次下载");
+        double? startSec = null, endSec = null;
+        if (clip)
+        {
+            startSec = req.StartSec ?? 0;
+            endSec = req.EndSec;
+            if (double.IsNaN(startSec.Value) || double.IsInfinity(startSec.Value) || startSec.Value < 0)
+                throw new ArgumentException("开始时间不能小于 0");
+            if (endSec.HasValue)
+            {
+                if (double.IsNaN(endSec.Value) || double.IsInfinity(endSec.Value) || endSec.Value <= 0)
+                    throw new ArgumentException("结束时间必须大于 0");
+                if (endSec.Value <= startSec.Value)
+                    throw new ArgumentException("结束时间必须大于开始时间");
+            }
+            startSec = Math.Round(startSec.Value, 3);
+            if (endSec.HasValue) endSec = Math.Round(endSec.Value, 3);
+        }
+        var kind = string.IsNullOrWhiteSpace(req.Kind) ? "video" : req.Kind!;
+        var fmt = req.FormatId ?? "";
+        if ((clip || split) && (string.Equals(kind, "image", StringComparison.OrdinalIgnoreCase)
+            || fmt.StartsWith("img:", StringComparison.OrdinalIgnoreCase) || fmt == "thumb"))
+            throw new ArgumentException("图片不支持片段裁剪或章节拆分");
+        var chapters = new List<ChapterReq>();
+        if (split && req.Chapters is not null)
+        {
+            foreach (var ch in req.Chapters.Take(100))
+            {
+                if (ch is null) continue;
+                var chStart = double.IsFinite(ch.Start) ? Math.Max(0, Math.Round(ch.Start, 3)) : 0;
+                var chEnd = double.IsFinite(ch.End) ? Math.Max(0, Math.Round(ch.End, 3)) : 0;
+                var chTitle = (ch.Title ?? "").Trim();
+                if (chTitle.Length > 120) chTitle = chTitle[..120];
+                if (chTitle.Length == 0) chTitle = $"章节 {chapters.Count + 1}";
+                chapters.Add(new ChapterReq { Start = chStart, End = chEnd > chStart ? chEnd : 0, Title = chTitle });
+            }
+        }
         var task = new DownloadTask
         {
             Url = (req.Url ?? "").Trim(),
-            FormatId = req.FormatId ?? "",
+            FormatId = fmt,
             DirectUrl = req.DirectUrl ?? "",
-            Kind = string.IsNullOrWhiteSpace(req.Kind) ? "video" : req.Kind!,
+            Kind = kind,
             Title = string.IsNullOrWhiteSpace(req.Title) ? "video" : req.Title!.Trim(),
             SavePath = dir,
             MediaId = req.MediaId ?? "",
@@ -174,6 +241,10 @@ class DownloadTaskManager
             NameTemplate = (req.NameTemplate ?? "").Trim(),
             Priority = Math.Clamp(req.Priority ?? 0, -1, 1),
             SpeedLimitKbps = Math.Clamp(req.SpeedLimitKbps ?? 0, 0, 1_000_000),
+            StartSec = startSec,
+            EndSec = endSec,
+            SplitChapters = split,
+            Chapters = chapters,
             Status = "queued",
         };
         lock (_gate)
@@ -303,6 +374,9 @@ class DownloadTaskManager
             if (ev.HasSpeed) task.Speed = ev.Speed;
             if (ev.HasTitle && !string.IsNullOrWhiteSpace(ev.Title)) task.Title = ev.Title.Trim();
             if (ev.HasFilename && !string.IsNullOrEmpty(ev.Filename)) task.Filename = ev.Filename;
+            if (ev.HasOutputKind && !string.IsNullOrEmpty(ev.OutputKind)) task.OutputKind = ev.OutputKind;
+            if (ev.HasOutputFiles) task.OutputFiles = ev.OutputFiles.ToList();
+            if (ev.HasPostNotes && !string.IsNullOrWhiteSpace(ev.PostNotes)) task.PostNotes = ev.PostNotes;
             if (ev.Total > 0) task.Total = ev.Total;
             if (ev.Downloaded > 0) task.Downloaded = ev.Downloaded;
             if (ev.Status == "done")
@@ -311,6 +385,16 @@ class DownloadTaskManager
                 task.Progress = 100;
                 task.Speed = "";
                 task.Error = "";
+                if (string.Equals(task.OutputKind, "directory", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(task.Filename) && string.IsNullOrWhiteSpace(task.FinalPath))
+                {
+                    try
+                    {
+                        task.FinalPath = Path.IsPathRooted(task.Filename)
+                            ? task.Filename : Path.Combine(task.SavePath, task.Filename);
+                    }
+                    catch { }
+                }
             }
             else if (ev.Status == "error")
             {
@@ -452,6 +536,7 @@ class DownloadTaskManager
         }
         var filename = task.Filename ?? "";
         if (string.IsNullOrWhiteSpace(filename)) return;
+        if (string.Equals(task.OutputKind, "directory", StringComparison.OrdinalIgnoreCase)) return;
         string sourcePath;
         try { sourcePath = Path.IsPathRooted(filename) ? filename : Path.Combine(dir, filename); }
         catch { return; }
@@ -569,12 +654,10 @@ class DownloadTaskManager
             return _tasks.Where(t => !t.Ephemeral && t.Status == "done")
                 .Select(t =>
                 {
-                    var path = !string.IsNullOrWhiteSpace(t.FinalPath)
-                        ? t.FinalPath
-                        : (string.IsNullOrWhiteSpace(t.Filename) ? "" : Path.Combine(t.SavePath, t.Filename));
+                    var path = t.ResolveOutputPath();
                     return (path, t.Title);
                 })
-                .Where(x => !string.IsNullOrWhiteSpace(x.path))
+                .Where(x => !string.IsNullOrWhiteSpace(x.path) && File.Exists(x.path))
                 .ToList();
         }
     }
@@ -718,6 +801,8 @@ class DownloadTaskManager
             task.NfoPath = "";
             task.M3uPath = "";
             task.PostNotes = "";
+            task.OutputKind = "file";
+            task.OutputFiles.Clear();
             if (!_pending.Contains(task.TaskId)) _pending.Add(task.TaskId);
         }
         ScheduleSave();
@@ -777,20 +862,78 @@ class DownloadTaskManager
         {
             try
             {
-                var fp = !string.IsNullOrWhiteSpace(task.FinalPath)
-                    ? task.FinalPath
-                    : (string.IsNullOrEmpty(task.Filename) ? "" : Path.Combine(task.SavePath, task.Filename));
-                if (!string.IsNullOrEmpty(fp) && File.Exists(fp))
+                foreach (var fp in CollectOutputPaths(task))
                 {
-                    // 删除任务时优先移入回收站，误删可恢复；未配置回收站时才直接删除。
-                    if (_trash is not null) _trash.MoveToTrash(fp, task.Title);
-                    else File.Delete(fp);
+                    if (File.Exists(fp) || Directory.Exists(fp))
+                    {
+                        // 删除任务时优先移入回收站，误删可恢复；未配置回收站时才直接删除。
+                        if (_trash is not null && _trash.MoveToTrash(fp, task.Title)) continue;
+                        if (Directory.Exists(fp)) Directory.Delete(fp, true);
+                        else if (File.Exists(fp)) File.Delete(fp);
+                    }
                 }
             }
             catch { }
         }
         ScheduleSave();
         return true;
+    }
+
+    private static IEnumerable<string> CollectOutputPaths(DownloadTask task)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? p)
+        {
+            if (string.IsNullOrWhiteSpace(p)) return;
+            try
+            {
+                var full = Path.GetFullPath(p);
+                if (seen.Add(full)) paths.Add(full);
+            }
+            catch { }
+        }
+        var root = task.SavePath;
+        var isDirOutput = string.Equals(task.OutputKind, "directory", StringComparison.OrdinalIgnoreCase);
+        var primary = task.ResolveOutputPath();
+        if (!string.IsNullOrWhiteSpace(primary))
+        {
+            // 拆分目录整目录处理，不再单独删目录里的文件。
+            if (isDirOutput && Directory.Exists(primary))
+            {
+                Add(primary);
+                return paths;
+            }
+            Add(primary);
+        }
+        if (!isDirOutput && task.OutputFiles is { Count: > 0 })
+        {
+            foreach (var rel in task.OutputFiles)
+            {
+                if (string.IsNullOrWhiteSpace(rel)) continue;
+                try
+                {
+                    var full = Path.IsPathRooted(rel) ? Path.GetFullPath(rel) : Path.GetFullPath(Path.Combine(root, rel));
+                    if (StorageTools.IsUnderRoot(root, full)) Add(full);
+                }
+                catch { }
+            }
+        }
+        if (isDirOutput && paths.Count == 0 && task.OutputFiles is { Count: > 0 })
+        {
+            foreach (var rel in task.OutputFiles)
+            {
+                if (string.IsNullOrWhiteSpace(rel)) continue;
+                try
+                {
+                    var full = Path.IsPathRooted(rel) ? Path.GetFullPath(rel) : Path.GetFullPath(Path.Combine(root, rel));
+                    if (StorageTools.IsUnderRoot(root, full)) Add(full);
+                }
+                catch { }
+            }
+        }
+        // 同一个拆分目录里的其他文件也一并清理（避免只认主路径时留下目录残片）。
+        return paths;
     }
 
     public void ClearFinished()
@@ -832,6 +975,9 @@ class DownloadTaskManager
                 NameTemplate = t.NameTemplate, Priority = t.Priority, SpeedLimitKbps = t.SpeedLimitKbps,
                 FinalPath = t.FinalPath, AudioPath = t.AudioPath, CoverPath = t.CoverPath,
                 NfoPath = t.NfoPath, M3uPath = t.M3uPath, PostNotes = t.PostNotes,
+                StartSec = t.StartSec, EndSec = t.EndSec, SplitChapters = t.SplitChapters,
+                Chapters = t.Chapters.ToList(), OutputKind = t.OutputKind,
+                OutputFiles = t.OutputFiles.ToList(),
             }).ToList();
         }
         try
@@ -906,6 +1052,12 @@ class DownloadTaskManager
                         NfoPath = item.NfoPath ?? "",
                         M3uPath = item.M3uPath ?? "",
                         PostNotes = item.PostNotes ?? "",
+                        StartSec = item.StartSec,
+                        EndSec = item.EndSec,
+                        SplitChapters = item.SplitChapters,
+                        Chapters = item.Chapters ?? new List<ChapterReq>(),
+                        OutputKind = string.IsNullOrWhiteSpace(item.OutputKind) ? "file" : item.OutputKind,
+                        OutputFiles = item.OutputFiles ?? new List<string>(),
                     };
                     _tasks.Add(task);
                     if (status == "queued") _pending.Add(task.TaskId);
