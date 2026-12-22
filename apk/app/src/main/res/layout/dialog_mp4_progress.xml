@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 全屏 MP4 转换覆盖层：圆环进度 → 同页 mp4 完成图标 / 批量删除原文件勾选 / 确认 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mp4_overlay_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:tag="bg"
+    android:clickable="true"
+    android:focusable="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingStart="28dp"
+        android:paddingEnd="28dp">
+
+        <LinearLayout
+            android:id="@+id/mp4_progress_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center_horizontal">
+
+            <FrameLayout
+                android:layout_width="176dp"
+                android:layout_height="176dp">
+
+                <com.vsp.app.Mp4ProgressRingView
+                    android:id="@+id/mp4_progress_ring"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <TextView
+                    android:id="@+id/mp4_progress_percent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:tag="accent"
+                    android:textColor="#ffc400"
+                    android:textSize="30sp"
+                    android:textStyle="bold"
+                    android:includeFontPadding="false"
+                    android:gravity="center"
+                    android:text="0%" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/mp4_progress_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:tag="text"
+                android:textColor="#e8eaed"
+                android:textSize="17sp"
+                android:gravity="center"
+                android:text="已完成 (0/1)" />
+
+            <TextView
+                android:id="@+id/mp4_progress_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:tag="dim"
+                android:textColor="#8b909a"
+                android:textSize="13sp"
+                android:gravity="center"
+                android:maxLines="2"
+                android:ellipsize="middle" />
+
+            <TextView
+                android:id="@+id/mp4_progress_stage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:tag="dim"
+                android:textColor="#8b909a"
+                android:textSize="12sp"
+                android:gravity="center"
+                android:text="正在准备…" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="26dp"
+                android:tag="dim"
+                android:textColor="#8b909a"
+                android:textSize="14sp"
+                android:gravity="center"
+                android:text="文件转换中，请勿离开此页面" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/mp4_result_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:layout_width="104dp"
+                android:layout_height="112dp">
+
+                <TextView
+                    android:id="@+id/mp4_result_sheet"
+                    android:layout_width="78dp"
+                    android:layout_height="92dp"
+                    android:layout_gravity="top|center_horizontal"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="MP4"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/mp4_result_badge"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="bottom|end"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="✓"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/mp4_result_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:tag="text"
+                android:textColor="#e8eaed"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:text="MP4 转换完成" />
+
+            <TextView
+                android:id="@+id/mp4_result_detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:tag="dim"
+                android:textColor="#8b909a"
+                android:textSize="14sp"
+                android:lineSpacingExtra="4dp"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/mp4_result_failed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:tag="danger"
+                android:textColor="#ff5c5c"
+                android:textSize="12sp"
+                android:lineSpacingExtra="3dp"
+                android:gravity="center"
+                android:visibility="gone" />
+
+            <CheckBox
+                android:id="@+id/mp4_result_delete_check"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="18dp"
+                android:minHeight="48dp"
+                android:text="删除原文件"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/mp4_result_confirm"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:layout_marginTop="16dp"
+                android:minWidth="168dp"
+                android:paddingStart="44dp"
+                android:paddingEnd="44dp"
+                android:gravity="center"
+                android:tag="accent_bg"
+                android:textColor="#1d1b13"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="确认" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

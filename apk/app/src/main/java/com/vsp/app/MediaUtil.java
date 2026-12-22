@@ -33,6 +33,29 @@ public final class MediaUtil {
 
     private static final int BUF_SIZE = 4 * 1024 * 1024;
 
+    /** 封装进度回调：percent 0-100，-1 表示时长未知（不定进度）；stage 为当前阶段说明。 */
+    public interface ProgressListener {
+        void onProgress(int percent, String stage);
+    }
+
+    private static void notifyProgress(ProgressListener listener, int percent, String stage) {
+        if (listener == null) return;
+        try {
+            listener.onProgress(percent, stage);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static long durationUsOf(MediaFormat format) {
+        if (format == null) return 0;
+        try {
+            long d = format.getLong(MediaFormat.KEY_DURATION);
+            return d > 0 ? d : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     /**
      * 合并画面轨与音轨。
      *
@@ -222,7 +245,16 @@ public final class MediaUtil {
     private static void copyTrack(MediaExtractor ex, int outTrack, ByteBuffer buf,
                                   MediaCodec.BufferInfo info, MediaMuxer muxer,
                                   boolean skipUntilKeyFrame) {
+        copyTrack(ex, outTrack, buf, info, muxer, skipUntilKeyFrame, null, 0, 100, 0, null);
+    }
+
+    @SuppressLint("WrongConstant")
+    private static void copyTrack(MediaExtractor ex, int outTrack, ByteBuffer buf,
+                                  MediaCodec.BufferInfo info, MediaMuxer muxer,
+                                  boolean skipUntilKeyFrame, ProgressListener listener,
+                                  int startPct, int endPct, long durationUs, String stage) {
         boolean first = true;
+        int lastReported = Integer.MIN_VALUE;
         while (true) {
             int size = ex.readSampleData(buf, 0);
             if (size < 0) break;
@@ -232,6 +264,7 @@ public final class MediaUtil {
                 codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
             if ((flags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0)
                 codecFlags |= BUFFER_FLAG_PARTIAL_FRAME;
+            long sampleTimeUs = ex.getSampleTime();
             // mp4 要求画面第一帧是关键帧，否则部分播放器会黑屏
             if (first && skipUntilKeyFrame && (codecFlags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
                 ex.advance();
@@ -240,10 +273,26 @@ public final class MediaUtil {
             first = false;
             info.offset = 0;
             info.size = size;
-            info.presentationTimeUs = ex.getSampleTime();
+            info.presentationTimeUs = sampleTimeUs;
             info.flags = codecFlags;
             muxer.writeSampleData(outTrack, buf, info);
+            if (listener != null) {
+                int pct = -1;
+                if (durationUs > 0 && sampleTimeUs >= 0) {
+                    long clamped = Math.min(sampleTimeUs, durationUs);
+                    pct = startPct + (int) ((endPct - startPct) * clamped / durationUs);
+                    if (pct < startPct) pct = startPct;
+                    if (pct > endPct) pct = endPct;
+                }
+                if (pct != lastReported) {
+                    lastReported = pct;
+                    notifyProgress(listener, pct, stage);
+                }
+            }
             ex.advance();
+        }
+        if (listener != null && lastReported != endPct) {
+            notifyProgress(listener, endPct, stage);
         }
     }
 
@@ -276,11 +325,17 @@ public final class MediaUtil {
      * @return 1 = 音视频完整封装；2 = 仅画面（原音频编码不兼容）；0 = 失败
      */
     public static int convertToMp4(Context ctx, String source, String outPath) {
+        return convertToMp4(ctx, source, outPath, null);
+    }
+
+    public static int convertToMp4(Context ctx, String source, String outPath,
+                                   ProgressListener listener) {
         MediaExtractor vEx = null, aEx = null;
         MediaMuxer muxer = null;
         boolean started = false;
         boolean success = false;
         try {
+            notifyProgress(listener, 0, "正在准备…");
             vEx = new MediaExtractor();
             bindSource(vEx, ctx, source);
             int vTrack = -1, aTrack = -1;
@@ -336,12 +391,33 @@ public final class MediaUtil {
 
             ByteBuffer buf = ByteBuffer.allocate(BUF_SIZE);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            copyTrack(vEx, vOut, buf, info, muxer, true);
-            if (aOut >= 0) copyTrack(aEx, aOut, buf, info, muxer, false);
-
+            long vDur = durationUsOf(vFmt);
+            long aDur = 0;
+            if (aOut >= 0) {
+                try { aDur = durationUsOf(aEx.getTrackFormat(aTrack)); } catch (Throwable ignored) { }
+            }
+            int vEnd;
+            if (aOut < 0) {
+                vEnd = 99;
+            } else if (vDur > 0 && aDur > 0) {
+                double ratio = vDur / (double) (vDur + aDur);
+                vEnd = (int) Math.round(95 * ratio);
+                vEnd = Math.max(55, Math.min(88, vEnd));
+            } else {
+                vEnd = 82;
+            }
+            copyTrack(vEx, vOut, buf, info, muxer, true, listener,
+                    1, vEnd, vDur, "正在处理画面…");
+            if (aOut >= 0) {
+                notifyProgress(listener, vEnd, "正在处理声音…");
+                copyTrack(aEx, aOut, buf, info, muxer, false, listener,
+                        vEnd, 99, aDur > 0 ? aDur : vDur, "正在处理声音…");
+            }
+            notifyProgress(listener, 99, "正在完成…");
             muxer.stop();
             started = false;
             success = new File(outPath).length() > 0;
+            if (success) notifyProgress(listener, 100, "已完成");
             return success ? mode : 0;
         } catch (Throwable t) {
             return 0;

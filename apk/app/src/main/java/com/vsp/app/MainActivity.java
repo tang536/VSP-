@@ -533,6 +533,15 @@ public class MainActivity extends Activity {
     private int mp4BatchDone = 0;
     private final List<String> mp4BatchOkNames = new ArrayList<>();
     private final List<String> mp4BatchFailedNames = new ArrayList<>();
+    private final List<File> mp4BatchSourceFiles = new ArrayList<>();
+    private final List<File> mp4BatchOutFiles = new ArrayList<>();
+    /** 全屏 MP4 转换进度/结果覆盖层：转换中隐藏系统栏并拦截返回，完成后在本页内联询问是否删除源文件 */
+    private View mp4Overlay;
+    private LinearLayout mp4ProgressGroup, mp4ResultGroup;
+    private Mp4ProgressRingView mp4ProgressRing;
+    private TextView mp4ProgressTitle, mp4ProgressFile, mp4ProgressPercent, mp4ProgressStage;
+    private TextView mp4ResultSheet, mp4ResultBadge, mp4ResultTitle, mp4ResultDetail, mp4ResultFailed, mp4ResultConfirm;
+    private CheckBox mp4ResultDeleteCheck;
     private FormatAdapter formatAdapter;
     private View localEmpty;
     private TextView localSummary, localEmptyTitle, localEmptySub, videoEmpty, videoScan, filesEmpty, filesTotal, filesManage, filesSort;
@@ -9674,6 +9683,12 @@ public class MainActivity extends Activity {
 
     /** 返回键统一入口：旧系统走 onBackPressed，Android 13+ 走 OnBackInvokedCallback。 */
     private void handleBackPressed() {
+        // 转换进行中不能退出；转换结果页可按返回关闭
+        if (convertingMp4) return;
+        if (mp4Overlay != null) {
+            if (mp4ResultGroup != null && mp4ResultGroup.getVisibility() == View.VISIBLE) closeMp4Overlay();
+            return;
+        }
         // 远程键盘展开时先收键盘，不要一次返回就把远控断掉
         if ((lanTextBar != null && lanTextBar.getVisibility() == View.VISIBLE)
                 || (lanTextBarFull != null && lanTextBarFull.getVisibility() == View.VISIBLE)) {
@@ -18878,7 +18893,7 @@ public class MainActivity extends Activity {
     /** 把下载的视频无损封装成 MP4（HLS .ts / mkv / flv / mov 等 → 标准 mp4），输出到下载目录并进相册。 */
     private void convertVideoToMp4(String source, String name) {
         if (source == null || source.isEmpty()) return;
-        String label = name == null || name.isEmpty() ? new File(source).getName() : name;
+        final String label = name == null || name.isEmpty() ? new File(source).getName() : name;
         String lower = label.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) {
             Toast.makeText(this, "该视频已经是 MP4 格式", Toast.LENGTH_SHORT).show();
@@ -18894,11 +18909,12 @@ public class MainActivity extends Activity {
         }
         final File dir = mediaOutputDir();
         if (dir == null) {
-            Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
             if (mp4BatchTotal > 0) {
                 mp4BatchDone++;
                 mp4BatchFailedNames.add(label);
                 if (!mp4Queue.isEmpty()) runNextMp4InQueue(); else finishMp4Batch();
+            } else {
+                showMp4FailureInline(label, "下载目录不可用，无法保存转换后的视频");
             }
             return;
         }
@@ -18907,16 +18923,24 @@ public class MainActivity extends Activity {
         if (dot > 0) base = base.substring(0, dot);
         if (base.trim().isEmpty()) base = "视频";
         final File out = uniqueMediaFile(dir, base + ".mp4");
+        final String finalSource = source;
         convertingMp4 = true;
-        Toast.makeText(this, "正在转换为 MP4…", Toast.LENGTH_SHORT).show();
+        showMp4Progress(label);
         new Thread(() -> {
-            final int mode = MediaUtil.convertToMp4(getApplicationContext(), source, out.getAbsolutePath());
+            final int mode = MediaUtil.convertToMp4(getApplicationContext(), finalSource, out.getAbsolutePath(),
+                    (pct, stage) -> ui.post(() -> {
+                        if (isFinishing() || isDestroyed() || !convertingMp4) return;
+                        updateMp4Progress(pct, stage);
+                    }));
             ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 convertingMp4 = false;
                 if (mp4BatchTotal > 0) {
                     mp4BatchDone++;
                     if (mode > 0) {
                         mp4BatchOkNames.add(out.getName());
+                        mp4BatchOutFiles.add(out);
+                        mp4BatchSourceFiles.add(new File(finalSource));
                         rescanMediaPath(out.getAbsolutePath());
                         refreshStorage();
                         if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
@@ -18934,53 +18958,242 @@ public class MainActivity extends Activity {
                     rescanMediaPath(out.getAbsolutePath());
                     refreshStorage();
                     if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
-                    showMp4ConvertedDialog(source, label, out, mode);
+                    showMp4SingleResult(finalSource, out, mode);
                 } else {
-                    Toast.makeText(this, "转换失败：该视频编码无法无损封装为 MP4（可另存为 MP4 后重试）",
-                            Toast.LENGTH_LONG).show();
+                    showMp4FailureInline(label, "该视频编码无法无损封装为 MP4（可另存为 MP4 后重试）");
                 }
             });
         }, "vsp-to-mp4").start();
     }
 
-    private void showMp4ConvertedDialog(final String source, String label, final File out, int mode) {
-        if (isFinishing()) return;
+    private void ensureMp4Overlay() {
+        if (mp4Overlay != null) return;
+        ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+        View overlay = getLayoutInflater().inflate(R.layout.dialog_mp4_progress, decor, false);
+        applyThemeToTree(overlay);
+        mp4Overlay = overlay;
+        mp4ProgressGroup = overlay.findViewById(R.id.mp4_progress_group);
+        mp4ResultGroup = overlay.findViewById(R.id.mp4_result_group);
+        mp4ProgressRing = overlay.findViewById(R.id.mp4_progress_ring);
+        mp4ProgressTitle = overlay.findViewById(R.id.mp4_progress_title);
+        mp4ProgressFile = overlay.findViewById(R.id.mp4_progress_file);
+        mp4ProgressPercent = overlay.findViewById(R.id.mp4_progress_percent);
+        mp4ProgressStage = overlay.findViewById(R.id.mp4_progress_stage);
+        mp4ResultSheet = overlay.findViewById(R.id.mp4_result_sheet);
+        mp4ResultBadge = overlay.findViewById(R.id.mp4_result_badge);
+        mp4ResultTitle = overlay.findViewById(R.id.mp4_result_title);
+        mp4ResultDetail = overlay.findViewById(R.id.mp4_result_detail);
+        mp4ResultFailed = overlay.findViewById(R.id.mp4_result_failed);
+        mp4ResultDeleteCheck = overlay.findViewById(R.id.mp4_result_delete_check);
+        mp4ResultConfirm = overlay.findViewById(R.id.mp4_result_confirm);
+        if (mp4ProgressRing != null) mp4ProgressRing.setColors(P.accentInk, P.accentLine);
+        if (mp4ResultSheet != null) {
+            roundBg(mp4ResultSheet, P.accent, 16, false);
+            mp4ResultSheet.setTextColor(P.onAccent);
+        }
+        if (mp4ResultBadge != null) {
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setShape(GradientDrawable.OVAL);
+            badgeBg.setColor(P.bg);
+            badgeBg.setStroke(Math.max(2, dp(1)), P.accentInk);
+            mp4ResultBadge.setBackground(badgeBg);
+            mp4ResultBadge.setTextColor(P.accentInk);
+        }
+        if (mp4ResultDeleteCheck != null) {
+            mp4ResultDeleteCheck.setTextColor(P.text);
+            mp4ResultDeleteCheck.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{P.accent, P.dim}));
+        }
+        decor.addView(overlay);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyImmersive(true);
+    }
+
+    private void closeMp4Overlay() {
+        View overlay = mp4Overlay;
+        if (mp4ProgressRing != null) mp4ProgressRing.setIndeterminate(false);
+        mp4Overlay = null;
+        mp4ProgressGroup = null;
+        mp4ResultGroup = null;
+        mp4ProgressRing = null;
+        mp4ProgressTitle = null;
+        mp4ProgressFile = null;
+        mp4ProgressPercent = null;
+        mp4ProgressStage = null;
+        mp4ResultSheet = null;
+        mp4ResultBadge = null;
+        mp4ResultTitle = null;
+        mp4ResultDetail = null;
+        mp4ResultFailed = null;
+        mp4ResultDeleteCheck = null;
+        mp4ResultConfirm = null;
+        if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) overlay.getParent()).removeView(overlay);
+        }
+        try {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+        }
+        boolean keepImmersive = fullscreen || (lanFullscreen && lanControlling);
+        applyImmersive(keepImmersive);
+        if (root != null) ViewCompat.requestApplyInsets(root);
+    }
+
+    private void showMp4Progress(String label) {
+        ensureMp4Overlay();
+        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
+        mp4ProgressGroup.setVisibility(View.VISIBLE);
+        mp4ResultGroup.setVisibility(View.GONE);
+        int total = Math.max(1, mp4BatchTotal);
+        int done = Math.max(0, Math.min(mp4BatchDone, total));
+        int startPct = mp4BatchTotal > 1 ? Math.min(100, done * 100 / total) : 0;
+        mp4ProgressTitle.setText("已完成 (" + done + "/" + total + ")");
+        mp4ProgressFile.setText(label == null ? "" : label);
+        mp4ProgressPercent.setText(startPct + "%");
+        mp4ProgressStage.setText("正在准备…");
+        if (mp4ProgressRing != null) mp4ProgressRing.setProgress(startPct);
+    }
+
+    private void updateMp4Progress(int pct, String stage) {
+        if (mp4Overlay == null || mp4ProgressGroup == null || mp4ProgressGroup.getVisibility() != View.VISIBLE) return;
+        int total = mp4BatchTotal > 1 ? mp4BatchTotal : 1;
+        if (pct < 0) {
+            if (mp4ProgressRing != null) mp4ProgressRing.setIndeterminate(true);
+            mp4ProgressPercent.setText("…");
+        } else {
+            int shown;
+            if (total > 1) shown = Math.min(100, (mp4BatchDone * 100 + pct) / total);
+            else shown = Math.max(0, Math.min(100, pct));
+            if (mp4ProgressRing != null) mp4ProgressRing.setIndeterminate(false);
+            if (mp4ProgressRing != null) mp4ProgressRing.setProgress(shown);
+            mp4ProgressPercent.setText(shown + "%");
+        }
+        if (stage != null && !stage.isEmpty()) mp4ProgressStage.setText(stage);
+    }
+
+    /** 重置结果页的 mp4 图标与错误文案，准备展示成功结果。 */
+    private void resetMp4ResultVisuals() {
+        if (mp4ResultSheet != null) mp4ResultSheet.setText("MP4");
+        if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.VISIBLE);
+        if (mp4ResultFailed != null) {
+            mp4ResultFailed.setVisibility(View.GONE);
+            mp4ResultFailed.setText("");
+        }
+    }
+
+    /** 结果页底部：批量删除原文件勾选框（默认勾选，与参考图一致）+ 确认按钮；未勾选时确认只关闭页面。 */
+    private void showMp4ResultDeleteChoice(List<File> sources) {
+        final List<File> toDelete = new ArrayList<>();
+        if (sources != null) {
+            for (File f : sources) {
+                if (f != null && f.isFile() && !toDelete.contains(f)) toDelete.add(f);
+            }
+        }
+        if (mp4ResultDeleteCheck != null) {
+            if (toDelete.isEmpty()) {
+                mp4ResultDeleteCheck.setVisibility(View.GONE);
+                mp4ResultDeleteCheck.setChecked(false);
+            } else {
+                mp4ResultDeleteCheck.setVisibility(View.VISIBLE);
+                mp4ResultDeleteCheck.setChecked(true);
+                mp4ResultDeleteCheck.setText(toDelete.size() > 1 ? "批量删除原文件" : "删除原文件");
+            }
+        }
+        if (mp4ResultConfirm != null) {
+            mp4ResultConfirm.setText("确认");
+            mp4ResultConfirm.setOnClickListener(v -> {
+                boolean shouldDelete = mp4ResultDeleteCheck != null
+                        && mp4ResultDeleteCheck.getVisibility() == View.VISIBLE
+                        && mp4ResultDeleteCheck.isChecked();
+                if (shouldDelete && !toDelete.isEmpty()) deleteMp4Sources(toDelete);
+                closeMp4Overlay();
+            });
+        }
+    }
+
+    private void deleteMp4Sources(List<File> sources) {
+        int okCount = 0;
+        for (File f : sources) {
+            if (f != null && f.isFile() && moveToTrash(f, "")) {
+                okCount++;
+                forgetPlaybackKey(f.getAbsolutePath());
+            }
+        }
+        if (okCount > 0) {
+            refreshStorage();
+            if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+            renderRecentPlayedRow();
+        }
+        if (okCount > 0 && okCount == sources.size()) {
+            String msg = sources.size() == 1 ? "原文件已移入回收站"
+                    : "已将 " + okCount + " 个原文件移入回收站";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        } else if (okCount > 0) {
+            Toast.makeText(this, "已移入回收站 " + okCount + " 个，其余删除失败", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "删除原文件失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String summarizeMp4FailedNames(List<String> names) {
+        StringBuilder sb = new StringBuilder("失败：");
+        int shown = Math.min(3, names.size());
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) sb.append("、");
+            sb.append(names.get(i));
+        }
+        if (names.size() > shown) sb.append(" 等");
+        return sb.toString();
+    }
+
+    private void showMp4SingleResult(final String source, final File out, int mode) {
+        if (isFinishing() || isDestroyed()) return;
+        ensureMp4Overlay();
+        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
+        mp4ProgressGroup.setVisibility(View.GONE);
+        mp4ResultGroup.setVisibility(View.VISIBLE);
+        resetMp4ResultVisuals();
         File src = null;
         if (source != null && !source.startsWith("content://")) {
             File f = new File(source);
             if (f.isFile()) src = f;
         }
+        mp4ResultTitle.setText("MP4 转换完成");
         StringBuilder msg = new StringBuilder();
-        msg.append("已生成：").append(out.getName()).append("（")
+        msg.append("共转换 1 个文件\n已生成 ").append(out.getName()).append("（")
                 .append(humanSize(out.length())).append("）");
         if (mode == 2) {
             msg.append("\n原音频编码无法装入 MP4，已转为无声视频。");
         }
-        if (src != null) {
-            msg.append("\n原文件：").append(src.getName()).append("（")
-                    .append(humanSize(src.length())).append("）\n\n是否删除原文件？删除后会移入回收站，可在 存储管理 → 回收站 恢复。");
+        mp4ResultDetail.setText(msg.toString());
+        List<File> sources = new ArrayList<>();
+        if (src != null) sources.add(src);
+        showMp4ResultDeleteChoice(sources);
+    }
+
+    private void showMp4FailureInline(String label, String reason) {
+        if (isFinishing() || isDestroyed()) return;
+        ensureMp4Overlay();
+        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
+        mp4ProgressGroup.setVisibility(View.GONE);
+        mp4ResultGroup.setVisibility(View.VISIBLE);
+        if (mp4ResultSheet != null) mp4ResultSheet.setText("!");
+        if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.GONE);
+        mp4ResultTitle.setText("转换失败");
+        mp4ResultDetail.setText(label == null ? "" : label);
+        if (mp4ResultFailed != null) {
+            mp4ResultFailed.setText(reason == null ? "" : reason);
+            mp4ResultFailed.setVisibility(reason == null || reason.isEmpty() ? View.GONE : View.VISIBLE);
         }
-        final File original = src;
-        AlertDialog.Builder b = dialogBuilder()
-                .setTitle("已转换为 MP4")
-                .setMessage(msg.toString())
-                .setPositiveButton("播放新文件", (d, w) ->
-                        openPlayer(out.getAbsolutePath(), TYPE_VIDEO, out.getName(), true))
-                .setNegativeButton(src != null ? "保留原文件" : "关闭", null);
-        if (original != null) {
-            b.setNeutralButton("删除原文件", (d, w) -> {
-                boolean ok = moveToTrash(original, "");
-                if (ok) {
-                    forgetPlaybackKey(original.getAbsolutePath());
-                    refreshStorage();
-                    if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
-                    renderRecentPlayedRow();
-                }
-                Toast.makeText(this, ok ? "原文件已移入回收站" : "删除原文件失败",
-                        Toast.LENGTH_SHORT).show();
-            });
+        if (mp4ResultDeleteCheck != null) {
+            mp4ResultDeleteCheck.setVisibility(View.GONE);
+            mp4ResultDeleteCheck.setChecked(false);
         }
-        b.show();
+        if (mp4ResultConfirm != null) {
+            mp4ResultConfirm.setText("确认");
+            mp4ResultConfirm.setOnClickListener(v -> closeMp4Overlay());
+        }
     }
 
     private File mediaOutputDir() {
@@ -22285,22 +22498,17 @@ public class MainActivity extends Activity {
         mp4Queue.clear();
         mp4BatchOkNames.clear();
         mp4BatchFailedNames.clear();
+        mp4BatchSourceFiles.clear();
+        mp4BatchOutFiles.clear();
         mp4BatchDone = 0;
         mp4BatchTotal = picked.size();
         mp4Queue.addAll(picked);
-        if (mp4BatchTotal > 1) {
-            Toast.makeText(this, "开始转换 " + mp4BatchTotal + " 个视频", Toast.LENGTH_SHORT).show();
-        }
         runNextMp4InQueue();
     }
 
     private void runNextMp4InQueue() {
         if (convertingMp4 || mp4Queue.isEmpty()) return;
         File next = mp4Queue.remove(0);
-        if (mp4BatchTotal > 1) {
-            Toast.makeText(this, "正在转换 " + (mp4BatchDone + 1) + "/" + mp4BatchTotal
-                    + "：" + next.getName(), Toast.LENGTH_SHORT).show();
-        }
         convertVideoToMp4(next.getAbsolutePath(), next.getName());
     }
 
@@ -22308,36 +22516,60 @@ public class MainActivity extends Activity {
         int total = mp4BatchTotal;
         List<String> okNames = new ArrayList<>(mp4BatchOkNames);
         List<String> failedNames = new ArrayList<>(mp4BatchFailedNames);
+        List<File> outFiles = new ArrayList<>(mp4BatchOutFiles);
+        List<File> sources = new ArrayList<>(mp4BatchSourceFiles);
         mp4Queue.clear();
         mp4BatchTotal = 0;
         mp4BatchDone = 0;
         mp4BatchOkNames.clear();
         mp4BatchFailedNames.clear();
+        mp4BatchOutFiles.clear();
+        mp4BatchSourceFiles.clear();
         if (isFinishing() || isDestroyed()) return;
         if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
-        StringBuilder msg = new StringBuilder();
-        msg.append("成功 ").append(okNames.size()).append(" 个");
-        if (total > 1) msg.append(" / 共 ").append(total).append(" 个");
-        if (!failedNames.isEmpty()) {
-            msg.append("\n失败 ").append(failedNames.size()).append(" 个：");
-            int shown = Math.min(5, failedNames.size());
-            for (int i = 0; i < shown; i++) {
-                if (i > 0) msg.append("、");
-                msg.append(failedNames.get(i));
+        ensureMp4Overlay();
+        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
+        mp4ProgressGroup.setVisibility(View.GONE);
+        mp4ResultGroup.setVisibility(View.VISIBLE);
+        if (okNames.isEmpty()) {
+            if (mp4ResultSheet != null) mp4ResultSheet.setText("!");
+            if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.GONE);
+            mp4ResultTitle.setText("转换失败");
+            mp4ResultDetail.setText(total > 0 ? "共 " + total + " 个文件均未能转换" : "未能转换文件");
+            if (mp4ResultFailed != null) {
+                if (!failedNames.isEmpty()) {
+                    mp4ResultFailed.setText(summarizeMp4FailedNames(failedNames));
+                    mp4ResultFailed.setVisibility(View.VISIBLE);
+                } else {
+                    mp4ResultFailed.setVisibility(View.GONE);
+                }
             }
-            if (failedNames.size() > shown) msg.append(" 等");
+            if (mp4ResultDeleteCheck != null) {
+                mp4ResultDeleteCheck.setVisibility(View.GONE);
+                mp4ResultDeleteCheck.setChecked(false);
+            }
+            if (mp4ResultConfirm != null) {
+                mp4ResultConfirm.setText("确认");
+                mp4ResultConfirm.setOnClickListener(v -> closeMp4Overlay());
+            }
+            return;
         }
-        if (failedNames.isEmpty() && okNames.size() == 1) {
-            msg.append("\n").append(okNames.get(0));
+        resetMp4ResultVisuals();
+        mp4ResultTitle.setText("MP4 转换完成");
+        StringBuilder msg = new StringBuilder();
+        msg.append("共转换 ").append(okNames.size()).append(" 个文件");
+        if (!failedNames.isEmpty()) msg.append("，失败 ").append(failedNames.size()).append(" 个");
+        if (outFiles.size() == 1) {
+            File only = outFiles.get(0);
+            msg.append("\n").append(only.getName()).append("（")
+                    .append(humanSize(only.length())).append("）");
         }
-        dialogBuilder()
-                .setTitle("转换为 MP4")
-                .setMessage(msg.toString())
-                .setPositiveButton("查看文件", (d, w) -> {
-                    if (currentPage != PAGE_FILES) switchPage(PAGE_FILES);
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        mp4ResultDetail.setText(msg.toString());
+        if (!failedNames.isEmpty() && mp4ResultFailed != null) {
+            mp4ResultFailed.setText(summarizeMp4FailedNames(failedNames));
+            mp4ResultFailed.setVisibility(View.VISIBLE);
+        }
+        showMp4ResultDeleteChoice(sources);
     }
 
     private void deleteSelectedFiles() {
@@ -22884,7 +23116,8 @@ public class MainActivity extends Activity {
 
         @Override
         public VH onCreateViewHolder(ViewGroup p, int t) {
-            return new VH(getLayoutInflater().inflate(R.layout.item_task, p, false));
+            int layout = activeMode ? R.layout.item_downloading : R.layout.item_task;
+            return new VH(getLayoutInflater().inflate(layout, p, false));
         }
 
         @Override
@@ -22937,54 +23170,44 @@ public class MainActivity extends Activity {
                 boolean failed = "error".equals(status);
                 boolean realSpeed = speed.endsWith("/s");
 
-                // 下载中的封面用参考图同款浅紫占位 + 居中播放图标 + 右上「边下边播」角标
-                h.thumb.setVisibility(View.INVISIBLE);
-                h.placeholderPlay.setVisibility(View.VISIBLE);
-                h.placeholderPlay.setColorFilter(darkMode ? 0xFF8E97C8 : 0xFF8E97C8);
-                roundBg(h.thumbBox, darkMode ? 0xFF2B2F49 : 0xFFE6EAFF, 12, false);
-                h.live.setVisibility(View.VISIBLE);
-                h.live.setText(failed ? "下载失败" : paused ? "已暂停" : "下载中");
-                h.live.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                        failed ? 0xFFF04744 : paused ? 0xFF8B909A : 0xFF2F7BF6));
-                h.newBadge.setVisibility(View.GONE);
-                h.dur.setVisibility(View.GONE);
-
-                h.activeControls.setVisibility(View.VISIBLE);
-                h.metaRow.setVisibility(View.GONE);
-                h.activeMeta.setVisibility(View.VISIBLE);
-                h.progress.setProgress(pct);
-                if (h.percent != null) {
-                    h.percent.setVisibility(View.VISIBLE);
-                    h.percent.setText(pct + "%");
+                // 下载中条目按参考图：左侧淡紫圆角方形占位（文件夹 + 数量），右侧标题 / 文件名 / 细进度条 / 状态
+                h.title.setText(failed ? "下载失败" : "正在缓存");
+                h.thumb.setVisibility(View.VISIBLE);
+                h.thumb.setImageResource(R.drawable.ic_folder);
+                h.thumb.setColorFilter(darkMode ? 0xFFAEB7EC : 0xFF9AA6E8);
+                roundBg(h.thumbBox, darkMode ? 0xFF2B2F49 : 0xFFE6EAFF, 16, false);
+                if (h.live != null) {
+                    h.live.setVisibility(View.VISIBLE);
+                    h.live.setText(isAudioFile(fn) ? "1个音频" : isImageFile(fn) ? "1张图片" : "1个视频");
+                    h.live.setTextColor(darkMode ? 0xFFAEB7EC : 0xFF7D89D6);
                 }
-                h.pause.setText(failed ? "重试" : paused ? "继续" : "暂停");
-                h.pause.setOnClickListener(v -> {
-                    if (choosing) toggleSelect(tid);
-                    else if (failed) retryTask(tid);
-                    else togglePause(tid, status);
-                });
-                final String sourceUrl = t.optString("url", "");
-                h.link.setOnClickListener(v -> copyTextToClipboard(sourceUrl, "已复制下载链接"));
-
-                StringBuilder meta = new StringBuilder();
-                String sizePart;
+                h.activeMeta.setText(fn.isEmpty() ? title : fn);
+                h.activeMeta.setVisibility(View.VISIBLE);
+                h.status.setVisibility(View.VISIBLE);
+                String statusLine;
                 if (failed) {
                     String err = t.optString("error", "");
-                    meta.append(err.isEmpty() ? "下载失败" : "下载失败：" + err);
+                    statusLine = err.isEmpty() ? "下载失败" : "下载失败：" + err;
                 } else if (paused) {
-                    if (done > 0 && total > 0) sizePart = compactSize(done) + "/" + compactSize(total);
-                    else if (done > 0) sizePart = compactSize(done) + "/未知";
-                    else sizePart = "0B/未知";
-                    meta.append("已暂停 ").append(sizePart);
+                    statusLine = "已暂停 · " + pct + "%";
+                } else if (realSpeed) {
+                    statusLine = speed + " · " + pct + "%";
+                } else if (!speed.isEmpty()) {
+                    statusLine = speed + " · " + pct + "%";
                 } else {
-                    if (total > 0) sizePart = compactSize(done) + "/" + compactSize(total);
-                    else if (done > 0) sizePart = compactSize(done) + "/未知";
-                    else sizePart = "连接中…";
-                    meta.append(sizePart);
-                    if (realSpeed) meta.append(" ").append(speed);
-                    else if (!speed.isEmpty()) meta.append(" · ").append(speed);
+                    statusLine = pct + "%";
                 }
-                h.activeMeta.setText(meta.toString());
+                h.status.setText(statusLine);
+                h.status.setTextColor(failed ? 0xFFF04744 : P.dim);
+                h.progress.setProgress(pct);
+                h.progress.setProgressTintList(ColorStateList.valueOf(darkMode ? 0xFF5B8DEF : 0xFF2F7BF6));
+                h.progress.setProgressBackgroundTintList(ColorStateList.valueOf(darkMode ? 0xFF32364A : 0xFFDDE3F7));
+                final String sourceUrl = t.optString("url", "");
+                if (h.link != null) {
+                    h.link.setVisibility(View.VISIBLE);
+                    h.link.setColorFilter(P.dim);
+                    h.link.setOnClickListener(v -> copyTextToClipboard(sourceUrl, "已复制下载链接"));
+                }
             } else {
                 File df = downloadedFileOf(fn);
                 boolean hasFile = df != null && df.isFile();
@@ -23041,13 +23264,9 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (activeMode) {
-                    if ("error".equals(status)) {
-                        Toast.makeText(MainActivity.this, "下载失败，点右侧「重试」重新下载", Toast.LENGTH_SHORT).show();
-                    } else if ("paused".equals(status)) {
-                        Toast.makeText(MainActivity.this, "已暂停，继续下载完成后可播放", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(MainActivity.this, "下载中，完成后可在这里点击播放", Toast.LENGTH_SHORT).show();
-                    }
+                    // 参考图样式不再摆暂停药丸：点整行暂停 / 继续，失败项点击重试
+                    if ("error".equals(status)) retryTask(tid);
+                    else togglePause(tid, status);
                     return;
                 }
                 if ("done".equals(status)) {
