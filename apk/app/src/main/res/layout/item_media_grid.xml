@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 本机媒体网格单元：纯缩略图正方形，间距由 padding 控制，缩放列数时等比变化 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="3dp">
+
+    <com.vsp.app.RatioFrameLayout
+        android:id="@+id/grid_thumb_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:tag="thumb">
+
+        <ImageView
+            android:id="@+id/grid_thumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="媒体缩略图" />
+
+        <ImageView
+            android:id="@+id/grid_type"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="5dp"
+            android:padding="3dp"
+            android:src="@drawable/ic_video"
+            android:background="#8a000000"
+            android:scaleType="fitCenter"
+            android:contentDescription="类型" />
+
+        <TextView
+            android:id="@+id/grid_dur"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="5dp"
+            android:background="#99000000"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp"
+            android:textColor="#FFFFFF"
+            android:textSize="9sp"
+            android:visibility="gone" />
+    </com.vsp.app.RatioFrameLayout>
+</LinearLayout>

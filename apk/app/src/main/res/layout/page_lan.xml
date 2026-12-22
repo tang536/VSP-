@@ -74,6 +74,17 @@
                         android:tag="text"
                         android:textSize="14sp"
                         android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/btn_lan_refresh"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:src="@drawable/ic_refresh"
+                        android:tag="accent_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="6dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="刷新设备" />
                 </LinearLayout>
 
                 <LinearLayout

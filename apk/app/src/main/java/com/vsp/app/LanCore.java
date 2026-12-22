@@ -419,7 +419,6 @@ public final class LanCore {
                 if (dev != null) pool.execute(() -> stopControl(dev, stopCid));
             }
         };
-        status("正在发现附近设备…");
     }
 
     public void stop() {

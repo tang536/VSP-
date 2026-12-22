@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -108,7 +108,7 @@
         </FrameLayout>
     </LinearLayout>
 
-    <!-- 分类切换 + 右侧概览：统计跟着筛选行同一行，不再单独占一行 -->
+    <!-- 分类切换 + 右侧缩略图缩放 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -172,77 +172,33 @@
                 android:paddingEnd="12dp" />
         </LinearLayout>
 
-        <!-- 概览：始终统计全部扫描结果，切分类时也能看到各类数量 -->
-        <TextView
-            android:id="@+id/local_summary"
+        <View
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:paddingStart="8dp"
-            android:maxLines="2"
-            android:gravity="end"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <!-- 分组切换：音频标签 / 文件夹；只在有媒体时显示 -->
-    <LinearLayout
-        android:id="@+id/local_groups"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="14dp"
-        android:layout_marginTop="8dp"
-        android:background="#f1f1ee"
-        android:orientation="horizontal"
-        android:padding="3dp"
-        android:tag="segmented"
-        android:visibility="gone">
+            android:layout_height="1dp"
+            android:layout_weight="1" />
         <TextView
-            android:id="@+id/local_group_none"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
+            android:id="@+id/local_zoom_out"
+            android:layout_width="34dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:tag="local_group_tab"
-            android:text="不分组"
-            android:textColor="#75756f"
-            android:textSize="12sp" />
+            android:text="−"
+            android:textColor="#1c1c1a"
+            android:tag="soft_btn"
+            android:textSize="17sp"
+            android:includeFontPadding="false"
+            android:contentDescription="缩小缩略图" />
         <TextView
-            android:id="@+id/local_group_folder"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
+            android:id="@+id/local_zoom_in"
+            android:layout_width="34dp"
+            android:layout_height="32dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:tag="local_group_tab"
-            android:text="文件夹"
-            android:textColor="#75756f"
-            android:textSize="12sp" />
-        <TextView
-            android:id="@+id/local_group_album"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:tag="local_group_tab"
-            android:text="专辑"
-            android:textColor="#75756f"
-            android:textSize="12sp" />
-        <TextView
-            android:id="@+id/local_group_artist"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:tag="local_group_tab"
-            android:text="艺术家"
-            android:textColor="#75756f"
-            android:textSize="12sp" />
+            android:text="＋"
+            android:textColor="#1c1c1a"
+            android:tag="soft_btn"
+            android:textSize="15sp"
+            android:includeFontPadding="false"
+            android:contentDescription="放大缩略图" />
     </LinearLayout>
 
     <FrameLayout

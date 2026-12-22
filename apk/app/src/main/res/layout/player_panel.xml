@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- 全 app 唯一的观看层，对齐系统相册 / 系统播放器：
      纯黑底、细线白图标；顶部返回 + 文件名；底部横向进度条 + 控制行。
      视频直接进完整播放器，不再保留「竖屏预览 + 全屏播放」那一行。
@@ -43,13 +43,13 @@
 
             <ImageView
                 android:id="@+id/player_audio_cover"
-                android:layout_width="132dp"
-                android:layout_height="132dp"
+                android:layout_width="148dp"
+                android:layout_height="148dp"
                 android:src="@drawable/ic_music"
                 android:tag="overlay_icon"
                 android:scaleType="fitCenter"
-                android:padding="30dp"
-                android:background="#141414" />
+                android:padding="36dp"
+                android:background="@drawable/player_deck_bg" />
 
             <TextView
                 android:id="@+id/player_audio_title"
@@ -92,15 +92,19 @@
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginStart="28dp"
         android:layout_marginEnd="28dp"
-        android:layout_marginBottom="118dp"
+        android:layout_marginBottom="154dp"
         android:maxWidth="620dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
-        android:background="#A6000000"
+        android:paddingStart="15dp"
+        android:paddingEnd="15dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:background="@drawable/player_subtitle_bg"
         android:textColor="#FFFFFF"
         android:textSize="15sp"
+        android:textStyle="bold"
+        android:shadowColor="#B3000000"
+        android:shadowDy="1"
+        android:shadowRadius="4"
         android:lineSpacingExtra="2dp"
         android:gravity="center"
         android:maxLines="4"
@@ -226,209 +230,233 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:orientation="vertical"
-            android:background="@drawable/scrim_bottom"
-            android:paddingTop="26dp">
+            android:background="@drawable/player_scrim_bottom"
+            android:paddingTop="18dp">
 
-            <!-- 横向进度：当前时间 / 滑杆 / 总时长（系统播放器就是这一行） -->
+            <!-- 底部悬浮控制台：进度 + 控制行收进一张圆角玻璃卡片 -->
             <LinearLayout
-                android:id="@+id/player_seek_wrap"
+                android:id="@+id/player_deck"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
+                android:layout_marginStart="14dp"
+                android:layout_marginEnd="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/player_deck_bg"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:elevation="6dp">
 
-                <TextView
-                    android:id="@+id/player_time"
-                    android:layout_width="44dp"
+                <!-- 横向进度：当前时间 / 滑杆 / 总时长 -->
+                <LinearLayout
+                    android:id="@+id/player_seek_wrap"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="00:00"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="11sp"
-                    android:gravity="center_vertical|start" />
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp">
 
-                <SeekBar
-                    android:id="@+id/player_audio_seek"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:maxHeight="2dp"
-                    android:minHeight="2dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="14dp"
-                    android:progressDrawable="@drawable/seek_line"
-                    android:thumb="@drawable/seek_thumb" />
+                    <TextView
+                        android:id="@+id/player_time"
+                        android:layout_width="46dp"
+                        android:layout_height="wrap_content"
+                        android:text="00:00"
+                        android:textColor="#FFFFFF"
+                        android:tag="overlay_text"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center_vertical|start" />
 
-                <TextView
-                    android:id="@+id/player_duration"
-                    android:layout_width="44dp"
+                    <SeekBar
+                        android:id="@+id/player_audio_seek"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginEnd="6dp"
+                        android:maxHeight="3dp"
+                        android:minHeight="3dp"
+                        android:paddingTop="16dp"
+                        android:paddingBottom="16dp"
+                        android:progressDrawable="@drawable/player_seek_line"
+                        android:thumb="@drawable/player_seek_thumb"
+                        android:splitTrack="false" />
+
+                    <TextView
+                        android:id="@+id/player_duration"
+                        android:layout_width="46dp"
+                        android:layout_height="wrap_content"
+                        android:text="00:00"
+                        android:textColor="#B8B8BE"
+                        android:tag="dim"
+                        android:textSize="11sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center_vertical|end" />
+                </LinearLayout>
+
+                <!-- 控制行：播放 / 倍速 / 章节 / 片段 / 音轨 / 字幕 ... 下载 / 音量 / 画中画 / 横竖屏 -->
+                <LinearLayout
+                    android:id="@+id/player_ctrl_row"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="00:00"
-                    android:textColor="#A8A8A8"
-                    android:tag="dim"
-                    android:textSize="11sp"
-                    android:gravity="center_vertical|end" />
-            </LinearLayout>
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="2dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="2dp">
 
-            <!-- 控制行：播放 / 倍速 / 音量 / 横竖屏 -->
-            <LinearLayout
-                android:id="@+id/player_ctrl_row"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:paddingTop="4dp"
-                android:paddingBottom="14dp">
+                    <ImageButton
+                        android:id="@+id/player_audio_toggle"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:layout_marginEnd="8dp"
+                        android:src="@drawable/ic_play"
+                        android:tag="overlay_play"
+                        android:scaleType="fitCenter"
+                        android:padding="13dp"
+                        android:background="@drawable/player_deck_bg"
+                        android:contentDescription="播放或暂停" />
 
-                <ImageButton
-                    android:id="@+id/player_audio_toggle"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_play"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="9dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="播放或暂停" />
+                    <TextView
+                        android:id="@+id/btn_speed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:minWidth="52dp"
+                        android:gravity="center"
+                        android:text="1.0x"
+                        android:textColor="#FFFFFF"
+                        android:tag="overlay_text"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:includeFontPadding="false"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp" />
 
-                <TextView
-                    android:id="@+id/btn_speed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:gravity="center"
-                    android:text="1.0x"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="12sp"
-                    android:layout_marginStart="6dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp" />
+                    <!-- 章节：仅当页面提供章节信息时出现，点选后跳转 -->
+                    <TextView
+                        android:id="@+id/player_chapters"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="章节"
+                        android:textColor="#FFFFFF"
+                        android:tag="overlay_text"
+                        android:textSize="12sp"
+                        android:includeFontPadding="false"
+                        android:layout_marginStart="8dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:visibility="gone" />
 
-                <!-- 章节：仅当页面提供章节信息时出现，点选后跳转 -->
-                <TextView
-                    android:id="@+id/player_chapters"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:gravity="center"
-                    android:text="章节"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="12sp"
-                    android:layout_marginStart="4dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:visibility="gone" />
+                    <!-- 片段：任意区间裁剪 / 按章节拆分（本地直接导出，网络走下载队列） -->
+                    <TextView
+                        android:id="@+id/player_clip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="片段"
+                        android:textColor="#FFFFFF"
+                        android:tag="overlay_text"
+                        android:textSize="12sp"
+                        android:includeFontPadding="false"
+                        android:layout_marginStart="8dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:visibility="gone" />
 
-                <!-- 片段：任意区间裁剪 / 按章节拆分（本地直接导出，网络走下载队列） -->
-                <TextView
-                    android:id="@+id/player_clip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:gravity="center"
-                    android:text="片段"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="12sp"
-                    android:layout_marginStart="2dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:visibility="gone" />
+                    <!-- 音轨：仅当检测到多条音轨时出现 -->
+                    <TextView
+                        android:id="@+id/player_audio_track"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="音轨"
+                        android:textColor="#FFFFFF"
+                        android:tag="overlay_text"
+                        android:textSize="12sp"
+                        android:includeFontPadding="false"
+                        android:layout_marginStart="8dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:visibility="gone" />
 
-                <!-- 音轨：仅当检测到多条音轨时出现 -->
-                <TextView
-                    android:id="@+id/player_audio_track"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:gravity="center"
-                    android:text="音轨"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="12sp"
-                    android:layout_marginStart="2dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:visibility="gone" />
+                    <!-- 字幕：自动匹配同目录字幕，也可以手动选文件 -->
+                    <ImageView
+                        android:id="@+id/player_subtitle"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="8dp"
+                        android:src="@drawable/ic_subtitle"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="9dp"
+                        android:contentDescription="字幕"
+                        android:visibility="gone" />
 
-                <!-- 字幕：自动匹配同目录字幕，也可以手动选文件 -->
-                <ImageView
-                    android:id="@+id/player_subtitle"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_subtitle"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="11dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="字幕"
-                    android:visibility="gone" />
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
 
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                    <!-- 下载：仅网络来源（解析预览 / 浏览器打开）显示，点了直接加入下载队列 -->
+                    <ImageView
+                        android:id="@+id/player_download"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:src="@drawable/ic_download"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="9dp"
+                        android:contentDescription="下载"
+                        android:visibility="gone" />
 
-                <!-- 下载：仅网络来源（解析预览 / 浏览器打开）显示，点了直接加入下载队列 -->
-                <ImageView
-                    android:id="@+id/player_download"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_download"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="11dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="下载"
-                    android:visibility="gone" />
+                    <!-- 音量：只显示图标，点一下在图标上方展开竖排滑杆 -->
+                    <ImageView
+                        android:id="@+id/player_volume_icon"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:src="@drawable/ic_volume"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="9dp"
+                        android:contentDescription="音量" />
 
-                <!-- 音量：只显示图标，点一下在图标上方展开竖排滑杆 -->
-                <ImageView
-                    android:id="@+id/player_volume_icon"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_volume"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="11dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="音量" />
+                    <!-- 画中画：把正在播放的视频缩成系统小窗 -->
+                    <ImageView
+                        android:id="@+id/player_pip"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:src="@drawable/ic_pip"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="9dp"
+                        android:contentDescription="画中画" />
 
-                <!-- 横竖屏切换：点一下在横屏播放 / 竖屏播放之间切换 -->
-                <ImageView
-                    android:id="@+id/player_orient"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_rotate"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="11dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="横屏播放" />
+                    <!-- 横竖屏切换：点一下在横屏播放 / 竖屏播放之间切换 -->
+                    <ImageView
+                        android:id="@+id/player_orient"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:src="@drawable/ic_rotate"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="9dp"
+                        android:contentDescription="横屏播放" />
 
-                <!-- 画中画：把正在播放的视频缩成系统小窗 -->
-                <ImageView
-                    android:id="@+id/player_pip"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:src="@drawable/ic_pip"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="11dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="画中画" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 顶部：细线返回 + 文件名（系统相册顶部栏的写法） -->
+    <!-- 顶部：圆形返回 + 单行标题 + 圆形队列 / 睡眠定时 -->
     <LinearLayout
         android:id="@+id/player_header"
         android:layout_width="match_parent"
@@ -436,116 +464,84 @@
         android:layout_gravity="top"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="4dp"
-        android:paddingEnd="16dp"
+        android:background="@drawable/player_scrim_top"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
         android:paddingTop="12dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="12dp">
 
         <ImageButton
             android:id="@+id/player_close"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_arrow_left"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:padding="9dp"
+            android:background="@drawable/btn_pill"
             android:contentDescription="退出观看" />
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/player_title"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="6dp"
-            android:orientation="vertical">
-
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <TextView
-                    android:id="@+id/player_title"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingEnd="22dp"
-                    android:textColor="#FFFFFF"
-                    android:tag="overlay_text"
-                    android:textSize="14sp"
-                    android:singleLine="true"
-                    android:ellipsize="end" />
-
-                <!-- 覆盖在标题末尾省略号上的一层：只有真的截断时才出现，
-                     点它看完整文件名，不再额外画第二个省略号 -->
-                <View
-                    android:id="@+id/player_title_more"
-                    android:layout_width="40dp"
-                    android:layout_height="32dp"
-                    android:layout_gravity="end|center_vertical"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="查看完整文件名"
-                    android:visibility="gone" />
-            </FrameLayout>
-
-            <!-- 分辨率 / 体积只在「信息」里显示，顶部保持一行文件名 -->
-            <TextView
-                android:id="@+id/player_sub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:textColor="#A8A8A8"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:visibility="gone" />
-        </LinearLayout>
-
-        <!-- 投屏：搜索局域网 DLNA / UPnP MediaRenderer，把当前媒体推送过去 -->
-        <ImageButton
-            android:id="@+id/player_cast"
-            android:layout_width="38dp"
             android:layout_height="44dp"
-            android:src="@drawable/ic_cast"
-            android:tag="overlay_icon"
-            android:scaleType="fitCenter"
-            android:padding="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="投屏" />
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="10dp"
+            android:gravity="center_vertical"
+            android:textColor="#FFFFFF"
+            android:tag="overlay_text"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:fontFamily="sans-serif-medium"
+            android:shadowColor="#99000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="5"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:clickable="true"
+            android:focusable="true" />
 
         <!-- 播放队列：上一条 / 下一条、顺序 / 列表循环 / 单集循环 -->
         <ImageButton
             android:id="@+id/player_queue"
-            android:layout_width="38dp"
-            android:layout_height="44dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
             android:src="@drawable/ic_queue"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:padding="9dp"
+            android:background="@drawable/btn_pill"
             android:contentDescription="播放队列" />
 
-        <!-- 睡眠定时：15 / 30 / 60 / 90 分钟或播完当前停止 -->
+        <!-- 睡眠定时：自定义分钟数或播完当前停止 -->
         <ImageButton
             android:id="@+id/player_sleep"
-            android:layout_width="38dp"
-            android:layout_height="44dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
             android:src="@drawable/ic_timer"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:padding="9dp"
+            android:background="@drawable/btn_pill"
             android:contentDescription="睡眠定时" />
 
-        <TextView
-            android:id="@+id/player_kind"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:textColor="#FFFFFF"
-            android:tag="overlay_text"
-            android:textSize="11sp"
-            android:text="视频" />
     </LinearLayout>
+
+    <!-- 保留字段供信息弹窗使用，不再在右上角展示文件类型 -->
+    <TextView
+        android:id="@+id/player_kind"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone" />
+    <TextView
+        android:id="@+id/player_sub"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone" />
 
     <!-- 图片模式：底部缩略图条 + 操作行（对照系统相册看图界面） -->
     <LinearLayout

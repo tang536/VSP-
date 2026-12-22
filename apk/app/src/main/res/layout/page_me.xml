@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- 我的：头像 + 工具入口；设置收进右上角齿轮 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -150,41 +150,6 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:text="本机媒体"
-                        android:textColor="#1c1c1a"
-                        android:tag="text"
-                        android:textSize="15sp"
-                        android:layout_marginStart="12dp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="›"
-                        android:textColor="#8b8b85"
-                        android:tag="dim"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/row_privacy"
-                    android:layout_width="match_parent"
-                    android:layout_height="56dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_privacy"
-                        android:tag="icon"
-                        android:scaleType="fitCenter" />
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="隐私空间"
                         android:textColor="#1c1c1a"
                         android:tag="text"
                         android:textSize="15sp"

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- 订阅更新 / 定时下载管理页：从「我的」进入，自带返回栏，与下载队列同级的子页面 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -60,19 +60,6 @@
             android:clickable="true"
             android:focusable="true" />
     </FrameLayout>
-
-    <TextView
-        android:id="@+id/auto_count"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="2dp"
-        android:text=""
-        android:textColor="#8b909a"
-        android:tag="dim"
-        android:textSize="11sp" />
 
     <ScrollView
         android:layout_width="match_parent"
