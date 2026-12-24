@@ -1,9 +1,9 @@
 {
-  "version": "1.9.0",
-  "versionCode": 11900,
-  "apk": "dist/VSP-Parse-v1.9.0.apk",
-  "size": 18158020,
-  "sha256": "639b91284c0e74c34478a27648b73f6a87668a323aedd0b6cc06a595cb2c1545",
+  "version": "1.9.1",
+  "versionCode": 11901,
+  "apk": "dist/VSP-Parse-v1.9.1.apk",
+  "size": 18164448,
+  "sha256": "69f5aaea441281f3cc1389e6834b92eab959135d5ac34d144e890b6d4c5d8e15",
   "date": "2026-12-24",
-  "notes": "v1.9.0\n\n- chore(sync): mirror GitHub main @f116c3a: update version.json\n- feat(android): 播放控制栏定稿 1.9.0（音量单键浮层/长按1x-5x临时倍速/横滑拖进度/锁定键对齐控制条）\n- chore(sync): mirror GitHub main @41554e5: update apk/dist/latest.json\n- chore(release): publish Android v1.8.16 index\n- fix(android): 清掉 lint 报错（BiometricPrompt API 级别、StringBuilder.isEmpty、getSystemService 常量），CI 恢复绿灯"
+  "notes": "- 文件页底栏固定「删除 / 移动到 / 重命名 / 更多」，重命名仅单选可用\n- 「更多」新增分享原网页链接、查看详情、打开原网页；详情页展示文件名、类型、大小、下载日期、下载链接与所在目录\n- 去水印改为自动识别水印区域，不再让用户选择位置\n- 主题与应用图标合并为一个入口\n- 修复解析页视频 / 音频 / 图片跨 tab 串选\n- 应用锁移除密码摘要提示，进场动画改为解锁后播放\n- 解析历史「只看收藏」去掉星号，解析封面改用 720 poster\n- 互传刷新增加旋转与 Toast 反馈；补齐 WebView 渲染与媒体设置\n- 全局弹窗标题居中，多选顶栏改为计数在左、全选 / 取消在右"
 }
