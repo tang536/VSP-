@@ -693,6 +693,8 @@ public class MainActivity extends Activity {
     private TextView playerSubtitleText;
     private ImageView playerSubtitleBtn;
     private TextView playerChaptersBtn, playerAudioTrackBtn, playerClipBtn;
+    private ImageView playerLockBtn;
+    private boolean watchLocked;
     /** 当前视频的章节（[开始秒, 标题]）与可选音轨（[formatId, 标签]） */
     private List<String[]> watchChapters = Collections.emptyList();
     private List<String[]> watchAudioTracks = Collections.emptyList();
@@ -12051,6 +12053,8 @@ public class MainActivity extends Activity {
         });
         playerMoreBtn = playerPanel.findViewById(R.id.player_more);
         if (playerMoreBtn != null) playerMoreBtn.setOnClickListener(v -> showWatchMoreMenu());
+        playerLockBtn = playerPanel.findViewById(R.id.player_lock);
+        if (playerLockBtn != null) playerLockBtn.setOnClickListener(v -> toggleWatchLock());
         playerAbBadge = playerPanel.findViewById(R.id.player_ab_badge);
         if (playerAbBadge != null) playerAbBadge.setOnClickListener(v -> showAbRepeatDialog());
         updateAbRepeatBadge();
@@ -21912,8 +21916,27 @@ public class MainActivity extends Activity {
     }
 
     /** 点画面：图片切换相册 chrome；视频 / 音频只展开或收起播放控制条（以及侧边播放列表）。 */
+    /** 左侧锁定键：锁定后画面不响应点击，只有这颗锁能解（对标 vivo 播放器的锁屏键） */
+    private void toggleWatchLock() {
+        watchLocked = !watchLocked;
+        if (playerLockBtn != null) {
+            playerLockBtn.setImageResource(watchLocked ? R.drawable.ic_unlock : R.drawable.ic_lock);
+            playerLockBtn.setAlpha(watchLocked ? 0.6f : 0.85f);
+            playerLockBtn.setVisibility(View.VISIBLE);
+        }
+        if (watchLocked) {
+            hidePlayerOverlay();
+            Toast.makeText(this, "屏幕已锁定，点左侧的锁解开", Toast.LENGTH_SHORT).show();
+        } else {
+            showPlayerOverlay();
+        }
+    }
     private void toggleWatchChrome() {
         if (playerType == TYPE_IMAGE) return;
+        if (watchLocked) {
+            Toast.makeText(this, "屏幕已锁定，点左侧的锁解开", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (queueDrawerOpen) {
             closeQueueDrawer(true);
             return;
@@ -21927,6 +21950,10 @@ public class MainActivity extends Activity {
 
     private void showPlayerOverlay() {
         if (playerOverlay == null) return;
+        if (watchLocked) {
+            if (playerLockBtn != null) playerLockBtn.setVisibility(View.VISIBLE);
+            return;
+        }
         if (playerType == TYPE_IMAGE) {
             showImageChrome();
             return;
@@ -21938,6 +21965,7 @@ public class MainActivity extends Activity {
         }
         playerOverlay.setVisibility(View.VISIBLE);
         setHeaderVisible(true);
+        if (playerLockBtn != null && playerType != TYPE_IMAGE) playerLockBtn.setVisibility(View.VISIBLE);
         // 控制条展开时让出下方的「全屏播放」那一行，避免两块叠在一起
         setInlineBarVisible(false);
         ui.removeCallbacks(hideOverlay);
@@ -21953,6 +21981,9 @@ public class MainActivity extends Activity {
             playerImgBar.setVisibility(View.GONE);
         }
         setHeaderVisible(false);
+        if (playerLockBtn != null) {
+            playerLockBtn.setVisibility(watchLocked ? View.VISIBLE : View.GONE);
+        }
         // 预览态收起控制条后，把全屏播放按钮放回来；相册模式下不显示，避免压住缩略图
         setInlineBarVisible(playerType == TYPE_VIDEO && !playerFull && !isGalleryWatch());
     }
@@ -22347,6 +22378,8 @@ public class MainActivity extends Activity {
 
     /** 退出观看：停播、还原方向与系统栏、收起观看层 */
     private void exitWatch() {
+        watchLocked = false;
+        if (playerLockBtn != null) playerLockBtn.setVisibility(View.GONE);
         if (playerPanel == null) return;
         playerVideoAspect = 0f;
         closeQueueDrawer(false);

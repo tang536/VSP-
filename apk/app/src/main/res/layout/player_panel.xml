@@ -233,54 +233,7 @@
             android:background="@drawable/player_scrim_bottom"
             android:paddingTop="18dp">
 
-            <!-- 右缘竖排功能位：音量 / 画中画 / 横竖屏（对标样本右侧的截图键位置） -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="end"
-                android:orientation="vertical"
-                android:gravity="center_horizontal"
-                android:paddingEnd="12dp"
-                android:paddingBottom="4dp">
-
-
-                <ImageView
-                    android:id="@+id/player_volume_icon"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="4dp"
-                    android:src="@drawable/ic_volume"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="10dp"
-                    android:background="@android:color/transparent"
-                    android:contentDescription="音量" />
-
-                <ImageView
-                    android:id="@+id/player_pip"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="2dp"
-                    android:src="@drawable/ic_pip"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="10dp"
-                    android:background="@android:color/transparent"
-                    android:contentDescription="画中画" />
-
-                <ImageView
-                    android:id="@+id/player_orient"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="2dp"
-                    android:src="@drawable/ic_rotate"
-                    android:tag="overlay_icon"
-                    android:scaleType="fitCenter"
-                    android:padding="10dp"
-                    android:background="@android:color/transparent"
-                    android:contentDescription="横屏播放" />
-            </LinearLayout>
-            <!-- 底部悬浮控制台：进度 + 控制行收进一张圆角玻璃卡片 -->
+            <!-- 底部悬浮控制台：进度 + 控制行 -->
             <LinearLayout
                 android:id="@+id/player_deck"
                 android:layout_width="match_parent"
@@ -295,7 +248,7 @@
                 android:paddingBottom="8dp"
                 android:elevation="6dp">
 
-                <!-- 横向进度：当前时间 / 滑杆 / 总时长 -->
+                <!-- vivo 版式：左「当前 / 总时长」一行 + 通栏细进度线（红点滑块） -->
                 <LinearLayout
                     android:id="@+id/player_seek_wrap"
                     android:layout_width="match_parent"
@@ -304,7 +257,6 @@
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp">
 
-                    <!-- vivo 风：左「当前 / 总时长」一行 -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -347,7 +299,6 @@
                             android:includeFontPadding="false" />
                     </LinearLayout>
 
-                    <!-- 通栏细进度线：滑块为红点 -->
                     <SeekBar
                         android:id="@+id/player_audio_seek"
                         android:layout_width="match_parent"
@@ -361,7 +312,7 @@
                         android:splitTrack="false" />
                 </LinearLayout>
 
-                <!-- 控制行：播放 / 倍速 / 章节 / 片段 / 音轨 / 字幕 ... 下载 / 音量 / 画中画 / 横竖屏 -->
+                <!-- 控制行：左播放/下一集，右下角功能图标 + 文字入口 -->
                 <LinearLayout
                     android:id="@+id/player_ctrl_row"
                     android:layout_width="match_parent"
@@ -372,7 +323,6 @@
                     android:paddingEnd="2dp"
                     android:paddingTop="6dp"
                     android:paddingBottom="2dp">
-
                     <ImageButton
                         android:id="@+id/player_audio_toggle"
                         android:layout_width="46dp"
@@ -452,6 +402,41 @@
                         android:layout_width="0dp"
                         android:layout_height="1dp"
                         android:layout_weight="1" />
+                    <!-- 右下角功能图标：音量 / 画中画 / 横竖屏 -->
+                    <ImageView
+                        android:id="@+id/player_volume_icon"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:src="@drawable/ic_volume"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="10dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="音量" />
+
+                    <ImageView
+                        android:id="@+id/player_pip"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_marginStart="2dp"
+                        android:src="@drawable/ic_pip"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="10dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="画中画" />
+
+                    <ImageView
+                        android:id="@+id/player_orient"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_marginStart="2dp"
+                        android:src="@drawable/ic_rotate"
+                        android:tag="overlay_icon"
+                        android:scaleType="fitCenter"
+                        android:padding="10dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="横屏播放" />
 
                     <!-- 片段：任意区间裁剪 / 按章节拆分（本地直接导出，网络走下载队列） -->
                     <TextView
@@ -468,6 +453,7 @@
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
                         android:visibility="gone" />
+
                     <TextView
                         android:id="@+id/btn_speed"
                         android:layout_width="wrap_content"
@@ -531,6 +517,21 @@
         </LinearLayout>
     </FrameLayout>
 
+    <!-- 左侧锁定键：锁定后画面不再响应点击，只有这颗锁能解 -->
+    <ImageView
+        android:id="@+id/player_lock"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:layout_gravity="center_vertical|start"
+        android:layout_marginStart="8dp"
+        android:src="@drawable/ic_lock"
+        android:tag="overlay_icon"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="12dp"
+        android:alpha="0.85"
+        android:visibility="gone"
+        android:contentDescription="锁定屏幕" />
     <!-- 顶部：圆形返回 + 单行标题 + 圆形队列 / 睡眠定时 -->
     <LinearLayout
         android:id="@+id/player_header"
