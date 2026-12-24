@@ -212,15 +212,10 @@ public class MainActivity extends Activity {
     private static final String KEY_LAN_AUDIO_MUTED = "lan_audio_muted";
     private static final String KEY_AUTO_SUBTITLE = "auto_subtitle";
     private static final String KEY_SUBTITLE_AUTO_LANG = "subtitle_auto_lang";
-    private static final String KEY_PLAYER_STYLE = "player_panel_style";
     private static final String KEY_PLAYER_SPEED = "player_speed";
     private static final String KEY_PLAYER_BOOKMARKS = "player_bookmarks";
-    private static final String STYLE_GLASS = "glass";
-    private static final String STYLE_MINIMAL = "minimal";
-    private static final String STYLE_ACCENT = "accent";
-    private static final String STYLE_CINEMA = "cinema";
-    /** B 站横屏样式：进度线 + 时间在两端，下面一行「大播放键 + 文字按钮」，无卡片。 */
-    private static final String STYLE_BILI = "bili";
+    /** 已删除可选的播放控制栏样式，固定保留 B 站横屏样式。 */
+
     /** 已通知系统媒体库扫描过的任务指纹：路径|大小|修改时间，避免每次轮询重复通知 */
     private static final String KEY_GALLERY_EXPORTED = "gallery_exported_keys";
     /** 系统分享 / 浏览器打开传进来的 Intent，等 Python 引擎就绪后再处理 */
@@ -335,8 +330,7 @@ public class MainActivity extends Activity {
     private PopupWindow lanFpsPopup;
     private ImageButton lanFullscreenButton;
     private ImageButton lanFullscreenExitButton;
-    private ImageButton lanScreenshotButton, lanScreenshotButtonFull;
-    private ImageButton lanMonitorQuick, lanMonitorFull;
+    private ImageButton lanControlsMore, lanControlsMoreFull;
     private ImageButton lanControlsHandle, lanControlsHandleFull;
     private int lanDefaultDisplayModeId = -1;
     private volatile String lanQuality = LanCore.QUALITY_HIGH;
@@ -366,11 +360,9 @@ public class MainActivity extends Activity {
     /** 手机输入法 → 电脑焦点框的桥接条（竖屏 / 全屏各一条） */
     private View lanTextBar, lanTextBarFull;
     private EditText lanTextInput, lanTextInputFull;
-    private ImageButton lanKeyboardQuick, lanKeyboardFull;
     /** 远程桌面声音：与视频分开的连接，静音也只作用于这一路 */
     private LanAudioPlayer lanAudioPlayer;
     private boolean lanAudioMuted;
-    private ImageButton lanAudioQuick, lanAudioFull;
     private int lanRootPadL, lanRootPadT, lanRootPadR, lanRootPadB;
     private boolean lanRootPaddingSaved;
     private boolean lanRootFitsSaved;
@@ -436,7 +428,8 @@ public class MainActivity extends Activity {
     private TextView tabVideos, tabAudios, tabImages;
     private View resultMeta, tabs, formatHeader;
     private View actionRow;
-    private TextView actionAudio, actionPlaylist, actionRecord, actionDanmaku, actionSubtitles;
+    private TextView actionAudio;
+    private boolean parseHasPlaylist, parseHasRecord, parseHasDanmaku, parseHasSubtitles;
     private TextView formatHint, formatMore, saveAllImages;
     private View clipPanel;
     private EditText clipStart, clipEnd;
@@ -537,8 +530,8 @@ public class MainActivity extends Activity {
     // 订阅与定时下载（「我的」下的子页面，复用共享 Python 引擎的自动化状态）
     private View autoSubsPanel, autoSchedsPanel;
     private RecyclerView autoSubList, autoSchedList;
-    private TextView autoSubsEmpty, autoSchedsEmpty, autoTabSubs, autoTabSched, autoCheck, autoCount;
-    private TextView autoPreview, autoHistory;
+    private TextView autoSubsEmpty, autoSchedsEmpty, autoTabSubs, autoTabSched, autoCount;
+    private ImageButton autoMore;
     private AutoSubAdapter autoSubAdapter;
     private AutoSchedAdapter autoSchedAdapter;
     private List<Automation.Sub> autoSubs = new ArrayList<>();
@@ -790,7 +783,6 @@ public class MainActivity extends Activity {
     private float overlayDownX = 0f, overlayDownY = 0f;
     private ImageButton playerMoreBtn;
     private TextView playerAbBadge;
-    private TextView playerStyleValue;
     /** A-B 重复：单位毫秒，-1 表示未设置 */
     private int abRepeatA = -1, abRepeatB = -1;
     private boolean abRepeatRunning = false;
@@ -978,9 +970,8 @@ public class MainActivity extends Activity {
     private void setPlayToggle(boolean playing) {
         if (playerAudioToggle == null) return;
         playerAudioToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
-        // B 站风是白图标直接叠画面上，其余皮肤是强调色圆底上的深色图标
-        playerAudioToggle.setColorFilter(STYLE_BILI.equals(playerPanelStyle()) || P == null
-                ? Color.WHITE : P.onAccent);
+        // B 站风是白图标直接叠画面上
+        playerAudioToggle.setColorFilter(Color.WHITE);
         playerAudioToggle.setContentDescription(playing ? "正在播放，点击暂停" : "已暂停，点击播放");
     }
 
@@ -2043,11 +2034,8 @@ public class MainActivity extends Activity {
         resultUploader = pageHome.findViewById(R.id.result_uploader);
         resultMeta = pageHome.findViewById(R.id.result_meta);
         resultThumb = pageHome.findViewById(R.id.result_thumb);
-        actionRow = pageHome.findViewById(R.id.action_row);
-        actionPlaylist = pageHome.findViewById(R.id.action_playlist);
-        actionRecord = pageHome.findViewById(R.id.action_record);
-        actionDanmaku = pageHome.findViewById(R.id.action_danmaku);
-        actionSubtitles = pageHome.findViewById(R.id.action_subtitles);
+        actionRow = pageHome.findViewById(R.id.action_more);
+        if (actionRow != null) actionRow.setOnClickListener(v -> showParseMoreActions());
         clipboardHint = pageHome.findViewById(R.id.clipboard_hint);
         parseBatchStatus = pageHome.findViewById(R.id.parse_batch_status);
         tabVideos = pageHome.findViewById(R.id.tab_videos);
@@ -2059,10 +2047,6 @@ public class MainActivity extends Activity {
         formatMore = pageHome.findViewById(R.id.format_more);
         saveAllImages = pageHome.findViewById(R.id.save_all_images);
         saveAllImages.setOnClickListener(v -> downloadAllImages());
-        actionPlaylist.setOnClickListener(v -> showPlaylistActions());
-        actionRecord.setOnClickListener(v -> startLiveRecord());
-        actionDanmaku.setOnClickListener(v -> downloadDanmaku());
-        actionSubtitles.setOnClickListener(v -> downloadSubtitles());
         formatList = pageHome.findViewById(R.id.format_list);
         formatList.setLayoutManager(new LinearLayoutManager(this));
         formatAdapter = new FormatAdapter(new ArrayList<>());
@@ -2159,10 +2143,6 @@ public class MainActivity extends Activity {
         updateAppIconLabel();
         // 主题色与应用图标合并为一个入口，弹出一个「主题与图标」面板
         pageSettings.findViewById(R.id.row_appearance).setOnClickListener(v -> showAppIconDialog());
-        playerStyleValue = pageSettings.findViewById(R.id.player_style_value);
-        refreshPlayerStyleSummary();
-        View rowPlayerStyle = pageSettings.findViewById(R.id.row_player_style);
-        if (rowPlayerStyle != null) rowPlayerStyle.setOnClickListener(v -> showPlayerStyleDialog());
         themeSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressThemeSwitch) setDarkMode(checked);
         });
@@ -2325,7 +2305,6 @@ public class MainActivity extends Activity {
             applyDownloadSettings(false, false, false, true, 2, 0, true, true, false);
             dialog.dismiss();
         });
-        view.findViewById(R.id.dialog_btn_cancel).setOnClickListener(v -> dialog.dismiss());
         view.findViewById(R.id.dialog_btn_save).setOnClickListener(v -> {
             int conc = 2;
             try {
@@ -2514,12 +2493,10 @@ public class MainActivity extends Activity {
 
         final TextView saveButton = view.findViewById(R.id.dialog_btn_save);
         final TextView testButton = view.findViewById(R.id.dialog_btn_aux);
-        final TextView cancelButton = view.findViewById(R.id.dialog_btn_cancel);
         testButton.setText("测试连接");
         final AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .create();
-        cancelButton.setOnClickListener(v -> dialog.dismiss());
         dialog.show();
         styleDialogPanel(dialog);
         if (batchEntry != null) {
@@ -2872,7 +2849,6 @@ public class MainActivity extends Activity {
                         refreshAiCacheSummary(summary);
                     });
                 }, "vsp-ai-cache-clear-all").start())
-                .setPositiveButton("关闭", null)
                 .show();
     }
 
@@ -2953,7 +2929,6 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = dialogBuilder()
                 .setTitle("批量 AI 队列")
                 .setView(root)
-                .setPositiveButton("关闭", null)
                 .create();
         dialog.setOnDismissListener(d -> {
             if (aiBatchDialog == dialog) aiBatchDialog = null;
@@ -3388,7 +3363,6 @@ public class MainActivity extends Activity {
                     if (which == 0) promptConfigExportPassword();
                     else startConfigImport();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -3418,7 +3392,6 @@ public class MainActivity extends Activity {
                 .setTitle("加密导出配置")
                 .setView(box)
                 .setPositiveButton("继续导出", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -3578,7 +3551,6 @@ public class MainActivity extends Activity {
                 .setTitle("解密配置备份")
                 .setView(box)
                 .setPositiveButton("解密并导入", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -3675,7 +3647,6 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "没有可用的分享方式", Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -3735,7 +3706,6 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已恢复直连、清除 Cookie", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
-        view.findViewById(R.id.dialog_btn_cancel).setOnClickListener(v -> dialog.dismiss());
         view.findViewById(R.id.dialog_btn_save).setOnClickListener(v -> {
             parseProxy = proxyInput.getText().toString().trim();
             SecretPrefs.saveProxy(prefs, parseProxy);
@@ -3848,9 +3818,7 @@ public class MainActivity extends Activity {
         autoSchedsEmpty = pageAutomation.findViewById(R.id.auto_scheds_empty);
         autoTabSubs = pageAutomation.findViewById(R.id.auto_tab_subs);
         autoTabSched = pageAutomation.findViewById(R.id.auto_tab_sched);
-        autoCheck = pageAutomation.findViewById(R.id.auto_check);
-        autoPreview = pageAutomation.findViewById(R.id.auto_preview);
-        autoHistory = pageAutomation.findViewById(R.id.auto_history);
+        autoMore = pageAutomation.findViewById(R.id.auto_more);
         autoSubList = pageAutomation.findViewById(R.id.auto_sub_list);
         autoSchedList = pageAutomation.findViewById(R.id.auto_sched_list);
         autoSubList.setLayoutManager(new LinearLayoutManager(this));
@@ -3864,10 +3832,39 @@ public class MainActivity extends Activity {
         pageAutomation.findViewById(R.id.auto_add_sched).setOnClickListener(v -> showScheduleDialog());
         autoTabSubs.setOnClickListener(v -> selectAutoTab(0));
         autoTabSched.setOnClickListener(v -> selectAutoTab(1));
-        if (autoCheck != null) autoCheck.setOnClickListener(v -> runAutomationCheck());
-        if (autoPreview != null) autoPreview.setOnClickListener(v -> runAutomationPreview());
-        if (autoHistory != null) autoHistory.setOnClickListener(v -> showAutomationHistory());
+        if (autoMore != null) autoMore.setOnClickListener(this::showAutomationMenu);
         refreshAutoTabColors();
+    }
+
+    /** 顶栏更多：立即检查 / 预演 / 运行记录，三个次要操作收进一个菜单。 */
+    private void showAutomationMenu(View anchor) {
+        if (anchor == null || P == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+
+        TextView check = lanternMenuRow("立即检查", P.text);
+        TextView preview = lanternMenuRow("预演", P.text);
+        TextView history = lanternMenuRow("运行记录", P.text);
+        int width = dp(150);
+        PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        check.setOnClickListener(v -> { popup.dismiss(); runAutomationCheck(); });
+        preview.setOnClickListener(v -> { popup.dismiss(); runAutomationPreview(); });
+        history.setOnClickListener(v -> { popup.dismiss(); showAutomationHistory(); });
+        box.addView(check, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(history, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
+        int y = loc[1] + anchor.getHeight() + dp(4);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
     }
 
     private void selectAutoTab(int tab) {
@@ -3956,9 +3953,9 @@ public class MainActivity extends Activity {
 
     private void runAutomationCheck() {
         if (!ensureAutomationReady()) return;
-        if (autoCheck != null) autoCheck.setEnabled(false);
+        if (autoMore != null) autoMore.setEnabled(false);
         Automation.runCheck(this, (summary, error) -> {
-            if (autoCheck != null) autoCheck.setEnabled(true);
+            if (autoMore != null) autoMore.setEnabled(true);
             if (error != null) {
                 Toast.makeText(this, "检查失败：" + error, Toast.LENGTH_SHORT).show();
             } else if (summary != null) {
@@ -3984,9 +3981,9 @@ public class MainActivity extends Activity {
     /** 预演：只计算到期订阅 / 定时会新增哪些下载，不写入 seen / nextRunAt / 历史。 */
     private void runAutomationPreview() {
         if (!ensureAutomationReady()) return;
-        if (autoPreview != null) autoPreview.setEnabled(false);
+        if (autoMore != null) autoMore.setEnabled(false);
         Automation.runPreviewCheck(this, (summary, error) -> {
-            if (autoPreview != null) autoPreview.setEnabled(true);
+            if (autoMore != null) autoMore.setEnabled(true);
             if (error != null) {
                 Toast.makeText(this, "预演失败：" + error, Toast.LENGTH_LONG).show();
                 return;
@@ -4070,7 +4067,6 @@ public class MainActivity extends Activity {
                 .setTitle("预演 · " + jobs.length() + " 个待入队任务")
                 .setView(sv)
                 .setPositiveButton("入队所选", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -4317,7 +4313,6 @@ public class MainActivity extends Activity {
                 .setTitle("自动化运行记录")
                 .setView(sv)
                 .setNeutralButton("清空记录", null)
-                .setNegativeButton("关闭", null)
                 .create();
         dialogRef[0] = dialog;
         dialog.setOnShowListener(d -> {
@@ -4504,7 +4499,6 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .setPositiveButton("保存", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -4732,7 +4726,6 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .setPositiveButton("添加", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -5079,12 +5072,6 @@ public class MainActivity extends Activity {
                 });
             }
         }
-        View zoomOut = pageLocal.findViewById(R.id.local_zoom_out);
-        View zoomIn = pageLocal.findViewById(R.id.local_zoom_in);
-        if (zoomOut != null) zoomOut.setOnClickListener(v -> changeLocalGridCols(localLm, 1));
-        if (zoomIn != null) zoomIn.setOnClickListener(v -> changeLocalGridCols(localLm, -1));
-        updateLocalZoomButtons(localLm.getSpanCount());
-
         // 双指捏合缩放：张开手指放大缩略图（列数变少），捏合缩小缩略图（列数变多）。
         final int[] pinchStartCols = {localLm.getSpanCount()};
         final float[] pinchStartSpan = {0f};
@@ -5163,20 +5150,6 @@ public class MainActivity extends Activity {
         lm.setSpanCount(cols);
         if (localAdapter != null) localAdapter.notifyDataSetChanged();
         if (prefs != null) prefs.edit().putInt("local_grid_cols", cols).apply();
-        updateLocalZoomButtons(cols);
-    }
-
-    private void updateLocalZoomButtons(int cols) {
-        View zoomOut = pageLocal.findViewById(R.id.local_zoom_out);
-        View zoomIn = pageLocal.findViewById(R.id.local_zoom_in);
-        if (zoomOut != null) {
-            zoomOut.setEnabled(cols < 6);
-            zoomOut.setAlpha(cols < 6 ? 1f : 0.35f);
-        }
-        if (zoomIn != null) {
-            zoomIn.setEnabled(cols > 2);
-            zoomIn.setAlpha(cols > 2 ? 1f : 0.35f);
-        }
     }
 
     private void refreshLocalFilterColors() {
@@ -5219,10 +5192,20 @@ public class MainActivity extends Activity {
         scanBtnProgress = pageScan.findViewById(R.id.scan_btn_progress);
         btnScanStart = pageScan.findViewById(R.id.btn_scan_start);
         pageScan.findViewById(R.id.scan_close).setOnClickListener(v -> switchPage(PAGE_LOCAL));
+        pageScan.findViewById(R.id.scan_more).setOnClickListener(v -> showScanMenu());
         btnScanStart.setOnClickListener(v -> startScan());
-        pageScan.findViewById(R.id.btn_scan_custom).setOnClickListener(v -> showScanDirPicker());
-        pageScan.findViewById(R.id.btn_scan_filter).setOnClickListener(v -> showScanFilter());
         updateScanScope();
+    }
+
+    /** 扫描页右上角更多：自定义扫描 / 扫描过滤 */
+    private void showScanMenu() {
+        dialogBuilder()
+                .setTitle("扫描选项")
+                .setItems(new CharSequence[]{"自定义扫描", "扫描过滤"}, (d, which) -> {
+                    if (which == 0) showScanDirPicker();
+                    else showScanFilter();
+                })
+                .show();
     }
 
     private void bindFiles() {
@@ -5768,7 +5751,6 @@ public class MainActivity extends Activity {
                         refreshAppLockSummary();
                         d.dismiss();
                     })
-                    .setNegativeButton("取消", null)
                     .create();
             picker.show();
             styleDialogPanel(picker);
@@ -5844,7 +5826,6 @@ public class MainActivity extends Activity {
         AlertDialog dialog = dialogBuilder()
                 .setTitle("应用锁")
                 .setView(box)
-                .setNegativeButton("关闭", null)
                 .create();
         change.setOnClickListener(v -> {
             dialog.dismiss();
@@ -5887,7 +5868,6 @@ public class MainActivity extends Activity {
                 .setTitle(changing ? "修改应用锁密码" : "设置应用锁")
                 .setView(box)
                 .setPositiveButton("保存", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -5947,7 +5927,6 @@ public class MainActivity extends Activity {
                 .setTitle("关闭应用锁")
                 .setView(box)
                 .setPositiveButton("关闭应用锁", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -6133,7 +6112,6 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton("验证", null)
                 .setNeutralButton(bio ? "指纹 / 面部" : null, null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -6263,7 +6241,6 @@ public class MainActivity extends Activity {
                 .setTitle("添加隐私空间密码")
                 .setView(box)
                 .setPositiveButton("保存密码", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -6306,7 +6283,6 @@ public class MainActivity extends Activity {
                 .setTitle("进入隐私空间")
                 .setView(box)
                 .setPositiveButton("进入", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -6340,7 +6316,6 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton("保存修改", null)
                 .setNeutralButton("关闭密码", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -6658,7 +6633,6 @@ public class MainActivity extends Activity {
                         moveFilesInto(picked, which == 0 ? root : dirs.get(which - 1));
                     }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -6671,7 +6645,6 @@ public class MainActivity extends Activity {
         dialogBuilder()
                 .setTitle("新建文件夹")
                 .setView(input)
-                .setNegativeButton("取消", null)
                 .setPositiveButton("创建并移动", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) {
@@ -6888,13 +6861,9 @@ public class MainActivity extends Activity {
         // ---------- 底部导航：按钮只对当前窗口生效 ----------
         browserNavBack.setOnClickListener(v -> { if (browserView != null) browserView.goBack(); });
         browserNavForward.setOnClickListener(v -> { if (browserView != null) browserView.goForward(); });
-        pageBrowser.findViewById(R.id.browser_tabs).setOnClickListener(v -> showBrowserWindows());
         if (browserSettingsBtn != null) {
-            browserSettingsBtn.setOnClickListener(v -> showBrowserSettingsDialog());
+            browserSettingsBtn.setOnClickListener(this::showBrowserMenu);
         }
-        pageBrowser.findViewById(R.id.browser_home).setOnClickListener(v -> {
-            if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
-        });
 
         // ---------- 地址栏：网址直接打开，其它当搜索词走搜索引擎 ----------
         // 不再做逐字符过滤：中文搜索词（如「广西大学」）必须能完整输入。
@@ -7170,7 +7139,7 @@ public class MainActivity extends Activity {
         if (browserSettingsBtn != null && P != null) {
             browserSettingsBtn.setColorFilter(incognito ? P.accent : P.icon);
             browserSettingsBtn.setContentDescription(incognito
-                    ? "浏览器设置（无痕浏览中）" : "浏览器设置");
+                    ? "浏览器菜单（无痕浏览中）" : "浏览器菜单");
         }
     }
 
@@ -7271,7 +7240,6 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = dialogBuilder().setView(view).create();
         TextView saveButton = view.findViewById(R.id.dialog_btn_save);
         TextView auxButton = view.findViewById(R.id.dialog_btn_aux);
-        TextView cancelButton = view.findViewById(R.id.dialog_btn_cancel);
         if (auxButton != null) {
             auxButton.setText("恢复默认");
             auxButton.setOnClickListener(v -> {
@@ -7283,7 +7251,6 @@ public class MainActivity extends Activity {
                 exclude.setText("");
             });
         }
-        if (cancelButton != null) cancelButton.setOnClickListener(v -> dialog.dismiss());
         if (saveButton != null) {
             saveButton.setOnClickListener(v -> {
                 boolean oldIncognito = isBrowserIncognito();
@@ -7424,13 +7391,55 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    /** 上一级 / 下一级按钮只在对应历史存在时出现 */
+    /** 地址栏右上角菜单：主页 / 窗口列表 / 设置，减少底部导航按钮。 */
+    private void showBrowserMenu(View anchor) {
+        if (anchor == null || P == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+
+        TextView home = lanternMenuRow("浏览器主页", P.text);
+        TextView windows = lanternMenuRow("窗口列表", P.text);
+        TextView settings = lanternMenuRow("浏览器设置", P.text);
+        int width = dp(156);
+        PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        home.setOnClickListener(v -> {
+            popup.dismiss();
+            if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
+        });
+        windows.setOnClickListener(v -> {
+            popup.dismiss();
+            showBrowserWindows();
+        });
+        settings.setOnClickListener(v -> {
+            popup.dismiss();
+            showBrowserSettingsDialog();
+        });
+        box.addView(home, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(windows, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(settings, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
+        int y = loc[1] + anchor.getHeight() + dp(4);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    /** 上一级 / 下一级按钮只在对应历史存在时出现；没有历史时隐藏整条底栏。 */
     private void refreshBrowserNav() {
         if (browserNavBack == null || browserNavForward == null) return;
         boolean back = browserView != null && browserView.canGoBack();
         boolean forward = browserView != null && browserView.canGoForward();
         browserNavBack.setVisibility(back ? View.VISIBLE : View.GONE);
         browserNavForward.setVisibility(forward ? View.VISIBLE : View.GONE);
+        View nav = pageBrowser == null ? null : pageBrowser.findViewById(R.id.browser_nav);
+        if (nav != null) nav.setVisibility(back || forward ? View.VISIBLE : View.GONE);
         if (P != null) {
             browserNavBack.setColorFilter(back ? P.icon : P.dim);
             browserNavForward.setColorFilter(forward ? P.icon : P.dim);
@@ -8349,10 +8358,8 @@ public class MainActivity extends Activity {
         lanZoomChipFull = null;
         lanFullscreenButton = pageLanDevice.findViewById(R.id.lan_fullscreen);
         lanFullscreenExitButton = pageLanDevice.findViewById(R.id.lan_fullscreen_exit);
-        lanScreenshotButton = pageLanDevice.findViewById(R.id.lan_screenshot_quick);
-        lanScreenshotButtonFull = pageLanDevice.findViewById(R.id.lan_screenshot_full);
-        lanMonitorQuick = pageLanDevice.findViewById(R.id.lan_monitor_quick);
-        lanMonitorFull = pageLanDevice.findViewById(R.id.lan_monitor_full);
+        lanControlsMore = pageLanDevice.findViewById(R.id.lan_controls_more);
+        lanControlsMoreFull = pageLanDevice.findViewById(R.id.lan_controls_more_full);
         lanControlsHandle = pageLanDevice.findViewById(R.id.lan_controls_handle);
         lanControlsHandleFull = pageLanDevice.findViewById(R.id.lan_controls_handle_full);
         lanControlButton = pageLanDevice.findViewById(R.id.lan_btn_control);
@@ -8376,9 +8383,6 @@ public class MainActivity extends Activity {
         pageLanDevice.findViewById(R.id.lan_dir_up).setOnClickListener(v -> {
             if (!lanDirStack.isEmpty()) { lanDirStack.pop(); refreshLanFiles(); }
         });
-        pageLanDevice.findViewById(R.id.lan_btn_upload).setOnClickListener(v -> pickLanUpload());
-        View lanTextButton = pageLanDevice.findViewById(R.id.lan_btn_text);
-        if (lanTextButton != null) lanTextButton.setOnClickListener(v -> showLanSendTextDialog());
         lanControlButton.setOnClickListener(v -> {
             if (lanControlling) {
                 stopLanControlAndShowDevice();
@@ -8388,23 +8392,19 @@ public class MainActivity extends Activity {
         });
         lanFullscreenButton.setOnClickListener(v -> setLanFullscreen(true));
         lanFullscreenExitButton.setOnClickListener(v -> setLanFullscreen(false));
-        if (lanScreenshotButton != null) lanScreenshotButton.setOnClickListener(v -> saveLanScreenshot());
-        if (lanScreenshotButtonFull != null) lanScreenshotButtonFull.setOnClickListener(v -> saveLanScreenshot());
+        if (lanControlsMore != null) {
+            lanControlsMore.setOnClickListener(v -> showLanControlsMenu(v, false));
+        }
+        if (lanControlsMoreFull != null) {
+            lanControlsMoreFull.setOnClickListener(v -> showLanControlsMenu(v, true));
+        }
         // 远程键盘：中文 / emoji 由输入法组词后整段注入电脑焦点，回车、退格单独发送
         lanTextBar = pageLanDevice.findViewById(R.id.lan_text_bar);
         lanTextInput = pageLanDevice.findViewById(R.id.lan_text_input);
         lanTextBarFull = pageLanDevice.findViewById(R.id.lan_text_bar_full);
         lanTextInputFull = pageLanDevice.findViewById(R.id.lan_text_input_full);
-        lanKeyboardQuick = pageLanDevice.findViewById(R.id.lan_keyboard_quick);
-        lanKeyboardFull = pageLanDevice.findViewById(R.id.lan_keyboard_full);
-        if (lanKeyboardQuick != null) lanKeyboardQuick.setOnClickListener(v -> toggleLanTextBar());
-        if (lanKeyboardFull != null) lanKeyboardFull.setOnClickListener(v -> toggleLanTextBar());
         // 远程声音：只静音电脑传过来的这一路，不影响本机媒体和系统音量
-        lanAudioQuick = pageLanDevice.findViewById(R.id.lan_audio_quick);
-        lanAudioFull = pageLanDevice.findViewById(R.id.lan_audio_full);
         lanAudioMuted = prefs != null && prefs.getBoolean(KEY_LAN_AUDIO_MUTED, false);
-        if (lanAudioQuick != null) lanAudioQuick.setOnClickListener(v -> toggleLanAudioMute());
-        if (lanAudioFull != null) lanAudioFull.setOnClickListener(v -> toggleLanAudioMute());
         refreshLanAudioMuteUi();
         bindLanTextBar(lanTextBar, lanTextInput,
                 R.id.lan_text_send, R.id.lan_text_back, R.id.lan_text_enter);
@@ -8424,8 +8424,6 @@ public class MainActivity extends Activity {
                 return insets;
             });
         }
-        if (lanMonitorQuick != null) lanMonitorQuick.setOnClickListener(v -> showLanMonitorPicker());
-        if (lanMonitorFull != null) lanMonitorFull.setOnClickListener(v -> showLanMonitorPicker());
         // 退出远控统一走系统返回键；控制画面不再放红色 X，避免压住画面。
         // 画面本身只负责远控输入；唤出/收起浮层统一走右侧常驻手柄。
         lanControlsHandle.setOnClickListener(v -> toggleLanControls());
@@ -8537,11 +8535,6 @@ public class MainActivity extends Activity {
             lanDeviceList.removeAllViews();
         }
         if (pageLanDevice != null) {
-            View upload = pageLanDevice.findViewById(R.id.lan_btn_upload);
-            View text = pageLanDevice.findViewById(R.id.lan_btn_text);
-            boolean showTransfer = lanTransferEnabled && !lanControlling;
-            if (upload != null) upload.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
-            if (text != null) text.setVisibility(showTransfer ? View.VISIBLE : View.GONE);
             boolean showControl = lanRemoteEnabled && !lanControlling
                     && lanSelected != null && "pc".equalsIgnoreCase(lanSelected.kind);
             if (lanControlButton != null) {
@@ -8782,14 +8775,6 @@ public class MainActivity extends Activity {
             lanMonitorChipFull.setText(label);
             lanMonitorChipFull.setContentDescription("切换被控端显示器，当前" + label);
         }
-        if (lanMonitorQuick != null) {
-            lanMonitorQuick.setVisibility(show ? View.VISIBLE : View.GONE);
-            lanMonitorQuick.setContentDescription("切换被控端显示器，当前" + label);
-        }
-        if (lanMonitorFull != null) {
-            lanMonitorFull.setVisibility(show ? View.VISIBLE : View.GONE);
-            lanMonitorFull.setContentDescription("切换被控端显示器，当前" + label);
-        }
     }
 
     private void showLanMonitorPicker() {
@@ -8854,7 +8839,6 @@ public class MainActivity extends Activity {
         holder[0] = dialogBuilder()
                 .setTitle("切换显示器")
                 .setView(list)
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -8979,10 +8963,8 @@ public class MainActivity extends Activity {
         int edge = 0x33FFFFFF;
         styleLanOrb(lanFullscreenButton, dark, edge, true);
         styleLanOrb(lanFullscreenExitButton, dark, edge, true);
-        styleLanOrb(lanScreenshotButton, dark, edge, true);
-        styleLanOrb(lanScreenshotButtonFull, dark, edge, true);
-        styleLanOrb(lanMonitorQuick, dark, edge, true);
-        styleLanOrb(lanMonitorFull, dark, edge, true);
+        styleLanOrb(lanControlsMore, dark, edge, true);
+        styleLanOrb(lanControlsMoreFull, dark, edge, true);
         styleLanOrb(lanControlsHandle, dark, edge, true);
         styleLanOrb(lanControlsHandleFull, dark, edge, true);
     }
@@ -9360,16 +9342,35 @@ public class MainActivity extends Activity {
         box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
         box.setElevation(dp(10));
 
+        boolean showTransfer = lanTransferEnabled && !lanControlling;
+        TextView upload = showTransfer ? lanternMenuRow("发送文件…", P.text) : null;
+        TextView text = showTransfer ? lanternMenuRow("发送文本…", P.text) : null;
         TextView syncRow = lanternMenuRow(lanSyncing ? "正在同步…" : "同步收藏与设置", P.text);
         TextView nearby = lanternMenuRow("附近设备", P.text);
         TextView disconnect = lanternMenuRow("断开连接", P.danger);
 
-        int width = dp(160);
+        int width = dp(170);
         PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);
         popup.setElevation(dp(10));
 
+        if (upload != null) {
+            upload.setOnClickListener(v -> {
+                popup.dismiss();
+                pickLanUpload();
+            });
+            box.addView(upload, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        }
+        if (text != null) {
+            text.setOnClickListener(v -> {
+                popup.dismiss();
+                showLanSendTextDialog();
+            });
+            box.addView(text, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        }
         syncRow.setOnClickListener(v -> {
             popup.dismiss();
             syncLanNow(true);
@@ -9392,6 +9393,67 @@ public class MainActivity extends Activity {
         int[] loc = new int[2];
         anchor.getLocationOnScreen(loc);
         int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
+        int y = loc[1] + anchor.getHeight() + dp(4);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    /** 远控浮层右上角更多：切换显示屏 / 保存截图 / 远程键盘 / 静音，全部收进一个菜单。 */
+    private void showLanControlsMenu(View anchor, boolean fullscreen) {
+        if (anchor == null || P == null) return;
+        // 菜单打开期间暂停自动隐藏计时，关闭后重新开始倒计时
+        lanControlsHideToken++;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+
+        TextView monitor = lanMonitorCount > 1
+                ? lanternMenuRow("切换显示器 · 屏幕" + (lanMonitorIndex + 1), P.text) : null;
+        TextView screenshot = lanternMenuRow("保存远控截图", P.text);
+        TextView keyboard = lanternMenuRow("远程键盘", P.text);
+        TextView audio = lanternMenuRow(lanAudioMuted ? "开启远程声音" : "静音远程声音", P.text);
+
+        int width = dp(176);
+        PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        popup.setOnDismissListener(() -> {
+            if (lanControlling) scheduleLanControlsHide(lanFullscreen);
+        });
+
+        if (monitor != null) {
+            monitor.setOnClickListener(v -> {
+                popup.dismiss();
+                showLanMonitorPicker();
+            });
+            box.addView(monitor, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        }
+        screenshot.setOnClickListener(v -> {
+            popup.dismiss();
+            saveLanScreenshot();
+        });
+        keyboard.setOnClickListener(v -> {
+            popup.dismiss();
+            toggleLanTextBar();
+        });
+        audio.setOnClickListener(v -> {
+            popup.dismiss();
+            toggleLanAudioMute();
+        });
+        box.addView(screenshot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(keyboard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        box.addView(audio, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int x = Math.max(dp(8), Math.min(loc[0], dm.widthPixels - width - dp(8)));
         int y = loc[1] + anchor.getHeight() + dp(4);
         popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
     }
@@ -9901,7 +9963,6 @@ public class MainActivity extends Activity {
                     if (which == 0) pickLanUploadFiles();
                     else pickLanUploadFolder();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -10098,7 +10159,6 @@ public class MainActivity extends Activity {
                 .setTitle("发送到 " + lanSelected.name)
                 .setView(input)
                 .setPositiveButton("发送", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(v -> {
@@ -10904,16 +10964,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshLanAudioMuteUi() {
-        int icon = lanAudioMuted ? R.drawable.ic_volume_off : R.drawable.ic_volume;
-        String desc = lanAudioMuted ? "远程声音：静音" : "远程声音：开启";
-        if (lanAudioQuick != null) {
-            lanAudioQuick.setImageResource(icon);
-            lanAudioQuick.setContentDescription(desc);
-        }
-        if (lanAudioFull != null) {
-            lanAudioFull.setImageResource(icon);
-            lanAudioFull.setContentDescription(desc);
-        }
+        String desc = lanAudioMuted ? "更多远控操作（远程声音已静音）" : "更多远控操作";
+        if (lanControlsMore != null) lanControlsMore.setContentDescription(desc);
+        if (lanControlsMoreFull != null) lanControlsMoreFull.setContentDescription(desc);
     }
 
     // ---------------- 硬件 H.264 远控画面（TextureView + MediaCodec） ----------------
@@ -11256,12 +11309,6 @@ public class MainActivity extends Activity {
             lanControlButton.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show) lanControlButton.post(this::positionLanControlButton);
         }
-        View upload = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_btn_upload);
-        if (upload != null)
-            upload.setVisibility(!on && lanTransferEnabled ? View.VISIBLE : View.GONE);
-        View text = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_btn_text);
-        if (text != null)
-            text.setVisibility(!on && lanTransferEnabled ? View.VISIBLE : View.GONE);
         View meta = pageLanDevice == null ? null : pageLanDevice.findViewById(R.id.lan_device_meta);
         if (meta != null) meta.setVisibility(on ? View.GONE : View.VISIBLE);
         if (lanDeviceRoot != null) {
@@ -12246,18 +12293,16 @@ public class MainActivity extends Activity {
         updateSleepButtonState();
     }
 
-    /** 播放页控制层皮肤：四套可选样式（悬浮玻璃 / 极简透明 / 主题强调 / 影院宽屏）。 */
+    /** 播放页控制层皮肤：固定 B 站横屏样式（无卡片、白色图标 + 底部文字入口）。 */
     private void applyPlayerControlSkin() {
         if (playerPanel == null || P == null) return;
-        String style = playerPanelStyle();
         int[] circles = {R.id.player_close, R.id.player_queue, R.id.player_sleep,
                 R.id.player_more, R.id.player_subtitle, R.id.player_download,
                 R.id.player_volume_icon, R.id.player_pip, R.id.player_orient};
         for (int id : circles) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(STYLE_BILI.equals(style)
-                    ? playerGlassCircleWith(0x00000000, 0x00000000) : playerStyleCircle(style));
+            v.setBackground(playerGlassCircleWith(0x00000000, 0x00000000));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
             if (id != R.id.player_sleep && v instanceof ImageView) {
                 ((ImageView) v).setColorFilter(Color.WHITE);
@@ -12267,41 +12312,26 @@ public class MainActivity extends Activity {
         for (int id : pills) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(STYLE_BILI.equals(style)
-                    ? playerGlassPillWith(0x00000000, 0x00000000, 10) : playerStylePill(style));
+            v.setBackground(playerGlassPillWith(0x00000000, 0x00000000, 10));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
             if (v instanceof TextView) ((TextView) v).setTextColor(Color.WHITE);
         }
-        if (STYLE_BILI.equals(style)) {
-            // 字幕入口改成右下角文字按钮，旧的图标位不再占地方
-            View subIcon = playerPanel.findViewById(R.id.player_subtitle);
-            if (subIcon != null) subIcon.setVisibility(View.GONE);
-
-        }
+        // 字幕入口改成右下角文字按钮，旧的图标位不再占地方
+        View subIcon = playerPanel.findViewById(R.id.player_subtitle);
+        if (subIcon != null) subIcon.setVisibility(View.GONE);
         if (playerAudioToggle != null) {
-            if (STYLE_BILI.equals(style)) {
-                // B 站风：白色三角/双竖条直接绘在画面上，不要主题强调色的圆底
-                applyTag(playerAudioToggle, "overlay_icon");
-                playerAudioToggle.setBackground(playerGlassCircleWith(0x00000000, 0x00000000));
-                playerAudioToggle.setColorFilter(Color.WHITE);
-            } else if (STYLE_MINIMAL.equals(style) || STYLE_GLASS.equals(style)) {
-                applyTag(playerAudioToggle, "overlay_play");
-                playerAudioToggle.setBackground(playerAccentOvalBg());
-            } else if (STYLE_ACCENT.equals(style)) {
-                applyTag(playerAudioToggle, "overlay_play");
-                playerAudioToggle.setBackground(playerAccentOvalBg());
-            } else {
-                applyTag(playerAudioToggle, "overlay_play");
-                playerAudioToggle.setBackground(playerGlassCircleWith(0xCC000000, 0x66FFFFFF));
-            }
+            // B 站风：白色三角/双竖条直接绘在画面上，不要主题强调色的圆底
+            applyTag(playerAudioToggle, "overlay_icon");
+            playerAudioToggle.setBackground(playerGlassCircleWith(0x00000000, 0x00000000));
+            playerAudioToggle.setColorFilter(Color.WHITE);
         }
-        applyPlayerDeckStyle(style);
-        applyPlayerSeekTint(style);
+        applyPlayerDeckStyle();
+        applyPlayerSeekTint();
         if (playerAudioCover != null) {
             GradientDrawable coverBg = new GradientDrawable();
             coverBg.setColor(0xCC151519);
-            coverBg.setCornerRadius(STYLE_CINEMA.equals(style) ? dp(8) : dp(28));
-            coverBg.setStroke(dp(1), STYLE_ACCENT.equals(style) ? P.accent : 0x33FFFFFF);
+            coverBg.setCornerRadius(dp(28));
+            coverBg.setStroke(dp(1), 0x33FFFFFF);
             playerAudioCover.setBackground(coverBg);
             playerAudioCover.setClipToOutline(true);
             playerAudioCover.setPadding(dp(34), dp(34), dp(34), dp(34));
@@ -12312,117 +12342,38 @@ public class MainActivity extends Activity {
         updateSleepButtonState();
     }
 
-    private String playerPanelStyle() {
-        String s = prefs == null ? STYLE_BILI : prefs.getString(KEY_PLAYER_STYLE, STYLE_BILI);
-        if (!STYLE_MINIMAL.equals(s) && !STYLE_ACCENT.equals(s)
-                && !STYLE_CINEMA.equals(s) && !STYLE_BILI.equals(s)) s = STYLE_BILI;
-        return s;
-    }
-
-    private static String playerStyleLabel(String style) {
-        if (STYLE_MINIMAL.equals(style)) return "极简透明";
-        if (STYLE_ACCENT.equals(style)) return "主题强调";
-        if (STYLE_CINEMA.equals(style)) return "影院宽屏";
-        if (STYLE_BILI.equals(style)) return "B 站横屏";
-        return "悬浮玻璃";
-    }
-
-    private void refreshPlayerStyleSummary() {
-        if (playerStyleValue != null) playerStyleValue.setText(playerStyleLabel(playerPanelStyle()));
-    }
-
-    private void showPlayerStyleDialog() {
-        final String[] keys = {STYLE_BILI, STYLE_GLASS, STYLE_MINIMAL, STYLE_ACCENT, STYLE_CINEMA};
-        final String[] labels = {"B 站横屏 · 进度线在两端、下面一行文字按钮（默认）",
-                "悬浮玻璃 · 圆角卡片 + 玻璃按钮",
-                "极简透明 · 无卡片，细图标直接叠在画面上",
-                "主题强调 · 深色卡片 + 主题色描边与进度条",
-                "影院宽屏 · 窄边距大留白，适合横屏观影"};
-        int checked = 0;
-        String cur = playerPanelStyle();
-        for (int i = 0; i < keys.length; i++) if (keys[i].equals(cur)) checked = i;
-        dialogBuilder()
-                .setTitle("播放控制栏样式")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    if (which < 0 || which >= keys.length) return;
-                    if (prefs != null) prefs.edit().putString(KEY_PLAYER_STYLE, keys[which]).apply();
-                    refreshPlayerStyleSummary();
-                    applyPlayerControlSkin();
-                    Toast.makeText(this, "已切换为「" + playerStyleLabel(keys[which]) + "」",
-                            Toast.LENGTH_SHORT).show();
-                    d.dismiss();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void applyPlayerDeckStyle(String style) {
+    private void applyPlayerDeckStyle() {
         View deck = playerPanel.findViewById(R.id.player_deck);
         if (deck == null) return;
         ViewGroup.MarginLayoutParams lp = deck.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
                 ? (ViewGroup.MarginLayoutParams) deck.getLayoutParams() : null;
-        int side = STYLE_GLASS.equals(style) ? 14 : STYLE_MINIMAL.equals(style) ? 8
-                : STYLE_ACCENT.equals(style) ? 12 : STYLE_BILI.equals(style) ? 10 : 24;
         if (lp != null) {
-            lp.leftMargin = dp(side);
-            lp.rightMargin = dp(side);
+            lp.leftMargin = dp(10);
+            lp.rightMargin = dp(10);
             deck.setLayoutParams(lp);
         }
-        int pad = STYLE_GLASS.equals(style) ? 8 : STYLE_MINIMAL.equals(style) ? 3
-                : STYLE_ACCENT.equals(style) ? 8 : STYLE_BILI.equals(style) ? 0 : 6;
-        deck.setPadding(dp(pad), dp(STYLE_BILI.equals(style) ? 4 : pad),
-                dp(pad), dp(STYLE_BILI.equals(style) ? 14 : pad));
-        if (STYLE_BILI.equals(style)) {
-            deck.setBackground(null);
-            deck.setElevation(0f);
-        } else if (STYLE_GLASS.equals(style)) {
-            deck.setBackgroundResource(R.drawable.player_deck_bg);
-            deck.setElevation(dp(6));
-        } else if (STYLE_MINIMAL.equals(style)) {
-            GradientDrawable d = new GradientDrawable();
-            d.setColor(0x4D000000);
-            d.setCornerRadius(dp(16));
-            deck.setBackground(d);
-            deck.setElevation(0f);
-        } else if (STYLE_ACCENT.equals(style)) {
-            GradientDrawable d = new GradientDrawable();
-            d.setColor(0xE61C1C1A);
-            d.setCornerRadius(dp(22));
-            d.setStroke(dp(2), P.accent);
-            deck.setBackground(d);
-            deck.setElevation(dp(8));
-        } else {
-            GradientDrawable d = new GradientDrawable();
-            d.setColor(0x66000000);
-            d.setCornerRadius(dp(6));
-            deck.setBackground(d);
-            deck.setElevation(0f);
-        }
+        deck.setPadding(0, dp(4), 0, dp(14));
+        deck.setBackground(null);
+        deck.setElevation(0f);
     }
 
-    private void applyPlayerSeekTint(String style) {
-        boolean bili = STYLE_BILI.equals(style);
-        int active = STYLE_ACCENT.equals(style) || STYLE_CINEMA.equals(style) || bili
-                ? P.accent : Color.WHITE;
-        // vivo 风：进度线已播段纯白、轨道浅灰、滑块是红点
-        int barColor = bili ? Color.WHITE : active;
-        int thumbColor = bili ? 0xFFFF3B4B : active;
+    private void applyPlayerSeekTint() {
+        // 进度线已播段纯白、轨道浅灰、滑块是红点
         try {
             if (playerAudioSeek != null) {
-                playerAudioSeek.setProgressTintList(ColorStateList.valueOf(barColor));
-                playerAudioSeek.setThumbTintList(ColorStateList.valueOf(thumbColor));
+                playerAudioSeek.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+                playerAudioSeek.setThumbTintList(ColorStateList.valueOf(0xFFFF3B4B));
                 playerAudioSeek.setProgressBackgroundTintList(
-                        ColorStateList.valueOf(bili ? 0x40FFFFFF : 0x55FFFFFF));
+                        ColorStateList.valueOf(0x40FFFFFF));
             }
         } catch (Throwable ignored) { }
-        if (playerTime != null) playerTime.setTextColor(Color.WHITE);
-        if (playerDuration != null) playerDuration.setTextColor(0xCCFFFFFF);
-        // 两端时间必须可见：某些皮肤/入口会把它们收起来，这里强制恢复
-        if (playerTime != null && playerTime.getVisibility() != View.VISIBLE) {
-            playerTime.setVisibility(View.VISIBLE);
+        if (playerTime != null) {
+            playerTime.setTextColor(Color.WHITE);
+            if (playerTime.getVisibility() != View.VISIBLE) playerTime.setVisibility(View.VISIBLE);
         }
-        if (playerDuration != null && playerDuration.getVisibility() != View.VISIBLE) {
-            playerDuration.setVisibility(View.VISIBLE);
+        if (playerDuration != null) {
+            playerDuration.setTextColor(0xCCFFFFFF);
+            if (playerDuration.getVisibility() != View.VISIBLE) playerDuration.setVisibility(View.VISIBLE);
         }
     }
 
@@ -12463,22 +12414,6 @@ public class MainActivity extends Activity {
             }
             child.setLayoutParams(lp);
         }
-    }
-
-    private Drawable playerStyleCircle(String style) {
-        if (STYLE_MINIMAL.equals(style) || STYLE_CINEMA.equals(style)) {
-            return playerGlassCircleWith(0x00000000, 0x00000000);
-        }
-        if (STYLE_ACCENT.equals(style)) return playerGlassCircleWith(0xCC1C1C1A, P.accent);
-        return playerGlassCircle();
-    }
-
-    private Drawable playerStylePill(String style) {
-        if (STYLE_MINIMAL.equals(style) || STYLE_CINEMA.equals(style)) {
-            return playerGlassPillWith(0x33000000, 0x00000000, STYLE_CINEMA.equals(style) ? 8 : 18);
-        }
-        if (STYLE_ACCENT.equals(style)) return playerGlassPillWith(0x331C1C1A, P.accent, 18);
-        return playerGlassPill();
     }
 
     private Drawable playerGlassCircleWith(int fillColor, int strokeColor) {
@@ -12601,26 +12536,32 @@ public class MainActivity extends Activity {
         View cancelTop = findViewById(R.id.sel_cancel_top);
         if (cancelTop != null) cancelTop.setOnClickListener(v -> exitSelection());
         findViewById(R.id.sel_delete).setOnClickListener(v -> confirmSelected());
-        View selMkdir = findViewById(R.id.sel_mkdir);
-        if (selMkdir != null) selMkdir.setOnClickListener(v -> createFolderAndMoveSelected());
-        View selMove = findViewById(R.id.sel_move);
-        if (selMove != null) selMove.setOnClickListener(v -> moveSelectedFiles());
         View selMore = findViewById(R.id.sel_more);
         if (selMore != null) selMore.setOnClickListener(v -> showSelectionMoreMenu());
     }
 
-    /** 本地页右上角两个点：提取视频配乐 / 扫描 */
+    /** 本地页右上角两个点：提取视频配乐 / 缩放网格 / 扫描 / 重复文件 / 大文件。 */
     private void showLocalMenu(View anchor) {
-        CharSequence[] items = {"提取视频配乐", "扫描本地媒体", "查找重复文件", "清理大文件"};
+        final String[] items = {"提取视频配乐", "缩小缩略图（更密）", "放大缩略图（更大）",
+                "扫描本地媒体", "查找重复文件", "清理大文件"};
         dialogBuilder()
                 .setTitle("本机媒体")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) openVideosPage();
-                    else if (which == 2) scanDuplicates();
-                    else if (which == 3) scanLargeFiles();
-                    else switchPage(PAGE_SCAN);
+                    if (which == 0) {
+                        openVideosPage();
+                    } else if (which == 1 || which == 2) {
+                        if (localGrid != null && localGrid.getLayoutManager() instanceof GridLayoutManager) {
+                            changeLocalGridCols((GridLayoutManager) localGrid.getLayoutManager(),
+                                    which == 1 ? 1 : -1);
+                        }
+                    } else if (which == 3) {
+                        switchPage(PAGE_SCAN);
+                    } else if (which == 4) {
+                        scanDuplicates();
+                    } else if (which == 5) {
+                        scanLargeFiles();
+                    }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -12769,7 +12710,6 @@ public class MainActivity extends Activity {
                             setAccentTheme(which == 1);
                             d.dismiss();
                         })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -13167,7 +13107,6 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
                     showAppIconDialog();
                 })
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -13992,7 +13931,6 @@ public class MainActivity extends Activity {
                                 .show();
                     }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -14003,7 +13941,6 @@ public class MainActivity extends Activity {
                     .setTitle("头像")
                     .setMessage("还没有设置头像")
                     .setPositiveButton("去设置", (d, w) -> pickAvatar())
-                    .setNegativeButton("取消", null)
                     .show();
             return;
         }
@@ -16368,10 +16305,11 @@ public class MainActivity extends Activity {
     // ---------------- 解析 / 下载 / 预览 ----------------
 
     private void setParsing(boolean on) {
-        // 解析中按钮变成「取消」，让用户能主动中止这次解析
+        // 解析中按钮只显示转圈（隐藏文字），但按钮仍可点击，点击即取消本次解析
         btnParse.setEnabled(true);
-        btnParse.setText(on ? "取消" : "解析");
-        parseProgress.setVisibility(View.GONE);
+        btnParse.setText(on ? "" : "解析");
+        btnParse.setContentDescription(on ? "取消解析" : "解析");
+        parseProgress.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
     /** 清空解析：输入框、结果卡、格式列表、播放器和本地缓存一起复位 */
@@ -16640,13 +16578,7 @@ public class MainActivity extends Activity {
         batchParsing = true;
         batchCancel = false;
         setParsing(true);
-        // 批量期间按钮复用为取消：不显示转圈（否则会压住「取消」两个字），
-        // 进度改由下方文字持续更新。
-        if (btnParse != null) {
-            btnParse.setEnabled(true);
-            btnParse.setText("取消");
-        }
-        if (parseProgress != null) parseProgress.setVisibility(View.GONE);
+        // 批量期间按钮显示转圈、点击仍可取消，批量进度文字同时更新。
         if (parseBatchStatus != null) {
             parseBatchStatus.setText("批量解析 0/" + targets.size() + " · 准备中…");
             parseBatchStatus.setVisibility(View.VISIBLE);
@@ -17117,7 +17049,6 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_SHORT).show();
                     ui.postDelayed(this::downloadSubtitles, 180);
                 })
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
     }
@@ -17208,10 +17139,11 @@ public class MainActivity extends Activity {
         return "";
     }
 
-    /** 解析结果变化时刷新「仅音频」（推荐下载标题行内）及合集 / 录制 / 弹幕 / 字幕等次要操作。 */
+    /** 解析结果变化时刷新「仅音频」及次要操作入口（合集 / 录制 / 弹幕 / 字幕）。 */
     private void refreshParseActions(JSONObject data) {
         if (actionRow == null) return;
         if (data == null) {
+            parseHasPlaylist = parseHasRecord = parseHasDanmaku = parseHasSubtitles = false;
             actionRow.setVisibility(View.GONE);
             if (actionAudio != null) actionAudio.setVisibility(View.GONE);
             return;
@@ -17224,16 +17156,43 @@ public class MainActivity extends Activity {
         boolean hasSubs = bilibili || (subs != null && subs.length() > 0);
         boolean live = data.optBoolean("isLive", false) || currentUrl.contains(".m3u8");
         boolean showAudio = videos > 0 || audios > 0;
-        boolean showPlaylist = playlist > 1;
-        boolean showDanmaku = bilibili;
+        parseHasPlaylist = playlist > 1;
+        parseHasRecord = live;
+        parseHasDanmaku = bilibili;
+        parseHasSubtitles = hasSubs;
         if (actionAudio != null) actionAudio.setVisibility(showAudio ? View.VISIBLE : View.GONE);
-        actionPlaylist.setVisibility(showPlaylist ? View.VISIBLE : View.GONE);
-        actionRecord.setVisibility(live ? View.VISIBLE : View.GONE);
-        actionDanmaku.setVisibility(showDanmaku ? View.VISIBLE : View.GONE);
-        actionSubtitles.setVisibility(hasSubs ? View.VISIBLE : View.GONE);
-        // 仅音频已放到「推荐下载」标题行，其余操作都隐藏时不再单独占一行
-        actionRow.setVisibility(showPlaylist || live || showDanmaku || hasSubs
-                ? View.VISIBLE : View.GONE);
+        // 次要操作统一收进「更多操作」，没有可用项时整行隐藏
+        actionRow.setVisibility(parseHasPlaylist || parseHasRecord
+                || parseHasDanmaku || parseHasSubtitles ? View.VISIBLE : View.GONE);
+    }
+
+    /** 解析结果的次要操作统一入口，所有原有功能仍可通过列表选择。 */
+    private void showParseMoreActions() {
+        List<String> items = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (parseHasPlaylist) {
+            items.add("合集 / 播放列表");
+            actions.add(this::showPlaylistActions);
+        }
+        if (parseHasRecord) {
+            items.add("录制直播");
+            actions.add(this::startLiveRecord);
+        }
+        if (parseHasDanmaku) {
+            items.add("下载弹幕");
+            actions.add(this::downloadDanmaku);
+        }
+        if (parseHasSubtitles) {
+            items.add("下载字幕");
+            actions.add(this::downloadSubtitles);
+        }
+        if (items.isEmpty()) return;
+        dialogBuilder()
+                .setTitle("更多操作")
+                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which >= 0 && which < actions.size()) actions.get(which).run();
+                })
+                .show();
     }
 
     /** 图集一键保存：跳过与第一张重复的封面，只下真正的图集图片。 */
@@ -17662,7 +17621,6 @@ public class MainActivity extends Activity {
                 .setTitle("片段 / 章节下载")
                 .setView(sv)
                 .setPositiveButton("下载", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -17871,7 +17829,6 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "跳到：" + watchChapters.get(which)[1], Toast.LENGTH_SHORT).show();
                     showPlayerOverlay();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -17892,7 +17849,6 @@ public class MainActivity extends Activity {
                     d.dismiss();
                     switchAudioTrack(watchAudioTracks.get(which)[0]);
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -19262,7 +19218,6 @@ public class MainActivity extends Activity {
                         if (which == 0) pickAvatar();
                         else clearAvatar();
                     })
-                    .setNegativeButton("取消", null)
                     .show();
             return;
         }
@@ -19308,8 +19263,6 @@ public class MainActivity extends Activity {
             items.add("字幕自动加载规则…");
             actions.add(this::showSubtitleAutoRulesDialog);
         }
-        items.add("播放控制栏样式…");
-        actions.add(this::showPlayerStyleDialog);
         if (mediaLocal) {
             items.add("分享");
             actions.add(this::shareCurrentMedia);
@@ -19544,7 +19497,6 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "已添加书签：" + label, Toast.LENGTH_SHORT).show();
                     } catch (Throwable ignored) { }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -19576,7 +19528,6 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNeutralButton("删除…", (d, w) -> showDeleteBookmarkDialog())
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -19607,7 +19558,6 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "已删除书签", Toast.LENGTH_SHORT).show();
                     showBookmarksDialog();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -19663,7 +19613,6 @@ public class MainActivity extends Activity {
                 .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
                     if (which >= 0 && which < actions.size()) actions.get(which).run();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -19737,7 +19686,6 @@ public class MainActivity extends Activity {
                             }
                             d.dismiss();
                         })
-                .setNegativeButton("取消", null)
                 .show());
         panel.addView(langRow);
         dialogBuilder()
@@ -19753,7 +19701,6 @@ public class MainActivity extends Activity {
                     subtitleAutoLang = chosenLang[0];
                     Toast.makeText(this, "字幕自动加载规则已保存", Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -20886,7 +20833,6 @@ public class MainActivity extends Activity {
                 .setTitle("片段 / 章节导出")
                 .setView(sv)
                 .setPositiveButton(network ? "加入下载" : "开始导出", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -21129,7 +21075,6 @@ public class MainActivity extends Activity {
                 .setTitle("AI 翻译字幕")
                 .setView(box)
                 .setPositiveButton("开始翻译", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -21442,7 +21387,6 @@ public class MainActivity extends Activity {
                 .setPositiveButton("仅重试失败分段", (d, w) -> {
                     if (retry != null) retry.run();
                 })
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -21620,7 +21564,6 @@ public class MainActivity extends Activity {
         dialogBuilder()
                 .setTitle("AI 总结")
                 .setView(root)
-                .setPositiveButton("关闭", null)
                 .show();
     }
 
@@ -22247,8 +22190,8 @@ public class MainActivity extends Activity {
         int stageW = playerStage.getWidth();
         int stageH = playerStage.getHeight();
         int inset = 0;
-        // vivo / B 版：控制条铺满整屏宽度，左右黑边也留给播放键与横竖屏，不再按视频比例收窄
-        boolean fullWidthDeck = STYLE_BILI.equals(playerPanelStyle());
+        // 播放控制条固定铺满整屏宽度，左右黑边也留给播放键与横竖屏，不再按视频比例收窄
+        boolean fullWidthDeck = true;
         if (!fullWidthDeck && playerVideoAspect > 0f && stageW > 0 && stageH > 0 && playerType == TYPE_VIDEO) {
             float visibleW = Math.min(stageW, stageH * playerVideoAspect);
             inset = Math.max(0, Math.round((stageW - visibleW) / 2f));
@@ -22392,7 +22335,6 @@ public class MainActivity extends Activity {
         final android.app.AlertDialog progress = dialogBuilder()
                 .setTitle("投屏")
                 .setMessage("正在搜索局域网 DLNA 投屏设备…")
-                .setNegativeButton("取消", null)
                 .create();
         progress.show();
         DlnaCast.discover(this, (devices, error) -> ui.post(() -> {
@@ -22437,7 +22379,6 @@ public class MainActivity extends Activity {
                     .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
                         if (which >= 0 && which < actions.size()) actions.get(which).run();
                     })
-                    .setNegativeButton("取消", null)
                     .show();
         }));
     }
@@ -22803,7 +22744,6 @@ public class MainActivity extends Activity {
                             } catch (Throwable ignored) {
                             }
                         })
-                        .setNegativeButton("关闭", null)
                         .show();
             });
         }, "vsp-preview-probe").start();
@@ -23077,7 +23017,8 @@ public class MainActivity extends Activity {
         boolean active = sleepTimerActive || sleepStopAfterCurrent;
         playerSleepBtn.setAlpha(1f);
         playerSleepBtn.setSelected(active);
-        playerSleepBtn.setBackground(active ? playerAccentOvalBg() : playerStyleCircle(playerPanelStyle()));
+        playerSleepBtn.setBackground(active ? playerAccentOvalBg()
+                : playerGlassCircleWith(0x00000000, 0x00000000));
         try { playerSleepBtn.setClipToOutline(true); } catch (Throwable ignored) { }
         playerSleepBtn.setColorFilter(active ? P.onAccent : Color.WHITE);
         playerSleepBtn.setContentDescription(active ? "睡眠定时，已开启" : "睡眠定时");
@@ -23125,7 +23066,6 @@ public class MainActivity extends Activity {
                 .setTitle("睡眠定时")
                 .setView(box)
                 .setPositiveButton("开启定时", null)
-                .setNegativeButton("取消", null)
                 .create();
         if (active) dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "关闭定时",
                 (android.content.DialogInterface.OnClickListener) null);
@@ -23325,7 +23265,6 @@ public class MainActivity extends Activity {
                     if (which == 0) startPlaylistQueue();
                     else confirmPlaylistDownload();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -23680,7 +23619,6 @@ public class MainActivity extends Activity {
 
         AlertDialog dialog = dialogBuilder()
                 .setView(view)
-                .setNegativeButton("取消", null)
                 .create();
         dlgRef[0] = dialog;
         dialog.show();
@@ -24792,7 +24730,6 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = dialogBuilder()
                 .setTitle("字幕")
                 .setView(sv)
-                .setNegativeButton("关闭", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
@@ -24830,7 +24767,6 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "字幕延迟 " + subtitleDelayLabel(), Toast.LENGTH_SHORT).show();
                     showSubtitleDelayDialog();
                 })
-                .setNegativeButton("完成", null)
                 .show();
     }
 
@@ -24930,7 +24866,6 @@ public class MainActivity extends Activity {
                     saveSubtitlePrefs();
                     preview.run();
                 })
-                .setNegativeButton("取消", (d, w) -> restore.run())
                 .setOnCancelListener(d -> restore.run())
                 .show();
     }
@@ -25962,7 +25897,6 @@ public class MainActivity extends Activity {
                             break;
                     }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26001,7 +25935,6 @@ public class MainActivity extends Activity {
                             .apply();
                     promptScanManual();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26074,7 +26007,6 @@ public class MainActivity extends Activity {
                             .apply();
                     promptScanManual();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26201,7 +26133,6 @@ public class MainActivity extends Activity {
                         confirmClearRecentPlayed();
                     }
                 })
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -26232,7 +26163,6 @@ public class MainActivity extends Activity {
                     File f = candidates.get(which);
                     convertVideoToMp4(f.getAbsolutePath(), f.getName());
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26248,7 +26178,6 @@ public class MainActivity extends Activity {
                     d.dismiss();
                     refreshFilesPage();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26274,7 +26203,6 @@ public class MainActivity extends Activity {
                     List<JSONObject> finished = new ArrayList<>(finishedTasks);
                     renderTasks(active, finished);
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26355,7 +26283,6 @@ public class MainActivity extends Activity {
                         confirmDeleteFiles(picked);
                     }
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -26388,7 +26315,6 @@ public class MainActivity extends Activity {
                 .setTitle("批量重命名")
                 .setView(box)
                 .setPositiveButton("重命名", null)
-                .setNegativeButton("取消", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String prefix = input.getText().toString().trim();
@@ -26934,7 +26860,6 @@ public class MainActivity extends Activity {
                             }
                         })
                         .setPositiveButton("清空回收站", null)
-                        .setNegativeButton("关闭", null)
                         .create();
                 dlg.show();
                 styleDialogPanel(dlg);
@@ -26976,7 +26901,6 @@ public class MainActivity extends Activity {
                         }, "vsp-trash-del").start())
                         .setNegativeButton("取消", null)
                         .show())
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -27156,7 +27080,6 @@ public class MainActivity extends Activity {
                     if (which == 0) exportM3u();
                     else importM3u();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -27432,7 +27355,6 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setPositiveButton("编辑自定义规则", (d, w) -> showRuleJsonEditor(userRules))
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -27468,7 +27390,6 @@ public class MainActivity extends Activity {
                 .setTitle("自定义规则 JSON")
                 .setView(wrap)
                 .setPositiveButton("保存", null)
-                .setNegativeButton("取消", null)
                 .create();
         dlg.show();
         styleDialogPanel(dlg);
@@ -28530,7 +28451,6 @@ public class MainActivity extends Activity {
                 .setTitle(repoEmpty ? "暂无可用更新" : "检查更新失败")
                 .setMessage(err)
                 .setPositiveButton("重试", (d, w) -> checkUpdate())
-                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -29030,7 +28950,6 @@ public class MainActivity extends Activity {
                     }
                     playLocal(m);
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -29138,7 +29057,6 @@ public class MainActivity extends Activity {
                         }
                     }, "vsp-task-priority").start();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -29279,46 +29197,48 @@ public class MainActivity extends Activity {
         View header = pageFiles == null ? null : pageFiles.findViewById(R.id.files_header);
         if (header != null) header.setVisibility(filesOwner ? View.GONE : View.VISIBLE);
 
-        View mkdir = findViewById(R.id.sel_mkdir);
-        View move = findViewById(R.id.sel_move);
         View action = findViewById(R.id.sel_delete);
         View more = findViewById(R.id.sel_more);
-        styleSelectAction(mkdir, filesOwner || privacyOwner, true, P.text);
-        styleSelectAction(move, filesOwner, hasFiles, P.text);
         styleSelectAction(action, true, hasFiles, batchDownload ? P.accentInk : P.danger);
-        styleSelectAction(more, filesOwner || privacyOwner, hasFiles, P.text);
+        styleSelectAction(more, filesOwner || privacyOwner, true, P.text);
         setSelectActionLabel(action, batchDownload ? "下载" : "删除");
         refreshFilesHeader();
         refreshQueueHeader();
         refreshPrivacyHeader();
     }
 
-    /** 多选面板「更多」：把转 MP4 / 重命名 / 隐私箱收进菜单，底部只留四项。 */
+    /** 多选面板「更多」：新建文件夹 / 移动 / 转 MP4 / 重命名 / 隐私箱 / 详情，底部只留删除与更多。 */
     private void showSelectionMoreMenu() {
         final boolean privacyOwner = selectionOwner == SEL_PRIVACY;
+        final boolean filesOwner = selectionOwner == PAGE_FILES;
         List<String> items = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
         if (!privacyOwner) {
+            if (filesOwner) {
+                items.add("新建文件夹");
+                actions.add(this::createFolderAndMoveSelected);
+                items.add("移动到…");
+                actions.add(this::moveSelectedFiles);
+            }
             items.add("转换视频为 MP4");
+            actions.add(this::convertSelectedFilesToMp4);
             items.add("批量重命名");
+            actions.add(this::renameSelectedFiles);
             items.add("移入隐私空间");
+            actions.add(this::moveSelectedToPrivacy);
         } else {
+            items.add("新建文件夹");
+            actions.add(this::createFolderAndMoveSelected);
             items.add("移出隐私空间");
+            actions.add(this::moveSelectedOutOfPrivacy);
         }
         items.add("查看详情");
+        actions.add(this::showSelectionDetail);
         dialogBuilder()
                 .setTitle(privacyOwner ? "隐私空间" : "更多操作")
                 .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    if (privacyOwner) {
-                        if (which == 0) moveSelectedOutOfPrivacy();
-                        else showSelectionDetail();
-                        return;
-                    }
-                    if (which == 0) convertSelectedFilesToMp4();
-                    else if (which == 1) renameSelectedFiles();
-                    else if (which == 2) moveSelectedToPrivacy();
-                    else showSelectionDetail();
+                    if (which >= 0 && which < actions.size()) actions.get(which).run();
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -29350,7 +29270,6 @@ public class MainActivity extends Activity {
         dialogBuilder()
                 .setTitle("新建文件夹")
                 .setView(input)
-                .setNegativeButton("取消", null)
                 .setPositiveButton(picked.isEmpty() ? "创建" : "创建并移入", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) {
@@ -30564,7 +30483,6 @@ public class MainActivity extends Activity {
                     if (which == 0) playLocal(m);
                     else extractAudioFrom(m);
                 })
-                .setNegativeButton("取消", null)
                 .show();
     }
 

@@ -74,31 +74,7 @@
                     android:layout_marginTop="2dp" />
             </LinearLayout>
 
-            <!-- 互传动作收进顶栏，避免底部再占一整行大按钮。 -->
-            <ImageButton
-                android:id="@+id/lan_btn_upload"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:src="@drawable/ic_share"
-                android:tag="icon"
-                android:scaleType="fitCenter"
-                android:padding="9dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="发送文件"
-                android:tooltipText="发送文件" />
-
-            <ImageButton
-                android:id="@+id/lan_btn_text"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:src="@drawable/ic_copy"
-                android:tag="icon"
-                android:scaleType="fitCenter"
-                android:padding="9dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="发送文本"
-                android:tooltipText="发送文本" />
-
+            <!-- 发送文件 / 发送文本收进更多菜单，顶栏只保留一个入口。 -->
             <ImageButton
                 android:id="@+id/lan_device_more"
                 android:layout_width="40dp"
@@ -258,60 +234,19 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- 控制页内快捷按钮：切换显示屏、保存截图；单屏时截图自动补到第一个位置 -->
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                    <!-- 远控快捷操作（切换显示屏 / 截图 / 键盘 / 声音）统一收进一个菜单。 -->
+                    <ImageButton
+                        android:id="@+id/lan_controls_more"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
                         android:layout_gravity="top|start"
                         android:layout_marginStart="10dp"
                         android:layout_marginTop="10dp"
-                        android:orientation="horizontal">
-
-                        <ImageButton
-                            android:id="@+id/lan_monitor_quick"
-                            android:layout_width="30dp"
-                            android:layout_height="30dp"
-                            android:background="@drawable/lan_orb"
-                            android:contentDescription="切换被控端显示器"
-                            android:padding="7dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_monitor" />
-
-                        <ImageButton
-                            android:id="@+id/lan_screenshot_quick"
-                            android:layout_width="30dp"
-                            android:layout_height="30dp"
-                            android:layout_marginStart="4dp"
-                            android:background="@drawable/lan_orb"
-                            android:contentDescription="保存远控截图"
-                            android:padding="7dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_screenshot" />
-
-                        <!-- 手机输入法桥接：把文字 / 回车 / 退格发到电脑焦点 -->
-                        <ImageButton
-                            android:id="@+id/lan_keyboard_quick"
-                            android:layout_width="30dp"
-                            android:layout_height="30dp"
-                            android:layout_marginStart="4dp"
-                            android:background="@drawable/lan_orb"
-                            android:contentDescription="远程键盘"
-                            android:padding="7dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_keyboard" />
-
-                        <!-- 远程声音独立静音：不影响本机媒体和系统音量 -->
-                        <ImageButton
-                            android:id="@+id/lan_audio_quick"
-                            android:layout_width="30dp"
-                            android:layout_height="30dp"
-                            android:layout_marginStart="4dp"
-                            android:background="@drawable/lan_orb"
-                            android:contentDescription="远程声音"
-                            android:padding="7dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_volume" />
-                    </LinearLayout>
+                        android:background="@drawable/lan_orb"
+                        android:contentDescription="更多远控操作"
+                        android:padding="7dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_more" />
 
                     <ImageButton
                         android:id="@+id/lan_fullscreen"
@@ -593,58 +528,19 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 全屏也保留切换显示屏和截图；单屏时截图自动补到第一个位置 -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+            <!-- 全屏快捷操作同样收进一个菜单。 -->
+            <ImageButton
+                android:id="@+id/lan_controls_more_full"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:layout_gravity="top|start"
                 android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <ImageButton
-                    android:id="@+id/lan_monitor_full"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:background="@drawable/lan_orb"
-                    android:contentDescription="切换被控端显示器"
-                    android:padding="7dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_monitor" />
-
-                <ImageButton
-                    android:id="@+id/lan_screenshot_full"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/lan_orb"
-                    android:contentDescription="保存远控截图"
-                    android:padding="7dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_screenshot" />
-
-                <ImageButton
-                    android:id="@+id/lan_keyboard_full"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/lan_orb"
-                    android:contentDescription="远程键盘"
-                    android:padding="7dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_keyboard" />
-
-                <ImageButton
-                    android:id="@+id/lan_audio_full"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/lan_orb"
-                    android:contentDescription="远程声音"
-                    android:padding="7dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_volume" />
-            </LinearLayout>
+                android:background="@drawable/lan_orb"
+                android:contentDescription="更多远控操作"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_more" />
 
             <ImageButton
                 android:id="@+id/lan_fullscreen_exit"
