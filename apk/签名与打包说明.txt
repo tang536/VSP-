@@ -38,9 +38,8 @@
         否则会报 Could not find Python 3.12。
 
 四、图标重新生成（改了配色或形状时）
-  cd apk && python tools/make_icons.py
-  生成 mipmap-{mdpi..xxxhdpi}/ic_launcher.png 与 ic_launcher_round.png（满幅橙色渐变
-  圆角方块 + 白色 V，四角透明），并输出 apk/icon-preview-512.png 预览。
+  图标已生成在 mipmap-{mdpi..xxxhdpi}/ic_launcher.png 与 ic_launcher_round.png（满幅
+  橙色渐变圆角方块 + 白色 V，四角透明），改配色或形状时直接替换这些 png。
   自适应图标走 res/mipmap-anydpi-v26/ic_launcher.xml：
   底层 drawable/ic_launcher_background.xml（橙色渐变）、
   前景 drawable/ic_launcher_foreground.xml（纯白 V，位于 108 视口中间安全区）。
@@ -52,11 +51,12 @@
           TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | sed -n 's/^password=//p')
 
   1) 建 release（tag 写成 v1.0.1 这种带 v 的形式，app 会自动去掉前缀比对）
+     请求体是临时 json（tag_name / name / body），这里示例叫 release.json
      curl -X POST -H "Authorization: Bearer $TOKEN" \
           -H "Accept: application/vnd.github+json" \
           -H "X-GitHub-Api-Version: 2022-11-28" \
           -H "Content-Type: application/json; charset=utf-8" \
-          --data-binary @apk/release-v1.0.1.json \
+          --data-binary @release.json \
           https://api.github.com/repos/tang536/VSP-/releases
 
   2) 传安装包（release id 从第 1 步返回里取）
