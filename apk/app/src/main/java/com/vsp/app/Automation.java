@@ -1,6 +1,9 @@
 package com.vsp.app;
 
 import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -86,6 +89,7 @@ final class Automation {
         boolean skipLiveReplay = false;
         int maxPerRun = 50;
         String nameTemplate = "";
+        boolean notifyOnly = false;
 
         static Sub from(JSONObject o) {
             Sub s = new Sub();
@@ -112,6 +116,7 @@ final class Automation {
             int max = o.optInt("maxPerRun", 50);
             s.maxPerRun = max <= 0 ? 50 : Math.min(200, max);
             s.nameTemplate = o.optString("nameTemplate", "");
+            s.notifyOnly = o.optBoolean("notifyOnly", false);
             return s;
         }
 
@@ -187,6 +192,12 @@ final class Automation {
         String forcedError = "";
         int forcedAdded;
         int forcedSkipped;
+        boolean dryRun;
+        int previewCount;
+        int notified;
+        JSONArray previewJobs = new JSONArray();
+        JSONArray previewResults = new JSONArray();
+        final List<String> previewTitles = new ArrayList<>();
     }
 
     // ---- 后台任务调度 ------------------------------------------------------------
@@ -210,12 +221,27 @@ final class Automation {
 
     /** 界面的「立即检查」：在后台执行一次到期收集，主线程回调。 */
     static void runCheck(Context context, final CheckCallback cb) {
+        runCheckInternal(context, "", false, cb);
+    }
+
+    /** 界面的「预演」：只计算到期任务会产生哪些新下载，不改动 seen / nextRunAt / 历史。 */
+    static void runPreviewCheck(Context context, final CheckCallback cb) {
+        runCheckInternal(context, "", true, cb);
+    }
+
+    static void runPreviewSubscriptionNow(Context context, String subId, final CheckCallback cb) {
+        runCheckInternal(context, subId, true, cb);
+    }
+
+    private static void runCheckInternal(Context context, String forceSubId, boolean dryRun,
+                                         final CheckCallback cb) {
         final Context app = appContext(context);
+        final String forced = forceSubId == null ? "" : forceSubId.trim();
         WORKER.execute(() -> {
             CheckSummary summary = null;
             String error = null;
             try {
-                summary = checkDueNow(app, "");
+                summary = checkDueNow(app, forced, dryRun);
             } catch (Throwable t) {
                 error = friendlyError(t);
             }
@@ -227,20 +253,7 @@ final class Automation {
 
     /** 订阅行「立即运行」：强制按 subscription id 检查一次（不依赖是否启用 / nextRunAt）。 */
     static void runSubscriptionNow(Context context, String subId, final CheckCallback cb) {
-        final Context app = appContext(context);
-        final String sid = subId == null ? "" : subId;
-        WORKER.execute(() -> {
-            CheckSummary summary = null;
-            String error = null;
-            try {
-                summary = checkDueNow(app, sid);
-            } catch (Throwable t) {
-                error = friendlyError(t);
-            }
-            final CheckSummary s = summary;
-            final String e = error;
-            if (cb != null) MAIN.post(() -> cb.onDone(s, e));
-        });
+        runCheckInternal(context, subId, false, cb);
     }
 
     /** 下载服务轮询时的节流触发：已有检查排队就跳过，避免堆积。 */
@@ -376,7 +389,18 @@ final class Automation {
                                 String saveDir, int intervalMinutes, boolean enabled,
                                 boolean runNow) throws Exception {
         return saveSubscription(context, old, url, title, kind, saveDir, intervalMinutes, enabled,
-                runNow, null, null, 0, 0, false, false, 50, "");
+                runNow, null, null, 0, 0, false, false, 50, "", false);
+    }
+
+    static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
+                                String saveDir, int intervalMinutes, boolean enabled,
+                                boolean runNow, List<String> includeKeywords,
+                                List<String> excludeKeywords, int minDurationSec, int maxDurationSec,
+                                boolean skipShorts, boolean skipLiveReplay, int maxPerRun,
+                                String nameTemplate) throws Exception {
+        return saveSubscription(context, old, url, title, kind, saveDir, intervalMinutes, enabled,
+                runNow, includeKeywords, excludeKeywords, minDurationSec, maxDurationSec,
+                skipShorts, skipLiveReplay, maxPerRun, nameTemplate, false);
     }
 
     /**
@@ -388,7 +412,7 @@ final class Automation {
                                 boolean runNow, List<String> includeKeywords,
                                 List<String> excludeKeywords, int minDurationSec, int maxDurationSec,
                                 boolean skipShorts, boolean skipLiveReplay, int maxPerRun,
-                                String nameTemplate) throws Exception {
+                                String nameTemplate, boolean notifyOnly) throws Exception {
         PyObject vsp = ensureEngine(context);
         JSONObject req = new JSONObject();
         req.put("url", url == null ? "" : url.trim());
@@ -406,6 +430,7 @@ final class Automation {
         req.put("skipShorts", skipShorts);
         req.put("skipLiveReplay", skipLiveReplay);
         req.put("maxPerRun", Math.max(1, Math.min(200, maxPerRun <= 0 ? 50 : maxPerRun)));
+        req.put("notifyOnly", notifyOnly);
         String tpl = nameTemplate == null ? "" : nameTemplate.trim();
         if (tpl.length() > 200) tpl = tpl.substring(0, 200);
         req.put("nameTemplate", tpl);
@@ -433,6 +458,15 @@ final class Automation {
         req.put("enabled", enabled);
         req.put("runNow", false);
         req.put("nowMs", System.currentTimeMillis());
+        req.put("includeKeywords", new JSONArray(sub.includeKeywords));
+        req.put("excludeKeywords", new JSONArray(sub.excludeKeywords));
+        req.put("minDurationSec", sub.minDurationSec);
+        req.put("maxDurationSec", sub.maxDurationSec);
+        req.put("skipShorts", sub.skipShorts);
+        req.put("skipLiveReplay", sub.skipLiveReplay);
+        req.put("maxPerRun", sub.maxPerRun);
+        req.put("nameTemplate", sub.nameTemplate == null ? "" : sub.nameTemplate);
+        req.put("notifyOnly", sub.notifyOnly);
         return Sub.from(new JSONObject(
                 vsp.callAttr("upsert_subscription", req.toString()).toString()));
     }
@@ -489,8 +523,14 @@ final class Automation {
     // ---- 到期收集 / 入队 / ack ----------------------------------------------------
 
     private static CheckSummary checkDueNow(Context context, String forceSubId) throws Exception {
+        return checkDueNow(context, forceSubId, false);
+    }
+
+    private static CheckSummary checkDueNow(Context context, String forceSubId, boolean dryRun)
+            throws Exception {
         final Context app = appContext(context);
         final CheckSummary summary = new CheckSummary();
+        summary.dryRun = dryRun;
         final String forced = forceSubId == null ? "" : forceSubId.trim();
         try {
             PyObject vsp = ensureEngine(app);
@@ -516,7 +556,7 @@ final class Automation {
                 }
             }
 
-            String resultJson = vsp.callAttr("collect_due_jobs",
+            String resultJson = vsp.callAttr(dryRun ? "preview_due_jobs" : "collect_due_jobs",
                     activeJson.toString(),
                     EngineRuntime.getSaveDir(),
                     forced,
@@ -531,7 +571,8 @@ final class Automation {
             SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
             String nameTemplate = prefs.getString("name_template", "{title} [{quality}]");
 
-            for (int i = 0; i < jobs.length(); i++) {
+            if (!dryRun) {
+                for (int i = 0; i < jobs.length(); i++) {
                 JSONObject job = jobs.optJSONObject(i);
                 if (job == null) continue;
                 String jobId = job.optString("jobId", "").trim();
@@ -539,6 +580,15 @@ final class Automation {
                 String fmt = job.optString("formatId", "best").trim();
                 if (fmt.isEmpty()) fmt = "best";
                 if (jobId.isEmpty() || url.isEmpty()) continue;
+                String title = job.optString("title", "").trim();
+                if (title.isEmpty()) title = "自动化下载";
+                if (job.optBoolean("notifyOnly", false)) {
+                    // 仅通知模式：不下载，只记录并发送新内容提醒。
+                    ackJob(vsp, jobId, "", "done", "");
+                    summary.notified++;
+                    if (summary.previewTitles.size() < 5) summary.previewTitles.add(title);
+                    continue;
+                }
                 String key = pairKey(url, fmt);
                 String existingTask = activeMap.get(key);
                 if (existingTask != null) {
@@ -546,8 +596,6 @@ final class Automation {
                     summary.deduped++;
                     continue;
                 }
-                String title = job.optString("title", "").trim();
-                if (title.isEmpty()) title = "自动化下载";
                 String source = job.optString("source", "").trim();
                 if (source.isEmpty()) source = "automation";
                 try {
@@ -564,6 +612,25 @@ final class Automation {
                     summary.failed++;
                     ackJob(vsp, jobId, "", "error", msg);
                 }
+            }
+            }
+
+            if (dryRun) {
+                JSONArray previewJobs = collected.optJSONArray("previewJobs");
+                if (previewJobs != null) {
+                    summary.previewJobs = previewJobs;
+                    summary.previewCount = previewJobs.length();
+                    for (int i = 0; i < previewJobs.length(); i++) {
+                        JSONObject j = previewJobs.optJSONObject(i);
+                        if (j == null) continue;
+                        String t = j.optString("title", "").trim();
+                        if (t.isEmpty()) t = j.optString("url", "").trim();
+                        if (!t.isEmpty() && summary.previewTitles.size() < 12) {
+                            summary.previewTitles.add(t);
+                        }
+                    }
+                }
+                summary.previewResults = results;
             }
 
             for (int i = 0; i < results.length(); i++) {
@@ -585,19 +652,143 @@ final class Automation {
                     summary.forcedSkipped = r.optInt("skipped", 0);
                 }
             }
-        } finally {
-            try {
-                scheduleNextAlarm(app);
-            } catch (Throwable ignored) {
+
+            if (!dryRun) {
+                if (summary.notified > 0) {
+                    StringBuilder body = new StringBuilder();
+                    body.append("订阅发现 ").append(summary.notified).append(" 条新内容：");
+                    for (int i = 0; i < summary.previewTitles.size(); i++) {
+                        if (i > 0) body.append("、");
+                        body.append(summary.previewTitles.get(i));
+                    }
+                    if (summary.notified > summary.previewTitles.size()) {
+                        body.append(" 等");
+                    }
+                    notifyEvent(app, "订阅更新提醒", body.toString(), true);
+                }
+                if (summary.failed > 0 || summary.dueErrors > 0) {
+                    StringBuilder body = new StringBuilder();
+                    if (summary.failed > 0) body.append("有 ").append(summary.failed).append(" 个任务入队失败");
+                    if (summary.dueErrors > 0) {
+                        if (body.length() > 0) body.append("；");
+                        body.append(summary.dueErrors).append(" 个订阅/定时检查失败");
+                        if (!summary.dueError.isEmpty()) body.append("：").append(summary.dueError);
+                    }
+                    notifyEvent(app, "自动化下载异常", body.toString(), false);
+                }
             }
-            if (summary.started > 0) {
+        } finally {
+            if (!dryRun) {
                 try {
-                    DownloadService.ensureStarted(app);
+                    scheduleNextAlarm(app);
                 } catch (Throwable ignored) {
+                }
+                if (summary.started > 0) {
+                    try {
+                        DownloadService.ensureStarted(app);
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         }
         return summary;
+    }
+
+    private static void notifyEvent(Context context, String title, String body, boolean success) {
+        if (context == null || body == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && context.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            NotificationManager nm = (NotificationManager) context.getSystemService(
+                    Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String channelId = "vsp_download_done";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(channelId,
+                        "下载完成与自动化提醒", NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setDescription("下载完成、错误以及自动化订阅提醒");
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(context, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            open.putExtra("open_automation", true);
+            int flags = Build.VERSION.SDK_INT >= 31
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(context,
+                    success ? 0x56530001 : 0x56530002, open, flags);
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(context, channelId)
+                    : new Notification.Builder(context);
+            b.setSmallIcon(R.drawable.ic_stat_vsp)
+                    .setContentTitle("VSP解析 · " + title)
+                    .setContentText(body)
+                    .setStyle(new Notification.BigTextStyle().bigText(body))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setCategory(Notification.CATEGORY_STATUS);
+            nm.notify(success ? 0x1203 : 0x1204, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 把预演中保留的 job 入队（取消勾选的不会出现）；返回 added / jobs 结果。 */
+    static JSONObject enqueueJobs(Context context, JSONArray jobs) throws Exception {
+        Context app = appContext(context);
+        PyObject vsp = ensureEngine(app);
+        JSONArray arr = jobs == null ? new JSONArray() : jobs;
+        JSONObject out = new JSONObject(vsp.callAttr("enqueue_jobs", arr.toString()).toString());
+        if (out.optInt("added", 0) > 0) {
+            try {
+                scheduleNextAlarm(app);
+            } catch (Throwable ignored) {
+            }
+            try {
+                DownloadService.ensureStarted(app);
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** 重试某条历史记录里失败的 job；返回 added / requeued / remainingFailed。 */
+    static JSONObject retryFailedHistory(Context context, String runId) throws Exception {
+        Context app = appContext(context);
+        PyObject vsp = ensureEngine(app);
+        JSONObject out = new JSONObject(String.valueOf(vsp.callAttr(
+                "retry_failed_automation_history", runId == null ? "" : runId)));
+        if (out.optInt("requeued", 0) > 0 || out.optInt("added", 0) > 0) {
+            try {
+                DownloadService.ensureStarted(app);
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    // ---- 运行历史 / 预演 / 清理 ----------------------------------------------------
+
+    static JSONArray listHistory(Context context, int limit) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        return new JSONArray(vsp.callAttr("get_automation_history", limit).toString());
+    }
+
+    static boolean removeHistory(Context context, String runId) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("remove_automation_history",
+                runId == null ? "" : runId));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
+    static boolean clearHistory(Context context) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("clear_automation_history"));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
     }
 
     // ---- Alarm 调度 --------------------------------------------------------------

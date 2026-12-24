@@ -673,6 +673,461 @@ class FastHlsAesTests(unittest.TestCase):
         self.assertEqual(seen, [(len(ct), 16, 16)])
 
 
+class AiEnhancementTests(unittest.TestCase):
+    def setUp(self):
+        self.base = tempfile.mkdtemp(prefix="vsp_ai_")
+        self.state_dir = os.path.join(self.base, "state")
+        os.makedirs(self.state_dir)
+        self.real_state = vsp._state_dir
+        vsp.set_state_dir(self.state_dir)
+        self.cfg = {
+            "baseUrl": "https://ai.example.com/v1",
+            "apiKey": "test-key",
+            "chatModel": "chat-1",
+            "transcribeModel": "asr-1",
+        }
+        with vsp._ai_cancel_lock:
+            vsp._ai_cancelled.clear()
+            vsp._ai_active_ids.clear()
+
+    def tearDown(self):
+        vsp.clear_ai_cache()
+        with vsp._ai_cancel_lock:
+            vsp._ai_cancelled.clear()
+            vsp._ai_active_ids.clear()
+        vsp.set_state_dir(self.real_state or "")
+        shutil.rmtree(self.base, ignore_errors=True)
+
+    def _srt(self, count):
+        blocks = []
+        for i in range(count):
+            start = i * 2
+            blocks.append("%d\n00:00:%02d,000 --> 00:00:%02d,000\nLine %d\n" % (
+                i + 1, start, start + 1, i + 1))
+        return "\n".join(blocks)
+
+    def test_ai_translate_cache_key_and_artifact_resave(self):
+        srt = self._srt(2)
+        calls = []
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            calls.append((cfg.get("chatModel"), messages[1]["content"]))
+            items = json.loads(messages[1]["content"])
+            return json.dumps([
+                {"i": item["i"], "text": "T:" + item["text"]}
+                for item in items
+            ], ensure_ascii=False)
+
+        out1 = os.path.join(self.base, "out1.srt")
+        out2 = os.path.join(self.base, "out2.srt")
+        out3 = os.path.join(self.base, "out3.srt")
+        out4 = os.path.join(self.base, "out4.srt")
+        cfg = self.cfg
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            first = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "title": "翻译", "outputPath": out1, "requestId": "req-1",
+            }))
+            self.assertTrue(first["ok"])
+            self.assertFalse(first.get("cached", False))
+            self.assertEqual(first["cues"], 2)
+            self.assertEqual(first["requestId"], "req-1")
+            self.assertIn("T:Line 1", first["srt"])
+            self.assertEqual(first["savedPath"], os.path.abspath(out1))
+            self.assertTrue(os.path.isfile(out1))
+            self.assertEqual(len(calls), 1)
+            cache_file = os.path.join(self.state_dir, "vsp_ai_cache.json")
+            self.assertTrue(os.path.isfile(cache_file))
+            with open(cache_file, "r", encoding="utf-8") as f:
+                cache_data = json.load(f)
+            self.assertEqual(cache_data["version"], 1)
+            self.assertEqual(len(cache_data["entries"]), 1)
+
+            second = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "title": "翻译", "outputPath": out2, "requestId": "req-2",
+            }))
+            self.assertTrue(second["ok"])
+            self.assertTrue(second["cached"])
+            self.assertEqual(second["srt"], first["srt"])
+            self.assertEqual(second["cues"], 2)
+            self.assertEqual(second["requestId"], "req-2")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(second["savedPath"], os.path.abspath(out2))
+            with open(out2, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), first["srt"])
+
+            # 目标语言属于缓存选项，切换后应重新请求
+            third = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "ja",
+                "title": "翻译", "outputPath": out3,
+            }))
+            self.assertTrue(third["ok"])
+            self.assertFalse(third.get("cached", False))
+            self.assertEqual(len(calls), 2)
+
+            # 更换模型也会生成新的缓存键
+            cfg["chatModel"] = "chat-2"
+            fourth = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "title": "翻译", "outputPath": out4,
+            }))
+            self.assertTrue(fourth["ok"])
+            self.assertFalse(fourth.get("cached", False))
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[-1][0], "chat-2")
+
+    def test_ai_summarize_cache_and_segmented_synthesis(self):
+        transcript = "\n".join(
+            ("第%d段 " % (i + 1)) + ("内容" * 25000) for i in range(3))
+        self.assertGreater(len(transcript), 120000)
+        calls = []
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            sys_prompt = messages[0]["content"]
+            user_prompt = messages[1]["content"]
+            calls.append((sys_prompt, len(user_prompt)))
+            if "这是第" in sys_prompt:
+                marker = sys_prompt.split("这是第 ", 1)[1]
+                num = int(marker.split("/", 1)[0])
+                return json.dumps({
+                    "summary": "片段摘要%d" % num,
+                    "keyPoints": ["要点%dA" % num, "要点%dB" % num],
+                    "chapters": [{"start": num * 60, "title": "章节%d" % num}],
+                    "tags": ["标签%d" % num, "共享"],
+                }, ensure_ascii=False)
+            return json.dumps({
+                "summary": "最终摘要",
+                "keyPoints": [], "chapters": [], "tags": [],
+            }, ensure_ascii=False)
+
+        out1 = os.path.join(self.base, "summary1.md")
+        out2 = os.path.join(self.base, "summary2.md")
+        out3 = os.path.join(self.base, "summary3.md")
+        cfg = self.cfg
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            first = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "zh-CN", "title": "长视频",
+                "outputPath": out1, "requestId": "sum-1",
+            }))
+            self.assertTrue(first["ok"])
+            self.assertFalse(first.get("cached", False))
+            self.assertEqual(first["summary"], "最终摘要")
+            self.assertEqual(first["segments"], 3)
+            self.assertEqual(first["keyPoints"], [
+                "要点1A", "要点1B", "要点2A", "要点2B",
+                "要点3A", "要点3B",
+            ])
+            self.assertEqual([c["title"] for c in first["chapters"]],
+                             ["章节1", "章节2", "章节3"])
+            self.assertEqual([c["start"] for c in first["chapters"]],
+                             [60, 120, 180])
+            self.assertEqual(first["chapters"][0]["end"], 120)
+            self.assertEqual(first["chapters"][1]["end"], 180)
+            self.assertEqual(first["chapters"][2]["end"], 0)
+            self.assertEqual(first["tags"], ["标签1", "共享", "标签2", "标签3"])
+            self.assertEqual(len(calls), 4)
+            self.assertIn("这是第 1/3 段", calls[0][0])
+            self.assertIn("这是第 3/3 段", calls[2][0])
+            self.assertIn("视频内容分析助手", calls[3][0])
+            self.assertEqual(first["requestId"], "sum-1")
+            self.assertEqual(first["savedPath"], os.path.abspath(out1))
+            with open(out1, "r", encoding="utf-8") as f:
+                md = f.read()
+            self.assertIn("# 长视频", md)
+            self.assertIn("最终摘要", md)
+            self.assertTrue(first["markdown"].startswith("# 长视频"))
+
+            second = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "zh-CN", "title": "长视频二次",
+                "outputPath": out2, "requestId": "sum-2",
+            }))
+            self.assertTrue(second["ok"])
+            self.assertTrue(second["cached"])
+            self.assertEqual(second["segments"], 3)
+            self.assertEqual(second["summary"], "最终摘要")
+            self.assertEqual(second["keyPoints"], first["keyPoints"])
+            self.assertEqual(second["chapters"], first["chapters"])
+            self.assertEqual(second["tags"], first["tags"])
+            self.assertEqual(second["requestId"], "sum-2")
+            self.assertEqual(second["savedPath"], os.path.abspath(out2))
+            self.assertTrue(os.path.isfile(out2))
+            self.assertEqual(len(calls), 4)
+
+            # 语言选项变化导致缓存未命中
+            third = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "en", "title": "English",
+                "outputPath": out3,
+            }))
+            self.assertTrue(third["ok"])
+            self.assertFalse(third.get("cached", False))
+            self.assertEqual(third["segments"], 3)
+            self.assertEqual(len(calls), 8)
+
+    def test_ai_cancel_translation_between_batches_and_cleanup(self):
+        srt = self._srt(30)
+        calls = []
+        request_id = "cancel-translate"
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            calls.append(1)
+            if len(calls) == 1:
+                self.assertEqual(vsp.cancel_ai_operation(request_id), "ok")
+            items = json.loads(messages[1]["content"])
+            return json.dumps([
+                {"i": item["i"], "text": "译:" + item["text"]}
+                for item in items
+            ], ensure_ascii=False)
+
+        out = os.path.join(self.base, "cancelled.srt")
+        with patched(vsp, _ai_read_config_raw=lambda: dict(self.cfg),
+                     _ai_chat=fake_chat):
+            result = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "outputPath": out, "requestId": request_id,
+            }))
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["error"], "已取消")
+        self.assertEqual(result["action"], "translate")
+        self.assertEqual(result["requestId"], request_id)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(vsp._ai_cache_load(), {})
+        with vsp._ai_cancel_lock:
+            self.assertNotIn(request_id, vsp._ai_active_ids)
+            self.assertNotIn(request_id, vsp._ai_cancelled)
+
+    def test_ai_cancel_summary_between_segments_and_cleanup(self):
+        transcript = "\n".join(
+            ("段%d " % (i + 1)) + ("内容" * 25000) for i in range(3))
+        calls = []
+        request_id = "cancel-summary"
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            calls.append(messages[0]["content"])
+            if len(calls) == 1:
+                self.assertEqual(vsp.cancel_ai_operation(request_id), "ok")
+            return json.dumps({
+                "summary": "不应写入缓存", "keyPoints": ["x"],
+                "chapters": [], "tags": [],
+            }, ensure_ascii=False)
+
+        out = os.path.join(self.base, "cancelled-summary.md")
+        with patched(vsp, _ai_read_config_raw=lambda: dict(self.cfg),
+                     _ai_chat=fake_chat):
+            result = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "zh-CN", "outputPath": out,
+                "requestId": request_id,
+            }))
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["error"], "已取消")
+        self.assertEqual(result["action"], "summarize")
+        self.assertEqual(result["requestId"], request_id)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(vsp._ai_cache_load(), {})
+        with vsp._ai_cancel_lock:
+            self.assertNotIn(request_id, vsp._ai_active_ids)
+            self.assertNotIn(request_id, vsp._ai_cancelled)
+
+    def test_ai_cache_stats_export_and_force_regenerate(self):
+        calls = []
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            calls.append(messages[1]["content"])
+            return json.dumps({
+                "summary": "摘要内容 %d" % len(calls),
+                "keyPoints": ["要点一"],
+                "chapters": [{"start": 90, "title": "第一章"}],
+                "tags": ["标签"],
+            }, ensure_ascii=False)
+
+        out1 = os.path.join(self.base, "out1.md")
+        cfg = self.cfg
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            first = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": "字幕文本内容",
+                "language": "zh-CN", "title": "测试标题",
+                "sourceUrl": "https://example.com/v/1",
+                "exportFormats": "both", "outputPath": out1,
+                "clickableChapters": True, "requestId": "exp-1",
+            }))
+            self.assertTrue(first["ok"])
+            self.assertFalse(first.get("cached", False))
+            self.assertEqual(len(calls), 1)
+            files = {f["format"]: f for f in first.get("savedFiles", [])}
+            self.assertEqual(set(files), {"md", "txt"})
+            self.assertTrue(os.path.isfile(files["md"]["path"]))
+            self.assertTrue(os.path.isfile(files["txt"]["path"]))
+            with open(files["md"]["path"], "r", encoding="utf-8") as f:
+                md = f.read()
+            with open(files["txt"]["path"], "r", encoding="utf-8") as f:
+                txt = f.read()
+            self.assertIn("[01:30](https://example.com/v/1?t=90s)", md)
+            self.assertIn("[01:30] 第一章", txt)
+            self.assertIn("https://example.com/v/1", txt)
+
+            stats = json.loads(vsp.get_ai_cache_stats())
+            self.assertEqual(stats["count"], 1)
+            self.assertGreater(stats["bytes"], 0)
+            self.assertEqual(stats["entries"][0]["action"], "summarize")
+            key = stats["entries"][0]["key"]
+
+            # 相同输入走缓存，不再请求模型
+            second = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": "字幕文本内容",
+                "language": "zh-CN", "title": "另一个标题",
+                "outputDir": self.base,
+            }))
+            self.assertTrue(second["ok"])
+            self.assertTrue(second["cached"])
+            self.assertEqual(len(calls), 1)
+
+            # forceRegenerate 跳过并覆盖缓存
+            forced = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": "字幕文本内容",
+                "language": "zh-CN", "title": "强制重新生成",
+                "outputDir": self.base, "forceRegenerate": True,
+            }))
+            self.assertTrue(forced["ok"])
+            self.assertFalse(forced.get("cached", False))
+            self.assertEqual(forced["summary"], "摘要内容 2")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(json.loads(vsp.get_ai_cache_stats())["count"], 1)
+
+            self.assertTrue(vsp.clear_ai_cache(key))
+            self.assertEqual(json.loads(vsp.get_ai_cache_stats())["count"], 0)
+
+    def test_ai_translate_bilingual_order_and_retry_failed_segments(self):
+        srt = self._srt(30)
+        calls = []
+        state = {"fail_once": True}
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            calls.append(len(calls) + 1)
+            items = json.loads(messages[1]["content"])
+            if state["fail_once"] and any(it["i"] >= 28 for it in items):
+                state["fail_once"] = False
+                raise Exception("第二段暂时失败")
+            return json.dumps([
+                {"i": item["i"], "text": "T:" + item["text"]}
+                for item in items
+            ], ensure_ascii=False)
+
+        out = os.path.join(self.base, "bi.srt")
+        cfg = self.cfg
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            partial = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "bilingual": True, "bilingualOrder": "translation",
+                "outputPath": out, "requestId": "tr-1",
+            }))
+            self.assertFalse(partial["ok"])
+            self.assertTrue(partial.get("partial"))
+            self.assertTrue(partial.get("resumable"))
+            self.assertEqual(len(partial["failedSegments"]), 1)
+            self.assertEqual(partial["completedSegments"], 28)
+            self.assertEqual(partial["totalSegments"], 30)
+            self.assertIn("T:Line 1\nLine 1", partial["partialSrt"])
+            self.assertEqual(len(calls), 2)
+            progress = json.loads(vsp.get_ai_progress("tr-1"))
+            self.assertFalse(progress["active"])
+            self.assertEqual(progress["failedBatches"], 1)
+
+            retry = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "bilingual": True, "bilingualOrder": "translation",
+                "retryFailedOnly": True, "outputPath": out,
+                "requestId": "tr-1",
+            }))
+            self.assertTrue(retry["ok"])
+            self.assertEqual(retry["completedSegments"], 30)
+            self.assertIn("T:Line 30\nLine 30", retry["srt"])
+            self.assertIn("T:Line 1\nLine 1", retry["srt"])
+            self.assertEqual(len(calls), 3)
+            progress = json.loads(vsp.get_ai_progress("tr-1"))
+            self.assertEqual(progress["percent"], 100)
+            self.assertFalse(progress["active"])
+
+            # 双语顺序不同属于不同缓存键，输出顺序也随之变化
+            original_first = json.loads(vsp.ai_operation({
+                "action": "translate", "srt": srt, "targetLang": "en",
+                "bilingual": True, "bilingualOrder": "original",
+                "outputDir": self.base,
+            }))
+            self.assertTrue(original_first["ok"])
+            self.assertFalse(original_first.get("cached", False))
+            self.assertIn("Line 30\nT:Line 30", original_first["srt"])
+            self.assertEqual(len(calls), 5)
+
+    def test_ai_summarize_retry_failed_segment_only(self):
+        transcript = "\n".join(
+            ("第%d段 " % (i + 1)) + ("内容" * 25000) for i in range(3))
+        calls = []
+        failed_once = {"done": False}
+
+        def fake_chat(cfg, messages, temperature=0.2, timeout=180):
+            sys_prompt = messages[0]["content"]
+            calls.append(sys_prompt)
+            if "这是第" in sys_prompt:
+                num = int(sys_prompt.split("这是第 ", 1)[1].split("/", 1)[0])
+                if num == 2 and not failed_once["done"]:
+                    failed_once["done"] = True
+                    raise Exception("第二段失败")
+                return json.dumps({
+                    "summary": "段%d" % num, "keyPoints": ["要点%d" % num],
+                    "chapters": [{"start": num * 30, "title": "章%d" % num}],
+                    "tags": ["标签"],
+                }, ensure_ascii=False)
+            return json.dumps({
+                "summary": "完整摘要", "keyPoints": [], "chapters": [], "tags": [],
+            }, ensure_ascii=False)
+
+        cfg = self.cfg
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            first = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "zh-CN", "outputDir": self.base,
+                "requestId": "seg-retry",
+            }))
+            self.assertFalse(first["ok"])
+            self.assertTrue(first["resumable"])
+            self.assertEqual([s["index"] for s in first["failedSegments"]], [2])
+            self.assertEqual(first["completedSegments"], 2)
+            self.assertEqual(len(calls), 3)
+
+            retry = json.loads(vsp.ai_operation({
+                "action": "summarize", "transcript": transcript,
+                "language": "zh-CN", "retryFailedOnly": True,
+                "outputDir": self.base, "requestId": "seg-retry",
+            }))
+            self.assertTrue(retry["ok"])
+            self.assertEqual(retry["summary"], "完整摘要")
+            self.assertEqual(len(calls), 5)  # 仅补第 2 段 + 汇总
+            self.assertIn("这是第 2/3 段", calls[-2])
+            self.assertIn("视频内容分析助手", calls[-1])
+
+    def test_ai_cache_bounds_entries(self):
+        for i in range(vsp._AI_CACHE_MAX + 6):
+            vsp._ai_cache_put("k%03d" % i, {"summary": "s%d" % i})
+        entries = vsp._ai_cache_load()
+        self.assertEqual(len(entries), vsp._AI_CACHE_MAX)
+        self.assertNotIn("k000", entries)
+        self.assertNotIn("k005", entries)
+        self.assertIn("k006", entries)
+        self.assertIn("k069", entries)
+        self.assertIsNotNone(vsp._ai_cache_get("k069"))
+        self.assertIsNone(vsp._ai_cache_get("k000"))
+        self.assertTrue(vsp.clear_ai_cache())
+        self.assertEqual(vsp._ai_cache_load(), {})
+
+
 class GenericParseTests(unittest.TestCase):
     HTML = ('<meta property="og:title" content="标题">'
             '<meta property="og:image" content="https://x.com/social-default.jpg?v=1">'

@@ -89,6 +89,11 @@ final class EngineRuntime {
                 String dir = vsp.callAttr("get_save_dir").toString();
                 // 恢复上次任务表：每进程只做一次，之后后台下载 / 轮询直接读内存任务表。
                 vsp.callAttr("restore_tasks");
+                // 队列设置开启「启动自动恢复」时，把上次异常退出的下载 / 录制重新入队。
+                try {
+                    vsp.callAttr("resume_interrupted_tasks");
+                } catch (Throwable ignored) {
+                }
                 saveDir = dir == null ? "" : dir;
                 ready = true;
                 initError = "";

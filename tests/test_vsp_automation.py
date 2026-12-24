@@ -548,6 +548,259 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(len(out2["jobs"]), 60)
         self.assertEqual(len(out2["results"]), 10)
 
+    def test_preview_due_jobs_is_read_only_and_records_history(self):
+        now = 100_000_000
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://example.com/preview-sub",
+            "title": "预演订阅",
+            "intervalMinutes": 60,
+            "runNow": True,
+            "nowMs": now,
+        }))
+        sched = json.loads(vsp.add_schedule({
+            "url": "https://example.com/preview-schedule",
+            "title": "预演定时",
+            "runAt": now,
+            "nowMs": now,
+        }))
+        state_path = os.path.join(self.state_dir, "vsp_automation.json")
+        with open(state_path, "rb") as f:
+            before = f.read()
+        preview = json.loads(vsp.preview_due_jobs(
+            default_dir=self.download_dir, now_ms=now))
+        self.assertTrue(preview["dryRun"])
+        self.assertEqual(preview["jobs"], [])
+        self.assertEqual(
+            {j["url"] for j in preview["previewJobs"]},
+            {"https://example.com/preview-sub",
+             "https://example.com/preview-schedule"},
+        )
+        by_type = {r["type"]: r for r in preview["results"]}
+        self.assertEqual(set(by_type), {"subscription", "schedule"})
+        self.assertEqual(by_type["subscription"]["id"], sub["id"])
+        self.assertEqual(by_type["subscription"]["status"], "ok")
+        self.assertEqual(by_type["subscription"]["added"], 1)
+        self.assertEqual(by_type["schedule"]["id"], sched["id"])
+        self.assertEqual(by_type["schedule"]["status"], "queued")
+        with open(state_path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(json.loads(vsp.get_automation_history()), [])
+        self.assertEqual(self._subs()[0]["seenUrls"], [])
+        self.assertEqual(self._subs()[0]["nextRunAt"], now)
+        self.assertEqual(self._schedules()[0]["status"], "pending")
+        self.assertEqual(self._jobs(), [])
+
+        # 真正执行后才写入状态与历史，并标记为自动触发
+        real = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now))
+        self.assertEqual(len(real["jobs"]), 2)
+        history = json.loads(vsp.get_automation_history())
+        self.assertEqual(len(history), 2)
+        self.assertEqual({h["type"] for h in history},
+                         {"subscription", "schedule"})
+        self.assertTrue(all(h["trigger"] == "auto" for h in history))
+        self.assertTrue(all(h["at"] == now for h in history))
+        self.assertTrue(all(h["runId"] for h in history))
+        sub_hist = next(h for h in history if h["type"] == "subscription")
+        self.assertEqual(sub_hist["sourceId"], sub["id"])
+        self.assertEqual(sub_hist["status"], "ok")
+        self.assertEqual(sub_hist["added"], 1)
+        self.assertEqual(len(sub_hist["jobIds"]), 1)
+        sched_hist = next(h for h in history if h["type"] == "schedule")
+        self.assertEqual(sched_hist["sourceId"], sched["id"])
+        self.assertEqual(sched_hist["status"], "queued")
+        sched_job = next(j for j in real["jobs"]
+                         if j.get("scheduleId") == sched["id"])
+        self.assertEqual(sched_hist["jobId"], sched_job["jobId"])
+
+    def test_forced_subscription_history_marks_manual(self):
+        now = 110_000_000
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://example.com/manual-sub",
+            "intervalMinutes": 15,
+            "runNow": True,
+            "nowMs": now,
+        }))
+        out = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, force_sub_id=sub["id"], now_ms=now))
+        self.assertEqual(len(out["jobs"]), 1)
+        history = json.loads(vsp.get_automation_history())
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["type"], "subscription")
+        self.assertEqual(history[0]["trigger"], "manual")
+        self.assertEqual(history[0]["sourceId"], sub["id"])
+        self.assertEqual(self._subs()[0]["nextRunAt"], now + 15 * 60000)
+
+    def test_history_query_limits_remove_and_clear(self):
+        with vsp._AutomationFileLock():
+            state = vsp._load_automation_state()
+            state["history"] = [vsp._normalize_history_entry({
+                "runId": "run-%03d" % i,
+                "at": 1000 + i,
+                "type": "schedule" if i % 2 else "subscription",
+                "sourceId": "s%d" % i,
+                "url": "https://example.com/%d" % i,
+                "title": "记录 %d" % i,
+                "status": "ok",
+                "added": i % 3,
+                "trigger": "manual" if i % 5 == 0 else "auto",
+            }) for i in range(1, 121)]
+            vsp._save_automation_state(state)
+        all_items = json.loads(vsp.get_automation_history(500))
+        self.assertEqual(len(all_items), vsp._AUTOMATION_HISTORY_MAX)
+        self.assertEqual(all_items[0]["runId"], "run-120")
+        self.assertEqual(all_items[-1]["runId"], "run-021")
+        latest = json.loads(vsp.get_automation_history(5))
+        self.assertEqual([h["runId"] for h in latest],
+                         ["run-120", "run-119", "run-118",
+                          "run-117", "run-116"])
+        fallback = json.loads(vsp.get_automation_history("bad"))
+        self.assertEqual(len(fallback), 50)
+        self.assertTrue(vsp.remove_automation_history("run-120"))
+        self.assertFalse(vsp.remove_automation_history("run-120"))
+        self.assertFalse(vsp.remove_automation_history(""))
+        self.assertEqual(
+            json.loads(vsp.get_automation_history(1))[0]["runId"], "run-119")
+        self.assertTrue(vsp.clear_automation_history())
+        self.assertEqual(json.loads(vsp.get_automation_history()), [])
+
+    def test_subscription_filters_notify_only_and_filtered_history(self):
+        now = 120_000_000
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLfilter",
+            "title": "筛选订阅",
+            "includeKeywords": ["教程"],
+            "excludeKeywords": ["广告"],
+            "minDurationSec": 60,
+            "maxDurationSec": 600,
+            "maxPerRun": 2,
+            "notifyOnly": True,
+            "runNow": True,
+            "nowMs": now,
+        }))
+        self.assertEqual(sub["includeKeywords"], ["教程"])
+        self.assertEqual(sub["excludeKeywords"], ["广告"])
+        self.assertEqual(sub["maxPerRun"], 2)
+        self.assertTrue(sub["notifyOnly"])
+
+        def fetch(url, limit):
+            return [
+                {"url": "https://example.com/v/ad", "title": "教程 广告", "duration": 120},
+                {"url": "https://example.com/v/long", "title": "教程 超长", "duration": 900},
+                {"url": "https://example.com/v/short", "title": "教程 太短", "duration": 10},
+                {"url": "https://example.com/v/other", "title": "无关视频", "duration": 120},
+                {"url": "https://example.com/v/ok1", "title": "教程 正常一", "duration": 120},
+                {"url": "https://example.com/v/ok2", "title": "教程 正常二", "duration": 300},
+            ]
+
+        out = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now, fetch_playlist=fetch))
+        self.assertEqual(len(out["jobs"]), 2)
+        self.assertTrue(all(j.get("notifyOnly") for j in out["jobs"]))
+        result = out["results"][0]
+        self.assertEqual(result["added"], 2)
+        self.assertEqual(result["filtered"], 4)
+        reasons = [it["reason"] for it in result["filteredItems"]]
+        self.assertEqual(reasons, ["exclude", "max_duration", "min_duration", "include"])
+        history = json.loads(vsp.get_automation_history())
+        self.assertEqual(history[0]["filtered"], 4)
+        self.assertEqual(len(history[0]["filteredItems"]), 4)
+        self.assertEqual(history[0]["filteredItems"][0]["reason"], "exclude")
+
+    def test_preview_selection_enqueue_and_retry_failed_history(self):
+        now = 130_000_000
+        s1 = json.loads(vsp.add_schedule({
+            "url": "https://example.com/select-1", "title": "选中",
+            "runAt": now, "nowMs": now,
+        }))
+        s2 = json.loads(vsp.add_schedule({
+            "url": "https://example.com/select-2", "title": "取消",
+            "runAt": now, "nowMs": now,
+        }))
+        preview = json.loads(vsp.preview_due_jobs(
+            default_dir=self.download_dir, now_ms=now))
+        self.assertEqual(len(preview["previewJobs"]), 2)
+        self.assertEqual(self._jobs(), [])
+        chosen = preview["previewJobs"][0]
+        enq = json.loads(vsp.enqueue_jobs([chosen]))
+        self.assertEqual(enq["added"], 1)
+        self.assertEqual(enq["jobs"][0]["jobId"], chosen["jobId"])
+        # 重复入队按 url/format 去重
+        again = json.loads(vsp.enqueue_jobs([chosen]))
+        self.assertEqual(again["added"], 0)
+        self.assertEqual(len(self._jobs()), 1)
+
+        # 失败的 job 记录到历史并在「仅重试失败」时重新入队
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLfail",
+            "title": "失败重试",
+            "notifyOnly": True,
+            "runNow": True,
+            "nowMs": now,
+        }))
+
+        def fetch(url, limit):
+            return [
+                {"url": "https://example.com/ok", "title": "成功"},
+                {"url": "https://example.com/bad", "title": "失败"},
+            ]
+
+        out = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now, fetch_playlist=fetch))
+        jobs = [j for j in out["jobs"] if j.get("subscriptionId") == sub["id"]]
+        self.assertEqual(len(jobs), 2)
+        ok_job = next(j for j in jobs if "ok" in j["url"])
+        bad_job = next(j for j in jobs if "bad" in j["url"])
+        self.assertTrue(json.loads(vsp.ack_job(ok_job["jobId"], "t-1", "done", ""))["acked"])
+        self.assertTrue(json.loads(vsp.ack_job(
+            bad_job["jobId"], "", "error", "网络失败"))["acked"])
+        history = json.loads(vsp.get_automation_history())
+        entry = next(h for h in history if bad_job["jobId"] in (h.get("jobIds") or []))
+        self.assertEqual(entry["failed"], 1)
+        self.assertEqual(len(entry["failedJobs"]), 1)
+        self.assertEqual(entry["failedJobs"][0]["url"], "https://example.com/bad")
+        self.assertEqual(entry["failedJobs"][0]["error"], "网络失败")
+        retry = json.loads(vsp.retry_failed_automation_history(entry["runId"]))
+        self.assertEqual(retry["added"], 1)
+        self.assertEqual(retry["remainingFailed"], 0)
+        retried_job = retry["jobs"][0]
+        self.assertEqual(retried_job["url"], "https://example.com/bad")
+        self.assertEqual(retried_job["retryOf"], bad_job["jobId"])
+        self.assertTrue(retried_job["notifyOnly"])
+        history2 = json.loads(vsp.get_automation_history())
+        entry2 = next(h for h in history2 if h["runId"] == entry["runId"])
+        self.assertEqual(entry2["failedJobs"], [])
+        self.assertEqual(entry2["status"], "retried")
+        self.assertTrue(entry2["retriedAt"] > 0)
+        again_retry = json.loads(vsp.retry_failed_automation_history(entry["runId"]))
+        self.assertEqual(again_retry["added"], 0)
+        self.assertIn("error", again_retry)
+        self.assertEqual(s1["id"], s1["id"])
+        self.assertEqual(s2["id"], s2["id"])
+
+    def test_legacy_state_without_history_loads_safely(self):
+        path = os.path.join(self.state_dir, "vsp_automation.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"subscriptions": [], "schedules": [], "jobs": []}, f)
+        state = vsp._load_automation_state()
+        self.assertEqual(state["history"], [])
+        self.assertEqual(json.loads(vsp.get_automation_history()), [])
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({
+                "subscriptions": [], "schedules": [], "jobs": [],
+                "history": [
+                    None, "bad",
+                    {"runId": "old", "type": "schedule", "at": 123,
+                     "trigger": "manual"},
+                ],
+            }, f, ensure_ascii=False)
+        history = json.loads(vsp.get_automation_history())
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["runId"], "old")
+        self.assertEqual(history[0]["type"], "schedule")
+        self.assertEqual(history[0]["at"], 123)
+        self.assertEqual(history[0]["trigger"], "manual")
+
 
 class AutomationCliTests(unittest.TestCase):
     def setUp(self):

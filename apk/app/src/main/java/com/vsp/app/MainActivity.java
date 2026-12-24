@@ -16,6 +16,7 @@ import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -52,6 +53,11 @@ import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Rational;
@@ -145,6 +151,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @android.annotation.SuppressLint("AccessibilityServiceUsage")
 public class MainActivity extends Activity {
@@ -193,6 +200,8 @@ public class MainActivity extends Activity {
     private static final int REQ_CONFIG_IMPORT = 1013;
     private static final int REQ_M3U_EXPORT = 1014;
     private static final int REQ_M3U_IMPORT = 1015;
+    private static final int REQ_AI_BATCH_PICK = 1016;
+    private static final int REQ_LAN_UPLOAD_DIR = 1017;
     private static final int SCAN_MAX = 1500;
     private static final int RECENT_MAX = 8;
     private static final String PREF = "vsp_prefs";
@@ -202,6 +211,14 @@ public class MainActivity extends Activity {
     /** 远程声音独立静音，不跟本机「一键静音」联动 */
     private static final String KEY_LAN_AUDIO_MUTED = "lan_audio_muted";
     private static final String KEY_AUTO_SUBTITLE = "auto_subtitle";
+    private static final String KEY_SUBTITLE_AUTO_LANG = "subtitle_auto_lang";
+    private static final String KEY_PLAYER_STYLE = "player_panel_style";
+    private static final String KEY_PLAYER_SPEED = "player_speed";
+    private static final String KEY_PLAYER_BOOKMARKS = "player_bookmarks";
+    private static final String STYLE_GLASS = "glass";
+    private static final String STYLE_MINIMAL = "minimal";
+    private static final String STYLE_ACCENT = "accent";
+    private static final String STYLE_CINEMA = "cinema";
     /** 已通知系统媒体库扫描过的任务指纹：路径|大小|修改时间，避免每次轮询重复通知 */
     private static final String KEY_GALLERY_EXPORTED = "gallery_exported_keys";
     /** 系统分享 / 浏览器打开传进来的 Intent，等 Python 引擎就绪后再处理 */
@@ -484,6 +501,7 @@ public class MainActivity extends Activity {
     /** 多窗口：每个窗口一个独立 WebView，只有当前窗口挂在容器上 */
     private android.widget.FrameLayout browserViewHost;
     private android.widget.ImageButton browserNavBack, browserNavForward;
+    private android.widget.ImageButton browserSettingsBtn;
     private final java.util.List<BrowserWindow> browserWindows = new java.util.ArrayList<>();
     private int browserWindowIndex = 0;
 
@@ -511,12 +529,14 @@ public class MainActivity extends Activity {
     private RecyclerView downloadingList, taskList;
     private TaskAdapter downloadingAdapter, finishedAdapter;
     private TextView dlCount, dlClear, dlSelectAll, queueEmpty, queueActiveTitle, queueDoneTitle, queueSort;
+    private TextView queueSettingsButton;
     private View queueDoneHeader;
 
     // 订阅与定时下载（「我的」下的子页面，复用共享 Python 引擎的自动化状态）
     private View autoSubsPanel, autoSchedsPanel;
     private RecyclerView autoSubList, autoSchedList;
     private TextView autoSubsEmpty, autoSchedsEmpty, autoTabSubs, autoTabSched, autoCheck, autoCount;
+    private TextView autoPreview, autoHistory;
     private AutoSubAdapter autoSubAdapter;
     private AutoSchedAdapter autoSchedAdapter;
     private List<Automation.Sub> autoSubs = new ArrayList<>();
@@ -540,6 +560,21 @@ public class MainActivity extends Activity {
     private View privacyEmpty;
     private TextView privacyManage, privacyPassword;
     private boolean privacyUnlocked = false;
+    // 应用锁：全屏遮罩覆盖内容，后台切回 / 冷启动都必须先解锁
+    private View appLockOverlay;
+    private EditText appLockInput;
+    private TextView appLockError;
+    private Button appLockBiometricBtn;
+    private TextView appLockValue;
+    private boolean appLocked = false;
+    private boolean appLockAuthInProgress = false;
+    private boolean appLockBioPrompted = false;
+    private android.os.CancellationSignal appLockAuthSignal;
+    private android.content.BroadcastReceiver screenOffReceiver;
+    private File privacyTempPlainFile;
+    private boolean playingPrivacyTemp = false;
+    private boolean privatePlaybackOpening = false;
+    private boolean watchPrivacy = false;
     private List<File> privacyFileList = new ArrayList<>();
     /** 批量转 MP4 队列：逐个无损封装，全部完成后汇总结果 */
     private final List<File> mp4Queue = new ArrayList<>();
@@ -639,6 +674,16 @@ public class MainActivity extends Activity {
     private String watchSubtitlePath = "";
     /** AI 请求进行中，避免并发触发 */
     private volatile boolean aiBusy = false;
+    /** 当前 AI 请求 id：取消按钮通过它通知 Python 协作式取消 */
+    private volatile String aiRequestId = "";
+    /** 本地视频批量 AI 队列（状态机在 AiBatchQueue，界面层负责驱动） */
+    private final AiBatchQueue aiBatchQueue = new AiBatchQueue();
+    private volatile boolean aiBatchWorkerRunning = false;
+    private volatile String aiBatchRequestId = "";
+    private AlertDialog aiBatchDialog;
+    private LinearLayout aiBatchListBox;
+    private TextView aiBatchSummaryView;
+    private String aiBatchPendingAction = AiBatchQueue.ACTION_TRANSCRIBE;
     /** 同一路径字幕被用户手动关闭后，本次观看不再自动匹配 */
     private String autoSubtitleOffFor = "";
     private TextView playerSubtitleText;
@@ -721,6 +766,21 @@ public class MainActivity extends Activity {
     private String watchImageSource = "";
     private static final float[] SPEEDS = {0.5f, 1.0f, 1.25f, 1.5f, 2.0f};
     private int speedIndex = 1;
+    /** 长按画面时的临时二倍速快进，松手恢复原倍速，不改持久化偏好 */
+    private boolean holdSpeedActive = false;
+    private boolean stageHoldTriggered = false;
+    private boolean holdFromOverlay = false;
+    private Runnable stageHoldRunnable;
+    private boolean overlayHoldTriggered = false;
+    private boolean suppressOverlayClickOnce = false;
+    private float overlayDownX = 0f, overlayDownY = 0f;
+    private ImageButton playerMoreBtn;
+    private TextView playerAbBadge;
+    private TextView playerStyleValue;
+    /** A-B 重复：单位毫秒，-1 表示未设置 */
+    private int abRepeatA = -1, abRepeatB = -1;
+    private boolean abRepeatRunning = false;
+    private String subtitleAutoLang = "";
     /** 音频焦点临时压低（导航播报等），与一键静音独立叠加 */
     private boolean focusDucked = false;
 
@@ -956,6 +1016,12 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
             updateSubtitleText(pos);
+            // A-B 重复：到达 B 点回到 A 点，形成循环
+            if (abRepeatRunning && abRepeatA >= 0 && abRepeatB > abRepeatA && pos >= abRepeatB) {
+                seekWatchTo(abRepeatA);
+                updateSubtitleText(abRepeatA);
+                pos = abRepeatA;
+            }
             if (playerType != TYPE_IMAGE && watchSource != null && !watchSource.isEmpty()) {
                 PlaybackService.updateProgress(pos, dur);
                 long now = System.currentTimeMillis();
@@ -1245,6 +1311,8 @@ public class MainActivity extends Activity {
             subtitleStroke = prefs.getBoolean("subtitle_stroke", true);
             subtitleBg = prefs.getBoolean("subtitle_bg", true);
             subtitleBottomPct = clampInt(prefs.getInt("subtitle_bottom_pct", 46), 0, 100);
+            subtitleAutoLang = prefs.getString(KEY_SUBTITLE_AUTO_LANG, "");
+            speedIndex = clampInt(prefs.getInt(KEY_PLAYER_SPEED, 1), 0, SPEEDS.length - 1);
             parseProxy = SecretPrefs.loadProxy(prefs, this);
             parseCookiePath = prefs.getString("parse_cookie", "");
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
@@ -1313,6 +1381,7 @@ public class MainActivity extends Activity {
             PlaybackService.bindController(playbackController);
 
             applyTheme();
+            initAppLock();
             switchPage(PAGE_HOME);
             loadAvatar();
             refreshStorage();
@@ -1343,6 +1412,7 @@ public class MainActivity extends Activity {
                     pyReady = true;
                     syncPostprocessOptions();
                     ui.post(this::refreshAiSettingsSummary);
+                    ui.post(this::refreshDownloadSettingsSummary);
                     // 到期任务补跑 + 安排下一次闹钟（与闹钟 / 前台服务共用同一个引擎入口）
                     Automation.onEngineReady(getApplicationContext());
                     startTaskPolling();
@@ -1369,11 +1439,12 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         pendingIntent = intent;
-        if (pyReady) ui.post(this::consumePendingIntent);
+        if (pyReady && !appLocked) ui.post(this::consumePendingIntent);
     }
 
     /** 系统分享 / 浏览器打开：链接直接解析，媒体文件复制到下载目录后打开。 */
     private void consumePendingIntent() {
+        if (appLocked) return;
         Intent intent = pendingIntent;
         if (intent == null) return;
         pendingIntent = null;
@@ -1390,6 +1461,10 @@ public class MainActivity extends Activity {
         // 下载完成通知点按回来：直接落到下载队列，而不是停在解析页。
         if (intent.getBooleanExtra(DownloadService.EXTRA_OPEN_QUEUE, false)) {
             switchPage(PAGE_QUEUE);
+            return;
+        }
+        if (intent.getBooleanExtra("open_automation", false)) {
+            switchPage(PAGE_AUTOMATION);
             return;
         }
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
@@ -2064,6 +2139,10 @@ public class MainActivity extends Activity {
         updateAppIconLabel();
         // 主题色与应用图标合并为一个入口，弹出一个「主题与图标」面板
         pageSettings.findViewById(R.id.row_appearance).setOnClickListener(v -> showAppIconDialog());
+        playerStyleValue = pageSettings.findViewById(R.id.player_style_value);
+        refreshPlayerStyleSummary();
+        View rowPlayerStyle = pageSettings.findViewById(R.id.row_player_style);
+        if (rowPlayerStyle != null) rowPlayerStyle.setOnClickListener(v -> showPlayerStyleDialog());
         themeSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressThemeSwitch) setDarkMode(checked);
         });
@@ -2134,6 +2213,11 @@ public class MainActivity extends Activity {
         if (rowAi != null) rowAi.setOnClickListener(v -> showAiSettingsDialog());
         refreshAiSettingsSummary();
 
+        pageSettings.findViewById(R.id.row_app_lock).setOnClickListener(v -> showAppLockDialog());
+        appLockValue = pageSettings.findViewById(R.id.app_lock_value);
+        refreshAppLockSummary();
+        View rowConfigBackup = pageSettings.findViewById(R.id.row_config_backup);
+        if (rowConfigBackup != null) rowConfigBackup.setOnClickListener(v -> showConfigBackupDialog());
         pageSettings.findViewById(R.id.row_storage).setOnClickListener(v -> switchPage(PAGE_STORAGE));
         pageSettings.findViewById(R.id.row_update).setOnClickListener(v -> checkUpdate());
         pageSettings.findViewById(R.id.settings_back).setOnClickListener(v -> switchPage(PAGE_ME));
@@ -2167,7 +2251,7 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
-    /** 下载与解析设置：只保留网络条件与解析缓存开关，降低理解成本。 */
+    /** 下载与解析设置：网络条件、解析缓存与下载队列调度（并发 / 限速 / 自动恢复 / 断网重试）。 */
     private void showDownloadSettingsDialog() {
         View view = getLayoutInflater().inflate(R.layout.dialog_download_settings, null);
         applyThemeToTree(view);
@@ -2175,37 +2259,97 @@ public class MainActivity extends Activity {
         Switch chargingOnly = view.findViewById(R.id.download_charging_only);
         Switch lowBattery = view.findViewById(R.id.download_pause_low_battery);
         Switch parseCache = view.findViewById(R.id.parse_cache_switch);
+        Switch autoResume = view.findViewById(R.id.download_auto_resume);
+        Switch networkRetry = view.findViewById(R.id.download_network_retry);
+        Switch validateMerge = view.findViewById(R.id.download_validate_merge);
+        EditText concurrencyInput = view.findViewById(R.id.download_concurrency);
+        EditText speedInput = view.findViewById(R.id.download_speed_limit);
         styleAutoSwitch(wifiOnly);
         styleAutoSwitch(chargingOnly);
         styleAutoSwitch(lowBattery);
         styleAutoSwitch(parseCache);
+        styleAutoSwitch(autoResume);
+        styleAutoSwitch(networkRetry);
+        styleAutoSwitch(validateMerge);
         if (wifiOnly != null) wifiOnly.setChecked(DownloadPolicy.wifiOnly(this));
         if (chargingOnly != null) chargingOnly.setChecked(DownloadPolicy.chargingOnly(this));
         if (lowBattery != null) lowBattery.setChecked(DownloadPolicy.pauseLowBattery(this));
         if (parseCache != null) parseCache.setChecked(prefs.getInt("parse_ttl", 600) > 0);
 
+        JSONObject queueSettings = null;
+        if (pyReady && py != null) {
+            try {
+                queueSettings = new JSONObject(py.getModule("vsp")
+                        .callAttr("get_queue_settings").toString());
+            } catch (Throwable ignored) {
+            }
+        }
+        int concurrency = queueSettings == null ? 2
+                : Math.max(1, Math.min(6, queueSettings.optInt("concurrency", 2)));
+        int speedKbps = queueSettings == null ? 0
+                : Math.max(0, Math.min(10 * 1024 * 1024,
+                queueSettings.optInt("speedLimitKbps", 0)));
+        boolean autoResumeOn = queueSettings == null || queueSettings.optBoolean("autoResume", true);
+        boolean networkRetryOn = queueSettings == null || queueSettings.optBoolean("networkRetry", true);
+        boolean validateMergeOn = queueSettings != null && queueSettings.optBoolean("validateMerge", false);
+        if (concurrencyInput != null) concurrencyInput.setText(String.valueOf(concurrency));
+        if (speedInput != null) speedInput.setText(String.valueOf(speedKbps));
+        if (autoResume != null) autoResume.setChecked(autoResumeOn);
+        if (networkRetry != null) networkRetry.setChecked(networkRetryOn);
+        if (validateMerge != null) validateMerge.setChecked(validateMergeOn);
+
         final AlertDialog dialog = dialogBuilder()
                 .setView(view)
                 .create();
         view.findViewById(R.id.dialog_btn_aux).setOnClickListener(v -> {
-            applyDownloadSettings(false, false, false, true);
+            applyDownloadSettings(false, false, false, true, 2, 0, true, true, false);
             dialog.dismiss();
         });
         view.findViewById(R.id.dialog_btn_cancel).setOnClickListener(v -> dialog.dismiss());
         view.findViewById(R.id.dialog_btn_save).setOnClickListener(v -> {
+            int conc = 2;
+            try {
+                conc = Integer.parseInt(concurrencyInput == null ? ""
+                        : concurrencyInput.getText().toString().trim());
+            } catch (Throwable ignored) {
+            }
+            conc = Math.max(1, Math.min(6, conc));
+            int speed = 0;
+            try {
+                speed = Integer.parseInt(speedInput == null ? ""
+                        : speedInput.getText().toString().trim());
+            } catch (Throwable ignored) {
+            }
+            speed = Math.max(0, Math.min(10 * 1024 * 1024, speed));
             applyDownloadSettings(
                     wifiOnly != null && wifiOnly.isChecked(),
                     chargingOnly != null && chargingOnly.isChecked(),
                     lowBattery != null && lowBattery.isChecked(),
-                    parseCache != null && parseCache.isChecked());
+                    parseCache != null && parseCache.isChecked(),
+                    conc, speed,
+                    autoResume == null || autoResume.isChecked(),
+                    networkRetry == null || networkRetry.isChecked(),
+                    validateMerge != null && validateMerge.isChecked());
             dialog.dismiss();
         });
         dialog.show();
         styleDialogPanel(dialog);
     }
 
-    private void applyDownloadSettings(boolean wifi, boolean charging, boolean low, boolean parseCache) {
+    private void applyDownloadSettings(boolean wifi, boolean charging, boolean low,
+                                       boolean parseCache, int concurrency, int speedKbps,
+                                       boolean autoResume, boolean networkRetry) {
+        applyDownloadSettings(wifi, charging, low, parseCache, concurrency, speedKbps,
+                autoResume, networkRetry, false);
+    }
+
+    private void applyDownloadSettings(boolean wifi, boolean charging, boolean low,
+                                       boolean parseCache, int concurrency, int speedKbps,
+                                       boolean autoResume, boolean networkRetry,
+                                       boolean validateMerge) {
         int ttl = parseCache ? 600 : 0;
+        final int conc = Math.max(1, Math.min(6, concurrency));
+        final int speed = Math.max(0, Math.min(10 * 1024 * 1024, speedKbps));
         synchronized (syncLock) {
             prefs.edit()
                     .putBoolean(DownloadPolicy.KEY_WIFI_ONLY, wifi)
@@ -2218,6 +2362,13 @@ public class MainActivity extends Activity {
         if (pyReady && py != null) {
             try {
                 py.getModule("vsp").callAttr("set_parse_ttl", ttl);
+                JSONObject q = new JSONObject();
+                q.put("concurrency", conc);
+                q.put("speedLimitKbps", speed);
+                q.put("autoResume", autoResume);
+                q.put("networkRetry", networkRetry);
+                q.put("validateMerge", validateMerge);
+                py.getModule("vsp").callAttr("set_queue_settings", q.toString());
             } catch (Throwable ignored) {
             }
         }
@@ -2237,7 +2388,19 @@ public class MainActivity extends Activity {
         if (DownloadPolicy.pauseLowBattery(this)) count++;
         boolean cache = prefs.getInt("parse_ttl", 600) > 0;
         String cond = count == 0 ? "不限制网络" : count + " 项下载条件";
-        downloadSettingsValue.setText(cond + " · " + (cache ? "解析缓存开" : "解析缓存关"));
+        StringBuilder sb = new StringBuilder(cond);
+        sb.append(cache ? " · 解析缓存开" : " · 解析缓存关");
+        if (pyReady && py != null) {
+            try {
+                JSONObject q = new JSONObject(py.getModule("vsp")
+                        .callAttr("get_queue_settings").toString());
+                sb.append(" · 并发").append(q.optInt("concurrency", 2));
+                int speed = q.optInt("speedLimitKbps", 0);
+                if (speed > 0) sb.append(" · 限速").append(speed).append("KB/s");
+            } catch (Throwable ignored) {
+            }
+        }
+        downloadSettingsValue.setText(sb.toString());
     }
 
     // ---------------- AI 设置 ----------------
@@ -2312,6 +2475,20 @@ public class MainActivity extends Activity {
         final EditText transcribeInput = view.findViewById(R.id.ai_transcribe_model);
         final TextView clearKeyLabel = view.findViewById(R.id.ai_clear_key);
         final TextView statusView = view.findViewById(R.id.ai_status);
+        final TextView cacheSummary = view.findViewById(R.id.ai_cache_summary);
+        final TextView cacheRefresh = view.findViewById(R.id.ai_cache_refresh);
+        final TextView cacheClear = view.findViewById(R.id.ai_cache_clear);
+        final TextView batchEntry = view.findViewById(R.id.ai_batch_entry);
+        final Switch forceRegenSwitch = view.findViewById(R.id.ai_force_regenerate);
+        styleAutoSwitch(forceRegenSwitch);
+        if (forceRegenSwitch != null && prefs != null) {
+            forceRegenSwitch.setChecked(prefs.getBoolean("ai_force_regenerate", false));
+            forceRegenSwitch.setOnCheckedChangeListener((btn, checked) -> {
+                if (prefs != null) {
+                    prefs.edit().putBoolean("ai_force_regenerate", checked).apply();
+                }
+            });
+        }
         final boolean[] clearKey = {false};
         final boolean[] busy = {false};
 
@@ -2325,6 +2502,59 @@ public class MainActivity extends Activity {
         cancelButton.setOnClickListener(v -> dialog.dismiss());
         dialog.show();
         styleDialogPanel(dialog);
+        if (batchEntry != null) {
+            batchEntry.setOnClickListener(v -> {
+                if (dialog.isShowing()) dialog.dismiss();
+                showAiBatchQueueDialog();
+            });
+        }
+        refreshAiCacheSummary(cacheSummary);
+        if (cacheRefresh != null) {
+            cacheRefresh.setOnClickListener(v -> {
+                refreshAiCacheSummary(cacheSummary);
+                if (statusView != null) statusView.setText("正在刷新缓存统计…");
+            });
+        }
+        if (cacheSummary != null) {
+            cacheSummary.setOnClickListener(v -> {
+                Object tag = cacheSummary.getTag();
+                if (tag instanceof String && !((String) tag).isEmpty()) {
+                    showAiCacheEntriesDialog((String) tag, cacheSummary);
+                }
+            });
+        }
+        if (cacheClear != null) {
+            cacheClear.setOnClickListener(v -> {
+                if (busy[0]) return;
+                dialogBuilder()
+                        .setTitle("清空 AI 缓存")
+                        .setMessage("将清除全部 AI 翻译与摘要缓存，并清理未完成的分段断点。已导出的文件不受影响。")
+                        .setPositiveButton("清空", (d, w) -> {
+                            busy[0] = true;
+                            new Thread(() -> {
+                                String err = "";
+                                try {
+                                    py.getModule("vsp").callAttr("clear_ai_cache", "");
+                                } catch (Throwable t) {
+                                    err = errorMessage(t);
+                                }
+                                final String error = err;
+                                ui.post(() -> {
+                                    busy[0] = false;
+                                    if (isFinishing() || isDestroyed()) return;
+                                    if (!error.isEmpty() && statusView != null) {
+                                        statusView.setText("清空缓存失败：" + error);
+                                    } else if (statusView != null) {
+                                        statusView.setText("AI 缓存已清空");
+                                    }
+                                    refreshAiCacheSummary(cacheSummary);
+                                });
+                            }, "vsp-ai-cache-clear").start();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }
 
         new Thread(() -> {
             String raw = "";
@@ -2500,6 +2730,580 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String aiActionLabel(String action) {
+        String a = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
+        if ("translate".equals(a)) return "字幕翻译";
+        if ("summarize".equals(a)) return "内容摘要";
+        if ("transcribe".equals(a)) return "字幕生成";
+        return a.isEmpty() ? "AI 缓存" : a;
+    }
+
+    private void refreshAiCacheSummary(final TextView summary) {
+        if (summary == null) return;
+        if (!pyReady || py == null) {
+            summary.setText("缓存统计不可用：引擎未就绪");
+            summary.setTag("");
+            return;
+        }
+        new Thread(() -> {
+            String raw = "";
+            try {
+                raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+            } catch (Throwable ignored) {
+            }
+            final String result = raw;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || summary == null) return;
+                if (result == null || result.isEmpty()) {
+                    summary.setText("缓存统计不可用");
+                    summary.setTag("");
+                    return;
+                }
+                try {
+                    JSONObject st = new JSONObject(result);
+                    int count = st.optInt("count", 0);
+                    long bytes = st.optLong("bytes", 0);
+                    summary.setTag(result);
+                    summary.setText(count <= 0
+                            ? "暂无缓存"
+                            : "缓存 " + count + " 条 · 占用 " + humanSize(bytes) + "（点击查看条目）");
+                } catch (Throwable t) {
+                    summary.setText("缓存统计不可用");
+                    summary.setTag("");
+                }
+            });
+        }, "vsp-ai-cache-stats").start();
+    }
+
+    private void showAiCacheEntriesDialog(final String raw, final TextView summary) {
+        final JSONArray entries;
+        try {
+            JSONObject st = new JSONObject(raw);
+            entries = st.optJSONArray("entries");
+        } catch (Throwable t) {
+            return;
+        }
+        if (entries == null || entries.length() == 0) {
+            Toast.makeText(this, "暂无缓存条目", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int len = entries.length();
+        final String[] labels = new String[len];
+        final String[] keys = new String[len];
+        for (int i = 0; i < len; i++) {
+            JSONObject e = entries.optJSONObject(i);
+            if (e == null) e = new JSONObject();
+            keys[i] = e.optString("key", "");
+            String act = aiActionLabel(e.optString("action", ""));
+            String sm = e.optString("summary", "").replace('\n', ' ').trim();
+            if (sm.length() > 42) sm = sm.substring(0, 42) + "…";
+            long created = e.optLong("createdAt", 0L);
+            String when = created > 0
+                    ? new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                    .format(new java.util.Date(created)) : "";
+            StringBuilder sb = new StringBuilder();
+            sb.append(act);
+            if (!sm.isEmpty()) sb.append(" · ").append(sm);
+            sb.append("\n");
+            if (!when.isEmpty()) sb.append(when).append(" · ");
+            sb.append(humanSize(e.optLong("bytes", 0L)));
+            labels[i] = sb.toString();
+        }
+        dialogBuilder()
+                .setTitle("AI 缓存条目（" + len + "）")
+                .setItems(labels, (d, which) -> {
+                    final String key = keys[which];
+                    if (key == null || key.isEmpty()) return;
+                    dialogBuilder()
+                            .setTitle("删除缓存条目")
+                            .setMessage(labels[which])
+                            .setPositiveButton("删除", (dd, w) -> new Thread(() -> {
+                                String err = "";
+                                try {
+                                    py.getModule("vsp").callAttr("clear_ai_cache", key);
+                                } catch (Throwable t) {
+                                    err = errorMessage(t);
+                                }
+                                final String error = err;
+                                ui.post(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    Toast.makeText(MainActivity.this,
+                                            error.isEmpty() ? "已删除该缓存条目" : "删除失败：" + error,
+                                            Toast.LENGTH_SHORT).show();
+                                    refreshAiCacheSummary(summary);
+                                });
+                            }, "vsp-ai-cache-clear-one").start())
+                            .setNegativeButton("取消", null)
+                            .show();
+                })
+                .setNeutralButton("清空全部", (d, w) -> new Thread(() -> {
+                    String err = "";
+                    try {
+                        py.getModule("vsp").callAttr("clear_ai_cache", "");
+                    } catch (Throwable t) {
+                        err = errorMessage(t);
+                    }
+                    final String error = err;
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(MainActivity.this,
+                                error.isEmpty() ? "已清空全部 AI 缓存" : "清空失败：" + error,
+                                Toast.LENGTH_SHORT).show();
+                        refreshAiCacheSummary(summary);
+                    });
+                }, "vsp-ai-cache-clear-all").start())
+                .setPositiveButton("关闭", null)
+                .show();
+    }
+
+    private void showAiBatchQueueDialog() {
+        if (aiBatchDialog != null && aiBatchDialog.isShowing()) {
+            refreshAiBatchQueueUi();
+            return;
+        }
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(4));
+
+        TextView hint = new TextView(this);
+        hint.setText("选择操作并添加本地视频，队列会按顺序调用 AI；失败任务可重试，摘要可导出 Markdown / TXT。");
+        hint.setTextSize(12);
+        hint.setTextColor(P.dim);
+        root.addView(hint);
+
+        final RadioGroup actionGroup = new RadioGroup(this);
+        actionGroup.setOrientation(RadioGroup.VERTICAL);
+        LinearLayout.LayoutParams aglp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aglp.topMargin = dp(6);
+        String[][] actions = {
+                {"生成字幕", AiBatchQueue.ACTION_TRANSCRIBE},
+                {"总结摘要", AiBatchQueue.ACTION_SUMMARIZE}
+        };
+        for (int i = 0; i < actions.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(actions[i][0]);
+            rb.setTag(actions[i][1]);
+            rb.setTextSize(13);
+            rb.setTextColor(P.text);
+            rb.setButtonTintList(ColorStateList.valueOf(P.accent));
+            actionGroup.addView(rb);
+            if (actions[i][1].equals(aiBatchPendingAction)) actionGroup.check(rb.getId());
+        }
+        actionGroup.setOnCheckedChangeListener((g, checkedId) -> {
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                if (child.getId() == checkedId && child.getTag() instanceof String) {
+                    aiBatchPendingAction = (String) child.getTag();
+                    break;
+                }
+            }
+        });
+        root.addView(actionGroup, aglp);
+
+        aiBatchSummaryView = new TextView(this);
+        aiBatchSummaryView.setTextSize(12);
+        aiBatchSummaryView.setTextColor(P.dim);
+        aiBatchSummaryView.setPadding(0, dp(6), 0, dp(4));
+        root.addView(aiBatchSummaryView);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.addView(makeAiExportButton("选择本地视频", v -> pickAiBatchVideos()));
+        btnRow.addView(makeAiExportButton("开始队列", v -> startAiBatchQueue()));
+        btnRow.addView(makeAiExportButton("取消当前", v -> cancelAiBatchCurrent()));
+        btnRow.addView(makeAiExportButton("重试失败", v -> retryAiBatchFailed()));
+        btnRow.addView(makeAiExportButton("导出已完成", v -> exportAiBatchDone()));
+        btnRow.addView(makeAiExportButton("清空已结束", v -> clearFinishedAiBatch()));
+        hs.addView(btnRow);
+        root.addView(hs, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        aiBatchListBox = new LinearLayout(this);
+        aiBatchListBox.setOrientation(LinearLayout.VERTICAL);
+        ScrollView jobScroll = new ScrollView(this);
+        jobScroll.addView(aiBatchListBox);
+        int listH = (int) Math.min(dp(240),
+                getResources().getDisplayMetrics().heightPixels * 0.35f);
+        root.addView(jobScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(100), listH)));
+
+        final AlertDialog dialog = dialogBuilder()
+                .setTitle("批量 AI 队列")
+                .setView(root)
+                .setPositiveButton("关闭", null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (aiBatchDialog == dialog) aiBatchDialog = null;
+            aiBatchListBox = null;
+            aiBatchSummaryView = null;
+        });
+        aiBatchDialog = dialog;
+        dialog.show();
+        styleDialogPanel(dialog);
+        refreshAiBatchQueueUi();
+    }
+
+    private void pickAiBatchVideos() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQ_AI_BATCH_PICK);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void addAiBatchUris(final List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        final String action = aiBatchPendingAction;
+        Toast.makeText(this, "正在导入 " + uris.size() + " 个本地视频…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int added = 0;
+            for (Uri u : uris) {
+                try {
+                    String name = lanFileName(u);
+                    File copied = copyUriToCache(u, name, "ai_batch");
+                    if (copied == null) continue;
+                    String title = name;
+                    int dot = title.lastIndexOf('.');
+                    if (dot > 0) title = title.substring(0, dot);
+                    if (aiBatchQueue.addJob(copied.getAbsolutePath(), title, action,
+                            false, "original", false) != null) {
+                        added++;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            final int count = added;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, count > 0
+                        ? "已加入 " + count + " 个批量 AI 任务"
+                        : "导入失败：无法读取所选文件", Toast.LENGTH_SHORT).show();
+                if (aiBatchDialog == null && count > 0) showAiBatchQueueDialog();
+                else refreshAiBatchQueueUi();
+            });
+        }, "vsp-ai-batch-import").start();
+    }
+
+    private void startAiBatchQueue() {
+        if (!pyReady || py == null) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (aiBatchWorkerRunning) {
+            Toast.makeText(this, "批量队列正在运行", Toast.LENGTH_SHORT).show();
+            refreshAiBatchQueueUi();
+            return;
+        }
+        int[] st = aiBatchQueue.stats();
+        if (st[0] <= 0) {
+            Toast.makeText(this, "没有等待中的任务", Toast.LENGTH_SHORT).show();
+            refreshAiBatchQueueUi();
+            return;
+        }
+        aiBatchWorkerRunning = true;
+        refreshAiBatchQueueUi();
+        new Thread(() -> {
+            try {
+                while (true) {
+                    final AiBatchQueue.Job job = aiBatchQueue.nextQueued();
+                    if (job == null) break;
+                    final String requestId = java.util.UUID.randomUUID().toString();
+                    job.requestId = requestId;
+                    aiBatchRequestId = requestId;
+                    ui.post(this::refreshAiBatchQueueUi);
+                    String raw = "";
+                    String failure = "";
+                    try {
+                        JSONObject payload = new JSONObject();
+                        payload.put("action", job.action);
+                        payload.put("requestId", requestId);
+                        payload.put("title", job.title);
+                        payload.put("path", job.path);
+                        payload.put("save", true);
+                        payload.put("outputDir", mediaOutputDir().getAbsolutePath());
+                        if (prefs != null && prefs.getBoolean("ai_force_regenerate", false)) {
+                            payload.put("forceRegenerate", true);
+                        }
+                        if (AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
+                            payload.put("clickableChapters", true);
+                        }
+                        raw = py.getModule("vsp").callAttr("ai_operation",
+                                payload.toString()).toString();
+                    } catch (Throwable t) {
+                        failure = errorMessage(t);
+                    }
+                    aiBatchRequestId = "";
+                    if (!failure.isEmpty()) {
+                        aiBatchQueue.markError(job, failure);
+                    } else {
+                        try {
+                            JSONObject res = new JSONObject(raw);
+                            if (res.optBoolean("ok", false)) {
+                                aiBatchQueue.markDone(job, raw);
+                            } else if (res.optBoolean("cancelled", false)
+                                    || "已取消".equals(res.optString("error", ""))) {
+                                aiBatchQueue.markCancelled(job);
+                            } else {
+                                aiBatchQueue.markError(job,
+                                        res.optString("error", "未知错误"));
+                            }
+                        } catch (Throwable t) {
+                            aiBatchQueue.markError(job, "AI 返回格式不正确");
+                        }
+                    }
+                    ui.post(this::refreshAiBatchQueueUi);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                aiBatchWorkerRunning = false;
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshAiBatchQueueUi();
+                });
+            }
+        }, "vsp-ai-batch").start();
+    }
+
+    private void cancelAiBatchCurrent() {
+        AiBatchQueue.Job cur = aiBatchQueue.currentJob();
+        if (cur == null) {
+            Toast.makeText(this, "当前没有运行中的任务", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!aiBatchQueue.requestCancelCurrent()) {
+            Toast.makeText(this, "当前任务无法取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String rid = cur.requestId;
+        Toast.makeText(this, "正在取消当前任务…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                if (pyReady && py != null && rid != null && !rid.isEmpty()) {
+                    py.getModule("vsp").callAttr("cancel_ai_operation", rid);
+                }
+            } catch (Throwable ignored) {
+            }
+        }, "vsp-ai-batch-cancel").start();
+        refreshAiBatchQueueUi();
+    }
+
+    private void retryAiBatchFailed() {
+        int n = aiBatchQueue.retryFailed();
+        if (n <= 0) {
+            Toast.makeText(this, "没有失败的任务", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "已重置 " + n + " 个失败任务", Toast.LENGTH_SHORT).show();
+        refreshAiBatchQueueUi();
+        if (!aiBatchWorkerRunning) startAiBatchQueue();
+    }
+
+    private void clearFinishedAiBatch() {
+        List<AiBatchQueue.Job> before = aiBatchQueue.jobs();
+        int n = aiBatchQueue.clearFinished();
+        if (n <= 0) {
+            Toast.makeText(this, "没有可清除的已结束任务", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (AiBatchQueue.Job j : before) {
+            if (j != null && j.isFinished() && j.path != null) {
+                File f = new File(j.path);
+                String abs = f.getAbsolutePath();
+                if (abs.contains(File.separator + "vsp-ai_batch" + File.separator)) {
+                    try { f.delete(); } catch (Throwable ignored) { }
+                }
+            }
+        }
+        Toast.makeText(this, "已清除 " + n + " 个已结束任务", Toast.LENGTH_SHORT).show();
+        refreshAiBatchQueueUi();
+    }
+
+    private void exportAiBatchDone() {
+        if (!pyReady || py == null) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<AiBatchQueue.Job> jobs = aiBatchQueue.jobs();
+        boolean hasDone = false;
+        for (AiBatchQueue.Job j : jobs) {
+            if (AiBatchQueue.STATUS_DONE.equals(j.status)) { hasDone = true; break; }
+        }
+        if (!hasDone) {
+            Toast.makeText(this, "暂无已完成任务", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            StringBuilder sb = new StringBuilder();
+            int exported = 0;
+            for (AiBatchQueue.Job j : jobs) {
+                if (!AiBatchQueue.STATUS_DONE.equals(j.status)) continue;
+                try {
+                    JSONObject res = new JSONObject(j.resultJson == null ? "{}" : j.resultJson);
+                    if (AiBatchQueue.ACTION_SUMMARIZE.equals(j.action)) {
+                        JSONObject payload = new JSONObject();
+                        payload.put("result", res);
+                        payload.put("title", j.title);
+                        payload.put("exportFormats", "both");
+                        payload.put("clickableChapters", true);
+                        payload.put("outputDir", mediaOutputDir().getAbsolutePath());
+                        String raw = py.getModule("vsp").callAttr("export_ai_summary",
+                                payload.toString()).toString();
+                        JSONObject out = new JSONObject(raw);
+                        if (out.optBoolean("ok", false)) {
+                            JSONArray files = out.optJSONArray("files");
+                            if (files != null) {
+                                for (int i = 0; i < files.length(); i++) {
+                                    JSONObject f = files.optJSONObject(i);
+                                    if (f == null) continue;
+                                    sb.append("[").append(f.optString("format", "").toUpperCase(Locale.ROOT))
+                                            .append("] ").append(f.optString("name", ""))
+                                            .append("\n").append(f.optString("path", "")).append("\n");
+                                    exported++;
+                                }
+                            }
+                        } else {
+                            sb.append("导出失败：").append(j.title).append(" · ")
+                                    .append(out.optString("error", "未知错误")).append("\n");
+                        }
+                    } else {
+                        String saved = res.optString("savedPath", "");
+                        String name = res.optString("filename", "");
+                        if (!saved.isEmpty()) {
+                            sb.append("[SRT] ").append(name.isEmpty() ? new File(saved).getName() : name)
+                                    .append("\n").append(saved).append("\n");
+                            exported++;
+                        }
+                    }
+                } catch (Throwable t) {
+                    sb.append("导出失败：").append(j.title).append(" · ")
+                            .append(errorMessage(t)).append("\n");
+                }
+            }
+            final String summary = sb.toString().trim();
+            final int count = exported;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                showMessageDialog("导出已完成任务",
+                        "已导出 " + count + " 个文件" + (summary.isEmpty() ? "" : "：\n\n" + summary));
+            });
+        }, "vsp-ai-batch-export").start();
+    }
+
+    private String aiBatchStatusLabel(AiBatchQueue.Job job) {
+        if (job == null) return "";
+        String st = job.status == null ? "" : job.status;
+        if (AiBatchQueue.STATUS_QUEUED.equals(st)) return "等待中";
+        if (AiBatchQueue.STATUS_RUNNING.equals(st)) {
+            return job.cancelRequested ? "正在取消…" : "运行中…";
+        }
+        if (AiBatchQueue.STATUS_DONE.equals(st)) return "已完成";
+        if (AiBatchQueue.STATUS_CANCELLED.equals(st)) return "已取消（点击重试）";
+        if (AiBatchQueue.STATUS_ERROR.equals(st)) return "失败（点击重试）";
+        return st;
+    }
+
+    private View makeAiBatchJobRow(final AiBatchQueue.Job job) {
+        TextView row = new TextView(this);
+        row.setTextSize(12);
+        row.setLineSpacing(dp(1), 1f);
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        row.setClickable(true);
+        row.setFocusable(true);
+        StringBuilder sb = new StringBuilder();
+        sb.append(aiActionLabel(job.action)).append(" · ").append(job.title).append("\n")
+                .append(aiBatchStatusLabel(job));
+        if (AiBatchQueue.STATUS_ERROR.equals(job.status) && job.error != null
+                && !job.error.isEmpty()) {
+            String e = job.error;
+            if (e.length() > 140) e = e.substring(0, 140) + "…";
+            sb.append("：").append(e);
+        } else if (AiBatchQueue.STATUS_DONE.equals(job.status)
+                && AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
+            try {
+                JSONObject res = new JSONObject(job.resultJson == null ? "{}" : job.resultJson);
+                String sum = res.optString("summary", "").replace('\n', ' ').trim();
+                if (sum.length() > 80) sum = sum.substring(0, 80) + "…";
+                if (!sum.isEmpty()) sb.append("：").append(sum);
+            } catch (Throwable ignored) {
+            }
+        }
+        row.setText(sb.toString());
+        row.setTextColor(AiBatchQueue.STATUS_ERROR.equals(job.status) ? 0xFFF04744
+                : AiBatchQueue.STATUS_DONE.equals(job.status) ? P.accent : P.text);
+        row.setOnClickListener(v -> {
+            if (AiBatchQueue.STATUS_QUEUED.equals(job.status)) {
+                dialogBuilder()
+                        .setTitle("取消排队任务")
+                        .setMessage(job.title)
+                        .setPositiveButton("取消任务", (d, w) -> {
+                            aiBatchQueue.cancelQueued(job);
+                            refreshAiBatchQueueUi();
+                        })
+                        .setNegativeButton("保留", null)
+                        .show();
+            } else if (AiBatchQueue.STATUS_RUNNING.equals(job.status)) {
+                cancelAiBatchCurrent();
+            } else if (AiBatchQueue.STATUS_ERROR.equals(job.status)
+                    || AiBatchQueue.STATUS_CANCELLED.equals(job.status)) {
+                if (aiBatchQueue.retryJob(job)) {
+                    refreshAiBatchQueueUi();
+                    if (!aiBatchWorkerRunning) startAiBatchQueue();
+                }
+            } else if (AiBatchQueue.STATUS_DONE.equals(job.status)) {
+                try {
+                    JSONObject res = new JSONObject(job.resultJson == null ? "{}" : job.resultJson);
+                    if (AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
+                        showAiSummaryDialog(res, job.title, "");
+                    } else {
+                        String saved = res.optString("savedPath", "");
+                        String name = res.optString("filename", "");
+                        Toast.makeText(MainActivity.this, saved.isEmpty()
+                                ? "字幕已生成" : "字幕已保存：" + (name.isEmpty() ? saved : name),
+                                Toast.LENGTH_LONG).show();
+                    }
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "无法读取任务结果", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        return row;
+    }
+
+    private void refreshAiBatchQueueUi() {
+        if (isFinishing() || isDestroyed()) return;
+        int[] st = aiBatchQueue.stats();
+        if (aiBatchSummaryView != null) {
+            aiBatchSummaryView.setText("共 " + aiBatchQueue.size() + " 个 · 等待 " + st[0]
+                    + " · 运行 " + st[1] + " · 完成 " + st[2] + " · 失败 " + st[3]
+                    + " · 已取消 " + st[4]
+                    + (aiBatchWorkerRunning ? " · 队列运行中" : ""));
+        }
+        if (aiBatchListBox != null) {
+            aiBatchListBox.removeAllViews();
+            List<AiBatchQueue.Job> jobs = aiBatchQueue.jobs();
+            if (jobs.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("还没有任务，点击「选择本地视频」添加文件");
+                empty.setTextSize(12);
+                empty.setTextColor(P.dim);
+                empty.setPadding(dp(8), dp(12), dp(8), dp(12));
+                aiBatchListBox.addView(empty);
+            } else {
+                for (AiBatchQueue.Job job : jobs) {
+                    aiBatchListBox.addView(makeAiBatchJobRow(job));
+                }
+            }
+        }
+    }
+
     private void refreshAiSettingsSummary() {
         if (aiValue == null) return;
         if (!pyReady || py == null) {
@@ -2553,36 +3357,85 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
     }
 
-    /** 配置备份：与跨端同步快照同格式，不含 Cookie / 代理 / 令牌 / 本机路径。 */
+    /** 配置备份：先脱敏再用用户密码加密，旧版明文快照仍可导入。 */
     private void showConfigBackupDialog() {
         dialogBuilder()
                 .setTitle("配置备份")
                 .setMessage("备份包含主题、字幕、队列、历史、订阅、定时、规则与播放进度；"
-                        + "不含 Cookie、代理、令牌和本机路径。")
-                .setItems(new CharSequence[]{"导出配置备份", "导入配置备份"}, (d, which) -> {
-                    if (which == 0) startConfigExport();
+                        + "导出前会自动剔除 Cookie、代理、令牌、密码与 API Key 等敏感字段，"
+                        + "并使用自定义密码加密。旧版明文备份仍可导入。")
+                .setItems(new CharSequence[]{"导出加密配置备份", "导入配置备份"}, (d, which) -> {
+                    if (which == 0) promptConfigExportPassword();
                     else startConfigImport();
                 })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
-    private void startConfigExport() {
+    private void promptConfigExportPassword() {
+        EditText password = appLockInput("设置备份密码（至少 6 位）");
+        EditText confirm = appLockInput("再次输入备份密码");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText("备份会剔除 Cookie、代理、令牌、密码和 API Key 等敏感信息，再用该密码进行 AES-256-GCM 加密。"
+                + "密码不会保存，忘记后无法恢复备份。");
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1.1f);
+        applyTag(tip, "dim");
+        box.addView(tip);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.topMargin = dp(10);
+        box.addView(password, lp);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp2.topMargin = dp(8);
+        box.addView(confirm, lp2);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("加密导出配置")
+                .setView(box)
+                .setPositiveButton("继续导出", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String pwd = password.getText().toString();
+            if (pwd.length() < 6) {
+                Toast.makeText(this, "备份密码至少 6 位", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!pwd.equals(confirm.getText().toString())) {
+                confirm.setText("");
+                Toast.makeText(this, "两次输入的备份密码不一致", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            startConfigExport(pwd);
+        });
+    }
+
+    private void startConfigExport(final String password) {
         if (!ensureAutomationReady()) return;
-        Toast.makeText(this, "正在准备配置备份…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "正在脱敏并加密配置备份…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String payload = null;
             try {
+                JSONObject snapshot;
                 synchronized (syncLock) {
-                    payload = buildSyncSnapshotLocked().toString();
+                    snapshot = buildSyncSnapshotLocked();
                 }
+                payload = ConfigBackup.encryptSnapshot(snapshot, password);
             } catch (Throwable ignored) {
             }
             final String data = payload;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (data == null || data.isEmpty()) {
-                    Toast.makeText(MainActivity.this, "导出失败：无法生成配置", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "导出失败：无法生成加密备份", Toast.LENGTH_LONG).show();
                     return;
                 }
                 pendingConfigExportJson = data;
@@ -2655,16 +3508,82 @@ public class MainActivity extends Activity {
 
     private void importConfigBackupUri(final android.net.Uri uri) {
         new Thread(() -> {
-            JSONObject merged = null;
+            String text = null;
             String error = "";
             try {
-                String text;
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     if (in == null) throw new Exception("无法读取文件");
                     text = readStream(in);
                 }
                 if (text.startsWith("\uFEFF")) text = text.substring(1);
-                JSONObject imported = new JSONObject(text.trim());
+            } catch (Throwable t) {
+                error = t instanceof Exception ? friendlyError((Exception) t)
+                        : (t.getMessage() == null ? "读取失败" : t.getMessage());
+            }
+            final String data = text;
+            final String readError = error;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (data == null || data.trim().isEmpty()) {
+                    Toast.makeText(MainActivity.this, "导入失败：" + (readError.isEmpty() ? "文件为空" : readError),
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (ConfigBackup.isEncryptedEnvelope(data)) {
+                    promptConfigImportPassword(data);
+                } else {
+                    applyConfigImportText(data, null);
+                }
+            });
+        }, "config-import-read").start();
+    }
+
+    private void promptConfigImportPassword(final String encryptedText) {
+        EditText input = appLockInput("输入备份密码");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText("该备份已使用密码加密。请输入导出时设置的备份密码。");
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1.1f);
+        applyTag(tip, "dim");
+        box.addView(tip);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.topMargin = dp(10);
+        box.addView(input, lp);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("解密配置备份")
+                .setView(box)
+                .setPositiveButton("解密并导入", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String password = input.getText().toString();
+            if (password.isEmpty()) {
+                Toast.makeText(this, "请输入备份密码", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            applyConfigImportText(encryptedText, password);
+        });
+    }
+
+    private void applyConfigImportText(final String rawText, final String password) {
+        Toast.makeText(this, password == null ? "正在校准备份…" : "正在解密配置备份…",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            JSONObject merged = null;
+            String error = "";
+            try {
+                String plain = password == null ? rawText : ConfigBackup.decryptText(rawText, password);
+                if (plain.startsWith("\uFEFF")) plain = plain.substring(1);
+                JSONObject imported = new JSONObject(plain.trim());
+                imported = ConfigBackup.sanitize(imported);
                 if (!looksLikeConfigSnapshot(imported)) throw new Exception("配置文件格式不正确");
                 synchronized (syncLock) {
                     JSONObject local = buildSyncSnapshotLocked();
@@ -2877,6 +3796,10 @@ public class MainActivity extends Activity {
         finishedAdapter = null;
         dlSelectAll = pageQueue.findViewById(R.id.dl_select_all);
         if (dlSelectAll != null) dlSelectAll.setOnClickListener(v -> selectAll());
+        queueSettingsButton = pageQueue.findViewById(R.id.queue_settings);
+        if (queueSettingsButton != null) {
+            queueSettingsButton.setOnClickListener(v -> showDownloadSettingsDialog());
+        }
         downloadingList.setLayoutManager(new LinearLayoutManager(this));
         downloadingList.setItemAnimator(null);
         downloadingAdapter = new TaskAdapter(new ArrayList<>(), true);
@@ -2906,6 +3829,8 @@ public class MainActivity extends Activity {
         autoTabSubs = pageAutomation.findViewById(R.id.auto_tab_subs);
         autoTabSched = pageAutomation.findViewById(R.id.auto_tab_sched);
         autoCheck = pageAutomation.findViewById(R.id.auto_check);
+        autoPreview = pageAutomation.findViewById(R.id.auto_preview);
+        autoHistory = pageAutomation.findViewById(R.id.auto_history);
         autoSubList = pageAutomation.findViewById(R.id.auto_sub_list);
         autoSchedList = pageAutomation.findViewById(R.id.auto_sched_list);
         autoSubList.setLayoutManager(new LinearLayoutManager(this));
@@ -2920,6 +3845,8 @@ public class MainActivity extends Activity {
         autoTabSubs.setOnClickListener(v -> selectAutoTab(0));
         autoTabSched.setOnClickListener(v -> selectAutoTab(1));
         if (autoCheck != null) autoCheck.setOnClickListener(v -> runAutomationCheck());
+        if (autoPreview != null) autoPreview.setOnClickListener(v -> runAutomationPreview());
+        if (autoHistory != null) autoHistory.setOnClickListener(v -> showAutomationHistory());
         refreshAutoTabColors();
     }
 
@@ -3017,13 +3944,14 @@ public class MainActivity extends Activity {
             } else if (summary != null) {
                 StringBuilder sb = new StringBuilder("检查完成");
                 if (summary.started > 0) sb.append("，新入队 ").append(summary.started).append(" 个");
+                if (summary.notified > 0) sb.append("，仅通知 ").append(summary.notified).append(" 条");
                 if (summary.deduped > 0) sb.append("，跳过重复 ").append(summary.deduped).append(" 个");
                 if (summary.failed > 0) sb.append("，入队失败 ").append(summary.failed).append(" 个");
                 if (summary.dueErrors > 0) {
                     sb.append("，").append(summary.dueErrors).append(" 个检查失败");
                     if (!summary.dueError.isEmpty()) sb.append("：").append(summary.dueError);
                 }
-                if (summary.dueCount == 0 && summary.started == 0
+                if (summary.dueCount == 0 && summary.started == 0 && summary.notified == 0
                         && summary.deduped == 0 && summary.failed == 0) {
                     sb.append("，没有到期任务");
                 }
@@ -3031,6 +3959,366 @@ public class MainActivity extends Activity {
             }
             refreshAutomation();
         });
+    }
+
+    /** 预演：只计算到期订阅 / 定时会新增哪些下载，不写入 seen / nextRunAt / 历史。 */
+    private void runAutomationPreview() {
+        if (!ensureAutomationReady()) return;
+        if (autoPreview != null) autoPreview.setEnabled(false);
+        Automation.runPreviewCheck(this, (summary, error) -> {
+            if (autoPreview != null) autoPreview.setEnabled(true);
+            if (error != null) {
+                Toast.makeText(this, "预演失败：" + error, Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (summary == null) return;
+            if (isFinishing() || isDestroyed()) return;
+            showAutomationPreviewDialog(summary);
+        });
+    }
+
+    private void showAutomationPreviewDialog(final Automation.CheckSummary summary) {
+        final JSONArray jobs = summary.previewJobs == null ? new JSONArray() : summary.previewJobs;
+        StringBuilder head = new StringBuilder();
+        head.append("预演只读，不会改动订阅状态；确认后才把勾选的任务加入下载队列。");
+        if (summary.dueErrors > 0) {
+            head.append("\n检查异常：").append(summary.dueErrors).append(" 项");
+            if (!summary.dueError.isEmpty()) head.append("（").append(summary.dueError).append("）");
+        }
+        if (summary.previewResults != null && summary.previewResults.length() > 0) {
+            StringBuilder detail = new StringBuilder();
+            for (int i = 0; i < summary.previewResults.length(); i++) {
+                JSONObject r = summary.previewResults.optJSONObject(i);
+                if (r == null) continue;
+                String t = r.optString("title", "").trim();
+                if (t.isEmpty()) t = r.optString("url", "").trim();
+                if (t.isEmpty()) t = r.optString("id", "");
+                if (detail.length() > 0) detail.append("；");
+                detail.append(t.isEmpty() ? "任务" : t).append("：新增 ").append(r.optInt("added", 0));
+                if (r.optInt("filtered", 0) > 0) detail.append(" / 过滤 ").append(r.optInt("filtered", 0));
+                if (r.optInt("skipped", 0) > 0) detail.append(" / 跳过 ").append(r.optInt("skipped", 0));
+                if ("error".equals(r.optString("status", ""))) {
+                    String e = r.optString("error", "").trim();
+                    if (!e.isEmpty()) detail.append(" / ").append(e);
+                }
+            }
+            if (detail.length() > 0) head.append("\n").append(detail);
+        }
+        if (jobs.length() == 0) {
+            AlertDialog empty = dialogBuilder()
+                    .setTitle("预演结果")
+                    .setMessage(head + "\n\n没有新的待下载任务。")
+                    .setPositiveButton("知道了", null)
+                    .create();
+            empty.show();
+            styleDialogPanel(empty);
+            return;
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(10), dp(18), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText(head.toString());
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1f);
+        applyTag(tip, "dim");
+        box.addView(tip);
+
+        final List<CheckBox> checks = new ArrayList<>();
+        for (int i = 0; i < jobs.length(); i++) {
+            JSONObject j = jobs.optJSONObject(i);
+            if (j == null) continue;
+            CheckBox cb = new CheckBox(this);
+            String title = j.optString("title", "").trim();
+            if (title.isEmpty()) title = j.optString("url", "");
+            String sub = j.optString("formatId", "best");
+            if (j.optBoolean("notifyOnly", false)) sub = "仅通知";
+            else sub = sub + " · " + j.optString("source", "automation");
+            cb.setText(title + "\n" + sub + " · " + j.optString("url", ""));
+            cb.setTextSize(12);
+            cb.setLineSpacing(dp(2), 1f);
+            cb.setTag(j);
+            cb.setChecked(true);
+            applyTag(cb, "text");
+            checks.add(cb);
+            box.addView(cb);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        final AlertDialog dialog = dialogBuilder()
+                .setTitle("预演 · " + jobs.length() + " 个待入队任务")
+                .setView(sv)
+                .setPositiveButton("入队所选", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            JSONArray chosen = new JSONArray();
+            for (CheckBox cb : checks) {
+                if (!cb.isChecked()) continue;
+                Object tag = cb.getTag();
+                if (tag instanceof JSONObject) chosen.put(tag);
+            }
+            if (chosen.length() == 0) {
+                Toast.makeText(this, "至少勾选一个任务，或取消关闭", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            final java.util.concurrent.atomic.AtomicReference<JSONObject> outRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            Automation.run(() -> outRef.set(Automation.enqueueJobs(this, chosen)), err -> {
+                if (err != null) {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                    Toast.makeText(this, "入队失败：" + err, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                dialog.dismiss();
+                JSONObject out = outRef.get();
+                int added = out == null ? 0 : out.optInt("added", 0);
+                Toast.makeText(this, "已入队 " + added + " 个任务"
+                        + (added < chosen.length() ? "（其余已存在或重复）" : ""),
+                        Toast.LENGTH_SHORT).show();
+                refreshAutomation();
+            });
+        });
+    }
+
+    /** 自动化运行历史：实际执行的订阅更新 / 定时下载记录，可逐条删除或清空。 */
+    private void showAutomationHistory() {
+        if (!ensureAutomationReady()) return;
+        final java.util.concurrent.atomic.AtomicReference<JSONArray> ref =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Automation.run(() -> ref.set(Automation.listHistory(this, 100)), error -> {
+            if (error != null) {
+                Toast.makeText(this, "读取运行记录失败：" + error, Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (isFinishing() || isDestroyed()) return;
+            displayAutomationHistory(ref.get() == null ? new JSONArray() : ref.get());
+        });
+    }
+
+    private void displayAutomationHistory(final JSONArray history) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(16), dp(8), dp(16), dp(4));
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        if (history.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无运行记录\n实际执行的订阅更新与定时下载会记录在这里；「预演」不会写入记录。");
+            empty.setTextColor(P.dim);
+            empty.setTextSize(13);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(12), dp(36), dp(12), dp(36));
+            empty.setLineSpacing(dp(3), 1f);
+            list.addView(empty);
+        }
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault());
+        for (int i = 0; i < history.length(); i++) {
+            final JSONObject item = history.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(this);
+            boolean isSchedule = "schedule".equals(item.optString("type", ""));
+            String t = item.optString("title", "").trim();
+            if (t.isEmpty()) t = item.optString("url", "");
+            title.setText((isSchedule ? "定时 · " : "订阅 · ") + t);
+            title.setTextColor(P.text);
+            title.setTextSize(13);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(title, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView del = new TextView(this);
+            del.setText("删除");
+            del.setTextColor(P.danger);
+            del.setTextSize(11);
+            del.setPadding(dp(8), dp(6), dp(8), dp(6));
+            del.setClickable(true);
+            del.setFocusable(true);
+            final String runId = item.optString("runId", "");
+            del.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                Automation.run(() -> {
+                    if (!Automation.removeHistory(this, runId)) {
+                        throw new Exception("记录不存在或已被删除");
+                    }
+                }, error -> {
+                    if (error != null) {
+                        Toast.makeText(this, "删除失败：" + error, Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "记录已删除", Toast.LENGTH_SHORT).show();
+                    }
+                    showAutomationHistory();
+                });
+            });
+            top.addView(del);
+            row.addView(top);
+
+            StringBuilder meta = new StringBuilder();
+            long at = item.optLong("at", 0L);
+            if (at > 0) meta.append(fmt.format(new java.util.Date(at))).append(" · ");
+            meta.append("manual".equals(item.optString("trigger", "auto")) ? "手动" : "自动");
+            String status = item.optString("status", "");
+            if (!status.isEmpty()) meta.append(" · ").append(status);
+            int added = item.optInt("added", 0);
+            int skipped = item.optInt("skipped", 0);
+            int filtered = item.optInt("filtered", 0);
+            int failed = item.optInt("failed", 0);
+            if (added > 0) meta.append(" · 新增 ").append(added);
+            if (skipped > 0) meta.append(" · 跳过 ").append(skipped);
+            if (filtered > 0) meta.append(" · 过滤 ").append(filtered);
+            if (failed > 0) meta.append(" · 失败 ").append(failed);
+            TextView metaView = new TextView(this);
+            metaView.setText(meta.toString());
+            metaView.setTextColor(P.dim);
+            metaView.setTextSize(11);
+            metaView.setPadding(0, dp(3), 0, 0);
+            row.addView(metaView);
+
+            String err = item.optString("error", "").trim();
+            if (!err.isEmpty()) {
+                TextView errView = new TextView(this);
+                errView.setText("错误：" + err);
+                errView.setTextColor(P.danger);
+                errView.setTextSize(11);
+                errView.setPadding(0, dp(2), 0, 0);
+                row.addView(errView);
+            }
+            JSONArray filteredItems = item.optJSONArray("filteredItems");
+            if (filteredItems != null && filteredItems.length() > 0) {
+                StringBuilder fb = new StringBuilder();
+                int shown = Math.min(filteredItems.length(), 5);
+                for (int fi = 0; fi < shown; fi++) {
+                    JSONObject f = filteredItems.optJSONObject(fi);
+                    if (f == null) continue;
+                    String ft = f.optString("title", "").trim();
+                    if (ft.isEmpty()) ft = f.optString("url", "");
+                    String reason = f.optString("reason", "");
+                    if ("include".equals(reason)) reason = "未命中包含词";
+                    else if ("exclude".equals(reason)) reason = "命中排除词";
+                    else if ("min_duration".equals(reason)) reason = "时长为 0 或过短";
+                    else if ("max_duration".equals(reason)) reason = "时长超过上限";
+                    else if ("max_per_run".equals(reason)) reason = "超过每次条数";
+                    else if ("shorts".equals(reason)) reason = "跳过短视频";
+                    else if ("live_replay".equals(reason)) reason = "跳过直播回放";
+                    if (fb.length() > 0) fb.append("\n");
+                    fb.append("· ").append(ft).append("（").append(reason).append("）");
+                }
+                if (filteredItems.length() > shown) {
+                    fb.append("\n… 另有 ").append(filteredItems.length() - shown).append(" 条被过滤");
+                }
+                TextView fv = new TextView(this);
+                fv.setText(fb.toString());
+                fv.setTextColor(P.dim);
+                fv.setTextSize(11);
+                fv.setLineSpacing(dp(1), 1f);
+                fv.setPadding(0, dp(3), 0, 0);
+                row.addView(fv);
+            }
+            JSONArray failedJobs = item.optJSONArray("failedJobs");
+            if (failedJobs != null && failedJobs.length() > 0) {
+                StringBuilder fl = new StringBuilder();
+                int shown = Math.min(failedJobs.length(), 5);
+                for (int fi = 0; fi < shown; fi++) {
+                    JSONObject f = failedJobs.optJSONObject(fi);
+                    if (f == null) continue;
+                    String ft = f.optString("title", "").trim();
+                    if (ft.isEmpty()) ft = f.optString("url", "未知任务");
+                    String fe = f.optString("error", "").trim();
+                    if (fl.length() > 0) fl.append("\n");
+                    fl.append("· ").append(ft);
+                    if (!fe.isEmpty()) fl.append("：").append(fe);
+                }
+                if (failedJobs.length() > shown) {
+                    fl.append("\n… 另有 ").append(failedJobs.length() - shown).append(" 个失败任务");
+                }
+                TextView failedView = new TextView(this);
+                failedView.setText("失败任务：\n" + fl);
+                failedView.setTextColor(P.danger);
+                failedView.setTextSize(11);
+                failedView.setLineSpacing(dp(1), 1f);
+                failedView.setPadding(0, dp(3), 0, 0);
+                row.addView(failedView);
+
+                TextView retry = new TextView(this);
+                retry.setText("重试失败任务（" + failedJobs.length() + "）");
+                retry.setTextColor(P.accentInk);
+                retry.setTextSize(12);
+                retry.setTypeface(null, Typeface.BOLD);
+                retry.setPadding(0, dp(8), 0, dp(4));
+                retry.setClickable(true);
+                retry.setFocusable(true);
+                retry.setOnClickListener(v -> {
+                    retry.setEnabled(false);
+                    final java.util.concurrent.atomic.AtomicReference<JSONObject> outRef =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    Automation.run(() -> outRef.set(
+                            Automation.retryFailedHistory(this, runId)), e2 -> {
+                        if (e2 != null) {
+                            retry.setEnabled(true);
+                            Toast.makeText(this, "重试失败：" + e2, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        JSONObject out = outRef.get();
+                        int requeued = out == null ? 0 : out.optInt("requeued", 0);
+                        int remaining = out == null ? 0 : out.optInt("remainingFailed", 0);
+                        Toast.makeText(this,
+                                "已重新入队 " + requeued + " 个"
+                                        + (remaining > 0 ? "，仍有 " + remaining + " 个无法入队" : ""),
+                                Toast.LENGTH_LONG).show();
+                        if (dialogRef[0] != null) dialogRef[0].dismiss();
+                        showAutomationHistory();
+                        refreshAutomation();
+                    });
+                });
+                row.addView(retry);
+            }
+            list.addView(row);
+            if (i < history.length() - 1) {
+                View line = new View(this);
+                line.setBackgroundColor(P.divider);
+                list.addView(line, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2)));
+            }
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(list);
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("自动化运行记录")
+                .setView(sv)
+                .setNeutralButton("清空记录", null)
+                .setNegativeButton("关闭", null)
+                .create();
+        dialogRef[0] = dialog;
+        dialog.setOnShowListener(d -> {
+            Button clearAll = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            if (clearAll == null) return;
+            clearAll.setTextColor(P.danger);
+            clearAll.setEnabled(history.length() > 0);
+            clearAll.setOnClickListener(v -> Automation.run(() -> {
+                Automation.clearHistory(this);
+            }, error -> {
+                if (error != null) {
+                    Toast.makeText(this, "清空失败：" + error, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                Toast.makeText(this, "运行记录已清空", Toast.LENGTH_SHORT).show();
+                showAutomationHistory();
+            }));
+        });
+        dialog.show();
+        styleDialogPanel(dialog);
     }
 
     private void runSubscriptionNow(final Automation.Sub sub) {
@@ -3048,6 +4336,7 @@ public class MainActivity extends Activity {
                 StringBuilder sb = new StringBuilder();
                 if (summary.forcedAdded > 0) sb.append("发现 ").append(summary.forcedAdded).append(" 条新内容");
                 else sb.append("没有发现新内容");
+                if (summary.notified > 0) sb.append("，已发送通知 ").append(summary.notified).append(" 条");
                 if (summary.forcedSkipped > 0) sb.append("（跳过 ").append(summary.forcedSkipped).append(" 条）");
                 if (summary.failed > 0) sb.append("，入队失败 ").append(summary.failed).append(" 个");
                 Toast.makeText(this, sb.toString(), Toast.LENGTH_LONG).show();
@@ -3141,6 +4430,7 @@ public class MainActivity extends Activity {
         final EditText nameTplBox = view.findViewById(R.id.auto_sub_name_template);
         final CheckBox skipShortsBox = view.findViewById(R.id.auto_sub_skip_shorts);
         final CheckBox skipLiveReplayBox = view.findViewById(R.id.auto_sub_skip_live_replay);
+        final Switch notifyOnlySw = view.findViewById(R.id.auto_sub_notify_only);
         final Switch enabledSw = view.findViewById(R.id.auto_sub_enabled);
         final Switch runNowSw = view.findViewById(R.id.auto_sub_run_now);
         final TextView errText = view.findViewById(R.id.auto_sub_error);
@@ -3149,6 +4439,7 @@ public class MainActivity extends Activity {
         final TextView kindAudio = view.findViewById(R.id.auto_sub_kind_audio);
         final TextView[] kindTabs = {kindVideo, kindAudio};
         final int[] kindIdx = {0};
+        styleAutoSwitch(notifyOnlySw);
         styleAutoSwitch(enabledSw);
         styleAutoSwitch(runNowSw);
         styleDialogTabs(kindTabs, 0);
@@ -3174,6 +4465,7 @@ public class MainActivity extends Activity {
             nameTplBox.setText(editing.nameTemplate == null ? "" : editing.nameTemplate);
             skipShortsBox.setChecked(editing.skipShorts);
             skipLiveReplayBox.setChecked(editing.skipLiveReplay);
+            notifyOnlySw.setChecked(editing.notifyOnly);
             enabledSw.setChecked(editing.enabled);
             runNowSw.setChecked(false);
             if ("audio".equalsIgnoreCase(editing.kind)) {
@@ -3185,6 +4477,7 @@ public class MainActivity extends Activity {
             minDurBox.setText("0");
             maxDurBox.setText("0");
             maxPerRunBox.setText("50");
+            notifyOnlySw.setChecked(false);
             enabledSw.setChecked(true);
             runNowSw.setChecked(false);
         }
@@ -3250,14 +4543,21 @@ public class MainActivity extends Activity {
                     showDialogError(errText, "命名模板不能超过 200 个字符");
                     return;
                 }
+                List<String> validateInclude = parseAutoKeywords(includeBox.getText().toString());
+                List<String> validateExclude = parseAutoKeywords(excludeBox.getText().toString());
+                if (validateInclude.size() > 50 || validateExclude.size() > 50) {
+                    showDialogError(errText, "包含与排除关键词各最多 50 个");
+                    return;
+                }
                 final String finalUrl = url;
                 final String finalTitle = titleBox.getText().toString().trim();
                 final String finalKind = kindIdx[0] == 1 ? "audio" : "video";
                 final int finalInterval = interval;
                 final boolean enabled = enabledSw.isChecked();
                 final boolean runNow = runNowSw.isChecked();
-                final List<String> finalInclude = parseAutoKeywords(includeBox.getText().toString());
-                final List<String> finalExclude = parseAutoKeywords(excludeBox.getText().toString());
+                final boolean finalNotifyOnly = notifyOnlySw.isChecked();
+                final List<String> finalInclude = validateInclude;
+                final List<String> finalExclude = validateExclude;
                 final int finalMinDur = minDur, finalMaxDur = maxDur, finalMaxPer = maxPer;
                 final boolean finalSkipShorts = skipShortsBox.isChecked();
                 final boolean finalSkipLive = skipLiveReplayBox.isChecked();
@@ -3271,7 +4571,7 @@ public class MainActivity extends Activity {
                         editing == null ? "" : editing.saveDir,
                         finalInterval, enabled, runNow, finalInclude, finalExclude,
                         finalMinDur, finalMaxDur, finalSkipShorts, finalSkipLive,
-                        finalMaxPer, finalNameTpl)), error -> {
+                        finalMaxPer, finalNameTpl, finalNotifyOnly)), error -> {
                     saving[0] = false;
                     saveBtn.setEnabled(true);
                     if (error != null) {
@@ -3586,6 +4886,7 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("audio".equalsIgnoreCase(s.kind) ? "仅音频" : "视频")
                 .append(" · 每 ").append(formatAutoInterval(s.intervalMinutes));
+        if (s.notifyOnly) sb.append(" · 仅通知");
         if (!s.enabled) sb.append(" · 已停用");
         else if (s.nextRunAt > 0) sb.append(" · 下次 ").append(formatAutoTime(s.nextRunAt));
         List<String> inc = s.includeKeywords == null ? Collections.emptyList() : s.includeKeywords;
@@ -4008,6 +5309,666 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---------------- 应用锁 ----------------
+
+    private void initAppLock() {
+        if (appLockOverlay != null) return;
+        registerScreenOffReceiver();
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) return;
+        appLockOverlay = buildAppLockOverlay();
+        content.addView(appLockOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        appLockOverlay.setVisibility(View.GONE);
+        if (AppLock.hasPassword(this)) {
+            appLocked = true;
+            refreshAppLockOverlay();
+        }
+        refreshSecureFlag();
+    }
+
+    private void registerScreenOffReceiver() {
+        if (screenOffReceiver != null) return;
+        screenOffReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || !Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
+                privacyUnlocked = false;
+                if (AppLock.hasPassword(MainActivity.this) && AppLock.isLockOnScreenOff(MainActivity.this)) {
+                    lockAppNow();
+                }
+                if (currentPage == PAGE_PRIVACY) {
+                    // 熄屏后不在后台保留隐私列表页，亮屏重新验证入口。
+                    switchPage(PAGE_FILES);
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOffReceiver, filter);
+            }
+        } catch (Throwable t) {
+            screenOffReceiver = null;
+        }
+    }
+
+    private void unregisterScreenOffReceiver() {
+        if (screenOffReceiver == null) return;
+        try {
+            unregisterReceiver(screenOffReceiver);
+        } catch (Throwable ignored) {
+        }
+        screenOffReceiver = null;
+    }
+
+    private View buildAppLockOverlay() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setTag("bg");
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setFitsSystemWindows(true);
+        overlay.setElevation(dp(48));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(34), dp(24), dp(34), dp(24));
+        FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        boxLp.gravity = Gravity.CENTER;
+        overlay.addView(box, boxLp);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_lock);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setTag("accent_icon");
+        box.addView(icon, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+        TextView title = new TextView(this);
+        title.setText("VSP 应用锁");
+        title.setTextSize(22);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setTag("text");
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(16);
+        box.addView(title, titleLp);
+
+        TextView sub = new TextView(this);
+        sub.setText("请输入应用密码以继续");
+        sub.setTextSize(13);
+        sub.setGravity(Gravity.CENTER);
+        sub.setTag("dim");
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(6);
+        box.addView(sub, subLp);
+
+        appLockInput = new EditText(this);
+        appLockInput.setHint("应用密码");
+        appLockInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        appLockInput.setSingleLine(true);
+        appLockInput.setTextSize(17);
+        appLockInput.setGravity(Gravity.CENTER);
+        appLockInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        appLockInput.setTag("input");
+        appLockInput.setOnEditorActionListener((v, actionId, event) -> {
+            attemptAppLockUnlock();
+            return true;
+        });
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        inputLp.topMargin = dp(26);
+        box.addView(appLockInput, inputLp);
+
+        appLockError = new TextView(this);
+        appLockError.setTextSize(12);
+        appLockError.setGravity(Gravity.CENTER);
+        appLockError.setTag("danger");
+        appLockError.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(8);
+        box.addView(appLockError, errLp);
+
+        Button unlock = new Button(this);
+        unlock.setText("解锁");
+        unlock.setTag("accent_bg");
+        unlock.setAllCaps(false);
+        unlock.setOnClickListener(v -> attemptAppLockUnlock());
+        LinearLayout.LayoutParams unlockLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        unlockLp.topMargin = dp(8);
+        box.addView(unlock, unlockLp);
+
+        appLockBiometricBtn = new Button(this);
+        appLockBiometricBtn.setText("使用指纹 / 面部解锁");
+        appLockBiometricBtn.setTag("soft_btn");
+        appLockBiometricBtn.setAllCaps(false);
+        appLockBiometricBtn.setOnClickListener(v -> startAppLockBiometric(false));
+        LinearLayout.LayoutParams bioLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        bioLp.topMargin = dp(10);
+        box.addView(appLockBiometricBtn, bioLp);
+
+        TextView hint = new TextView(this);
+        hint.setText("应用锁密码仅以加盐摘要保存在本机；忘记密码只能清除应用数据。");
+        hint.setTextSize(11);
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(dp(2), 1.1f);
+        hint.setTag("dim");
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = dp(20);
+        box.addView(hint, hintLp);
+
+        applyThemeToTree(overlay);
+        return overlay;
+    }
+
+    private void refreshAppLockOverlay() {
+        if (appLockOverlay == null) return;
+        if (appLocked) {
+            if (appLockInput != null) appLockInput.setText("");
+            if (appLockError != null) {
+                appLockError.setText("");
+                appLockError.setVisibility(View.INVISIBLE);
+            }
+            boolean bio = AppLock.isBiometricEnabled(this) && AppLock.canUseBiometric(this);
+            if (appLockBiometricBtn != null) {
+                appLockBiometricBtn.setVisibility(bio ? View.VISIBLE : View.GONE);
+                appLockBiometricBtn.setEnabled(bio);
+            }
+            appLockOverlay.setVisibility(View.VISIBLE);
+            appLockOverlay.setAlpha(1f);
+        } else {
+            appLockOverlay.setVisibility(View.GONE);
+            if (appLockInput != null) appLockInput.setText("");
+        }
+    }
+
+    private void maybePromptAppLockBiometric() {
+        if (!appLocked || appLockBioPrompted || appLockAuthInProgress) return;
+        if (!AppLock.isBiometricEnabled(this) || !AppLock.canUseBiometric(this)) return;
+        appLockBioPrompted = true;
+        if (appLockOverlay != null) {
+            appLockOverlay.post(() -> {
+                if (appLocked) startAppLockBiometric(true);
+            });
+        } else {
+            startAppLockBiometric(true);
+        }
+    }
+
+    private void startAppLockBiometric(boolean auto) {
+        if (!appLocked || appLockAuthInProgress) return;
+        if (!AppLock.isBiometricEnabled(this) || !AppLock.canUseBiometric(this)) {
+            if (!auto && appLockError != null) {
+                appLockError.setText("设备未录入指纹或面部，请使用密码解锁");
+                appLockError.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        appLockAuthInProgress = true;
+        appLockBioPrompted = true;
+        if (appLockError != null) appLockError.setVisibility(View.INVISIBLE);
+        appLockAuthSignal = AppLock.authenticate(this, "解锁 VSP", "验证指纹或面部以进入应用",
+                "使用密码", new AppLock.AuthCallback() {
+                    @Override
+                    public void onSuccess() {
+                        ui.post(() -> {
+                            appLockAuthSignal = null;
+                            appLockAuthInProgress = false;
+                            if (appLocked) unlockAppNow();
+                        });
+                    }
+
+                    @Override
+                    public void onFailed(String message) {
+                        ui.post(() -> {
+                            appLockAuthSignal = null;
+                            appLockAuthInProgress = false;
+                            showAppLockError(message);
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        ui.post(() -> {
+                            appLockAuthSignal = null;
+                            appLockAuthInProgress = false;
+                            showAppLockError(message);
+                        });
+                    }
+
+                    @Override
+                    public void onRetry(String message) {
+                        ui.post(() -> showAppLockError(message));
+                    }
+                });
+    }
+
+    private void showAppLockError(String message) {
+        if (appLockError == null) return;
+        appLockError.setText(message == null ? "" : message);
+        appLockError.setVisibility(message == null || message.isEmpty()
+                ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void attemptAppLockUnlock() {
+        if (!appLocked) return;
+        long remain = AppLock.lockRemainingSeconds(this, "app_lock");
+        if (remain > 0) {
+            showAppLockError("尝试过于频繁，请 " + remain + " 秒后再试");
+            return;
+        }
+        String password = appLockInput == null ? "" : appLockInput.getText().toString();
+        if (password.isEmpty()) {
+            showAppLockError("请输入应用密码");
+            return;
+        }
+        if (!AppLock.verifyPassword(this, password)) {
+            AppLock.registerFailure(this, "app_lock");
+            if (appLockInput != null) appLockInput.setText("");
+            long after = AppLock.lockRemainingSeconds(this, "app_lock");
+            showAppLockError(after > 0
+                    ? "密码不正确，请 " + after + " 秒后再试"
+                    : "密码不正确");
+            return;
+        }
+        AppLock.clearFailures(this, "app_lock");
+        unlockAppNow();
+    }
+
+    private void unlockAppNow() {
+        appLocked = false;
+        AppLock.clearBackground(this);
+        appLockAuthInProgress = false;
+        appLockBioPrompted = false;
+        if (appLockAuthSignal != null) {
+            AppLock.cancel(appLockAuthSignal);
+            appLockAuthSignal = null;
+        }
+        refreshAppLockOverlay();
+        refreshSecureFlag();
+        checkClipboardLink();
+        if (pendingIntent != null && pyReady) ui.post(this::consumePendingIntent);
+    }
+
+    private void lockAppNow() {
+        if (!AppLock.hasPassword(this)) return;
+        appLocked = true;
+        // 不在此处取消正在进行的生物识别：系统生物识别弹窗可能让 Activity 短暂 onStop，
+        // 取消会打断指纹/面部验证；用户真正离开时系统会自行取消弹窗并把结果回调为失败。
+        if (!appLockAuthInProgress) appLockBioPrompted = false;
+        refreshAppLockOverlay();
+        refreshSecureFlag();
+    }
+
+    private void refreshSecureFlag() {
+        try {
+            Window w = getWindow();
+            if (appLocked || currentPage == PAGE_PRIVACY) {
+                w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } else {
+                w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void refreshAppLockSummary() {
+        if (appLockValue == null) return;
+        if (!AppLock.hasPassword(this)) {
+            appLockValue.setText("未开启");
+            return;
+        }
+        boolean bio = AppLock.isBiometricEnabled(this) && AppLock.canUseBiometric(this);
+        appLockValue.setText((bio ? "已开启 · 密码 + 指纹/面部" : "已开启 · 密码")
+                + " · " + AppLock.lockTimeoutSummary(this));
+    }
+
+    private EditText appLockInput(String hint) {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
+        input.setHint(hint);
+        input.setTextSize(16);
+        input.setSingleLine(true);
+        applyTag(input, "input");
+        return input;
+    }
+
+    private boolean validAppLockPassword(String password) {
+        if (password == null) return false;
+        if (password.length() < 4 || password.length() > 32) return false;
+        for (int i = 0; i < password.length(); i++) {
+            if (Character.isWhitespace(password.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean verifyAppLockForChange(String password) {
+        long remain = AppLock.lockRemainingSeconds(this, "app_lock");
+        if (remain > 0) {
+            Toast.makeText(this, "尝试过于频繁，请 " + remain + " 秒后再试", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (!AppLock.verifyPassword(this, password)) {
+            AppLock.registerFailure(this, "app_lock");
+            long after = AppLock.lockRemainingSeconds(this, "app_lock");
+            Toast.makeText(this, after > 0
+                    ? "密码不正确，请 " + after + " 秒后再试" : "密码不正确",
+                    Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        AppLock.clearFailures(this, "app_lock");
+        return true;
+    }
+
+    private void showAppLockDialog() {
+        if (!AppLock.hasPassword(this)) {
+            showSetAppLockPasswordDialog(false);
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        TextView status = new TextView(this);
+        status.setText("应用锁已开启。冷启动应用或从后台切回时需要验证。");
+        status.setTextSize(12);
+        status.setLineSpacing(dp(2), 1.1f);
+        applyTag(status, "dim");
+        box.addView(status);
+
+        LinearLayout bioRow = new LinearLayout(this);
+        bioRow.setOrientation(LinearLayout.HORIZONTAL);
+        bioRow.setGravity(Gravity.CENTER_VERTICAL);
+        bioRow.setPadding(0, dp(16), 0, dp(6));
+        TextView bioLabel = new TextView(this);
+        bioLabel.setText("指纹 / 面部解锁");
+        bioLabel.setTextSize(15);
+        applyTag(bioLabel, "text");
+        bioRow.addView(bioLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch bioSwitch = new Switch(this);
+        styleAutoSwitch(bioSwitch);
+        boolean bioAvailable = AppLock.canUseBiometric(this);
+        bioSwitch.setEnabled(bioAvailable);
+        bioSwitch.setChecked(bioAvailable && AppLock.isBiometricEnabled(this));
+        bioRow.addView(bioSwitch, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(bioRow);
+
+        TextView bioTip = new TextView(this);
+        bioTip.setTextSize(11);
+        bioTip.setText(bioAvailable
+                ? "开启后解锁页可直接用系统指纹或面部验证，验证失败仍可使用密码。"
+                : "当前设备未录入指纹或面部（或硬件不可用），仅能使用密码解锁。");
+        applyTag(bioTip, "dim");
+        box.addView(bioTip);
+
+        bioSwitch.setOnCheckedChangeListener((buttonView, checked) -> {
+            if (!AppLock.canUseBiometric(this)) {
+                buttonView.setChecked(false);
+                Toast.makeText(this, "设备未录入指纹或面部，无法开启", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AppLock.setBiometricEnabled(this, checked);
+            refreshAppLockSummary();
+            Toast.makeText(this, checked ? "已开启生物识别解锁" : "已关闭生物识别解锁",
+                    Toast.LENGTH_SHORT).show();
+        });
+
+        TextView timeoutRow = new TextView(this);
+        timeoutRow.setTextSize(15);
+        timeoutRow.setPadding(0, dp(18), 0, dp(10));
+        timeoutRow.setText("切后台自动锁定：" + AppLock.lockTimeoutLabel(AppLock.lockTimeoutSeconds(this)));
+        applyTag(timeoutRow, "text");
+        box.addView(timeoutRow);
+
+        timeoutRow.setOnClickListener(v -> {
+            final String[] labels = {"立即", "30 秒", "1 分钟"};
+            final int[] values = {0, 30, 60};
+            int checked = 0;
+            int cur = AppLock.lockTimeoutSeconds(this);
+            for (int i = 0; i < values.length; i++) if (values[i] == cur) checked = i;
+            AlertDialog picker = dialogBuilder()
+                    .setTitle("切后台自动锁定")
+                    .setSingleChoiceItems(labels, checked, (d, which) -> {
+                        AppLock.setLockTimeoutSeconds(MainActivity.this, values[which]);
+                        timeoutRow.setText("切后台自动锁定：" + labels[which]);
+                        refreshAppLockSummary();
+                        d.dismiss();
+                    })
+                    .setNegativeButton("取消", null)
+                    .create();
+            picker.show();
+            styleDialogPanel(picker);
+        });
+
+        LinearLayout screenRow = new LinearLayout(this);
+        screenRow.setOrientation(LinearLayout.HORIZONTAL);
+        screenRow.setGravity(Gravity.CENTER_VERTICAL);
+        screenRow.setPadding(0, dp(4), 0, dp(4));
+        TextView screenLabel = new TextView(this);
+        screenLabel.setText("熄屏立即锁定");
+        screenLabel.setTextSize(15);
+        applyTag(screenLabel, "text");
+        screenRow.addView(screenLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch screenSwitch = new Switch(this);
+        styleAutoSwitch(screenSwitch);
+        screenSwitch.setChecked(AppLock.isLockOnScreenOff(this));
+        screenRow.addView(screenSwitch, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(screenRow);
+        screenSwitch.setOnCheckedChangeListener((b, checked) -> {
+            AppLock.setLockOnScreenOff(this, checked);
+            refreshAppLockSummary();
+            Toast.makeText(this, checked ? "熄屏后将立即锁定应用" : "熄屏不再单独锁定",
+                    Toast.LENGTH_SHORT).show();
+        });
+
+        LinearLayout privacyRow = new LinearLayout(this);
+        privacyRow.setOrientation(LinearLayout.HORIZONTAL);
+        privacyRow.setGravity(Gravity.CENTER_VERTICAL);
+        privacyRow.setPadding(0, dp(8), 0, dp(2));
+        TextView privacyLabel = new TextView(this);
+        privacyLabel.setText("进入隐私空间时验证应用锁");
+        privacyLabel.setTextSize(15);
+        applyTag(privacyLabel, "text");
+        privacyRow.addView(privacyLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch privacySwitch = new Switch(this);
+        styleAutoSwitch(privacySwitch);
+        privacySwitch.setChecked(AppLock.isPrivacyAppLockAllowed(this));
+        privacyRow.addView(privacySwitch, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(privacyRow);
+        privacySwitch.setOnCheckedChangeListener((b, checked) -> {
+            AppLock.setPrivacyAppLockAllowed(this, checked);
+            Toast.makeText(this, checked ? "进入隐私空间前需验证应用锁密码或生物识别"
+                    : "隐私空间仅使用独立密码验证", Toast.LENGTH_SHORT).show();
+        });
+
+        TextView forgot = new TextView(this);
+        forgot.setText("忘记应用锁密码怎么办？");
+        forgot.setTextSize(12);
+        forgot.setPadding(0, dp(10), 0, dp(2));
+        applyTag(forgot, "dim");
+        box.addView(forgot);
+        forgot.setOnClickListener(v -> showForgotPasswordGuidance("app"));
+
+        TextView change = new TextView(this);
+        change.setText("修改密码");
+        change.setTextSize(15);
+        change.setPadding(0, dp(18), 0, dp(10));
+        applyTag(change, "accent");
+        box.addView(change);
+
+        TextView disable = new TextView(this);
+        disable.setText("关闭应用锁");
+        disable.setTextSize(15);
+        disable.setPadding(0, dp(4), 0, dp(10));
+        applyTag(disable, "danger");
+        box.addView(disable);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("应用锁")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+        change.setOnClickListener(v -> {
+            dialog.dismiss();
+            showSetAppLockPasswordDialog(true);
+        });
+        disable.setOnClickListener(v -> {
+            dialog.dismiss();
+            showDisableAppLockDialog();
+        });
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
+    private void showSetAppLockPasswordDialog(boolean changing) {
+        EditText oldInput = changing ? appLockInput("输入当前应用密码") : null;
+        EditText newInput = appLockInput("输入新密码（4-32 位）");
+        EditText confirmInput = appLockInput("再次输入新密码");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText(changing
+                ? "修改应用锁密码需先验证当前密码。"
+                : "设置后，启动应用或从后台切回时需输入密码；可选开启指纹 / 面部解锁。");
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1.1f);
+        applyTag(tip, "dim");
+        box.addView(tip);
+        EditText[] inputs = changing
+                ? new EditText[]{oldInput, newInput, confirmInput}
+                : new EditText[]{newInput, confirmInput};
+        for (int i = 0; i < inputs.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            lp.topMargin = dp(10);
+            box.addView(inputs[i], lp);
+        }
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle(changing ? "修改应用锁密码" : "设置应用锁")
+                .setView(box)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String oldPin = changing ? oldInput.getText().toString().trim() : "";
+            String newPin = newInput.getText().toString();
+            String again = confirmInput.getText().toString();
+            if (changing && !verifyAppLockForChange(oldPin)) {
+                oldInput.setText("");
+                return;
+            }
+            if (!validAppLockPassword(newPin)) {
+                Toast.makeText(this, "请输入 4-32 位不含空格的密码", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (changing && newPin.equals(oldPin)) {
+                Toast.makeText(this, "新密码不能与当前密码相同", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!newPin.equals(again)) {
+                confirmInput.setText("");
+                Toast.makeText(this, "两次输入的密码不一致", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                AppLock.setPassword(this, newPin);
+            } catch (Throwable t) {
+                Toast.makeText(this, "无法保存密码，请重试", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AppLock.clearFailures(this, "app_lock");
+            dialog.dismiss();
+            refreshAppLockSummary();
+            if (appLockError != null) appLockError.setVisibility(View.INVISIBLE);
+            Toast.makeText(this, changing ? "应用锁密码已修改" : "应用锁已开启，下次进入需验证",
+                    Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void showDisableAppLockDialog() {
+        EditText input = appLockInput("输入当前应用密码");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText("验证当前密码后将关闭应用锁并移除已保存的密码与生物识别设置。");
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1.1f);
+        applyTag(tip, "dim");
+        box.addView(tip);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.topMargin = dp(10);
+        box.addView(input, lp);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("关闭应用锁")
+                .setView(box)
+                .setPositiveButton("关闭应用锁", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String password = input.getText().toString();
+            if (!verifyAppLockForChange(password)) {
+                input.setText("");
+                return;
+            }
+            AppLock.clearPassword(this);
+            appLocked = false;
+            appLockAuthInProgress = false;
+            appLockBioPrompted = false;
+            refreshAppLockOverlay();
+            refreshSecureFlag();
+            refreshAppLockSummary();
+            dialog.dismiss();
+            Toast.makeText(this, "应用锁已关闭", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void showForgotPasswordGuidance(String which) {
+        String message = "privacy".equals(which)
+                ? "隐私空间密码只保存加盐摘要，无法找回或查看。\n\n"
+                + "• 如已开启应用锁，请先在入口完成应用锁密码或指纹/面部验证；\n"
+                + "• 仍无法验证时，只能在系统设置中清除本应用数据后重新使用；\n"
+                + "• 清除应用数据会同时移除隐私空间的加密密钥，已移入的加密文件将无法解密恢复。\n\n"
+                + "建议平时把重要文件另存到可信位置，并定期导出不包含隐私文件的配置备份。"
+                : "应用锁密码只保存加盐摘要，无法找回或查看。\n\n"
+                + "• 如已开启指纹/面部解锁，可先用生物识别进入；\n"
+                + "• 仍无法验证时，只能在系统设置中清除本应用数据后重新设置；\n"
+                + "• 清除应用数据会同时清空本地配置、下载队列与隐私空间密钥，隐私文件无法恢复。";
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("忘记密码怎么办")
+                .setMessage(message)
+                .setPositiveButton("知道了", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
     // ---------------- 隐私空间 ----------------
 
     private File privacyDir() {
@@ -4043,6 +6004,15 @@ public class MainActivity extends Activity {
         privacyList.setItemAnimator(null);
         privacyAdapter = new FileAdapter(new ArrayList<>(), true);
         privacyList.setAdapter(privacyAdapter);
+        cleanupStalePrivacyPlaybackCache();
+        new Thread(() -> {
+            int migrated = PrivacyVault.migratePlainFiles(privacyDir());
+            if (migrated > 0) {
+                ui.post(() -> {
+                    if (!isFinishing() && !isDestroyed() && currentPage == PAGE_PRIVACY) renderPrivacyFiles();
+                });
+            }
+        }, "vsp-privacy-migrate").start();
         pagePrivacy.findViewById(R.id.privacy_back).setOnClickListener(v -> switchPage(PAGE_FILES));
         if (privacyManage != null) {
             privacyManage.setOnClickListener(v -> {
@@ -4053,17 +6023,39 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasPrivacyPin() {
-        if (prefs == null) return false;
-        String stored = prefs.getString("privacy_pin_hash", "");
-        return stored != null && !stored.isEmpty();
+        return prefs != null && AppLock.hasPrivacyPin(prefs);
     }
 
-    private static String privacyPinHash(String pin) {
-        return sha256Hex("vsp-privacy:" + pin);
+    private long privacyPinRemainingLockSeconds() {
+        return AppLock.lockRemainingSeconds(this, "privacy_pin");
     }
 
-    /** 未设置密码时直接进入；已设置密码时需先验证。 */
+    /** 校验隐私 PIN；失败累计次数并短暂锁定，旧版无盐摘要会在成功时自动迁移为 PBKDF2。 */
+    private boolean checkPrivacyPin(String pin) {
+        long remain = privacyPinRemainingLockSeconds();
+        if (remain > 0) {
+            Toast.makeText(this, "尝试过于频繁，请 " + remain + " 秒后再试", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (pin == null || pin.isEmpty() || !AppLock.verifyPrivacyPin(prefs, pin)) {
+            if (pin != null && !pin.isEmpty()) AppLock.registerFailure(this, "privacy_pin");
+            long after = privacyPinRemainingLockSeconds();
+            Toast.makeText(this, after > 0
+                    ? "密码不正确，已锁定 " + after + " 秒" : "密码不正确",
+                    Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        AppLock.clearFailures(this, "privacy_pin");
+        return true;
+    }
+
+    /** 未设置密码时直接进入；已设置时按需验证应用锁与隐私空间独立密码。 */
     private void promptPrivacyEntry() {
+        if (AppLock.isPrivacyAppLockAllowed(this) && AppLock.hasPassword(this)) {
+            privacyUnlocked = false;
+            showVerifyPrivacyAppLockDialog();
+            return;
+        }
         if (!hasPrivacyPin()) {
             privacyUnlocked = true;
             switchPage(PAGE_PRIVACY);
@@ -4071,6 +6063,129 @@ public class MainActivity extends Activity {
         }
         privacyUnlocked = false;
         showVerifyPrivacyPinDialog();
+    }
+
+    private void finishPrivacyEntry() {
+        privacyUnlocked = true;
+        switchPage(PAGE_PRIVACY);
+    }
+
+    private boolean verifyPrivacyGatePassword(String password) {
+        long remain = AppLock.lockRemainingSeconds(this, "privacy_app_lock");
+        if (remain > 0) {
+            Toast.makeText(this, "尝试过于频繁，请 " + remain + " 秒后再试", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (password == null || password.isEmpty() || !AppLock.verifyPassword(this, password)) {
+            if (password != null && !password.isEmpty()) AppLock.registerFailure(this, "privacy_app_lock");
+            long after = AppLock.lockRemainingSeconds(this, "privacy_app_lock");
+            Toast.makeText(this, after > 0
+                    ? "密码不正确，请 " + after + " 秒后再试" : "密码不正确",
+                    Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        AppLock.clearFailures(this, "privacy_app_lock");
+        return true;
+    }
+
+    /** 隐私空间入口的独立应用锁验证（密码 / 生物识别），验证后再进行隐私密码验证。 */
+    private void showVerifyPrivacyAppLockDialog() {
+        EditText input = appLockInput("输入应用锁密码");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
+        TextView error = new TextView(this);
+        error.setTextSize(12);
+        applyTag(error, "danger");
+        error.setVisibility(View.INVISIBLE);
+        LinearLayout box = privacyPinDialogBox(
+                "隐私空间已开启独立验证，请先验证应用锁密码或指纹 / 面部。", input);
+        box.addView(error, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView forgot = new TextView(this);
+        forgot.setText("忘记应用锁密码？");
+        forgot.setTextSize(12);
+        forgot.setPadding(0, dp(10), 0, 0);
+        applyTag(forgot, "dim");
+        box.addView(forgot);
+
+        boolean bio = AppLock.isBiometricEnabled(this) && AppLock.canUseBiometric(this);
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("验证应用锁")
+                .setView(box)
+                .setPositiveButton("验证", null)
+                .setNeutralButton(bio ? "指纹 / 面部" : null, null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String password = input.getText().toString();
+            if (!verifyPrivacyGatePassword(password)) {
+                input.setText("");
+                error.setText(AppLock.lockRemainingSeconds(this, "privacy_app_lock") > 0
+                        ? "尝试过于频繁，请稍后再试" : "应用锁密码不正确");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            dialog.dismiss();
+            afterPrivacyAppLockVerified();
+        });
+        forgot.setOnClickListener(v -> showForgotPasswordGuidance("app"));
+        if (bio) {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                long remain = AppLock.lockRemainingSeconds(this, "privacy_app_lock");
+                if (remain > 0) {
+                    Toast.makeText(this, "尝试过于频繁，请 " + remain + " 秒后再试",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                appLockAuthSignal = AppLock.authenticate(this, "验证隐私空间", "使用指纹或面部验证应用锁",
+                        "使用密码", new AppLock.AuthCallback() {
+                            @Override
+                            public void onSuccess() {
+                                AppLock.clearFailures(MainActivity.this, "privacy_app_lock");
+                                ui.post(() -> {
+                                    appLockAuthSignal = null;
+                                    if (isFinishing() || isDestroyed()) return;
+                                    dialog.dismiss();
+                                    afterPrivacyAppLockVerified();
+                                });
+                            }
+
+                            @Override
+                            public void onFailed(String message) {
+                                ui.post(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    error.setText(message == null ? "验证失败，请输入应用锁密码" : message);
+                                    error.setVisibility(View.VISIBLE);
+                                });
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                ui.post(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    error.setText(message == null ? "生物识别不可用，请输入应用锁密码" : message);
+                                    error.setVisibility(View.VISIBLE);
+                                });
+                            }
+                        });
+            });
+        }
+        dialog.setOnDismissListener(d -> {
+            if (appLockAuthSignal != null) {
+                AppLock.cancel(appLockAuthSignal);
+                appLockAuthSignal = null;
+            }
+        });
+    }
+
+    private void afterPrivacyAppLockVerified() {
+        if (hasPrivacyPin()) {
+            privacyUnlocked = false;
+            showVerifyPrivacyPinDialog();
+        } else {
+            finishPrivacyEntry();
+        }
     }
 
     private EditText privacyPinInput(String hintText) {
@@ -4148,10 +6263,17 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "无法保存密码，请重试", Toast.LENGTH_SHORT).show();
                 return;
             }
-            prefs.edit().putString("privacy_pin_hash", privacyPinHash(pin)).apply();
+            try {
+                AppLock.setPrivacyPin(prefs, pin);
+            } catch (Throwable t) {
+                Toast.makeText(this, "无法保存密码，请重试", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AppLock.clearFailures(this, "privacy_pin");
             privacyUnlocked = true;
             dialog.dismiss();
             refreshPrivacyHeader();
+            refreshSecureFlag();
             Toast.makeText(this, "隐私空间密码已设置，下次进入需验证", Toast.LENGTH_SHORT).show();
         });
     }
@@ -4170,16 +6292,19 @@ public class MainActivity extends Activity {
         styleDialogPanel(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String pin = input.getText().toString().trim();
-            String expected = prefs == null ? "" : prefs.getString("privacy_pin_hash", "");
-            if (!privacyPinHash(pin).equals(expected)) {
+            if (!validPrivacyPin(pin) || !checkPrivacyPin(pin)) {
                 input.setText("");
-                Toast.makeText(this, "密码不正确", Toast.LENGTH_SHORT).show();
+                if (!validPrivacyPin(pin)) {
+                    Toast.makeText(this, "请输入 4-6 位数字密码", Toast.LENGTH_SHORT).show();
+                }
                 return;
             }
             privacyUnlocked = true;
             dialog.dismiss();
             switchPage(PAGE_PRIVACY);
         });
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                showForgotPasswordGuidance("privacy"));
     }
 
     private void showChangePrivacyPinDialog() {
@@ -4203,17 +6328,15 @@ public class MainActivity extends Activity {
             String oldPin = oldInput.getText().toString().trim();
             String newPin = newInput.getText().toString().trim();
             String again = confirmInput.getText().toString().trim();
-            String expected = prefs == null ? "" : prefs.getString("privacy_pin_hash", "");
-            if (!privacyPinHash(oldPin).equals(expected)) {
+            if (!checkPrivacyPin(oldPin)) {
                 oldInput.setText("");
-                Toast.makeText(this, "当前密码不正确", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (!validPrivacyPin(newPin)) {
                 Toast.makeText(this, "请输入 4-6 位数字新密码", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (privacyPinHash(newPin).equals(expected)) {
+            if (newPin.equals(oldPin)) {
                 Toast.makeText(this, "新密码不能与当前密码相同", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -4222,24 +6345,30 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "两次输入的新密码不一致", Toast.LENGTH_SHORT).show();
                 return;
             }
-            prefs.edit().putString("privacy_pin_hash", privacyPinHash(newPin)).apply();
+            try {
+                AppLock.setPrivacyPin(prefs, newPin);
+            } catch (Throwable t) {
+                Toast.makeText(this, "无法保存密码，请重试", Toast.LENGTH_SHORT).show();
+                return;
+            }
             privacyUnlocked = true;
             dialog.dismiss();
             refreshPrivacyHeader();
+            refreshSecureFlag();
             Toast.makeText(this, "隐私空间密码已修改", Toast.LENGTH_SHORT).show();
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             String oldPin = oldInput.getText().toString().trim();
-            String expected = prefs == null ? "" : prefs.getString("privacy_pin_hash", "");
-            if (!privacyPinHash(oldPin).equals(expected)) {
+            if (!checkPrivacyPin(oldPin)) {
                 oldInput.setText("");
-                Toast.makeText(this, "当前密码不正确", Toast.LENGTH_SHORT).show();
                 return;
             }
-            prefs.edit().remove("privacy_pin_hash").apply();
+            AppLock.clearPrivacyPin(prefs);
+            AppLock.clearFailures(this, "privacy_pin");
             privacyUnlocked = true;
             dialog.dismiss();
             refreshPrivacyHeader();
+            refreshSecureFlag();
             Toast.makeText(this, "已关闭隐私空间密码", Toast.LENGTH_SHORT).show();
         });
     }
@@ -4345,6 +6474,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    private File privacyPlaybackCacheDir() {
+        File d = new File(getCacheDir(), "privacy_play");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private void cleanupStalePrivacyPlaybackCache() {
+        File dir = new File(getCacheDir(), "privacy_play");
+        if (!dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f != null && f.isFile()) {
+                try { f.delete(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private void cleanupPrivacyTempFile() {
+        File f = privacyTempPlainFile;
+        privacyTempPlainFile = null;
+        if (f != null) {
+            try { if (f.isFile()) f.delete(); } catch (Throwable ignored) { }
+        }
+        playingPrivacyTemp = false;
+    }
+
+    private void playPrivacyFile(MediaItem item) {
+        if (item == null || item.source == null || item.source.isEmpty()) return;
+        File src = new File(item.source);
+        if (!src.isFile()) {
+            Toast.makeText(this, "隐私文件不存在", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cleanupPrivacyTempFile();
+        File dir = privacyPlaybackCacheDir();
+        File plain = new File(dir, "p_" + System.nanoTime() + "_" + item.name);
+        if (!PrivacyVault.decryptInto(src, plain)) {
+            try { if (plain.exists()) plain.delete(); } catch (Throwable ignored) { }
+            Toast.makeText(this, "隐私文件解密失败，请确认文件完整", Toast.LENGTH_LONG).show();
+            return;
+        }
+        MediaItem play = new MediaItem(plain.getAbsolutePath(), item.name, plain.length(),
+                item.time, item.type >= 0 ? item.type : guessType(item.name), -1, item.duration);
+        play.title = item.title;
+        play.artist = item.artist;
+        play.album = item.album;
+        privatePlaybackOpening = true;
+        try {
+            playLocal(play);
+        } finally {
+            privatePlaybackOpening = false;
+        }
+        privacyTempPlainFile = plain;
+        playingPrivacyTemp = true;
+    }
+
     private void moveSelectedToPrivacy() {
         if (selectionOwner != PAGE_FILES) return;
         final List<File> picked = selectedFilesFromAdapter();
@@ -4356,15 +6542,19 @@ public class MainActivity extends Activity {
             for (File f : picked) {
                 if (!f.isFile()) continue;
                 File dst = uniqueFileIn(dir, f.getName());
-                if (moveFileTo(f, dst)) {
-                    moved++;
-                    forgetPlaybackKey(f.getAbsolutePath());
-                    rescanMediaPath(f.getAbsolutePath());
+                if (!PrivacyVault.encryptInto(f, dst)) continue;
+                // encryptInto 只写目标文件，成功后再删除原明文；删除失败则回滚，避免留下明文件副本。
+                if (f.exists() && !f.delete()) {
+                    try { dst.delete(); } catch (Throwable ignored) { }
+                    continue;
                 }
+                moved++;
+                forgetPlaybackKey(f.getAbsolutePath());
+                rescanMediaPath(f.getAbsolutePath());
             }
             final int done = moved;
             ui.post(() -> {
-                Toast.makeText(this, done > 0 ? "已移入隐私空间 " + done + " 个文件" : "移入失败",
+                Toast.makeText(this, done > 0 ? "已加密移入隐私空间 " + done + " 个文件" : "移入失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
                 if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
@@ -4388,14 +6578,17 @@ public class MainActivity extends Activity {
             for (File f : picked) {
                 if (!f.isFile()) continue;
                 File dst = uniqueFileIn(dir, f.getName());
-                if (moveFileTo(f, dst)) {
-                    moved++;
-                    rescanMediaPath(dst.getAbsolutePath());
+                if (!PrivacyVault.decryptInto(f, dst)) continue;
+                if (f.exists() && !f.delete()) {
+                    try { dst.delete(); } catch (Throwable ignored) { }
+                    continue;
                 }
+                moved++;
+                rescanMediaPath(dst.getAbsolutePath());
             }
             final int done = moved;
             ui.post(() -> {
-                Toast.makeText(this, done > 0 ? "已移出到下载目录 " + done + " 个文件" : "移出失败",
+                Toast.makeText(this, done > 0 ? "已解密移出到下载目录 " + done + " 个文件" : "移出失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
                 if (currentPage == PAGE_PRIVACY) renderPrivacyFiles();
@@ -4467,6 +6660,7 @@ public class MainActivity extends Activity {
         browserViewHost = pageBrowser.findViewById(R.id.browser_view_host);
         browserNavBack = pageBrowser.findViewById(R.id.browser_back);
         browserNavForward = pageBrowser.findViewById(R.id.browser_forward);
+        browserSettingsBtn = pageBrowser.findViewById(R.id.browser_settings);
         browserUrl = pageBrowser.findViewById(R.id.browser_url);
         browserProgress = pageBrowser.findViewById(R.id.browser_progress);
         browserResList = pageBrowser.findViewById(R.id.browser_res_list);
@@ -4482,6 +6676,9 @@ public class MainActivity extends Activity {
         browserNavBack.setOnClickListener(v -> { if (browserView != null) browserView.goBack(); });
         browserNavForward.setOnClickListener(v -> { if (browserView != null) browserView.goForward(); });
         pageBrowser.findViewById(R.id.browser_tabs).setOnClickListener(v -> showBrowserWindows());
+        if (browserSettingsBtn != null) {
+            browserSettingsBtn.setOnClickListener(v -> showBrowserSettingsDialog());
+        }
         pageBrowser.findViewById(R.id.browser_home).setOnClickListener(v -> {
             if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
         });
@@ -4535,14 +6732,17 @@ public class MainActivity extends Activity {
         makeBrowserResDraggable(browserResHeader, browserResFloat);
         makeBrowserResDraggable(browserResFab, browserResFab);
 
-        // 上次退出时看到的页面：冷启动直接恢复，不留一个空白窗口
-        boolean restored = restoreBrowserState();
+        // 上次退出时看到的页面：冷启动直接恢复，不留一个空白窗口；无痕模式不恢复旧会话
+        boolean restored = false;
+        if (!isBrowserIncognito()) restored = restoreBrowserState();
         if (!restored) openBrowserWindow(BROWSER_HOME_URL);
+        applyBrowserPrivacyMode();
     }
 
     /** 当前所有窗口的地址 + 正在看的窗口，退出浏览器或切后台时落盘 */
     private void saveBrowserState() {
         if (prefs == null || browserWindows.isEmpty()) return;
+        if (isBrowserIncognito()) return;
         try {
             JSONArray arr = new JSONArray();
             for (BrowserWindow win : browserWindows) {
@@ -4599,7 +6799,8 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(true);       // 禁止网页自动播放声音
         // 只做内存缓存：不落盘、不残留，同时避免每次导航都全量重新下载静态资源
-        ws.setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
+        ws.setCacheMode(isBrowserIncognito() ? android.webkit.WebSettings.LOAD_NO_CACHE
+                : android.webkit.WebSettings.LOAD_DEFAULT);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setBuiltInZoomControls(true);
@@ -4664,12 +6865,15 @@ public class MainActivity extends Activity {
                 if (request == null || !request.isForMainFrame()) return;
                 ui.post(() -> { if (v == browserView) browserProgress.setVisibility(View.GONE); });
             }
-            /** 被动嗅探：只记录直链，返回 null 表示不拦截、网页照常加载 */
+            /** 被动嗅探：只记录直链，返回 null 表示不拦截、网页照常加载；广告请求直接拦截 */
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v,
                                                                              android.webkit.WebResourceRequest request) {
                 try {
                     String url = request.getUrl().toString();
+                    if (isBrowserAdBlockEnabled() && BrowserPolicy.isAdUrl(url)) {
+                        return blockedBrowserResponse();
+                    }
                     String mime = request.getRequestHeaders() != null
                             ? request.getRequestHeaders().get("Accept") : null;
                     BrowserResource res = classifyBrowserResource(url, mime);
@@ -4697,6 +6901,14 @@ public class MainActivity extends Activity {
 
         // 拦截下载：不让网页把 APK / 任意文件塞进公共存储，转成我们自己的安全队列
         view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
+            if (!BrowserPolicy.isHttpUrl(url)) {
+                ui.post(() -> Toast.makeText(this, "已拦截不安全的下载请求", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            if (isBrowserAdBlockEnabled() && BrowserPolicy.isAdUrl(url)) {
+                ui.post(() -> Toast.makeText(this, "已拦截广告下载请求", Toast.LENGTH_SHORT).show());
+                return;
+            }
             BrowserResource res = classifyBrowserResource(url, mimeType);
             if (res == null) {
                 ui.post(() -> Toast.makeText(this, "已拦截不安全的下载请求", Toast.LENGTH_SHORT).show());
@@ -4705,6 +6917,195 @@ public class MainActivity extends Activity {
             ui.post(() -> downloadBrowserResource(res));
         });
         return view;
+    }
+
+    private boolean isBrowserAdBlockEnabled() {
+        return prefs == null || prefs.getBoolean("browser_adblock", true);
+    }
+
+    private boolean isBrowserIncognito() {
+        return prefs != null && prefs.getBoolean("browser_incognito", false);
+    }
+
+    private android.webkit.WebResourceResponse blockedBrowserResponse() {
+        java.util.Map<String, String> headers = new java.util.HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        return new android.webkit.WebResourceResponse("text/plain", "utf-8",
+                204, "No Content", headers,
+                new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
+    /** 应用无痕浏览器策略：Cookie 开关、保存状态清理与设置按钮图标提示。 */
+    private void applyBrowserPrivacyMode() {
+        boolean incognito = isBrowserIncognito();
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            cm.setAcceptCookie(!incognito);
+            if (incognito) {
+                cm.removeAllCookies(null);
+                cm.flush();
+                try {
+                    android.webkit.WebStorage.getInstance().deleteAllData();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (incognito && prefs != null) {
+            prefs.edit().remove("browser_urls").remove("browser_active").apply();
+        }
+        if (browserSettingsBtn != null && P != null) {
+            browserSettingsBtn.setColorFilter(incognito ? P.accent : P.icon);
+            browserSettingsBtn.setContentDescription(incognito
+                    ? "浏览器设置（无痕浏览中）" : "浏览器设置");
+        }
+    }
+
+    private void applyBrowserSettingsToWindows() {
+        boolean incognito = isBrowserIncognito();
+        for (BrowserWindow win : browserWindows) {
+            try {
+                win.view.getSettings().setCacheMode(incognito
+                        ? android.webkit.WebSettings.LOAD_NO_CACHE
+                        : android.webkit.WebSettings.LOAD_DEFAULT);
+                android.webkit.CookieManager.getInstance()
+                        .setAcceptThirdPartyCookies(win.view, !incognito);
+            } catch (Throwable ignored) {
+            }
+        }
+        applyBrowserPrivacyMode();
+    }
+
+    private void clearBrowserDataInternal() {
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            cm.removeAllCookies(null);
+            cm.flush();
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.webkit.WebStorage.getInstance().deleteAllData();
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.webkit.WebViewDatabase db = android.webkit.WebViewDatabase.getInstance(this);
+            if (db != null) {
+                db.clearFormData();
+                db.clearHttpAuthUsernamePassword();
+            }
+        } catch (Throwable ignored) {
+        }
+        for (BrowserWindow win : browserWindows) {
+            try { win.view.clearCache(true); } catch (Throwable ignored) { }
+        }
+        if (prefs != null) {
+            prefs.edit().remove("browser_urls").remove("browser_active").apply();
+        }
+    }
+
+    private void destroyBrowserWindowsInternal() {
+        for (BrowserWindow win : new ArrayList<>(browserWindows)) {
+            try {
+                if (win.view.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) win.view.getParent()).removeView(win.view);
+                }
+                win.view.setWebViewClient(null);
+                win.view.setWebChromeClient(null);
+                win.view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        browserWindows.clear();
+        browserView = null;
+        browserWindowIndex = 0;
+        if (browserViewHost != null) browserViewHost.removeAllViews();
+        clearBrowserResources();
+        browserResDismissed = false;
+    }
+
+    private void resetIncognitoBrowserSession(boolean reopenIfOnBrowserPage) {
+        clearBrowserDataInternal();
+        destroyBrowserWindowsInternal();
+        if (reopenIfOnBrowserPage && currentPage == PAGE_BROWSER) {
+            openBrowserWindow(BROWSER_HOME_URL);
+            refreshBrowserNav();
+        }
+        applyBrowserPrivacyMode();
+    }
+
+    private void showBrowserSettingsDialog() {
+        if (prefs == null) return;
+        View view = getLayoutInflater().inflate(R.layout.dialog_browser_settings, null);
+        applyThemeToTree(view);
+        final Switch adblock = view.findViewById(R.id.browser_adblock_sw);
+        final Switch sniffVideo = view.findViewById(R.id.browser_sniff_video_sw);
+        final Switch sniffAudio = view.findViewById(R.id.browser_sniff_audio_sw);
+        final Switch incognito = view.findViewById(R.id.browser_incognito_sw);
+        final EditText include = view.findViewById(R.id.browser_sniff_include);
+        final EditText exclude = view.findViewById(R.id.browser_sniff_exclude);
+        final TextView clearData = view.findViewById(R.id.browser_clear_data);
+        styleAutoSwitch(adblock);
+        styleAutoSwitch(sniffVideo);
+        styleAutoSwitch(sniffAudio);
+        styleAutoSwitch(incognito);
+        adblock.setChecked(isBrowserAdBlockEnabled());
+        sniffVideo.setChecked(prefs.getBoolean("browser_sniff_video", true));
+        sniffAudio.setChecked(prefs.getBoolean("browser_sniff_audio", true));
+        incognito.setChecked(isBrowserIncognito());
+        include.setText(prefs.getString("browser_sniff_include", ""));
+        exclude.setText(prefs.getString("browser_sniff_exclude", ""));
+
+        final AlertDialog dialog = dialogBuilder().setView(view).create();
+        TextView saveButton = view.findViewById(R.id.dialog_btn_save);
+        TextView auxButton = view.findViewById(R.id.dialog_btn_aux);
+        TextView cancelButton = view.findViewById(R.id.dialog_btn_cancel);
+        if (auxButton != null) {
+            auxButton.setText("恢复默认");
+            auxButton.setOnClickListener(v -> {
+                adblock.setChecked(true);
+                sniffVideo.setChecked(true);
+                sniffAudio.setChecked(true);
+                incognito.setChecked(false);
+                include.setText("");
+                exclude.setText("");
+            });
+        }
+        if (cancelButton != null) cancelButton.setOnClickListener(v -> dialog.dismiss());
+        if (saveButton != null) {
+            saveButton.setOnClickListener(v -> {
+                boolean oldIncognito = isBrowserIncognito();
+                boolean newIncognito = incognito.isChecked();
+                prefs.edit()
+                        .putBoolean("browser_adblock", adblock.isChecked())
+                        .putBoolean("browser_sniff_video", sniffVideo.isChecked())
+                        .putBoolean("browser_sniff_audio", sniffAudio.isChecked())
+                        .putBoolean("browser_incognito", newIncognito)
+                        .putString("browser_sniff_include", include.getText().toString().trim())
+                        .putString("browser_sniff_exclude", exclude.getText().toString().trim())
+                        .apply();
+                if (newIncognito && !oldIncognito) {
+                    resetIncognitoBrowserSession(true);
+                } else {
+                    applyBrowserSettingsToWindows();
+                }
+                Toast.makeText(this, "浏览器设置已保存", Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+            });
+        }
+        if (clearData != null) {
+            clearData.setOnClickListener(v -> dialogBuilder()
+                    .setTitle("清除浏览器数据")
+                    .setMessage("将清除 Cookie、缓存、站点存储和自动保存的网页记录。当前已打开的标签页仍保留。")
+                    .setPositiveButton("清除", (d, w) -> {
+                        clearBrowserDataInternal();
+                        applyBrowserPrivacyMode();
+                        Toast.makeText(this, "浏览器数据已清除", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show());
+        }
+        dialog.show();
+        styleDialogPanel(dialog);
     }
 
     private BrowserWindow windowOf(android.webkit.WebView view) {
@@ -5225,39 +7626,21 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 媒体资源 URL / MIME 分类：像视频/音频就返回条目，否则 null。 */
-    private static final String[] MEDIA_EXTS = {
-            ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts",
-            ".m3u8", ".mpd", ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus"
-    };
+    /** 媒体资源 URL / MIME 分类：像视频/音频就返回条目，否则 null；应用嗅探过滤器。 */
     private BrowserResource classifyBrowserResource(String url, String hintMime) {
-        if (url == null) return null;
         try {
-            String low = url.toLowerCase(java.util.Locale.ROOT);
-            int q = low.indexOf('?');
-            String path = q > 0 ? low.substring(0, q) : low;
-            boolean video = false, audio = false;
-            for (String ext : MEDIA_EXTS) {
-                if (path.endsWith(ext)) {
-                    if (ext.equals(".m3u8") || ext.equals(".mpd") || ext.equals(".mp4")
-                            || ext.equals(".mkv") || ext.equals(".webm") || ext.equals(".mov")
-                            || ext.equals(".m4v") || ext.equals(".avi") || ext.equals(".flv")
-                            || ext.equals(".wmv") || ext.equals(".ts")) video = true;
-                    else audio = true;
-                    break;
-                }
-            }
-            // MIME 兜底（CDN 直链常无扩展名）
-            if (!video && !audio && hintMime != null) {
-                String m = hintMime.toLowerCase(java.util.Locale.ROOT);
-                if (m.startsWith("video/") || m.contains("mpegurl") || m.contains("dash+xml")) video = true;
-                else if (m.startsWith("audio/")) audio = true;
-            }
-            if (!video && !audio) return null;
-            // 过滤明显不是媒体的：favicon、logo、小图标
-            if (path.contains("favicon") || path.contains("logo") || path.contains("icon")) return null;
+            int kind = BrowserPolicy.mediaKind(url, hintMime);
+            if (kind == BrowserPolicy.KIND_NONE) return null;
+            boolean allowVideo = prefs == null || prefs.getBoolean("browser_sniff_video", true);
+            boolean allowAudio = prefs == null || prefs.getBoolean("browser_sniff_audio", true);
+            String include = prefs == null ? "" : prefs.getString("browser_sniff_include", "");
+            String exclude = prefs == null ? "" : prefs.getString("browser_sniff_exclude", "");
             String name = mediaNameFromUrl(url);
-            return new BrowserResource(url, name, video);
+            if (!BrowserPolicy.passSniffFilter(url, name, kind, allowVideo, allowAudio,
+                    include, exclude)) {
+                return null;
+            }
+            return new BrowserResource(url, name, kind == BrowserPolicy.KIND_VIDEO);
         } catch (Throwable t) {
             return null;
         }
@@ -5648,7 +8031,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setLanTransfer(false, 0, null);
-                    File got = new File(lanDownloadDir(), new File(name).getName());
+                    File got = new File(lanDownloadDir(), name.contains("..") ? new File(name).getName() : name);
                     showLanReceivedNotification(name, total, got);
                     refreshStorage();
                 });
@@ -7278,8 +9661,12 @@ public class MainActivity extends Activity {
         setLanTransfer(true, -1, "正在接收 " + f.name + "…");
         new Thread(() -> {
             File dest = new File(lanDownloadDir(), new File(f.name).getName());
-            boolean ok = lan.download(lanSelected, f, dest, p ->
-                    ui.post(() -> setLanTransfer(true, (int) (p * 100), "正在接收 " + f.name + " · " + (int) (p * 100) + "%")));
+            final TransferMeter meter = new TransferMeter(f.size);
+            boolean ok = lan.download(lanSelected, f, dest, p -> {
+                final int pct = (int) (p * 100);
+                final String label = meter.label(p, "正在接收 " + f.name);
+                ui.post(() -> setLanTransfer(true, pct, label));
+            });
             ui.post(() -> {
                 setLanTransfer(false, 0, null);
                 Toast.makeText(this, ok ? "已接收，正在打开：" + f.name : "接收失败", Toast.LENGTH_SHORT).show();
@@ -7294,12 +9681,179 @@ public class MainActivity extends Activity {
 
     private void pickLanUpload() {
         if (lan == null || lanSelected == null) return;
+        CharSequence[] options = {"选择文件（可多选）", "选择文件夹（整个目录）"};
+        dialogBuilder()
+                .setTitle("发送到 " + lanSelected.name)
+                .setItems(options, (d, which) -> {
+                    if (which == 0) pickLanUploadFiles();
+                    else pickLanUploadFolder();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickLanUploadFiles() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try { startActivityForResult(intent, REQ_LAN_UPLOAD); }
         catch (Throwable t) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void pickLanUploadFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        try { startActivityForResult(intent, REQ_LAN_UPLOAD_DIR); }
+        catch (Throwable t) { Toast.makeText(this, "无法打开文件夹选择器", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** 把百分比换算成速度和剩余时间的节流器，避免每一片都刷一次 UI。 */
+    private final class TransferMeter {
+        private final long total;
+        private long lastAt = System.currentTimeMillis();
+        private double lastPct;
+        private String text = "";
+
+        TransferMeter(long total) { this.total = Math.max(0, total); }
+
+        synchronized String label(double pct, String prefix) {
+            long now = System.currentTimeMillis();
+            if (pct - lastPct < 0.01 && now - lastAt < 400) return text;
+            double dt = Math.max(0.001, (now - lastAt) / 1000.0);
+            double delta = Math.max(0, pct - lastPct);
+            double speed = total > 0 ? delta * total / dt : 0;
+            double remain = speed > 0 && total > 0 ? (1 - pct) * total / speed : 0;
+            StringBuilder sb = new StringBuilder(prefix)
+                    .append(" · ").append((int) Math.round(pct * 100)).append('%');
+            if (speed > 0) sb.append(" · ").append(formatSize((long) speed)).append("/s");
+            if (remain > 0.5 && remain < 86400) sb.append(" · 剩余 ").append(fmtTime((int) (remain * 1000)));
+            text = sb.toString();
+            lastAt = now;
+            lastPct = pct;
+            return text;
+        }
+    }
+
+    /** 逐个发送选中的文件，文件名不变；同目录已有同名文件会自动从断点续传。 */
+    private void sendLanUris(final java.util.List<Uri> uris, final LanCore.Device target) {
+        if (uris == null || uris.isEmpty()) return;
+        new Thread(() -> {
+            int ok = 0;
+            for (Uri u : uris) {
+                String name = lanFileName(u);
+                java.io.File tmp = null;
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(u);
+                    if (in == null) continue;
+                    tmp = new java.io.File(getCacheDir(), "lan-up-" + System.nanoTime() + "-" + name);
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.close();
+                    in.close();
+                    final String display = name;
+                    final TransferMeter meter = new TransferMeter(tmp.length());
+                    ui.post(() -> setLanTransfer(true, 0, "正在发送：" + display));
+                    if (lan.upload(target, tmp, name, p -> {
+                        final int pct = (int) (p * 100);
+                        final String label = meter.label(p, "正在发送：" + display);
+                        ui.post(() -> setLanTransfer(true, pct, label));
+                    })) ok++;
+                } catch (Throwable ignored) {
+                } finally {
+                    if (tmp != null) tmp.delete();
+                }
+            }
+            final int sent = ok;
+            ui.post(() -> {
+                setLanTransfer(false, 0, null);
+                Toast.makeText(this, "已发送 " + sent + "/" + uris.size() + " 个文件", Toast.LENGTH_SHORT).show();
+                refreshLanFiles();
+            });
+        }, "lan-upload").start();
+    }
+
+    /** 整目录发送：保留子目录结构，对端同名文件从断点继续。 */
+    private void sendLanFolder(final Uri tree, final LanCore.Device target) {
+        new Thread(() -> {
+            java.util.List<String[]> queue = new java.util.ArrayList<>();
+            try {
+                String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                listTreeChildren(tree, rootId, "", queue, 0);
+            } catch (Throwable ignored) { }
+            if (queue.isEmpty()) {
+                ui.post(() -> Toast.makeText(this, "这个文件夹里没有可发送的文件", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            final int total = queue.size();
+            int ok = 0;
+            for (int i = 0; i < total; i++) {
+                String docUri = queue.get(i)[0];
+                String rel = queue.get(i)[1];
+                java.io.File tmp = null;
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(docUri));
+                    if (in == null) continue;
+                    tmp = new java.io.File(getCacheDir(), "lan-up-" + System.nanoTime());
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.close();
+                    in.close();
+                    final String display = "(" + (i + 1) + "/" + total + ") " + rel;
+                    final int index = i;
+                    final TransferMeter meter = new TransferMeter(tmp.length());
+                    ui.post(() -> setLanTransfer(true, 0, "正在发送：" + display));
+                    if (lan.upload(target, tmp, rel, p -> {
+                        final int pct = (int) ((index + p) / total * 100);
+                        final String label = meter.label(p, "正在发送：" + display);
+                        ui.post(() -> setLanTransfer(true, pct, label));
+                    })) ok++;
+                } catch (Throwable ignored) {
+                } finally {
+                    if (tmp != null) tmp.delete();
+                }
+            }
+            final int sent = ok;
+            ui.post(() -> {
+                setLanTransfer(false, 0, null);
+                Toast.makeText(this, "文件夹已发送 " + sent + "/" + total + " 个文件", Toast.LENGTH_SHORT).show();
+                refreshLanFiles();
+            });
+        }, "lan-upload-dir").start();
+    }
+
+    /** 递归列出文件夹树里的文件：out 每项是 [文档 Uri, 相对路径]。 */
+    private void listTreeChildren(Uri tree, String parentDocId, String prefix,
+                                  java.util.List<String[]> out, int depth) {
+        if (depth > 12) return;
+        try {
+            Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId);
+            android.database.Cursor c = getContentResolver().query(children, new String[]{
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null);
+            if (c == null) return;
+            try {
+                while (c.moveToNext()) {
+                    String id = c.getString(0);
+                    String name = c.getString(1);
+                    String mime = c.getString(2);
+                    if (id == null || name == null || name.isEmpty()) continue;
+                    String rel = prefix.isEmpty() ? name : prefix + "/" + name;
+                    if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        listTreeChildren(tree, id, rel, out, depth + 1);
+                    } else {
+                        out.add(new String[]{
+                                android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(), rel});
+                    }
+                }
+            } finally {
+                c.close();
+            }
+        } catch (Throwable ignored) { }
     }
 
     /** 发送文本 / 剪贴板：对方收到后会自动写入系统剪贴板。 */
@@ -9222,7 +11776,13 @@ public class MainActivity extends Activity {
         playerInlineMeta = playerPanel.findViewById(R.id.player_inline_meta);
         playerFullBtn = playerPanel.findViewById(R.id.player_full_btn);
         playerTitle = playerPanel.findViewById(R.id.player_title);
-        if (playerTitle != null) playerTitle.setOnClickListener(v -> showFullPlayerTitle());
+        if (playerTitle != null) {
+            playerTitle.setOnClickListener(v -> showFullPlayerTitle());
+            playerTitle.setOnLongClickListener(v -> {
+                showWatchMoreMenu();
+                return true;
+            });
+        }
         playerTitleMore = null; // 标题溢出按钮已移除，整条标题可点
         // 标题栏显隐、横竖屏切换、字体变化都会改变可用宽度，布局完成后重新判断省略号
         if (playerTitle != null) {
@@ -9257,31 +11817,36 @@ public class MainActivity extends Activity {
         }
         playerAudio.setOnClickListener(toggle);
         playerImage.setOnClickListener(toggle);
-        // 长按画面 = 更多（头像在这里改头像 / 恢复默认）
-        playerStage.setOnLongClickListener(v -> {
-            showWatchMoreMenu();
-            return true;
-        });
-        playerVideo.setOnLongClickListener(v -> {
-            showWatchMoreMenu();
-            return true;
-        });
-        if (playerExo != null) {
-            playerExo.setOnLongClickListener(v -> {
+        // 长按画面 = 临时二倍速快进（setupStageSwipe 中处理）；更多操作改到标题栏「更多」按钮 / 长按标题。
+        // 图片没有倍速概念，仍保留长按画面打开更多菜单。
+        playerStage.setOnLongClickListener(null);
+        playerVideo.setOnLongClickListener(null);
+        if (playerExo != null) playerExo.setOnLongClickListener(null);
+        playerAudio.setOnLongClickListener(null);
+        playerOverlay.setOnLongClickListener(v -> {
+            if (playerType == TYPE_IMAGE || watchingAvatar) {
                 showWatchMoreMenu();
                 return true;
-            });
-        }
-        playerAudio.setOnLongClickListener(v -> {
-            showWatchMoreMenu();
-            return true;
+            }
+            return false;
         });
-        playerOverlay.setOnLongClickListener(v -> {
-            showWatchMoreMenu();
-            return true;
+        playerOverlay.setOnTouchListener((v, ev) -> {
+            trackOverlayHold(ev);
+            return false;
         });
         // overlay 铺满全屏，点空白处相当于点画面：显示中则收起，隐藏时无法点击（GONE）
-        playerOverlay.setOnClickListener(v -> toggleWatchChrome());
+        playerOverlay.setOnClickListener(v -> {
+            if (suppressOverlayClickOnce) {
+                suppressOverlayClickOnce = false;
+                return;
+            }
+            toggleWatchChrome();
+        });
+        playerMoreBtn = playerPanel.findViewById(R.id.player_more);
+        if (playerMoreBtn != null) playerMoreBtn.setOnClickListener(v -> showWatchMoreMenu());
+        playerAbBadge = playerPanel.findViewById(R.id.player_ab_badge);
+        if (playerAbBadge != null) playerAbBadge.setOnClickListener(v -> showAbRepeatDialog());
+        updateAbRepeatBadge();
 
         // 左上角 backspace：退出观看
         playerPanel.findViewById(R.id.player_close).setOnClickListener(v -> exitWatch());
@@ -9441,38 +12006,187 @@ public class MainActivity extends Activity {
         updateSleepButtonState();
     }
 
-    /** 播放页控制层皮肤：圆形玻璃图标按钮、胶囊文字按钮、主题色播放圆钮与音频封面。 */
+    /** 播放页控制层皮肤：四套可选样式（悬浮玻璃 / 极简透明 / 主题强调 / 影院宽屏）。 */
     private void applyPlayerControlSkin() {
         if (playerPanel == null || P == null) return;
+        String style = playerPanelStyle();
         int[] circles = {R.id.player_close, R.id.player_queue, R.id.player_sleep,
-                R.id.player_subtitle, R.id.player_download, R.id.player_volume_icon,
-                R.id.player_pip, R.id.player_orient};
+                R.id.player_more, R.id.player_subtitle, R.id.player_download,
+                R.id.player_volume_icon, R.id.player_pip, R.id.player_orient};
         for (int id : circles) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(playerGlassCircle());
+            v.setBackground(playerStyleCircle(style));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
+            if (id != R.id.player_sleep && v instanceof ImageView) {
+                ((ImageView) v).setColorFilter(Color.WHITE);
+            }
         }
         int[] pills = {R.id.btn_speed, R.id.player_chapters, R.id.player_clip, R.id.player_audio_track};
         for (int id : pills) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(playerGlassPill());
+            v.setBackground(playerStylePill(style));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
             if (v instanceof TextView) ((TextView) v).setTextColor(Color.WHITE);
         }
-        if (playerAudioToggle != null) applyTag(playerAudioToggle, "overlay_play");
+        if (playerAudioToggle != null) {
+            applyTag(playerAudioToggle, "overlay_play");
+            if (STYLE_MINIMAL.equals(style) || STYLE_GLASS.equals(style)) {
+                playerAudioToggle.setBackground(playerAccentOvalBg());
+            } else if (STYLE_ACCENT.equals(style)) {
+                playerAudioToggle.setBackground(playerAccentOvalBg());
+            } else {
+                playerAudioToggle.setBackground(playerGlassCircleWith(0xCC000000, 0x66FFFFFF));
+            }
+        }
+        applyPlayerDeckStyle(style);
+        applyPlayerSeekTint(style);
         if (playerAudioCover != null) {
             GradientDrawable coverBg = new GradientDrawable();
             coverBg.setColor(0xCC151519);
-            coverBg.setCornerRadius(dp(28));
-            coverBg.setStroke(dp(1), 0x33FFFFFF);
+            coverBg.setCornerRadius(STYLE_CINEMA.equals(style) ? dp(8) : dp(28));
+            coverBg.setStroke(dp(1), STYLE_ACCENT.equals(style) ? P.accent : 0x33FFFFFF);
             playerAudioCover.setBackground(coverBg);
             playerAudioCover.setClipToOutline(true);
             playerAudioCover.setPadding(dp(34), dp(34), dp(34), dp(34));
         }
         View subtitleText = playerPanel.findViewById(R.id.player_subtitle_text);
         if (subtitleText != null) subtitleText.setBackgroundResource(R.drawable.player_subtitle_bg);
+        if (playerAbBadge != null) playerAbBadge.setBackground(playerGlassPillWith(0x99131317, 0x66FFFFFF, 16));
+        updateSleepButtonState();
+    }
+
+    private String playerPanelStyle() {
+        String s = prefs == null ? STYLE_GLASS : prefs.getString(KEY_PLAYER_STYLE, STYLE_GLASS);
+        if (!STYLE_MINIMAL.equals(s) && !STYLE_ACCENT.equals(s) && !STYLE_CINEMA.equals(s)) s = STYLE_GLASS;
+        return s;
+    }
+
+    private static String playerStyleLabel(String style) {
+        if (STYLE_MINIMAL.equals(style)) return "极简透明";
+        if (STYLE_ACCENT.equals(style)) return "主题强调";
+        if (STYLE_CINEMA.equals(style)) return "影院宽屏";
+        return "悬浮玻璃";
+    }
+
+    private void refreshPlayerStyleSummary() {
+        if (playerStyleValue != null) playerStyleValue.setText(playerStyleLabel(playerPanelStyle()));
+    }
+
+    private void showPlayerStyleDialog() {
+        final String[] keys = {STYLE_GLASS, STYLE_MINIMAL, STYLE_ACCENT, STYLE_CINEMA};
+        final String[] labels = {"悬浮玻璃 · 圆角卡片 + 玻璃按钮（默认）",
+                "极简透明 · 无卡片，细图标直接叠在画面上",
+                "主题强调 · 深色卡片 + 主题色描边与进度条",
+                "影院宽屏 · 窄边距大留白，适合横屏观影"};
+        int checked = 0;
+        String cur = playerPanelStyle();
+        for (int i = 0; i < keys.length; i++) if (keys[i].equals(cur)) checked = i;
+        dialogBuilder()
+                .setTitle("播放控制栏样式")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    if (which < 0 || which >= keys.length) return;
+                    if (prefs != null) prefs.edit().putString(KEY_PLAYER_STYLE, keys[which]).apply();
+                    refreshPlayerStyleSummary();
+                    applyPlayerControlSkin();
+                    Toast.makeText(this, "已切换为「" + playerStyleLabel(keys[which]) + "」",
+                            Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applyPlayerDeckStyle(String style) {
+        View deck = playerPanel.findViewById(R.id.player_deck);
+        if (deck == null) return;
+        ViewGroup.MarginLayoutParams lp = deck.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
+                ? (ViewGroup.MarginLayoutParams) deck.getLayoutParams() : null;
+        int side = STYLE_GLASS.equals(style) ? 14 : STYLE_MINIMAL.equals(style) ? 8
+                : STYLE_ACCENT.equals(style) ? 12 : 24;
+        if (lp != null) {
+            lp.leftMargin = dp(side);
+            lp.rightMargin = dp(side);
+            deck.setLayoutParams(lp);
+        }
+        int pad = STYLE_GLASS.equals(style) ? 8 : STYLE_MINIMAL.equals(style) ? 3
+                : STYLE_ACCENT.equals(style) ? 8 : 6;
+        deck.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+        if (STYLE_GLASS.equals(style)) {
+            deck.setBackgroundResource(R.drawable.player_deck_bg);
+            deck.setElevation(dp(6));
+        } else if (STYLE_MINIMAL.equals(style)) {
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(0x4D000000);
+            d.setCornerRadius(dp(16));
+            deck.setBackground(d);
+            deck.setElevation(0f);
+        } else if (STYLE_ACCENT.equals(style)) {
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(0xE61C1C1A);
+            d.setCornerRadius(dp(22));
+            d.setStroke(dp(2), P.accent);
+            deck.setBackground(d);
+            deck.setElevation(dp(8));
+        } else {
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(0x66000000);
+            d.setCornerRadius(dp(6));
+            deck.setBackground(d);
+            deck.setElevation(0f);
+        }
+    }
+
+    private void applyPlayerSeekTint(String style) {
+        int active = STYLE_ACCENT.equals(style) || STYLE_CINEMA.equals(style) ? P.accent : Color.WHITE;
+        try {
+            if (playerAudioSeek != null) {
+                playerAudioSeek.setProgressTintList(ColorStateList.valueOf(active));
+                playerAudioSeek.setThumbTintList(ColorStateList.valueOf(active));
+                playerAudioSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
+            }
+        } catch (Throwable ignored) { }
+        if (playerTime != null) playerTime.setTextColor(Color.WHITE);
+        if (playerDuration != null) playerDuration.setTextColor(0xB8B8BE);
+    }
+
+    private Drawable playerStyleCircle(String style) {
+        if (STYLE_MINIMAL.equals(style) || STYLE_CINEMA.equals(style)) {
+            return playerGlassCircleWith(0x00000000, 0x00000000);
+        }
+        if (STYLE_ACCENT.equals(style)) return playerGlassCircleWith(0xCC1C1C1A, P.accent);
+        return playerGlassCircle();
+    }
+
+    private Drawable playerStylePill(String style) {
+        if (STYLE_MINIMAL.equals(style) || STYLE_CINEMA.equals(style)) {
+            return playerGlassPillWith(0x33000000, 0x00000000, STYLE_CINEMA.equals(style) ? 8 : 18);
+        }
+        if (STYLE_ACCENT.equals(style)) return playerGlassPillWith(0x331C1C1A, P.accent, 18);
+        return playerGlassPill();
+    }
+
+    private Drawable playerGlassCircleWith(int fillColor, int strokeColor) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setShape(GradientDrawable.OVAL);
+        fill.setColor(fillColor);
+        if (strokeColor != 0) fill.setStroke(dp(1), strokeColor);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        return new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), fill, mask);
+    }
+
+    private Drawable playerGlassPillWith(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(fillColor);
+        fill.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) fill.setStroke(dp(1), strokeColor);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(radiusDp));
+        return new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), fill, mask);
     }
 
     private void downloadCurrentWatch() {
@@ -9583,13 +12297,73 @@ public class MainActivity extends Activity {
 
     /** 本地页右上角两个点：提取视频配乐 / 扫描 */
     private void showLocalMenu(View anchor) {
-        CharSequence[] items = {"提取视频配乐", "扫描本地媒体", "查找重复文件"};
+        CharSequence[] items = {"提取视频配乐", "扫描本地媒体", "查找重复文件", "清理大文件"};
         dialogBuilder()
                 .setTitle("本机媒体")
                 .setItems(items, (d, which) -> {
                     if (which == 0) openVideosPage();
                     else if (which == 2) scanDuplicates();
+                    else if (which == 3) scanLargeFiles();
                     else switchPage(PAGE_SCAN);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 按体积挑出最占空间的 20 个文件，勾选后移入回收站。 */
+    private void scanLargeFiles() {
+        Toast.makeText(this, "正在统计文件大小…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final List<File> big = new ArrayList<>();
+            try {
+                List<File> all = new ArrayList<>();
+                collectDownloadFilesAll(downloadRootDir(), all);
+                for (File f : all) if (f.isFile() && f.length() > 0) big.add(f);
+                big.sort((a, b) -> Long.compare(b.length(), a.length()));
+                while (big.size() > 20) big.remove(big.size() - 1);
+            } catch (Throwable ignored) { }
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (big.isEmpty()) {
+                    Toast.makeText(this, "还没有本地文件", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showLargeFiles(big);
+            });
+        }, "scan-big").start();
+    }
+
+    private void showLargeFiles(final List<File> files) {
+        final CharSequence[] labels = new CharSequence[files.size()];
+        final boolean[] checked = new boolean[files.size()];
+        long total = 0;
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            total += f.length();
+            labels[i] = f.getName() + " · " + formatSize(f.length());
+        }
+        dialogBuilder()
+                .setTitle("最占空间 · 共 " + formatSize(total))
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("移入回收站", (d, w) -> {
+                    int moved = 0;
+                    long freed = 0;
+                    for (int i = 0; i < files.size(); i++) {
+                        if (!checked[i]) continue;
+                        File f = files.get(i);
+                        long size = f.length();
+                        if (moveToTrash(f, "大文件")) {
+                            moved++;
+                            freed += size;
+                        }
+                    }
+                    if (moved == 0) {
+                        Toast.makeText(this, "没有选中文件", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Toast.makeText(this, "已清理 " + moved + " 个 · 释放 " + formatSize(freed),
+                            Toast.LENGTH_LONG).show();
+                    refreshStorage();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -10276,6 +13050,7 @@ public class MainActivity extends Activity {
         refreshLanQualityUi();
         if (playerPanel != null) {
             applyThemeToTree(playerPanel);
+            applyPlayerControlSkin();
             updateSleepButtonState();
         }
         refreshDownloadHubTabs();
@@ -10304,6 +13079,7 @@ public class MainActivity extends Activity {
         refreshAutoTabColors();
         if (autoSubAdapter != null) autoSubAdapter.notifyDataSetChanged();
         if (autoSchedAdapter != null) autoSchedAdapter.notifyDataSetChanged();
+        if (appLockOverlay != null) applyThemeToTree(appLockOverlay);
         loadAvatar();
         updateSelectionBar();
     }
@@ -10677,8 +13453,11 @@ public class MainActivity extends Activity {
         if (fullscreen && page != currentPage) exitWatch();
         // 离开隐私空间立即重新上锁
         if (currentPage == PAGE_PRIVACY && page != PAGE_PRIVACY) privacyUnlocked = false;
-        // 离开浏览器前记住正在看的网页，下次进来直接接着看
-        if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER) saveBrowserState();
+        // 离开浏览器前记住正在看的网页，下次进来直接接着看；无痕模式则清除本次会话
+        if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER) {
+            if (isBrowserIncognito()) resetIncognitoBrowserSession(false);
+            else saveBrowserState();
+        }
         // 离开已连接设备页时停止远控（含仍在等待授权），避免看不到画面却还在推流/注入输入。
         if (currentPage == PAGE_LAN_DEVICE && page != PAGE_LAN_DEVICE) {
             dismissLanQualityPopup();
@@ -10741,10 +13520,14 @@ public class MainActivity extends Activity {
             scanStatus.setText("尚未扫描");
             scanCount.setText("点下方「开始扫描」扫描手机里的视频、音频和图片");
         }
-        if (page == PAGE_BROWSER) applyBrowserSilent();
+        if (page == PAGE_BROWSER) {
+            if (browserWindows.isEmpty()) openBrowserWindow(BROWSER_HOME_URL);
+            applyBrowserSilent();
+        }
         if (page == PAGE_LAN_DEVICE && lanControlButton != null) {
             lanControlButton.post(this::positionLanControlButton);
         }
+        refreshSecureFlag();
     }
 
     private void switchTab(String tab) {
@@ -10762,6 +13545,7 @@ public class MainActivity extends Activity {
 
     /** 返回键统一入口：旧系统走 onBackPressed，Android 13+ 走 OnBackInvokedCallback。 */
     private void handleBackPressed() {
+        if (appLocked) return;
         // 转换进行中不能退出；转换结果页可按返回关闭
         if (convertingMp4) return;
         if (mp4Overlay != null) {
@@ -10945,6 +13729,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_AI_BATCH_PICK) {
+            if (resultCode == RESULT_OK && data != null) {
+                java.util.List<Uri> uris = new ArrayList<>();
+                if (data.getClipData() != null) {
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                        Uri u = data.getClipData().getItemAt(i).getUri();
+                        if (u != null) uris.add(u);
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+                if (!uris.isEmpty()) addAiBatchUris(uris);
+            }
+            return;
+        }
         if (requestCode == REQ_CONFIG_EXPORT) {
             final String payload = pendingConfigExportJson;
             pendingConfigExportJson = "";
@@ -11057,35 +13856,14 @@ public class MainActivity extends Activity {
                     for (int i = 0; i < data.getClipData().getItemCount(); i++)
                         uris.add(data.getClipData().getItemAt(i).getUri());
                 } else if (data.getData() != null) uris.add(data.getData());
-                final LanCore.Device target = lanSelected;
-                new Thread(() -> {
-                    int ok = 0;
-                    for (Uri u : uris) {
-                        String name = lanFileName(u);
-                        try {
-                            java.io.InputStream in = getContentResolver().openInputStream(u);
-                            if (in == null) continue;
-                            java.io.File tmp = new java.io.File(getCacheDir(), name);
-                            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
-                            byte[] buf = new byte[16384]; int n;
-                            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-                            fos.close(); in.close();
-                            final String display = name;
-                            ui.post(() -> setLanTransfer(true, 0, "正在发送：" + display));
-                            if (lan.upload(target, tmp, p -> {
-                                final int pct = (int) (p * 100);
-                                ui.post(() -> setLanTransfer(true, pct, "正在发送：" + display + " · " + pct + "%"));
-                            })) ok++;
-                            tmp.delete();
-                        } catch (Throwable ignored) { }
-                    }
-                    final int sent = ok;
-                    ui.post(() -> {
-                        setLanTransfer(false, 0, null);
-                        Toast.makeText(this, "已发送 " + sent + " 个文件", Toast.LENGTH_SHORT).show();
-                        refreshLanFiles();
-                    });
-                }, "lan-upload").start();
+                sendLanUris(uris, lanSelected);
+            }
+            return;
+        }
+        if (requestCode == REQ_LAN_UPLOAD_DIR) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null
+                    && lan != null && lanSelected != null) {
+                sendLanFolder(data.getData(), lanSelected);
             }
             return;
         }
@@ -11956,6 +14734,90 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) { }
         }
         return false;
+    }
+
+    private boolean removeHistoryItem(String url) {
+        if (historyPrefs == null || url == null) return false;
+        String u = url.trim();
+        if (u.isEmpty()) return false;
+        synchronized (syncLock) {
+            try {
+                JSONArray arr = readHistoryLocked();
+                boolean removed = false;
+                JSONArray out = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (!removed && u.equalsIgnoreCase(o.optString("url", "").trim())) {
+                        removed = true;
+                    } else {
+                        out.put(o);
+                    }
+                }
+                if (removed) historyPrefs.edit().putString("items", out.toString()).apply();
+                return removed;
+            } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
+    private JSONArray filterHistory(JSONArray arr, String query, boolean favOnly) {
+        JSONArray out = new JSONArray();
+        if (arr == null) return out;
+        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            if (favOnly && !o.optBoolean("favorite", false)) continue;
+            if (!q.isEmpty()) {
+                String hay = (o.optString("title", "") + "\n"
+                        + o.optString("uploader", "") + "\n"
+                        + o.optString("source", "") + "\n"
+                        + o.optString("url", "")).toLowerCase(java.util.Locale.ROOT);
+                if (!hay.contains(q)) continue;
+            }
+            out.put(o);
+        }
+        return out;
+    }
+
+    private void exportHistory(JSONArray arr) {
+        JSONArray safe = new JSONArray();
+        StringBuilder text = new StringBuilder();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = buildHistoryItem(arr.optJSONObject(i));
+                if (item == null) continue;
+                safe.put(item);
+                if (text.length() > 0) text.append("\n\n");
+                String title = item.optString("title", "").trim();
+                if (title.isEmpty()) title = item.optString("url", "");
+                text.append(i + 1).append(". ").append(title);
+                if (item.optBoolean("favorite", false)) text.append(" [收藏]");
+                text.append("\n").append(item.optString("url", ""));
+                String uploader = item.optString("uploader", "").trim();
+                String source = item.optString("source", "").trim();
+                if (!uploader.isEmpty()) text.append("\nUP主：").append(uploader);
+                if (!source.isEmpty()) text.append("\n来源：").append(source);
+                long time = item.optLong("time", 0L);
+                if (time > 0) text.append("\n时间：").append(new SimpleDateFormat(
+                        "yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(time)));
+            }
+        }
+        if (safe.length() == 0) {
+            Toast.makeText(this, "没有可导出的解析记录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String payload = text + "\n\n--- JSON ---\n" + safe.toString();
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "VSP解析历史");
+        send.putExtra(Intent.EXTRA_TEXT, payload);
+        try {
+            startActivity(Intent.createChooser(send, "导出 " + safe.length() + " 条解析历史"));
+        } catch (Throwable t) {
+            Toast.makeText(this, "导出失败：" + friendlyError(t), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void clearAllHistory() {
@@ -12987,16 +15849,51 @@ public class MainActivity extends Activity {
         title.setTypeface(null, Typeface.BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView export = new TextView(this);
+        export.setText("导出");
+        export.setTextColor(P.accentInk);
+        export.setTextSize(12);
+        export.setPadding(dp(10), dp(8), dp(10), dp(8));
+        export.setClickable(true);
+        export.setFocusable(true);
+        head.addView(export);
         ImageButton clear = historyIconButton(R.drawable.ic_delete, P.danger, "清空解析历史");
         head.addView(clear);
         ImageButton close = historyIconButton(R.drawable.ic_close, P.dim, "关闭");
         head.addView(close);
         box.addView(head);
 
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        tools.setPadding(0, dp(6), 0, dp(8));
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("搜索标题 / UP主 / 来源 / 链接");
+        search.setTextColor(P.text);
+        search.setHintTextColor(P.dim);
+        search.setTextSize(13);
+        search.setBackground(updateRoundRect(P.input, dp(12), 1, P.divider));
+        search.setPadding(dp(14), dp(8), dp(14), dp(8));
+        tools.addView(search, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView favFilter = new TextView(this);
+        final boolean[] favOnly = {false};
+        favFilter.setText("只看收藏");
+        favFilter.setTextSize(12);
+        favFilter.setGravity(android.view.Gravity.CENTER);
+        favFilter.setPadding(dp(10), dp(8), dp(10), dp(8));
+        favFilter.setClickable(true);
+        favFilter.setFocusable(true);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        flp.setMarginStart(dp(8));
+        tools.addView(favFilter, flp);
+        box.addView(tools);
+
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        JSONArray arr;
-        synchronized (syncLock) { arr = readHistoryLocked(); }
         final java.util.Map<String, String> thumbByUrl = new java.util.HashMap<>();
         JSONArray recent = getRecent();
         for (int i = 0; i < recent.length(); i++) {
@@ -13006,76 +15903,132 @@ public class MainActivity extends Activity {
             String th = o.optString("thumb", "");
             if (!u.isEmpty() && !th.isEmpty()) thumbByUrl.put(u, th);
         }
-        if (arr.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("暂无解析记录");
-            empty.setTextColor(P.dim);
-            empty.setTextSize(13);
-            empty.setGravity(android.view.Gravity.CENTER);
-            empty.setPadding(0, dp(36), 0, dp(36));
-            list.addView(empty);
-        }
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null) continue;
-            final String u = o.optString("url", "");
-            String label = o.optString("title", "").trim();
-            if (label.isEmpty()) label = u;
+        final SimpleDateFormat timeFmt =
+                new SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault());
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            JSONArray all;
+            synchronized (syncLock) { all = readHistoryLocked(); }
+            JSONArray arr = filterHistory(all, search.getText().toString(), favOnly[0]);
+            favFilter.setTextColor(favOnly[0] ? P.text : P.dim);
+            favFilter.setTypeface(null, favOnly[0] ? Typeface.BOLD : Typeface.NORMAL);
+            favFilter.setBackground(favOnly[0] ? softPill() : null);
+            favFilter.setText(favOnly[0] ? "★ 只看收藏" : "只看收藏");
+            list.removeAllViews();
+            if (arr.length() == 0) {
+                TextView empty = new TextView(this);
+                empty.setText(all.length() == 0 ? "暂无解析记录"
+                        : "没有匹配的解析记录");
+                empty.setTextColor(P.dim);
+                empty.setTextSize(13);
+                empty.setGravity(android.view.Gravity.CENTER);
+                empty.setPadding(0, dp(36), 0, dp(36));
+                list.addView(empty);
+            }
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                final String u = o.optString("url", "");
+                String rawLabel = o.optString("title", "").trim();
+                if (rawLabel.isEmpty()) rawLabel = u;
+                final String label = rawLabel;
 
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(8), 0, dp(8));
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            roundBg(iv, P.divider, 8, false);
-            row.addView(iv, new LinearLayout.LayoutParams(dp(50), dp(50)));
-            loadThumb(iv, thumbByUrl.getOrDefault(
-                    u.toLowerCase(java.util.Locale.ROOT), ""));
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(8), 0, dp(8));
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                roundBg(iv, P.divider, 8, false);
+                row.addView(iv, new LinearLayout.LayoutParams(dp(50), dp(50)));
+                loadThumb(iv, thumbByUrl.getOrDefault(
+                        u.toLowerCase(java.util.Locale.ROOT), ""));
 
-            LinearLayout txt = new LinearLayout(this);
-            txt.setOrientation(LinearLayout.VERTICAL);
-            txt.setPadding(dp(12), 0, 0, 0);
-            TextView t = new TextView(this);
-            t.setText(label);
-            t.setTextColor(P.text);
-            t.setTextSize(13);
-            t.setSingleLine(true);
-            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            txt.addView(t);
-            TextView s = new TextView(this);
-            s.setText(u);
-            s.setTextColor(P.dim);
-            s.setTextSize(11);
-            s.setSingleLine(true);
-            s.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            txt.addView(s);
-            row.addView(txt, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            final TextView star = new TextView(this);
-            final boolean[] fav = {o.optBoolean("favorite", false)};
-            star.setText(fav[0] ? "★" : "☆");
-            star.setTextSize(20);
-            star.setTextColor(fav[0] ? P.accentInk : P.dim);
-            star.setGravity(android.view.Gravity.CENTER);
-            star.setPadding(dp(8), dp(8), dp(8), dp(8));
-            star.setContentDescription(fav[0] ? "取消收藏" : "收藏");
-            star.setOnClickListener(v -> {
-                fav[0] = toggleHistoryFavorite(u);
+                LinearLayout txt = new LinearLayout(this);
+                txt.setOrientation(LinearLayout.VERTICAL);
+                txt.setPadding(dp(12), 0, 0, 0);
+                TextView t = new TextView(this);
+                t.setText(label);
+                t.setTextColor(P.text);
+                t.setTextSize(13);
+                t.setSingleLine(true);
+                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                txt.addView(t);
+                TextView s = new TextView(this);
+                StringBuilder sub = new StringBuilder();
+                String uploader = o.optString("uploader", "").trim();
+                String source = o.optString("source", "").trim();
+                if (!uploader.isEmpty()) sub.append(uploader).append(" · ");
+                if (!source.isEmpty()) sub.append(source).append(" · ");
+                long when = o.optLong("time", 0L);
+                if (when > 0) sub.append(timeFmt.format(new java.util.Date(when))).append(" · ");
+                sub.append(u);
+                s.setText(sub.toString());
+                s.setTextColor(P.dim);
+                s.setTextSize(11);
+                s.setSingleLine(true);
+                s.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                txt.addView(s);
+                row.addView(txt, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                final TextView star = new TextView(this);
+                final boolean[] fav = {o.optBoolean("favorite", false)};
                 star.setText(fav[0] ? "★" : "☆");
+                star.setTextSize(20);
                 star.setTextColor(fav[0] ? P.accentInk : P.dim);
+                star.setGravity(android.view.Gravity.CENTER);
+                star.setPadding(dp(8), dp(8), dp(8), dp(8));
                 star.setContentDescription(fav[0] ? "取消收藏" : "收藏");
-            });
-            row.addView(star, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            row.setOnClickListener(v -> {
-                urlInput.setText(u);
-                switchPage(PAGE_HOME);
-                if (historyDialog != null) historyDialog.dismiss();
-                doParse();
-            });
-            list.addView(row);
-        }
+                star.setOnClickListener(v -> {
+                    fav[0] = toggleHistoryFavorite(u);
+                    star.setText(fav[0] ? "★" : "☆");
+                    star.setTextColor(fav[0] ? P.accentInk : P.dim);
+                    star.setContentDescription(fav[0] ? "取消收藏" : "收藏");
+                    if (favOnly[0]) render[0].run();
+                });
+                row.addView(star, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ImageButton del = historyIconButton(R.drawable.ic_delete, P.dim, "删除这条记录");
+                del.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+                del.setOnClickListener(v -> {
+                    AlertDialog confirm = dialogBuilder()
+                            .setTitle("删除解析记录")
+                            .setMessage(label)
+                            .setPositiveButton("删除", (d, w) -> {
+                                removeHistoryItem(u);
+                                render[0].run();
+                                Toast.makeText(this, "已删除记录", Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton("取消", null)
+                            .create();
+                    confirm.show();
+                    styleDialogPanel(confirm);
+                });
+                row.addView(del);
+                row.setOnClickListener(v -> {
+                    urlInput.setText(u);
+                    switchPage(PAGE_HOME);
+                    if (historyDialog != null) historyDialog.dismiss();
+                    doParse();
+                });
+                list.addView(row);
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                render[0].run();
+            }
+            @Override
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        favFilter.setOnClickListener(v -> {
+            favOnly[0] = !favOnly[0];
+            render[0].run();
+        });
+        render[0].run();
 
         ScrollView sv = new ScrollView(this);
         sv.addView(list);
@@ -13083,9 +16036,14 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
 
         historyDialog = dialogBuilder().setView(box).create();
+        export.setOnClickListener(v -> {
+            JSONArray all;
+            synchronized (syncLock) { all = readHistoryLocked(); }
+            exportHistory(filterHistory(all, search.getText().toString(), favOnly[0]));
+        });
         clear.setOnClickListener(v -> {
             clearAllHistory();
-            historyDialog.dismiss();
+            render[0].run();
             Toast.makeText(this, "已清空解析历史", Toast.LENGTH_SHORT).show();
         });
         close.setOnClickListener(v -> historyDialog.dismiss());
@@ -13475,7 +16433,7 @@ public class MainActivity extends Activity {
     }
 
     /** Chaquopy 把 Python 异常包了一层，取最后一段真正的原因给用户看 */
-    private String friendlyError(Exception e) {
+    private String friendlyError(Throwable e) {
         String msg = e.getMessage() == null ? e.toString() : e.getMessage();
         int idx = msg.lastIndexOf("Exception: ");
         if (idx >= 0) msg = msg.substring(idx + 11);
@@ -15086,10 +18044,17 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "无法识别的文件格式", Toast.LENGTH_SHORT).show();
             return;
         }
+        final boolean privateSession = privatePlaybackOpening;
         // 解析输入框还带着焦点时直接进观看层，软键盘会把窗口顶起来：
         // 观看层被压扁、底部进度条跑到屏幕外，只能退出 app 重进才恢复。先进来先收键盘。
         stopDlnaCast(true);
         dismissKeyboard();
+        cancelStageHold();
+        if (holdSpeedActive) {
+            holdSpeedActive = false;
+            stageHoldTriggered = false;
+        }
+        resetAbRepeat();
         final int prevType = playerType;
         // 视频 / 音频切到图片：图片解码要几十到几百毫秒，这期间不能先把画面收了，
         // 否则中间就是一块纯黑（用户看到的就是「划到图片时看不到图片」）。
@@ -15113,7 +18078,8 @@ public class MainActivity extends Activity {
         watchSource = source;
         watchTitle = title;
         watchLocal = local;
-        if (local && source != null && !source.isEmpty() && !source.startsWith("http")) {
+        watchPrivacy = privateSession;
+        if (!privateSession && local && source != null && !source.isEmpty() && !source.startsWith("http")) {
             markPlaybackSeen(source);
         }
         watchSiblings = siblings;
@@ -15156,10 +18122,12 @@ public class MainActivity extends Activity {
         if (playerPip != null) {
             playerPip.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
         }
-        // 本地视频自动找同名字幕；用户手动关过字幕的，本次不再自动加载。
-        if (type == TYPE_VIDEO && local && source != null
+        if (playerMoreBtn != null) playerMoreBtn.setVisibility(View.VISIBLE);
+        if (btnSpeed != null) btnSpeed.setText(speedLabel());
+        // 本地视频自动找同名字幕；支持语言偏好与全局自动字幕开关，用户手动关过字幕的本次不再自动加载。
+        if (autoSubtitleEnabled() && !privateSession && type == TYPE_VIDEO && local && source != null
                 && !source.startsWith("content://") && !source.equals(autoSubtitleOffFor)) {
-            String sidecar = SubtitleUtil.findSidecar(source);
+            String sidecar = SubtitleUtil.findSidecar(source, subtitleAutoLang);
             if (!sidecar.isEmpty()) {
                 List<SubtitleUtil.Cue> cues = SubtitleUtil.loadFile(sidecar);
                 if (!cues.isEmpty()) {
@@ -15169,7 +18137,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        if (type != TYPE_IMAGE) {
+        if (type != TYPE_IMAGE && !privateSession) {
             touchRecentPlayed(source, title, type, local,
                     (int) loadPlaybackPosition(source), 0);
         }
@@ -15435,7 +18403,7 @@ public class MainActivity extends Activity {
             exoPlayer.setPlayWhenReady(true);
             exoPlayer.setVolume(effectiveVolume());
             try {
-                exoPlayer.setPlaybackParameters(new PlaybackParameters(SPEEDS[speedIndex]));
+                exoPlayer.setPlaybackParameters(new PlaybackParameters(effectiveSpeed()));
             } catch (Throwable ignored) {
             }
             exoPlayer.prepare();
@@ -16000,6 +18968,22 @@ public class MainActivity extends Activity {
         }
         // 视频 / 音频不再靠点画面唤出相册底栏，本机的分享 / 信息 / 删除收进这里
         final boolean mediaLocal = watchLocal && playerType != TYPE_IMAGE;
+        if (playerType == TYPE_VIDEO || playerType == TYPE_AUDIO) {
+            items.add("投屏到 DLNA 设备…");
+            actions.add(this::showCastDialog);
+            items.add("添加书签（" + fmtTime(currentPlaybackPosition()) + "）");
+            actions.add(this::addBookmarkHere);
+            items.add("书签列表");
+            actions.add(this::showBookmarksDialog);
+            items.add(abRepeatRunning ? "A-B 重复 · 已开启" : "A-B 重复");
+            actions.add(this::showAbRepeatDialog);
+        }
+        if (playerType == TYPE_VIDEO) {
+            items.add("字幕自动加载规则…");
+            actions.add(this::showSubtitleAutoRulesDialog);
+        }
+        items.add("播放控制栏样式…");
+        actions.add(this::showPlayerStyleDialog);
         if (mediaLocal) {
             items.add("分享");
             actions.add(this::shareCurrentMedia);
@@ -16051,6 +19035,375 @@ public class MainActivity extends Activity {
                     if (picked >= 0 && picked < actions.size()) actions.get(picked).run();
                 })
                 .show();
+    }
+
+    // ---------------- 播放器增强：书签 / A-B 重复 / 字幕自动规则 / 长按二倍速 ----------------
+
+    private void trackOverlayHold(MotionEvent ev) {
+        if (playerType == TYPE_IMAGE || watchingAvatar || playerPanel == null
+                || playerPanel.getVisibility() != View.VISIBLE) return;
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                overlayHoldTriggered = false;
+                overlayDownX = ev.getX();
+                overlayDownY = ev.getY();
+                scheduleStageHold(true);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!overlayHoldTriggered && (Math.abs(ev.getX() - overlayDownX) > swipeSlopPx()
+                        || Math.abs(ev.getY() - overlayDownY) > swipeSlopPx())) {
+                    cancelStageHold();
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                cancelStageHold();
+                if (overlayHoldTriggered) {
+                    overlayHoldTriggered = false;
+                    suppressOverlayClickOnce = true;
+                    endHoldSpeed();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void scheduleStageHold(boolean fromOverlay) {
+        cancelStageHold();
+        stageHoldTriggered = false;
+        holdFromOverlay = fromOverlay;
+        if (playerType == TYPE_IMAGE || watchingAvatar) return;
+        stageHoldRunnable = () -> {
+            if (playerPanel == null || playerPanel.getVisibility() != View.VISIBLE) return;
+            if (playerType == TYPE_IMAGE || watchingAvatar) return;
+            if (stageSwiping || stageGesture != GESTURE_NONE || stageCancel) return;
+            stageHoldTriggered = true;
+            if (holdFromOverlay) overlayHoldTriggered = true;
+            beginHoldSpeed();
+        };
+        ui.postDelayed(stageHoldRunnable, 420L);
+    }
+
+    private void cancelStageHold() {
+        if (stageHoldRunnable != null) {
+            ui.removeCallbacks(stageHoldRunnable);
+            stageHoldRunnable = null;
+        }
+    }
+
+    private void beginHoldSpeed() {
+        if (holdSpeedActive) return;
+        holdSpeedActive = true;
+        applyCurrentSpeedToPlayer();
+        if (btnSpeed != null) btnSpeed.setText("2.0x");
+        showGestureHint("2.0x 长按快进中，松手恢复");
+    }
+
+    private void endHoldSpeed() {
+        if (!holdSpeedActive) return;
+        holdSpeedActive = false;
+        applyCurrentSpeedToPlayer();
+        if (btnSpeed != null) btnSpeed.setText(speedLabel());
+        if (playerGestureHint != null) {
+            ui.removeCallbacks(hideGestureHint);
+            ui.postDelayed(hideGestureHint, 250);
+        }
+    }
+
+    private float effectiveSpeed() {
+        if (holdSpeedActive) return 2.0f;
+        return SPEEDS[clampInt(speedIndex, 0, SPEEDS.length - 1)];
+    }
+
+    private void applyCurrentSpeedToPlayer() {
+        float speed = effectiveSpeed();
+        if (exoActive && exoPlayer != null) {
+            try {
+                exoPlayer.setPlaybackParameters(new PlaybackParameters(speed));
+            } catch (Throwable ignored) { }
+        } else if (currentMp != null) {
+            try {
+                applySpeed(currentMp);
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private JSONObject loadAllBookmarks() {
+        if (prefs == null) return new JSONObject();
+        try {
+            String raw = prefs.getString(KEY_PLAYER_BOOKMARKS, "");
+            if (raw == null || raw.isEmpty()) return new JSONObject();
+            return new JSONObject(raw);
+        } catch (Throwable ignored) {
+            return new JSONObject();
+        }
+    }
+
+    private JSONArray bookmarksForSource(String source) {
+        String key = hashKey(source == null ? "" : source);
+        JSONArray arr = loadAllBookmarks().optJSONArray(key);
+        return arr == null ? new JSONArray() : arr;
+    }
+
+    private void saveBookmarksForSource(String source, JSONArray arr) {
+        if (prefs == null) return;
+        try {
+            JSONObject all = loadAllBookmarks();
+            String key = hashKey(source == null ? "" : source);
+            if (arr == null || arr.length() == 0) all.remove(key);
+            else all.put(key, arr);
+            prefs.edit().putString(KEY_PLAYER_BOOKMARKS, all.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private void addBookmarkHere() {
+        if (playerType == TYPE_IMAGE || watchSource == null || watchSource.isEmpty()) return;
+        final int pos = Math.max(0, currentPlaybackPosition());
+        final EditText input = new EditText(this);
+        input.setHint("书签名称（留空使用时间）");
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        input.setSingleLine(true);
+        input.setText("书签 " + fmtTime(pos));
+        input.setSelection(input.getText().length());
+        dialogBuilder()
+                .setTitle("添加书签 · " + fmtTime(pos))
+                .setView(input)
+                .setPositiveButton("保存", (d, w) -> {
+                    String label = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (label.isEmpty()) label = "书签 " + fmtTime(pos);
+                    try {
+                        JSONArray arr = bookmarksForSource(watchSource);
+                        if (arr.length() >= 100) arr = new JSONArray();
+                        JSONObject o = new JSONObject();
+                        o.put("ms", pos);
+                        o.put("label", label);
+                        o.put("at", System.currentTimeMillis());
+                        arr.put(o);
+                        saveBookmarksForSource(watchSource, arr);
+                        Toast.makeText(this, "已添加书签：" + label, Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) { }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showBookmarksDialog() {
+        if (playerType == TYPE_IMAGE || watchSource == null || watchSource.isEmpty()) return;
+        JSONArray arr = bookmarksForSource(watchSource);
+        if (arr.length() == 0) {
+            dialogBuilder().setTitle("书签")
+                    .setMessage("当前媒体还没有书签。可通过「更多 → 添加书签」记录当前时间点。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        final List<Integer> positions = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            positions.add(o.optInt("ms", 0));
+            labels.add(fmtTime(o.optInt("ms", 0)) + " · " + o.optString("label", "书签"));
+        }
+        if (labels.isEmpty()) return;
+        dialogBuilder()
+                .setTitle("书签（" + labels.size() + "）")
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which >= 0 && which < positions.size()) {
+                        seekPlaybackTo(positions.get(which));
+                        Toast.makeText(this, "跳转到 " + labels.get(which), Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNeutralButton("删除…", (d, w) -> showDeleteBookmarkDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showDeleteBookmarkDialog() {
+        JSONArray arr = bookmarksForSource(watchSource);
+        final List<String> labels = new ArrayList<>();
+        final List<Integer> indices = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            labels.add(fmtTime(o.optInt("ms", 0)) + " · " + o.optString("label", "书签"));
+            indices.add(i);
+        }
+        if (labels.isEmpty()) return;
+        dialogBuilder()
+                .setTitle("删除书签")
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which < 0 || which >= indices.size()) return;
+                    JSONArray next = new JSONArray();
+                    int removeIdx = indices.get(which);
+                    for (int i = 0; i < arr.length(); i++) {
+                        if (i != removeIdx) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o != null) next.put(o);
+                        }
+                    }
+                    saveBookmarksForSource(watchSource, next);
+                    Toast.makeText(this, "已删除书签", Toast.LENGTH_SHORT).show();
+                    showBookmarksDialog();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAbRepeatDialog() {
+        if (playerType == TYPE_IMAGE) {
+            Toast.makeText(this, "A-B 重复仅用于视频或音频", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int cur = Math.max(0, currentPlaybackPosition());
+        List<CharSequence> items = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        items.add("将当前（" + fmtTime(cur) + "）设为 A 点");
+        actions.add(() -> {
+            abRepeatA = cur;
+            if (abRepeatB <= abRepeatA) abRepeatB = -1;
+            abRepeatRunning = false;
+            updateAbRepeatBadge();
+            Toast.makeText(this, "A 点：" + fmtTime(abRepeatA), Toast.LENGTH_SHORT).show();
+            if (abRepeatB < 0) showAbRepeatDialog();
+        });
+        boolean canB = abRepeatA >= 0 && cur > abRepeatA;
+        items.add((canB ? "将当前（" + fmtTime(cur) + "）设为 B 点并开始"
+                : "将当前设为 B 点（需先设 A 点且晚于 A 点）"));
+        actions.add(() -> {
+            if (abRepeatA < 0) {
+                Toast.makeText(this, "请先设置 A 点", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (cur <= abRepeatA) {
+                Toast.makeText(this, "B 点必须晚于 A 点", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            abRepeatB = cur;
+            abRepeatRunning = true;
+            updateAbRepeatBadge();
+            Toast.makeText(this, "A-B 重复：" + fmtTime(abRepeatA) + " – " + fmtTime(abRepeatB),
+                    Toast.LENGTH_SHORT).show();
+        });
+        if (abRepeatA >= 0 || abRepeatB > abRepeatA) {
+            items.add("关闭 A-B 重复");
+            actions.add(() -> {
+                abRepeatRunning = false;
+                abRepeatA = -1;
+                abRepeatB = -1;
+                updateAbRepeatBadge();
+                Toast.makeText(this, "已关闭 A-B 重复", Toast.LENGTH_SHORT).show();
+            });
+        }
+        dialogBuilder()
+                .setTitle(abRepeatRunning
+                        ? "A-B 重复 · " + fmtTime(abRepeatA) + " – " + fmtTime(abRepeatB)
+                        : "A-B 重复")
+                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which >= 0 && which < actions.size()) actions.get(which).run();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void updateAbRepeatBadge() {
+        if (playerAbBadge == null) return;
+        if (abRepeatA < 0 || abRepeatB <= abRepeatA) {
+            playerAbBadge.setVisibility(View.GONE);
+            return;
+        }
+        String txt = "A-B 重复  " + fmtTime(abRepeatA) + " – " + fmtTime(abRepeatB)
+                + (abRepeatRunning ? "  ·  循环中" : "  ·  点按设置");
+        playerAbBadge.setText(txt);
+        playerAbBadge.setVisibility(playerType == TYPE_IMAGE ? View.GONE : View.VISIBLE);
+    }
+
+    private void resetAbRepeat() {
+        abRepeatA = -1;
+        abRepeatB = -1;
+        abRepeatRunning = false;
+        updateAbRepeatBadge();
+    }
+
+    private void showSubtitleAutoRulesDialog() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(6), dp(18), dp(2));
+        Switch auto = new Switch(this);
+        auto.setText("自动加载同目录外挂字幕");
+        auto.setTextColor(P.text);
+        auto.setTextSize(14);
+        auto.setChecked(autoSubtitleEnabled());
+        styleAutoSwitch(auto);
+        panel.addView(auto);
+
+        final String[][] langs = {{"", "任意语言"}, {"zh", "中文优先"},
+                {"en", "英文优先"}, {"ja", "日文优先"}};
+        final String[] langLabel = new String[1];
+        final String[] chosenLang = {subtitleAutoLang == null ? "" : subtitleAutoLang};
+        Runnable refreshLang = () -> {
+            String cur = chosenLang[0];
+            String label = "任意语言";
+            for (String[] pair : langs) if (pair[0].equals(cur)) label = pair[1];
+            langLabel[0] = label;
+        };
+        refreshLang.run();
+        TextView tip = new TextView(this);
+        tip.setText("自动匹配规则：\n· 仅视频自动匹配同目录字幕文件（同名优先）\n· 按语言偏好优先选择 .zh / .en / .ja 等后缀\n· 隐私空间 / 私密播放不会自动加载\n· 手动关闭字幕后，本次观看不再自动加载");
+        tip.setTextColor(P.dim);
+        tip.setTextSize(12);
+        tip.setLineSpacing(dp(2), 1.1f);
+        tip.setPadding(0, dp(10), 0, dp(8));
+        panel.addView(tip);
+
+        TextView langRow = new TextView(this);
+        langRow.setTextColor(P.text);
+        langRow.setTextSize(14);
+        langRow.setPadding(dp(12), dp(11), dp(12), dp(11));
+        roundBg(langRow, P.soft, 12, true);
+        Runnable updateLangText = () -> {
+            refreshLang.run();
+            langRow.setText("语言偏好：" + langLabel[0] + "  ›");
+        };
+        updateLangText.run();
+        langRow.setOnClickListener(v -> dialogBuilder()
+                .setTitle("字幕语言偏好")
+                .setSingleChoiceItems(new String[]{"任意语言", "中文优先", "英文优先", "日文优先"},
+                        Math.max(0, indexOfLang(langs, chosenLang[0])), (d, which) -> {
+                            if (which >= 0 && which < langs.length) {
+                                chosenLang[0] = langs[which][0];
+                                updateLangText.run();
+                            }
+                            d.dismiss();
+                        })
+                .setNegativeButton("取消", null)
+                .show());
+        panel.addView(langRow);
+        dialogBuilder()
+                .setTitle("字幕自动加载规则")
+                .setView(panel)
+                .setPositiveButton("保存", (d, w) -> {
+                    if (prefs != null) {
+                        prefs.edit()
+                                .putBoolean(KEY_AUTO_SUBTITLE, auto.isChecked())
+                                .putString(KEY_SUBTITLE_AUTO_LANG, chosenLang[0])
+                                .apply();
+                    }
+                    subtitleAutoLang = chosenLang[0];
+                    Toast.makeText(this, "字幕自动加载规则已保存", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static int indexOfLang(String[][] langs, String value) {
+        if (langs == null) return 0;
+        for (int i = 0; i < langs.length; i++) {
+            if (langs[i][0].equals(value == null ? "" : value)) return i;
+        }
+        return 0;
     }
 
     // ---------------- 图片缩放 ----------------
@@ -16295,14 +19648,17 @@ public class MainActivity extends Activity {
                     stageCancel = false;
                     stageDir = 0;
                     stageGesture = GESTURE_NONE;
+                    scheduleStageHold(false);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
+                    if (stageHoldTriggered) return true;
                     if (stageCancel && stageGesture == GESTURE_NONE) return true;
                     float dx = ev.getX() - stageDownX;
                     float dy = ev.getY() - stageDownY;
                     if (stageGesture == GESTURE_NONE && !stageSwiping) {
                         float slop = swipeSlopPx();
                         if (Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
+                        cancelStageHold();
                         if (Math.abs(dy) > Math.abs(dx) * 1.15f) {
                             // 左半屏调亮度，右半屏调音量；和主流播放器一致。
                             beginStageVerticalGesture(ev.getX());
@@ -16335,6 +19691,12 @@ public class MainActivity extends Activity {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
+                    cancelStageHold();
+                    if (stageHoldTriggered) {
+                        stageHoldTriggered = false;
+                        endHoldSpeed();
+                        return true;
+                    }
                     long dt = System.currentTimeMillis() - stageDownTime;
                     final boolean up = ev.getActionMasked() == MotionEvent.ACTION_UP;
                     if (stageGesture != GESTURE_NONE) {
@@ -16344,8 +19706,7 @@ public class MainActivity extends Activity {
                     if (!stageSwiping) {
                         // 没滑成：手动补一次点击 / 长按，否则控制条唤出会失灵
                         if (!stageCancel && up) {
-                            if (dt >= 600) v.performLongClick();
-                            else handleStageTap(tapToggle);
+                            handleStageTap(tapToggle);
                         }
                         playerStage.animate().cancel();
                         playerStage.setTranslationX(0f);
@@ -17338,6 +20699,48 @@ public class MainActivity extends Activity {
         blp.topMargin = dp(8);
         box.addView(bilingual, blp);
 
+        TextView orderLabel = new TextView(this);
+        orderLabel.setText("双语字幕顺序");
+        orderLabel.setTextSize(13);
+        orderLabel.setTextColor(P.dim);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.topMargin = dp(8);
+        box.addView(orderLabel, olp);
+
+        final RadioGroup orderGroup = new RadioGroup(this);
+        orderGroup.setOrientation(RadioGroup.VERTICAL);
+        final String[][] orders = {
+                {"原文在前（原文 / 译文）", "original"},
+                {"译文在前（译文 / 原文）", "translation"}
+        };
+        for (int i = 0; i < orders.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(orders[i][0]);
+            rb.setTag(orders[i][1]);
+            rb.setTextSize(14);
+            rb.setTextColor(P.text);
+            rb.setButtonTintList(ColorStateList.valueOf(P.accent));
+            orderGroup.addView(rb);
+            if (i == 0) orderGroup.check(rb.getId());
+        }
+        orderGroup.setVisibility(View.GONE);
+        box.addView(orderGroup);
+        bilingual.setOnCheckedChangeListener((b, checked) ->
+                orderGroup.setVisibility(checked ? View.VISIBLE : View.GONE));
+
+        final CheckBox forceRegen = new CheckBox(this);
+        forceRegen.setText("强制重新生成（忽略缓存）");
+        forceRegen.setTextSize(14);
+        forceRegen.setTextColor(P.text);
+        forceRegen.setButtonTintList(ColorStateList.valueOf(P.accent));
+        forceRegen.setChecked(prefs != null && prefs.getBoolean("ai_force_regenerate", false));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(4);
+        box.addView(forceRegen, flp);
+
         final AlertDialog dialog = dialogBuilder()
                 .setTitle("AI 翻译字幕")
                 .setView(box)
@@ -17359,14 +20762,33 @@ public class MainActivity extends Activity {
                     }
                 }
                 boolean bi = bilingual.isChecked();
+                String order = "original";
+                int orderId = orderGroup.getCheckedRadioButtonId();
+                if (bi) {
+                    for (int i = 0; i < orderGroup.getChildCount(); i++) {
+                        View child = orderGroup.getChildAt(i);
+                        if (child.getId() == orderId && child.getTag() instanceof String) {
+                            order = (String) child.getTag();
+                            break;
+                        }
+                    }
+                }
+                boolean force = forceRegen.isChecked();
                 dialog.dismiss();
-                startAiOperation("translate", code, bi);
+                startAiOperation("translate", code, bi, order, false, force);
             });
         }
     }
 
     private void startAiOperation(final String action, final String targetLang,
                                   final boolean bilingual) {
+        startAiOperation(action, targetLang, bilingual, "original", false, false);
+    }
+
+    private void startAiOperation(final String action, final String targetLang,
+                                  final boolean bilingual, final String bilingualOrder,
+                                  final boolean retryFailedOnly,
+                                  final boolean forceRegenerateExplicit) {
         if (!pyReady || py == null) {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
@@ -17387,6 +20809,11 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "请先加载字幕，或先用 AI 生成字幕", Toast.LENGTH_LONG).show();
             return;
         }
+        final String order = "translation".equalsIgnoreCase(
+                bilingualOrder == null ? "" : bilingualOrder.trim())
+                ? "translation" : "original";
+        final boolean forceRegenerate = !retryFailedOnly && (forceRegenerateExplicit
+                || (prefs != null && prefs.getBoolean("ai_force_regenerate", false)));
         final String src = watchSource == null ? "" : watchSource.trim();
         if (src.isEmpty()) {
             Toast.makeText(this, "当前没有可处理的媒体", Toast.LENGTH_SHORT).show();
@@ -17404,21 +20831,62 @@ public class MainActivity extends Activity {
                 && new File(watchSubtitlePath).isFile()) ? watchSubtitlePath : "";
         final String subtitleSrt = serializeWatchSubtitles();
         final String outputDir = mediaOutputDir().getAbsolutePath();
+        final String requestId = java.util.UUID.randomUUID().toString();
         aiBusy = true;
+        aiRequestId = requestId;
 
         final String progressTitle = isTranscribe ? "正在生成字幕…"
                 : isTranslate ? "正在翻译字幕…" : "正在总结内容…";
         final String progressMessage = isSummarize
-                ? "未加载字幕时会先自动转写，可能需要几分钟；请保持应用在前台。"
-                : (isTranslate ? "正在调用 AI 翻译字幕，请稍候…"
-                : "正在提取音频并调用 AI 转写，请稍候…");
+                ? "未加载字幕时会先自动转写，可能需要几分钟；长字幕自动分段总结，可随时取消。"
+                : (isTranslate ? "正在调用 AI 翻译字幕，可随时取消…"
+                : "正在提取音频并调用 AI 转写，可随时取消…");
+        final AtomicBoolean aiFinished = new AtomicBoolean(false);
         final AlertDialog progress = dialogBuilder()
                 .setTitle(progressTitle)
                 .setMessage(progressMessage)
+                .setPositiveButton("取消", null)
                 .setCancelable(false)
                 .create();
         progress.show();
         styleDialogPanel(progress);
+        Button aiCancel = progress.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (aiCancel != null) {
+            aiCancel.setOnClickListener(v -> {
+                aiCancel.setEnabled(false);
+                progress.setMessage("正在取消，等待当前步骤结束…");
+                new Thread(() -> {
+                    try {
+                        py.getModule("vsp").callAttr("cancel_ai_operation", requestId);
+                    } catch (Throwable ignored) {
+                    }
+                }, "vsp-ai-cancel").start();
+            });
+        }
+        new Thread(() -> {
+            while (!aiFinished.get() && requestId.equals(aiRequestId)) {
+                try {
+                    String pRaw = py.getModule("vsp").callAttr("get_ai_progress",
+                            requestId).toString();
+                    if (pRaw != null && !pRaw.isEmpty() && !aiFinished.get()) {
+                        JSONObject pr = new JSONObject(pRaw);
+                        final String msg = formatAiProgressMessage(pr, progressMessage);
+                        ui.post(() -> {
+                            if (!aiFinished.get() && !isFinishing() && !isDestroyed()
+                                    && progress.isShowing()) {
+                                progress.setMessage(msg);
+                            }
+                        });
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Thread.sleep(600);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            }
+        }, "vsp-ai-progress").start();
 
         new Thread(() -> {
             String raw = "";
@@ -17426,11 +20894,15 @@ public class MainActivity extends Activity {
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("action", act);
+                payload.put("requestId", requestId);
                 if (!title.isEmpty()) payload.put("title", title);
                 payload.put("save", true);
                 payload.put("outputDir", outputDir);
+                if (retryFailedOnly) payload.put("retryFailedOnly", true);
+                if (forceRegenerate) payload.put("forceRegenerate", true);
                 if (network) {
                     payload.put("url", src);
+                    payload.put("sourceUrl", src);
                 } else {
                     String localPath = materializeLocalMedia(src, "ai");
                     if (localPath.isEmpty()) throw new Exception("无法读取当前媒体文件");
@@ -17443,9 +20915,11 @@ public class MainActivity extends Activity {
                             targetLang == null || targetLang.trim().isEmpty()
                                     ? "zh-CN" : targetLang.trim());
                     payload.put("bilingual", bilingual);
+                    payload.put("bilingualOrder", order);
                 } else if (isSummarize) {
                     if (!subtitlePath.isEmpty()) payload.put("subtitlePath", subtitlePath);
                     else if (!subtitleSrt.isEmpty()) payload.put("srt", subtitleSrt);
+                    payload.put("clickableChapters", true);
                 }
                 raw = py.getModule("vsp").callAttr("ai_operation", payload.toString()).toString();
             } catch (Throwable t) {
@@ -17454,7 +20928,9 @@ public class MainActivity extends Activity {
             final String result = raw;
             final String error = failure;
             ui.post(() -> {
+                aiFinished.set(true);
                 aiBusy = false;
+                if (requestId.equals(aiRequestId)) aiRequestId = "";
                 try {
                     progress.dismiss();
                 } catch (Throwable ignored) {
@@ -17472,7 +20948,17 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (!res.optBoolean("ok", false)) {
-                    showMessageDialog("AI 失败", res.optString("error", "未知错误"));
+                    if (res.optBoolean("cancelled", false)
+                            || "已取消".equals(res.optString("error", ""))) {
+                        Toast.makeText(MainActivity.this, "AI 操作已取消", Toast.LENGTH_SHORT).show();
+                    } else if (res.optBoolean("retryable", false)
+                            || (res.optJSONArray("failedSegments") != null
+                            && res.optJSONArray("failedSegments").length() > 0)) {
+                        showAiPartialFailureDialog(res, () ->
+                                startAiOperation(act, targetLang, bilingual, order, true, false));
+                    } else {
+                        showMessageDialog("AI 失败", res.optString("error", "未知错误"));
+                    }
                     return;
                 }
                 if (isTranscribe || isTranslate) {
@@ -17494,6 +20980,7 @@ public class MainActivity extends Activity {
                     String name = res.optString("filename", "");
                     if (name.isEmpty() && !savedPath.isEmpty()) name = new File(savedPath).getName();
                     StringBuilder msg = new StringBuilder(isTranslate ? "字幕翻译完成" : "字幕生成完成");
+                    if (res.optBoolean("cached", false)) msg.append("（命中缓存）");
                     if (isTranslate && targetLang != null && !targetLang.trim().isEmpty()) {
                         msg.append("（").append(targetLang.trim()).append("）");
                     }
@@ -17501,15 +20988,165 @@ public class MainActivity extends Activity {
                     if (!loaded) msg.append("\n（未能加载字幕文件，请检查存储权限）");
                     Toast.makeText(MainActivity.this, msg.toString(), Toast.LENGTH_LONG).show();
                 } else {
-                    showAiSummaryDialog(res);
+                    showAiSummaryDialog(res, title, network ? src : "");
                 }
             });
         }, "vsp-ai-op").start();
     }
 
-    private void showAiSummaryDialog(JSONObject res) {
-        if (res == null) return;
+    private String formatAiProgressMessage(JSONObject p, String fallback) {
+        if (p == null || p.length() == 0) return fallback;
         StringBuilder sb = new StringBuilder();
+        String msg = p.optString("message", "").trim();
+        sb.append(msg.isEmpty() ? fallback : msg);
+        int total = p.optInt("total", 0);
+        int current = p.optInt("current", 0);
+        int percent = p.optInt("percent", 0);
+        if (total > 0) {
+            sb.append("\n进度 ").append(current).append("/").append(total)
+                    .append("（").append(percent).append("%）");
+        }
+        if (p.has("etaSeconds")) {
+            int eta = Math.max(0, p.optInt("etaSeconds", 0));
+            if (eta > 0) {
+                sb.append(" · 预计剩余 ");
+                if (eta >= 60) sb.append(eta / 60).append(" 分 ").append(eta % 60).append(" 秒");
+                else sb.append(eta).append(" 秒");
+            }
+        }
+        int failed = p.optInt("failedSegments", 0) + p.optInt("failedBatches", 0);
+        if (failed > 0) sb.append(" · 失败 ").append(failed).append(" 段");
+        return sb.toString();
+    }
+
+    private void showAiPartialFailureDialog(JSONObject res, final Runnable retry) {
+        StringBuilder sb = new StringBuilder();
+        String err = res.optString("error", "部分分段处理失败");
+        sb.append(err);
+        JSONArray failed = res.optJSONArray("failedSegments");
+        if (failed != null && failed.length() > 0) {
+            sb.append("\n\n失败明细：");
+            int limit = Math.min(failed.length(), 6);
+            for (int i = 0; i < limit; i++) {
+                JSONObject f = failed.optJSONObject(i);
+                if (f == null) continue;
+                String phase = f.optString("phase", "");
+                int idx = f.has("index") ? f.optInt("index", 0) : f.optInt("batch", 0);
+                String where;
+                if ("synthesis".equals(phase)) where = "汇总阶段";
+                else if ("segment".equals(phase)) where = "第 " + idx + " 分段";
+                else if (f.has("batch")) where = "第 " + idx + " 批";
+                else where = "第 " + idx + " 项";
+                String fe = f.optString("error", "未知错误");
+                sb.append("\n· ").append(where).append("：").append(fe);
+            }
+            if (failed.length() > limit) {
+                sb.append("\n… 共 ").append(failed.length()).append(" 项失败");
+            }
+        }
+        int completed = res.optInt("completedSegments", 0);
+        int total = res.optInt("totalSegments", 0);
+        if (total > 0) {
+            sb.append("\n\n已完成 ").append(completed).append("/").append(total)
+                    .append("，已完成部分的进度会保留。");
+        } else {
+            sb.append("\n\n已完成部分的进度会保留。");
+        }
+        dialogBuilder()
+                .setTitle("AI 部分失败")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("仅重试失败分段", (d, w) -> {
+                    if (retry != null) retry.run();
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private TextView makeAiExportButton(String label, View.OnClickListener click) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextSize(12);
+        b.setTextColor(P.accent);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void exportAiSummaryToFiles(final JSONObject res, final String title,
+                                        final String sourceUrl, final String format) {
+        if (!pyReady || py == null) {
+            Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final JSONObject payload = new JSONObject();
+        try {
+            payload.put("result", res);
+            payload.put("title", title == null ? "" : title);
+            if (sourceUrl != null && !sourceUrl.isEmpty()) payload.put("sourceUrl", sourceUrl);
+            payload.put("exportFormats", format);
+            payload.put("clickableChapters", true);
+            payload.put("outputDir", mediaOutputDir().getAbsolutePath());
+        } catch (Throwable t) {
+            showMessageDialog("导出失败", errorMessage(t));
+            return;
+        }
+        new Thread(() -> {
+            String raw = "";
+            String failure = "";
+            try {
+                raw = py.getModule("vsp").callAttr("export_ai_summary",
+                        payload.toString()).toString();
+            } catch (Throwable t) {
+                failure = errorMessage(t);
+            }
+            final String result = raw;
+            final String error = failure;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!error.isEmpty()) {
+                    showMessageDialog("导出失败", error);
+                    return;
+                }
+                try {
+                    JSONObject out = new JSONObject(result);
+                    if (!out.optBoolean("ok", false)) {
+                        showMessageDialog("导出失败",
+                                out.optString("error", "未知错误"));
+                        return;
+                    }
+                    JSONArray files = out.optJSONArray("files");
+                    StringBuilder sb = new StringBuilder("已导出 " + (files == null ? 0 : files.length())
+                            + " 个文件：\n");
+                    if (files != null) {
+                        for (int i = 0; i < files.length(); i++) {
+                            JSONObject f = files.optJSONObject(i);
+                            if (f == null) continue;
+                            String fmt = f.optString("format", "").toUpperCase(Locale.ROOT);
+                            String name = f.optString("name", "");
+                            String path = f.optString("path", "");
+                            sb.append("\n[").append(fmt).append("] ").append(name).append("\n")
+                                    .append(path).append("\n");
+                        }
+                    }
+                    showMessageDialog("导出完成", sb.toString().trim());
+                } catch (Throwable t) {
+                    showMessageDialog("导出失败", errorMessage(t));
+                }
+            });
+        }, "vsp-ai-export").start();
+    }
+
+    private void showAiSummaryDialog(final JSONObject res, final String title,
+                                     final String sourceUrl) {
+        if (res == null) return;
+        SpannableStringBuilder sb = new SpannableStringBuilder();
         String summary = res.optString("summary", "").trim();
         if (!summary.isEmpty()) sb.append(summary).append("\n");
         JSONArray points = res.optJSONArray("keyPoints");
@@ -17522,13 +21159,32 @@ public class MainActivity extends Activity {
         }
         JSONArray chapters = res.optJSONArray("chapters");
         if (chapters != null && chapters.length() > 0) {
-            sb.append("\n【章节】\n");
+            sb.append("\n【章节】（时间点可点击跳转）\n");
             for (int i = 0; i < chapters.length(); i++) {
                 JSONObject c = chapters.optJSONObject(i);
                 if (c == null) continue;
-                int start = (int) Math.max(0L, Math.round(c.optDouble("start", 0) * 1000.0));
-                sb.append(fmtTime(start)).append("  ")
-                        .append(c.optString("title", "").trim()).append("\n");
+                final int start = (int) Math.max(0L,
+                        Math.round(c.optDouble("start", 0) * 1000.0));
+                String stamp = fmtTime(start);
+                int spanStart = sb.length();
+                sb.append(stamp);
+                int spanEnd = sb.length();
+                sb.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        seekPlaybackTo(start);
+                        Toast.makeText(MainActivity.this,
+                                "已跳转到 " + fmtTime(start), Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public void updateDrawState(TextPaint ds) {
+                        super.updateDrawState(ds);
+                        ds.setColor(P.accent);
+                        ds.setUnderlineText(true);
+                    }
+                }, spanStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.append("  ").append(c.optString("title", "").trim()).append("\n");
             }
         }
         JSONArray tags = res.optJSONArray("tags");
@@ -17541,21 +21197,45 @@ public class MainActivity extends Activity {
             sb.append("\n");
         }
         String saved = res.optString("savedPath", "");
+        if (res.optBoolean("cached", false)) sb.append("\n（命中 AI 缓存）");
+        if (res.optInt("segments", 0) > 1) {
+            sb.append("\n（长字幕自动分 ").append(String.valueOf(res.optInt("segments", 0)))
+                    .append(" 段总结）");
+        }
         if (!saved.isEmpty()) sb.append("\n已保存：").append(saved);
-        if (saved.isEmpty()) sb.append("\n").append(res.optString("markdown", ""));
 
         TextView tv = new TextView(this);
-        tv.setText(sb.toString().trim());
+        tv.setText(sb);
         tv.setTextSize(14);
         tv.setTextColor(P.text);
-        tv.setTextIsSelectable(true);
         tv.setLineSpacing(dp(2), 1f);
-        tv.setPadding(dp(20), dp(12), dp(20), dp(8));
+        tv.setMovementMethod(LinkMovementMethod.getInstance());
+        tv.setHighlightColor(Color.TRANSPARENT);
+        tv.setPadding(dp(20), dp(10), dp(20), dp(6));
+
         ScrollView sv = new ScrollView(this);
         sv.addView(tv);
+        int contentH = (int) Math.min(dp(360),
+                getResources().getDisplayMetrics().heightPixels * 0.55f);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(0, 0, 0, 0);
+        root.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), contentH)));
+        LinearLayout exportRow = new LinearLayout(this);
+        exportRow.setOrientation(LinearLayout.HORIZONTAL);
+        exportRow.setPadding(dp(16), 0, dp(16), dp(4));
+        exportRow.addView(makeAiExportButton("导出 Markdown",
+                v -> exportAiSummaryToFiles(res, title, sourceUrl, "md")));
+        exportRow.addView(makeAiExportButton("导出 TXT",
+                v -> exportAiSummaryToFiles(res, title, sourceUrl, "txt")));
+        exportRow.addView(makeAiExportButton("同时导出",
+                v -> exportAiSummaryToFiles(res, title, sourceUrl, "both")));
+        root.addView(exportRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialogBuilder()
                 .setTitle("AI 总结")
-                .setView(sv)
+                .setView(root)
                 .setPositiveButton("关闭", null)
                 .show();
     }
@@ -18209,6 +21889,29 @@ public class MainActivity extends Activity {
         return "";
     }
 
+    private DlnaCast.Renderer rememberedCastRenderer() {
+        if (prefs == null) return null;
+        String host = prefs.getString("cast_host", "");
+        if (host == null || host.isEmpty()) return null;
+        return new DlnaCast.Renderer(
+                prefs.getString("cast_name", "投屏设备"),
+                prefs.getString("cast_location", ""),
+                prefs.getString("cast_control", ""),
+                prefs.getString("cast_service", "urn:schemas-upnp-org:service:AVTransport:1"),
+                host);
+    }
+
+    private void rememberCastRenderer(DlnaCast.Renderer r) {
+        if (prefs == null || r == null) return;
+        prefs.edit()
+                .putString("cast_name", r.name == null ? "" : r.name)
+                .putString("cast_host", r.host == null ? "" : r.host)
+                .putString("cast_location", r.location == null ? "" : r.location)
+                .putString("cast_control", r.controlUrl == null ? "" : r.controlUrl)
+                .putString("cast_service", r.serviceType == null ? "" : r.serviceType)
+                .apply();
+    }
+
     private void stopDlnaCast(boolean sendStop) {
         castSeq++;
         final DlnaCast.Controller old = castController;
@@ -18242,7 +21945,10 @@ public class MainActivity extends Activity {
         DlnaCast.discover(this, (devices, error) -> ui.post(() -> {
             if (isFinishing() || isDestroyed()) return;
             try { if (progress.isShowing()) progress.dismiss(); } catch (Throwable ignored) { }
-            if ((devices == null || devices.isEmpty()) && (castController == null)) {
+            final DlnaCast.Renderer remembered = castController == null
+                    ? rememberedCastRenderer() : null;
+            if ((devices == null || devices.isEmpty()) && castController == null
+                    && remembered == null) {
                 String msg = error != null && !error.isEmpty()
                         ? "搜索失败：" + error
                         : "未找到投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启 DLNA 投屏";
@@ -18252,17 +21958,31 @@ public class MainActivity extends Activity {
             }
             List<DlnaCast.Renderer> list = devices == null ? new ArrayList<>() : devices;
             List<String> labels = new ArrayList<>();
-            if (castController != null) labels.add("停止投屏（当前：" + castDeviceName + "）");
-            for (DlnaCast.Renderer r : list) labels.add(r.name + " · " + r.host);
-            final int offset = castController != null ? 1 : 0;
+            List<Runnable> actions = new ArrayList<>();
+            if (castController != null) {
+                labels.add("停止投屏（当前：" + castDeviceName + "）");
+                actions.add(() -> {
+                    stopDlnaCast(true);
+                    Toast.makeText(MainActivity.this, "已停止投屏", Toast.LENGTH_SHORT).show();
+                });
+            }
+            if (remembered != null) {
+                labels.add("上次投屏：" + remembered.name + " · " + remembered.host);
+                actions.add(() -> startDlnaCast(remembered, source));
+            }
+            for (DlnaCast.Renderer r : list) {
+                if (remembered != null && remembered.host.equals(r.host)
+                        && remembered.name.equals(r.name)) {
+                    labels.add("已记住：" + r.name + " · " + r.host);
+                    actions.add(() -> startDlnaCast(r, source));
+                    continue;
+                }
+                labels.add(r.name + " · " + r.host);
+                actions.add(() -> startDlnaCast(r, source));
+            }
             dialogBuilder().setTitle("投屏到…")
                     .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
-                        if (which < offset) {
-                            stopDlnaCast(true);
-                            Toast.makeText(MainActivity.this, "已停止投屏", Toast.LENGTH_SHORT).show();
-                        } else {
-                            startDlnaCast(list.get(which - offset), source);
-                        }
+                        if (which >= 0 && which < actions.size()) actions.get(which).run();
                     })
                     .setNegativeButton("取消", null)
                     .show();
@@ -18308,6 +22028,7 @@ public class MainActivity extends Activity {
                     castMediaServer = readyServer;
                     castController = readyController;
                     castDeviceName = renderer.name;
+                    rememberCastRenderer(renderer);
                     pausePlaybackForFocus();
                     Toast.makeText(MainActivity.this,
                             "正在投屏到 " + renderer.name, Toast.LENGTH_SHORT).show();
@@ -18334,6 +22055,11 @@ public class MainActivity extends Activity {
             // 先清掉定时和队列，再停播放器，避免停止过程中又被同步成“正在播放”
             stopDlnaCast(true);
             cancelSleepTimer(false);
+            cancelStageHold();
+            holdSpeedActive = false;
+            stageHoldTriggered = false;
+            overlayHoldTriggered = false;
+            resetAbRepeat();
             playQueue.clear();
             playQueueIndex = -1;
             queueResolveToken++;
@@ -18723,7 +22449,7 @@ public class MainActivity extends Activity {
     }
 
     private void applyPlaybackSettings(MediaPlayer mp) {
-        float speed = SPEEDS[speedIndex];
+        float speed = effectiveSpeed();
         if (exoActive && exoPlayer != null) {
             try {
                 exoPlayer.setVolume(effectiveVolume());
@@ -18752,7 +22478,7 @@ public class MainActivity extends Activity {
         if (mp == null || Build.VERSION.SDK_INT < 23) return;
         try {
             android.media.PlaybackParams params = new android.media.PlaybackParams();
-            params.setSpeed(SPEEDS[speedIndex]);
+            params.setSpeed(effectiveSpeed());
             mp.setPlaybackParams(params);
             mp.setVolume(effectiveVolume(), effectiveVolume());
         } catch (Throwable ignored) {
@@ -18760,11 +22486,14 @@ public class MainActivity extends Activity {
     }
 
     private void cycleSpeed() {
+        holdSpeedActive = false;
+        stageHoldTriggered = false;
         speedIndex = (speedIndex + 1) % SPEEDS.length;
-        btnSpeed.setText(speedLabel());
+        if (prefs != null) prefs.edit().putInt(KEY_PLAYER_SPEED, speedIndex).apply();
+        if (btnSpeed != null) btnSpeed.setText(speedLabel());
         if (exoActive && exoPlayer != null) {
             try {
-                exoPlayer.setPlaybackParameters(new PlaybackParameters(SPEEDS[speedIndex]));
+                exoPlayer.setPlaybackParameters(new PlaybackParameters(effectiveSpeed()));
             } catch (Throwable ignored) {
             }
         } else {
@@ -18777,7 +22506,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        Toast.makeText(this, "倍速 " + speedLabel(), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "倍速 " + speedLabel() + "（已记住）", Toast.LENGTH_SHORT).show();
         syncPlaybackService();
     }
 
@@ -18809,7 +22538,7 @@ public class MainActivity extends Activity {
             boolean playing = isWatchPlaying();
             int pos = currentPlaybackPosition();
             int dur = currentPlaybackDuration();
-            float speed = SPEEDS[clampInt(speedIndex, 0, SPEEDS.length - 1)];
+            float speed = effectiveSpeed();
             PlaybackService.update(this, title, sub.toString(), playing,
                     canPrevQueue(), canNextQueue(), pos, dur, speed);
         } catch (Throwable ignored) {
@@ -18892,7 +22621,7 @@ public class MainActivity extends Activity {
         boolean active = sleepTimerActive || sleepStopAfterCurrent;
         playerSleepBtn.setAlpha(1f);
         playerSleepBtn.setSelected(active);
-        playerSleepBtn.setBackground(active ? playerAccentOvalBg() : playerGlassCircle());
+        playerSleepBtn.setBackground(active ? playerAccentOvalBg() : playerStyleCircle(playerPanelStyle()));
         try { playerSleepBtn.setClipToOutline(true); } catch (Throwable ignored) { }
         playerSleepBtn.setColorFilter(active ? P.onAccent : Color.WHITE);
         playerSleepBtn.setContentDescription(active ? "睡眠定时，已开启" : "睡眠定时");
@@ -20037,7 +23766,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopPlayer() {
-        saveCurrentPlaybackNow();
+        if (!playingPrivacyTemp && !watchPrivacy) saveCurrentPlaybackNow();
         releaseExoPlayer();
         exoActive = false;
         exoSource = "";
@@ -20068,6 +23797,8 @@ public class MainActivity extends Activity {
         if (playerTime != null) playerTime.setText("00:00");
         if (playerDuration != null) playerDuration.setText("00:00");
         if (playerAudioSeek != null) playerAudioSeek.setProgress(0);
+        cleanupPrivacyTempFile();
+        watchPrivacy = false;
         PlaybackService.stopPlayback(this);
     }
 
@@ -20082,6 +23813,8 @@ public class MainActivity extends Activity {
     private void savePlaybackPosition(String source, int pos, int dur, String title,
                                       int type, boolean local) {
         if (playbackPrefs == null || source == null || source.isEmpty()) return;
+        // 隐私空间播放使用临时解密文件，不把临时路径或观看进度写入持久记录。
+        if (watchPrivacy && source.equals(watchSource)) return;
         long usablePos = pos;
         boolean usable = dur > 0 && pos > 5000 && pos < dur - 5000;
         if (!usable) {
@@ -20195,7 +23928,7 @@ public class MainActivity extends Activity {
     }
 
     private void maybeResumePlayback(MediaPlayer mp, String source) {
-        if (mp == null || source == null || !source.equals(watchSource)) return;
+        if (mp == null || source == null || !source.equals(watchSource) || watchPrivacy) return;
         try {
             int dur = mp.getDuration();
             int target = pendingPlayerSeek >= 0 ? pendingPlayerSeek : (int) loadPlaybackPosition(source);
@@ -20223,6 +23956,7 @@ public class MainActivity extends Activity {
 
     private void saveCurrentPlaybackNow() {
         if (watchSource == null || watchSource.isEmpty() || playerType == TYPE_IMAGE) return;
+        if (watchPrivacy) return;
         savePlaybackPosition(watchSource, currentPlaybackPosition(), currentPlaybackDuration(),
                 watchTitle, playerType, watchLocal);
         renderRecentPlayedRow();
@@ -20232,6 +23966,7 @@ public class MainActivity extends Activity {
     private void touchRecentPlayed(String source, String title, int type, boolean local,
                                    int pos, int dur) {
         if (playbackPrefs == null || source == null || source.isEmpty()) return;
+        if (watchPrivacy && source.equals(watchSource)) return;
         try {
             JSONArray old = loadRecentPlayed();
             JSONArray next = new JSONArray();
@@ -20562,6 +24297,21 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dlp.topMargin = dp(8);
         panel.addView(delayCard, dlp);
+
+        // 自动加载规则：开关 + 语言偏好 + 与手动关闭的交互说明
+        String langName = "";
+        if ("zh".equals(subtitleAutoLang)) langName = "中文优先";
+        else if ("en".equals(subtitleAutoLang)) langName = "英文优先";
+        else if ("ja".equals(subtitleAutoLang)) langName = "日文优先";
+        else langName = "任意语言";
+        LinearLayout autoRow = subtitleRow("字幕自动加载规则…",
+                (autoSubtitleEnabled() ? "自动匹配已开启" : "自动匹配已关闭")
+                        + " · " + langName,
+                R.drawable.ic_settings, v -> showSubtitleAutoRulesDialog());
+        LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arlp.topMargin = dp(8);
+        panel.addView(autoRow, arlp);
 
         // 样式与位置
         LinearLayout styleRow = subtitleRow("字幕样式与位置…", "字号、垂直位置、描边与背景条",
@@ -24608,7 +28358,8 @@ public class MainActivity extends Activity {
             // 任务 JSON 没变也可能因为用户把已下载文件移走而需要重绘：
             // 文件存在性签名变化时同样走一次渲染，把对应条目置灰。
             String fileSig = taskFileSignature();
-            if (tasksJson.equals(lastTasksJson) && fileSig.equals(lastTaskFileSig)) {
+            if (tasksJson.equals(lastTasksJson) && fileSig.equals(lastTaskFileSig)
+                    && !tasksJson.contains("\"retryWaiting\": true")) {
                 // JSON 没变也要确认服务还活着：低内存时前台服务可能被系统收掉，
                 // 而 Python 下载线程仍在进程里跑，下一次轮询负责把它重新拉起来。
                 DownloadService.sync(getApplicationContext(), lastRunningCount);
@@ -24906,6 +28657,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 队列项优先级：高优先先占用下载空位，同级仍按入队顺序。 */
+    private void showTaskPriorityDialog(final String tid, final int current) {
+        if (tid == null || tid.isEmpty()) return;
+        final int[] values = {1, 0, -1};
+        final String[] labels = {"高优先级", "普通（默认）", "低优先级"};
+        int checked = current > 0 ? 0 : current < 0 ? 2 : 1;
+        dialogBuilder()
+                .setTitle("任务优先级")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    final int value = values[Math.max(0, Math.min(values.length - 1, which))];
+                    new Thread(() -> {
+                        try {
+                            py.getModule("vsp").callAttr("set_task_priority", tid, value);
+                            lastTasksJson = "";
+                            refreshTasks();
+                            ui.post(() -> Toast.makeText(this,
+                                    value > 0 ? "已设为高优先级" : value < 0 ? "已设为低优先级" : "已设为普通优先级",
+                                    Toast.LENGTH_SHORT).show());
+                        } catch (Throwable e) {
+                            ui.post(() -> Toast.makeText(this, "设置优先级失败: " + friendlyError(e),
+                                    Toast.LENGTH_SHORT).show());
+                        }
+                    }, "vsp-task-priority").start();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void togglePause(String tid, String status) {
         final boolean resume = "paused".equals(status);
         new Thread(() -> {
@@ -24927,6 +28707,19 @@ public class MainActivity extends Activity {
                 refreshTasks();
             } catch (Exception e) {
                 ui.post(() -> Toast.makeText(this, "重试失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void acceptTaskValidation(String tid) {
+        new Thread(() -> {
+            try {
+                py.getModule("vsp").callAttr("accept_task_validation", tid);
+                lastTasksJson = "";
+                refreshTasks();
+                ui.post(() -> Toast.makeText(this, "已标记为人工确认保留", Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                ui.post(() -> Toast.makeText(this, "操作失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
     }
@@ -25081,6 +28874,9 @@ public class MainActivity extends Activity {
         boolean selecting = selectionMode
                 && (selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED);
         dlSelectAll.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        if (queueSettingsButton != null) {
+            queueSettingsButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        }
         // 多选时把右上角的统计文字让出来，只保留「全选」；和下载文件页一致。
         if (dlCount != null) dlCount.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (dlClear != null) dlClear.setVisibility(View.GONE);
@@ -25842,7 +29638,23 @@ public class MainActivity extends Activity {
                 String speed = t.optString("speed", "");
                 boolean paused = "paused".equals(status);
                 boolean failed = "error".equals(status);
+                boolean retryWaiting = t.optBoolean("retryWaiting", false);
+                String failureTitle = t.optString("failureTitle", "").trim();
+                String failureAction = t.optString("failureAction", "").trim();
+                String validationStatus = t.optString("validationStatus", "").trim();
+                String validationNote = t.optString("validationNote", "").trim();
+                int retryCount = t.optInt("retryCount", 0);
+                int retryMax = t.optInt("retryMax", 0);
+                long nextRetryAt = t.optLong("nextRetryAt", 0L);
                 boolean realSpeed = speed.endsWith("/s");
+                final int priority = Math.max(-1, Math.min(1, t.optInt("priority", 0)));
+                if (h.priority != null) {
+                    h.priority.setVisibility(View.VISIBLE);
+                    h.priority.setText(priority > 0 ? "高优先" : priority < 0 ? "低优先" : "普通");
+                    h.priority.setTextColor(priority > 0 ? P.accentInk : P.dim);
+                    h.priority.setBackground(priority > 0 ? softPill() : null);
+                    h.priority.setOnClickListener(v -> showTaskPriorityDialog(tid, priority));
+                }
 
                 // 下载中条目按参考图：左侧淡紫圆角方形占位（文件夹 + 数量），右侧标题 / 文件名 / 细进度条 / 状态
                 h.title.setText(failed ? "下载失败" : "正在缓存");
@@ -25858,10 +29670,20 @@ public class MainActivity extends Activity {
                 h.activeMeta.setText(fn.isEmpty() ? title : fn);
                 h.activeMeta.setVisibility(View.VISIBLE);
                 h.status.setVisibility(View.VISIBLE);
+                if (h.retryInfo != null) h.retryInfo.setVisibility(View.GONE);
+                if (h.actionRow != null) h.actionRow.setVisibility(View.GONE);
                 String statusLine;
                 if (failed) {
                     String err = t.optString("error", "");
-                    statusLine = err.isEmpty() ? "下载失败" : "下载失败：" + err;
+                    String head;
+                    if ("suspect".equals(validationStatus)) {
+                        head = "合并校验未通过";
+                    } else if (!failureTitle.isEmpty()) {
+                        head = failureTitle;
+                    } else {
+                        head = "下载失败";
+                    }
+                    statusLine = err.isEmpty() ? head : head + "：" + err;
                 } else if (paused) {
                     statusLine = "已暂停 · " + pct + "%";
                 } else if (realSpeed) {
@@ -25871,8 +29693,50 @@ public class MainActivity extends Activity {
                 } else {
                     statusLine = pct + "%";
                 }
+                if (retryWaiting && retryCount > 0) {
+                    long remainMs = nextRetryAt > 0 ? nextRetryAt - System.currentTimeMillis() : 0L;
+                    int remainSec = (int) Math.max(0, Math.ceil(remainMs / 1000.0));
+                    statusLine = "网络波动 · 第 " + retryCount + "/"
+                            + (retryMax > 0 ? retryMax : 3) + " 次自动重试"
+                            + (remainSec > 0 ? "，" + remainSec + " 秒后开始" : "，即将开始");
+                }
                 h.status.setText(statusLine);
                 h.status.setTextColor(failed ? 0xFFF04744 : P.dim);
+
+                if (h.retryInfo != null) {
+                    StringBuilder info = new StringBuilder();
+                    if (failed && retryCount > 0) {
+                        info.append("已自动重试 ").append(retryCount)
+                                .append("/").append(retryMax > 0 ? retryMax : 3).append(" 次");
+                    }
+                    if (!failureAction.isEmpty()) {
+                        if (info.length() > 0) info.append(" · ");
+                        info.append(failureAction);
+                    }
+                    if ("suspect".equals(validationStatus) && !validationNote.isEmpty()) {
+                        if (info.length() > 0) info.append("\n");
+                        info.append("校验说明：").append(validationNote);
+                    }
+                    String infoText = info.toString().trim();
+                    h.retryInfo.setText(infoText);
+                    h.retryInfo.setVisibility(infoText.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                boolean showActions = failed || retryWaiting || "suspect".equals(validationStatus);
+                if (h.actionRow != null) {
+                    h.actionRow.setVisibility(showActions ? View.VISIBLE : View.GONE);
+                }
+                if (h.retryNow != null) {
+                    boolean showRetry = failed || retryWaiting;
+                    h.retryNow.setVisibility(showRetry ? View.VISIBLE : View.GONE);
+                    h.retryNow.setOnClickListener(v -> retryTask(tid));
+                }
+                if (h.acceptValidation != null) {
+                    boolean suspect = "suspect".equals(validationStatus)
+                            || (failed && (t.optString("error", "").contains("校验")
+                            || t.optString("error", "").contains("合并")));
+                    h.acceptValidation.setVisibility(suspect ? View.VISIBLE : View.GONE);
+                    h.acceptValidation.setOnClickListener(v -> acceptTaskValidation(tid));
+                }
                 h.progress.setProgress(pct);
                 h.progress.setProgressTintList(ColorStateList.valueOf(darkMode ? 0xFF5B8DEF : 0xFF2F7BF6));
                 h.progress.setProgressBackgroundTintList(ColorStateList.valueOf(darkMode ? 0xFF32364A : 0xFFDDE3F7));
@@ -25916,10 +29780,13 @@ public class MainActivity extends Activity {
 
                 h.thumb.setVisibility(View.VISIBLE);
                 h.thumb.setTag(R.id.thumb_url, null);
+                if (h.priority != null) h.priority.setVisibility(View.GONE);
                 h.placeholderPlay.setVisibility(View.GONE);
                 h.live.setVisibility(View.GONE);
                 h.activeControls.setVisibility(View.GONE);
                 h.activeMeta.setVisibility(View.GONE);
+                if (h.retryInfo != null) h.retryInfo.setVisibility(View.GONE);
+                if (h.actionRow != null) h.actionRow.setVisibility(View.GONE);
                 if (h.percent != null) h.percent.setVisibility(View.GONE);
                 h.metaRow.setVisibility(View.VISIBLE);
                 h.newBadge.setVisibility(!dirOutput && shouldShowNewBadge(df, watched)
@@ -25989,11 +29856,12 @@ public class MainActivity extends Activity {
         }
 
         class VH extends RecyclerView.ViewHolder {
-            TextView title, post, status, size, format, pause, live, newBadge, dur, activeMeta, percent;
+            TextView title, post, status, size, format, pause, live, newBadge, dur, activeMeta, percent, priority;
+            TextView retryInfo, retryNow, acceptValidation;
             ImageView thumb, placeholderPlay, link;
             CheckBox check;
             ProgressBar progress;
-            View thumbBox, activeControls, metaRow;
+            View thumbBox, activeControls, metaRow, actionRow;
 
             VH(View v) {
                 super(v);
@@ -26010,9 +29878,14 @@ public class MainActivity extends Activity {
                 dur = v.findViewById(R.id.t_dur);
                 check = v.findViewById(R.id.t_check);
                 progress = v.findViewById(R.id.t_progress);
+                retryInfo = v.findViewById(R.id.t_retry_info);
+                retryNow = v.findViewById(R.id.t_retry_now);
+                acceptValidation = v.findViewById(R.id.t_accept_validation);
+                actionRow = v.findViewById(R.id.t_action_row);
                 percent = v.findViewById(R.id.t_percent);
                 pause = v.findViewById(R.id.t_pause);
                 link = v.findViewById(R.id.t_link);
+                priority = v.findViewById(R.id.t_priority);
                 activeControls = v.findViewById(R.id.t_active_controls);
                 activeMeta = v.findViewById(R.id.t_active_meta);
                 metaRow = v.findViewById(R.id.t_meta_row);
@@ -26214,15 +30087,25 @@ public class MainActivity extends Activity {
             h.status.setText(watchedStatusText(type, watched));
             h.size.setText(compactSize(f.length()));
             h.format.setText(formatTagOfName(n));
-            h.newBadge.setVisibility(shouldShowNewBadge(f, watched) ? View.VISIBLE : View.GONE);
-            loadMediaThumb(h.thumb, item);
-            if (type == TYPE_VIDEO || type == TYPE_AUDIO) loadDurationBadge(h.dur, path);
-            else h.dur.setVisibility(View.GONE);
+            h.newBadge.setVisibility(privacyMode ? View.GONE
+                    : shouldShowNewBadge(f, watched) ? View.VISIBLE : View.GONE);
+            if (privacyMode) {
+                // 隐私文件静态加密：列表不生成、不落盘任何明文缩略图或时长缓存。
+                h.thumb.setImageResource(R.drawable.ic_lock);
+                h.thumb.setColorFilter(P.accentInk);
+                h.dur.setVisibility(View.GONE);
+            } else {
+                h.thumb.clearColorFilter();
+                loadMediaThumb(h.thumb, item);
+                if (type == TYPE_VIDEO || type == TYPE_AUDIO) loadDurationBadge(h.dur, path);
+                else h.dur.setVisibility(View.GONE);
+            }
 
             bindSelectionCheck(h, path, owner);
             // 单击播放（未知类型会由 playLocal 拦截提示）；长按进入多选，选区内单击切换勾选。
             h.itemView.setOnClickListener(v -> {
                 if (selectionMode && selectionOwner == owner) toggleSelect(path);
+                else if (privacyMode) playPrivacyFile(item);
                 else playLocal(item);
             });
             h.itemView.setOnLongClickListener(v -> {
@@ -26471,6 +30354,20 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 切后台后按设置延迟重新上锁；未到延迟时间则保持解锁状态。
+        if (!appLocked && AppLock.hasPassword(this)) {
+            if (AppLock.shouldLockOnResume(this, System.currentTimeMillis())) {
+                lockAppNow();
+            }
+            AppLock.clearBackground(this);
+        }
+        // 应用锁：冷启动或从后台返回时先显示锁屏遮罩，解锁后才处理剪贴板/通知等入口
+        if (appLocked) {
+            refreshAppLockOverlay();
+            refreshSecureFlag();
+            maybePromptAppLockBiometric();
+            return;
+        }
         // 从无障碍设置返回后复查一次，让用户立即知道现在是否可以操作屏幕。
         if (lanAwaitingAccessibility) {
             lanAwaitingAccessibility = false;
@@ -26541,8 +30438,29 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // 离开隐私空间立即上锁，避免切后台/切页后仍停留在隐私文件列表
+        if (currentPage == PAGE_PRIVACY) {
+            privacyUnlocked = false;
+            switchPage(PAGE_FILES);
+        }
+        // 记录退后台时间，由 onResume 根据“立即 / 30 秒 / 1 分钟”设置决定是否上锁。
+        // 冷启动已经上锁时不覆盖记录；熄屏由 ACTION_SCREEN_OFF 接收器按设置立即锁定。
+        if (AppLock.hasPassword(this) && !appLocked && AppLock.backgroundAt(this) <= 0L) {
+            AppLock.recordBackground(this, System.currentTimeMillis());
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        unregisterScreenOffReceiver();
+        cleanupPrivacyTempFile();
+        if (appLockAuthSignal != null) {
+            AppLock.cancel(appLockAuthSignal);
+            appLockAuthSignal = null;
+        }
         dismissResourceSniffSheet();
         try {
             if (pyReady && py != null) py.getModule("vsp").callAttr("flush_tasks");

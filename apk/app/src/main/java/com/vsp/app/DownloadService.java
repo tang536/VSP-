@@ -80,6 +80,8 @@ public class DownloadService extends Service {
     /** 因 Wi-Fi / 充电 / 电量条件被服务自动暂停的任务：条件满足后只自动恢复这一批 */
     private final Set<String> conditionPaused = new HashSet<>();
     private final AtomicBoolean triggerPending = new AtomicBoolean(false);
+    private final AtomicBoolean networkRetryPending = new AtomicBoolean(false);
+    private volatile boolean networkValidated;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver conditionReceiver;
     private int sessionDone;
@@ -173,17 +175,23 @@ public class DownloadService extends Service {
                 networkCallback = new ConnectivityManager.NetworkCallback() {
                     @Override
                     public void onAvailable(@NonNull Network network) {
+                        networkRetryPending.set(true);
                         triggerPoll();
                     }
 
                     @Override
                     public void onLost(@NonNull Network network) {
+                        networkValidated = false;
                         triggerPoll();
                     }
 
                     @Override
                     public void onCapabilitiesChanged(@NonNull Network network,
                                                       @NonNull NetworkCapabilities capabilities) {
+                        boolean valid = capabilities != null
+                                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                        if (valid && !networkValidated) networkRetryPending.set(true);
+                        networkValidated = valid;
                         triggerPoll();
                     }
                 };
@@ -380,6 +388,14 @@ public class DownloadService extends Service {
         }
         String json;
         Python py = Python.getInstance();
+        if (networkRetryPending.compareAndSet(true, false)) {
+            try {
+                if (DownloadPolicy.isAllowed(this)) {
+                    py.getModule("vsp").callAttr("retry_network_failed_tasks");
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             json = py.getModule("vsp").callAttr("get_tasks").toString();
         } catch (Throwable t) {

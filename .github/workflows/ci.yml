@@ -124,6 +124,21 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --console=plain
 
+      - name: Android lint
+        working-directory: apk
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:lintDebug --no-daemon --console=plain
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: apk/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
   extension:
     name: Browser extension checks
     runs-on: ubuntu-latest

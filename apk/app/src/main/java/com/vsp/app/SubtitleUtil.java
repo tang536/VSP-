@@ -76,6 +76,69 @@ public final class SubtitleUtil {
         return "";
     }
 
+    /**
+     * 按语言偏好选择同目录外挂字幕：同名无后缀优先，其次按 .zh / .en / .ja 等语言标记优先。
+     * preferLang 为空时保持旧行为（遇到第一个候选即返回）。
+     */
+    public static String findSidecar(String mediaPath, String preferLang) {
+        if (mediaPath == null || mediaPath.isEmpty()) return "";
+        try {
+            File media = new File(mediaPath);
+            File dir = media.getParentFile();
+            if (dir == null || !dir.isDirectory()) return "";
+            String name = media.getName();
+            int dot = name.lastIndexOf('.');
+            String base = dot > 0 ? name.substring(0, dot) : name;
+            File[] files = dir.listFiles();
+            if (files == null) return "";
+            for (String ext : SUBTITLE_EXTS) {
+                File exact = new File(dir, base + ext);
+                if (exact.isFile()) return exact.getAbsolutePath();
+            }
+            String lang = preferLang == null ? "" : preferLang.trim().toLowerCase(Locale.ROOT);
+            String prefix = (base + ".").toLowerCase(Locale.ROOT);
+            File fallback = null;
+            File preferred = null;
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                String n = f.getName().toLowerCase(Locale.ROOT);
+                if (!n.startsWith(prefix)) continue;
+                boolean sub = false;
+                for (String ext : SUBTITLE_EXTS) if (n.endsWith(ext)) { sub = true; break; }
+                if (!sub) continue;
+                if (fallback == null) fallback = f;
+                if (!lang.isEmpty()) {
+                    String suffix = n.substring(prefix.length());
+                    if (matchesSubtitleLang(suffix, lang)) {
+                        preferred = f;
+                        break;
+                    }
+                }
+            }
+            File chosen = preferred != null ? preferred : fallback;
+            return chosen == null ? "" : chosen.getAbsolutePath();
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private static boolean matchesSubtitleLang(String suffix, String lang) {
+        if (suffix == null || lang == null) return false;
+        if ("zh".equals(lang)) {
+            return suffix.matches("(?s)^(zh|chi|chs|cht|cn|zho)([-._ ].*)?\\.(srt|vtt|ass|ssa|sub)$")
+                    || suffix.contains("中文") || suffix.contains("简体") || suffix.contains("繁体");
+        }
+        if ("en".equals(lang)) {
+            return suffix.matches("(?s)^(en|eng|english)([-._ ].*)?\\.(srt|vtt|ass|ssa|sub)$");
+        }
+        if ("ja".equals(lang)) {
+            return suffix.matches("(?s)^(ja|jp|jpn|japanese)([-._ ].*)?\\.(srt|vtt|ass|ssa|sub)$")
+                    || suffix.contains("日文") || suffix.contains("日语");
+        }
+        return suffix.startsWith(lang + ".") || suffix.startsWith(lang + "-")
+                || suffix.startsWith(lang + "_") || suffix.startsWith(lang + " ");
+    }
+
     public static List<Cue> loadFile(String path) {
         if (path == null || path.isEmpty()) return Collections.emptyList();
         try {

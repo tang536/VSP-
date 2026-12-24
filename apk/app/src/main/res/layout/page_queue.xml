@@ -49,6 +49,23 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/queue_settings"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="8dp"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="队列设置"
+            android:textColor="#8b909a"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <TextView
             android:id="@+id/dl_select_all"
             android:layout_width="wrap_content"
             android:layout_height="36dp"

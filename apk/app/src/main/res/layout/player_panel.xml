@@ -529,7 +529,36 @@
             android:background="@drawable/btn_pill"
             android:contentDescription="睡眠定时" />
 
+        <!-- 更多：书签、A-B 重复、投屏等（长按画面改为二倍速快进） -->
+        <ImageButton
+            android:id="@+id/player_more"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:src="@drawable/ic_more"
+            android:tag="overlay_icon"
+            android:scaleType="fitCenter"
+            android:padding="9dp"
+            android:background="@drawable/btn_pill"
+            android:contentDescription="更多操作" />
+
     </LinearLayout>
+
+    <!-- A-B 重复区间提示，点击可修改或关闭 -->
+    <TextView
+        android:id="@+id/player_ab_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="68dp"
+        android:background="@drawable/btn_pill"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
+        android:visibility="gone" />
 
     <!-- 保留字段供信息弹窗使用，不再在右上角展示文件类型 -->
     <TextView

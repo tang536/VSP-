@@ -761,6 +761,15 @@ public final class LanCore {
                     return;
                 }
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
+            } else if ("/ul-stat".equals(path)) {
+                // 断点续传：发送方先问这里已经收了多少字节，再从该偏移继续。
+                if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
+                    respond(out, 403, "text/plain", "transfer disabled".getBytes());
+                    return;
+                }
+                File uploadDest = uploadTarget(decode(uri.getQueryParameter("name")));
+                long have = uploadDest != null && uploadDest.isFile() ? uploadDest.length() : 0;
+                respond(out, 200, "text/plain", String.valueOf(have).getBytes(StandardCharsets.UTF_8));
             } else if ("/ul".equals(path)) {
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "transfer disabled".getBytes());
@@ -1087,21 +1096,40 @@ public final class LanCore {
         return f;
     }
 
-    private void receiveUpload(String name, byte[] body, long offset, long total, boolean last) {
+    /** 把上传的相对路径收敛到共享目录内：越界、绝对路径、.. 一律拒绝。 */
+    private File uploadTarget(String rel) {
+        if (rel == null) return null;
+        String cleaned = rel.replace('\\', '/').trim();
+        while (cleaned.startsWith("/")) cleaned = cleaned.substring(1);
+        if (cleaned.isEmpty() || cleaned.contains("..")) return null;
         try {
-            if (name == null || name.isEmpty()) return;
-            File f = new File(shareDir, new File(name).getName());
+            File base = canonical(shareDir);
+            File f = canonical(new File(base, cleaned));
+            if (isUnder(f, base)) return null;
+            return f;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private void receiveUpload(String rel, byte[] body, long offset, long total, boolean last) {
+        try {
+            File f = uploadTarget(rel);
+            if (f == null) return;
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
             boolean append = offset > 0 && f.exists();
             try (FileOutputStream fos = new FileOutputStream(f, append)) { fos.write(body); }
             final long received = f.length();
             final String fileName = f.getName();
+            final String relPath = rel == null ? fileName : rel.replace('\\', '/');
             main.post(() -> {
-                status("正在接收：" + fileName + " · " + formatBytes(received)
+                status("正在接收：" + relPath + " · " + formatBytes(received)
                         + (total > 0 ? " / " + formatBytes(total) : ""));
-                try { callback.onFileIncoming(fileName, received, total); } catch (Throwable ignored) { }
+                try { callback.onFileIncoming(relPath, received, total); } catch (Throwable ignored) { }
                 // last 由新版发送方在最后一片带上；老版本没有这个参数时按文件名去重通知一次。
                 if (last || (offset == 0 && body.length < 4 * 1024 * 1024)) {
-                    try { callback.onFileReceived(fileName, total > 0 ? total : received); }
+                    try { callback.onFileReceived(relPath, total > 0 ? total : received); }
                     catch (Throwable ignored) { }
                 }
             });
@@ -1582,15 +1610,27 @@ public final class LanCore {
 
     /** 流式发送：不再把整个文件读进内存，大文件也不会把 App 撑爆。 */
     public boolean upload(Device d, File local, final ProgressListener progress) {
+        return upload(d, local, null, progress);
+    }
+
+    /** 按远端相对路径发送；对端已经收到的字节会跳过，实现断点续传。 */
+    public boolean upload(Device d, File local, String remoteRel, final ProgressListener progress) {
         java.io.InputStream in = null;
         try {
+            final String rel = uploadRel(remoteRel, local);
             final long size = local.length();
+            long have = remoteUploaded(d, rel);
+            if (have < 0 || have > size) have = 0;
+            if (size > 0 && have == size) {
+                if (progress != null) progress.onProgress(1.0);
+                return true;
+            }
             final int chunk = 4 * 1024 * 1024;
             // 空文件没有分片可读，远端永远不会收到 /ul；补发一次空分片让对端落盘。
             if (size == 0) {
                 byte[] empty = new byte[0];
                 Map<String, String> p = new HashMap<>();
-                p.put("name", encode(local.getName()));
+                p.put("name", encode(rel));
                 p.put("off", "0");
                 p.put("size", "0");
                 p.put("last", "1");
@@ -1600,24 +1640,50 @@ public final class LanCore {
             }
             in = new java.io.FileInputStream(local);
             long off = 0;
+            while (off < have) {
+                long skipped = in.skip(have - off);
+                if (skipped <= 0) break;
+                off += skipped;
+            }
+            long done = off;
             byte[] buf = new byte[chunk];
             int n;
             while ((n = in.read(buf)) > 0) {
                 byte[] piece = new byte[n];
                 System.arraycopy(buf, 0, piece, 0, n);
-                boolean last = off + n >= size;
+                boolean last = done + n >= size;
                 Map<String, String> p = new HashMap<>();
-                p.put("name", encode(local.getName()));
-                p.put("off", String.valueOf(off));
+                p.put("name", encode(rel));
+                p.put("off", String.valueOf(done));
                 p.put("size", String.valueOf(size));
                 if (last) p.put("last", "1");
                 if (!httpPostUrl(signedUrl(d, "/ul", p, "POST", piece), piece)) return false;
-                off += n;
-                if (progress != null) progress.onProgress(size > 0 ? (double) off / size : 1.0);
+                done += n;
+                if (progress != null) progress.onProgress(size > 0 ? (double) done / size : 1.0);
             }
-            return true;
+            return done >= size;
         } catch (Throwable ignored) { return false; }
         finally { if (in != null) try { in.close(); } catch (Throwable ignored) { } }
+    }
+
+    /** 对端相对路径：缺省用文件名，去掉前导斜杠并拒绝 .. 越界。 */
+    private static String uploadRel(String remoteRel, File local) {
+        String rel = remoteRel == null ? "" : remoteRel.trim();
+        if (rel.isEmpty()) return local.getName();
+        rel = rel.replace('\\', '/');
+        while (rel.startsWith("/")) rel = rel.substring(1);
+        if (rel.isEmpty() || rel.contains("..")) return local.getName();
+        return rel;
+    }
+
+    /** 问对端「这个相对路径已经收了多少字节」；老版本没有该接口时返回 0。 */
+    private long remoteUploaded(Device d, String rel) {
+        try {
+            Map<String, String> p = new HashMap<>();
+            p.put("name", encode(rel));
+            String r = nullToEmpty(httpGetRaw(signedUrl(d, "/ul-stat", p, "GET", null))).trim();
+            return parseLong(r);
+        } catch (Throwable t) { return 0; }
     }
 
     /** 先向对端申请远控；对方弹窗同意并完成系统授权后才返回 ok。 */

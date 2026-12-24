@@ -378,6 +378,16 @@
             android:layout_marginTop="2dp" />
 
         <Switch
+            android:id="@+id/auto_sub_notify_only"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="仅通知新内容（不自动下载）"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp"
+            android:layout_marginTop="12dp" />
+
+        <Switch
             android:id="@+id/auto_sub_enabled"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -385,7 +395,7 @@
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="13sp"
-            android:layout_marginTop="12dp" />
+            android:layout_marginTop="4dp" />
 
         <Switch
             android:id="@+id/auto_sub_run_now"

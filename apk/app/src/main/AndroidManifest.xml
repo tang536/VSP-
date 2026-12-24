@@ -32,6 +32,9 @@
     <!-- Android 14+ MediaProjection 必须运行在 mediaProjection 类型的前台服务中 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
         tools:ignore="ForegroundServiceType" />
+    <!-- 应用锁 / 隐私空间可使用指纹或面部解锁 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 订阅更新 / 定时下载：重启后恢复闹钟，以及到点允许唤醒设备 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

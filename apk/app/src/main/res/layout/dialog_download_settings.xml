@@ -123,6 +123,185 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="下载队列"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:layout_marginTop="18dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#171a21"
+            android:tag="panel"
+            android:layout_marginTop="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="同时下载任务数（1–6）"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <EditText
+                    android:id="@+id/download_concurrency"
+                    android:layout_width="64dp"
+                    android:layout_height="38dp"
+                    android:gravity="center"
+                    android:inputType="number"
+                    android:maxLength="1"
+                    android:background="#262b34"
+                    android:tag="input"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="限速（KB/s，0 不限速）"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <EditText
+                    android:id="@+id/download_speed_limit"
+                    android:layout_width="84dp"
+                    android:layout_height="38dp"
+                    android:gravity="center"
+                    android:inputType="number"
+                    android:maxLength="7"
+                    android:background="#262b34"
+                    android:tag="input"
+                    android:textColor="#e8eaed"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="启动后自动恢复中断任务"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/download_auto_resume"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="网络恢复后自动重试失败任务"
+                    android:textColor="#e8eaed"
+                    android:tag="text"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/download_network_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#262b34"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="62dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="合并后校验 MP4 时长与大小"
+                        android:textColor="#e8eaed"
+                        android:tag="text"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="异常时标记为可疑并允许重试或人工保留"
+                        android:textColor="#8b909a"
+                        android:tag="dim"
+                        android:textSize="11sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+                <Switch
+                    android:id="@+id/download_validate_merge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="解析缓存"
             android:textColor="#e8eaed"
             android:tag="text"

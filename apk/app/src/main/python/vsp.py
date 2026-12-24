@@ -696,6 +696,10 @@ def set_private_dir(path):
     _private_dir = path
     _cached_dir = None
     _migrate_legacy_state_files()
+    try:
+        _sync_queue_settings(True)
+    except Exception:
+        pass
     return get_download_dir()
 
 
@@ -714,6 +718,10 @@ def set_state_dir(path):
     """桌面命令行等宿主可单独指定引擎状态文件目录，避免与下载目录混在一起。"""
     global _state_dir
     _state_dir = (path or "").strip() or None
+    try:
+        _sync_queue_settings(True)
+    except Exception:
+        pass
     return _internal_dir()
 
 
@@ -1291,6 +1299,8 @@ def _douyin_save_identity(identity):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(identity, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except Exception:
         pass
@@ -3089,6 +3099,59 @@ def _media_duration_seconds(path):
     return _android_media_duration_seconds(src)
 
 
+def _validate_merged_output(path, expected_duration=0, merged=True,
+                            min_ratio=0.8, max_ratio=1.25, tolerance_sec=2.0):
+    """合并 / 转封装后的 MP4 体积与时长校验；返回 {status, note, duration, size}。
+
+    status = ok / suspect / skipped。只做低成本的容器时长和体积检查，
+    无法读取时长时降级为 skipped，不会把正常的文件误判成损坏。
+    """
+    info = {"status": "skipped", "note": "", "duration": 0.0, "size": 0}
+    path = str(path or "")
+    if not os.path.isfile(path):
+        info.update(status="suspect", note="输出文件不存在")
+        return info
+    try:
+        size = os.path.getsize(path)
+    except Exception:
+        size = 0
+    info["size"] = size
+    if size <= 0:
+        info.update(status="suspect", note="输出文件为空")
+        return info
+    if merged and size < 1024:
+        info.update(status="suspect", note="合并后文件体积异常（%s）" % human_size(size))
+        return info
+    expected = 0.0
+    try:
+        expected = max(0.0, float(expected_duration or 0))
+    except Exception:
+        expected = 0.0
+    duration = 0.0
+    if str(path).lower().endswith((".mp4", ".m4v", ".mov", ".mkv", ".webm", ".m4a", ".mp3")):
+        try:
+            duration = float(_media_duration_seconds(path) or 0)
+        except Exception:
+            duration = 0.0
+    info["duration"] = round(duration, 3)
+    if duration <= 0:
+        if expected > 0:
+            info.update(status="suspect", note="合并后无法读取媒体时长，请检查文件是否完整")
+        else:
+            info.update(status="ok", note="已完成文件体积校验（无法读取时长）")
+        return info
+    if expected > 0:
+        low = expected * min_ratio - tolerance_sec
+        high = expected * max_ratio + tolerance_sec
+        if duration < max(0.0, low) or duration > high:
+            info.update(status="suspect",
+                        note="合并后时长异常：期望约 %.1fs，实际 %.1fs" % (expected, duration))
+            return info
+    info.update(status="ok",
+                note="时长 %.1fs · 体积 %s" % (duration, human_size(size)))
+    return info
+
+
 def _clip_output_extension(source_path):
     ext = os.path.splitext(source_path)[1].lower()
     if not re.match(r"^\.[0-9a-z]{1,10}$", ext or ""):
@@ -3942,6 +4005,8 @@ def save_user_rules(rules):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(normalized, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
     clear_parse_cache()
     return str(len(normalized))
@@ -4815,7 +4880,11 @@ _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
                  "id", "uploader", "source", "nameTemplate", "quality", "audioOnly",
                  "index", "date", "postNotes", "postError", "startSec", "endSec",
-                 "clipRequested", "splitChapters", "chapters", "outputKind", "outputFiles")
+                 "clipRequested", "splitChapters", "chapters", "outputKind", "outputFiles",
+                 "priority", "recordSeconds", "etag", "lastModified", "resumeTotal",
+                 "failureKind", "failureTitle", "failureAction", "nextRetryAt",
+                 "retryCount", "retryMax", "retryWaiting", "validationStatus",
+                 "validationNote", "expectedDuration", "mergeOccurred")
 _last_save = [0.0]
 
 tasks = {}
@@ -4834,25 +4903,280 @@ _watchdog_started = [False]
 # 既抢带宽又容易触发限流 / 封禁（桌面端默认也是 2 路）。
 # 多出来的任务在队列里显示「排队等待下载…」，取消 / 暂停照样有效。
 _DOWNLOAD_CONCURRENCY = 2
-_download_slots = threading.Semaphore(_DOWNLOAD_CONCURRENCY)
+_QUEUE_SETTINGS_NAME = "vsp_queue.json"
+_QUEUE_CONCURRENCY_MIN = 1
+_QUEUE_CONCURRENCY_MAX = 6
+_QUEUE_SPEED_LIMIT_MAX_KBPS = 10 * 1024 * 1024
+_QUEUE_DEFAULT_SETTINGS = {
+    "concurrency": _DOWNLOAD_CONCURRENCY,
+    "speedLimitKbps": 0,
+    "autoResume": True,
+    "networkRetry": True,
+    "validateMerge": False,
+}
+_queue_settings = dict(_QUEUE_DEFAULT_SETTINGS)
+_queue_settings_dir = [None]
+_queue_cond = threading.Condition()
+_queue_waiting = {}   # lease -> [seq, tid, shown_waiting]
+_queue_active = {}    # lease -> tid
+_queue_seq = [0]
+# 网络恢复后针对网络类失败任务自动重试的最大次数（每次网络恢复最多重试一轮）。
+_NETWORK_RETRY_MAX = 2
 # 网络抖动类失败在任务层自动重试（退避 2s / 6s）；取消、空间不足、解析失败不重试。
 _AUTO_RETRY_MAX = 2
 _AUTO_RETRY_DELAYS = (2.0, 6.0)
 
 
-def _take_download_slot(tid):
-    """等到下载空位再开始；等待期间刷新看门狗时间，避免被当成网络假死。"""
-    while True:
-        if cancel_flags.get(tid) or abort_flags.get(tid) or not _task_alive(tid):
-            return False
-        if pause_flags.get(tid):
-            time.sleep(0.5)
-            last_activity[tid] = time.time()
-            continue
-        if _download_slots.acquire(timeout=1.0):
-            return True
-        last_activity[tid] = time.time()
-        _set_task(tid, speed="排队等待下载…")
+def _queue_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "y")
+    return bool(value)
+
+
+def _normalize_priority(value):
+    try:
+        if isinstance(value, bool):
+            return 0
+        p = int(value)
+    except Exception:
+        return 0
+    return max(-1, min(1, p))
+
+
+def _normalize_queue_settings(raw, base=None):
+    out = dict(_QUEUE_DEFAULT_SETTINGS)
+    if isinstance(base, dict):
+        out.update(base)
+    if isinstance(raw, dict):
+        if "concurrency" in raw:
+            try:
+                n = int(raw.get("concurrency"))
+            except Exception:
+                n = out.get("concurrency", _DOWNLOAD_CONCURRENCY)
+            out["concurrency"] = max(_QUEUE_CONCURRENCY_MIN,
+                                     min(_QUEUE_CONCURRENCY_MAX, n))
+        if "speedLimitKbps" in raw or "speedLimit" in raw or "speed_limit_kbps" in raw:
+            v = raw.get("speedLimitKbps")
+            if v is None:
+                v = raw.get("speedLimit")
+            if v is None:
+                v = raw.get("speed_limit_kbps")
+            try:
+                v = int(v or 0)
+            except Exception:
+                v = 0
+            out["speedLimitKbps"] = max(0, min(_QUEUE_SPEED_LIMIT_MAX_KBPS, v))
+        if "autoResume" in raw or "auto_resume" in raw:
+            out["autoResume"] = _queue_bool(
+                raw.get("autoResume", raw.get("auto_resume")), True)
+        if "networkRetry" in raw or "network_retry" in raw:
+            out["networkRetry"] = _queue_bool(
+                raw.get("networkRetry", raw.get("network_retry")), True)
+        if "validateMerge" in raw or "validate_merge" in raw:
+            out["validateMerge"] = _queue_bool(
+                raw.get("validateMerge", raw.get("validate_merge")), False)
+        out["concurrency"] = max(_QUEUE_CONCURRENCY_MIN,
+                                 min(_QUEUE_CONCURRENCY_MAX, int(out.get("concurrency") or 2)))
+        try:
+            out["speedLimitKbps"] = max(0, min(_QUEUE_SPEED_LIMIT_MAX_KBPS,
+                                               int(out.get("speedLimitKbps") or 0)))
+        except Exception:
+            out["speedLimitKbps"] = 0
+        out["autoResume"] = _queue_bool(out.get("autoResume"), True)
+        out["networkRetry"] = _queue_bool(out.get("networkRetry"), True)
+        out["validateMerge"] = _queue_bool(out.get("validateMerge"), False)
+    return out
+
+
+def _queue_settings_file():
+    try:
+        return os.path.join(_internal_dir(), _QUEUE_SETTINGS_NAME)
+    except Exception:
+        return None
+
+
+def _sync_queue_settings(force=False):
+    """按当前状态目录加载一次队列设置；切换目录（测试 / 多配置）时强制重载。"""
+    global _DOWNLOAD_CONCURRENCY
+    try:
+        base = _internal_dir()
+    except Exception:
+        base = ""
+    if not force and _queue_settings_dir[0] == base:
+        return dict(_queue_settings)
+    raw = {}
+    path = _queue_settings_file()
+    if path:
+        try:
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    raw = data
+        except Exception:
+            raw = {}
+    settings = _normalize_queue_settings(raw)
+    _queue_settings.clear()
+    _queue_settings.update(settings)
+    _queue_settings_dir[0] = base
+    _DOWNLOAD_CONCURRENCY = settings["concurrency"]
+    try:
+        _speed_limit_kbps[0] = int(settings.get("speedLimitKbps") or 0)
+    except Exception:
+        _speed_limit_kbps[0] = 0
+    return dict(_queue_settings)
+
+
+def _notify_queue():
+    try:
+        with _queue_cond:
+            _queue_cond.notify_all()
+    except Exception:
+        pass
+
+
+def get_queue_settings():
+    settings = _sync_queue_settings()
+    try:
+        active = len(_queue_active)
+        waiting = len(_queue_waiting)
+    except Exception:
+        active = 0
+        waiting = 0
+    out = dict(settings)
+    out["active"] = active
+    out["waiting"] = waiting
+    return json.dumps(out, ensure_ascii=False)
+
+
+def set_queue_settings(req):
+    if isinstance(req, str):
+        req = json.loads(req) if req.strip() else {}
+    if not isinstance(req, dict):
+        raise Exception("队列设置格式不正确")
+    current = _sync_queue_settings()
+    settings = _normalize_queue_settings(req, base=current)
+    path = _queue_settings_file()
+    if path:
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            tmp = path + ".%d.tmp" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except Exception:
+            pass
+    _queue_settings.clear()
+    _queue_settings.update(settings)
+    _queue_settings_dir[0] = _internal_dir()
+    global _DOWNLOAD_CONCURRENCY
+    _DOWNLOAD_CONCURRENCY = settings["concurrency"]
+    _speed_limit_kbps[0] = int(settings.get("speedLimitKbps") or 0)
+    _notify_queue()
+    return get_queue_settings()
+
+
+def _queue_task_alive(tid):
+    try:
+        return tid in tasks
+    except Exception:
+        return False
+
+
+def _queue_task_priority(tid):
+    try:
+        t = tasks.get(tid)
+        if isinstance(t, dict):
+            return _normalize_priority(t.get("priority", 0))
+    except Exception:
+        pass
+    return 0
+
+
+def _take_download_slot(tid, lease=None):
+    """等待下载空位：并发数动态生效，按优先级（高->低）再按入队先后调度。"""
+    if lease is None:
+        lease = object()
+    _sync_queue_settings()
+    queued = False
+    acquired = False
+    with _queue_cond:
+        _queue_seq[0] += 1
+        _queue_waiting[lease] = [_queue_seq[0], tid, False]
+        try:
+            while True:
+                if cancel_flags.get(tid) or abort_flags.get(tid) or not _queue_task_alive(tid):
+                    break
+                if pause_flags.get(tid):
+                    _queue_waiting[lease][2] = False
+                    _queue_cond.wait(0.5)
+                    last_activity[tid] = time.time()
+                    continue
+                try:
+                    limit = int(_queue_settings.get("concurrency") or _DOWNLOAD_CONCURRENCY)
+                except Exception:
+                    limit = _DOWNLOAD_CONCURRENCY
+                limit = max(_QUEUE_CONCURRENCY_MIN, min(_QUEUE_CONCURRENCY_MAX, limit))
+                if len(_queue_active) < limit:
+                    best = None
+                    best_key = None
+                    for other_lease, info in _queue_waiting.items():
+                        wtid = info[1]
+                        if (cancel_flags.get(wtid) or abort_flags.get(wtid)
+                                or pause_flags.get(wtid) or not _queue_task_alive(wtid)):
+                            continue
+                        key = (-_queue_task_priority(wtid), info[0])
+                        if best is None or key < best_key:
+                            best = other_lease
+                            best_key = key
+                    if best == lease:
+                        _queue_waiting.pop(lease, None)
+                        _queue_active[lease] = tid
+                        last_activity[tid] = time.time()
+                        acquired = True
+                        break
+                if not _queue_waiting[lease][2]:
+                    _queue_waiting[lease][2] = True
+                    queued = True
+                    try:
+                        _set_task(tid, speed="排队等待下载…")
+                    except Exception:
+                        pass
+                _queue_cond.wait(0.5)
+                last_activity[tid] = time.time()
+        finally:
+            if not acquired:
+                _queue_waiting.pop(lease, None)
+    return acquired
+
+
+def _release_download_slot(lease):
+    if lease is None:
+        return
+    released = False
+    with _queue_cond:
+        if _queue_active.pop(lease, None) is not None:
+            released = True
+            _queue_cond.notify_all()
+    return released
+
+
+def set_task_priority(task_id, priority=0):
+    try:
+        tid = int(task_id)
+        if not _task_alive(tid):
+            return "ok"
+        _set_task(tid, priority=_normalize_priority(priority))
+        _notify_queue()
+    except Exception:
+        pass
+    return "ok"
 
 
 def _set_task(tid, **fields):
@@ -4916,6 +5240,8 @@ def _write_tasks(snapshot, force=False):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(snapshot, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except Exception:
         pass
@@ -4961,14 +5287,19 @@ def restore_tasks():
             for k in _PERSIST_KEYS:
                 if k in t:
                     continue
-                if k in ("needsMerge", "audioOnly", "splitChapters", "clipRequested"):
+                if k in ("needsMerge", "audioOnly", "splitChapters", "clipRequested",
+                         "mergeOccurred", "retryWaiting"):
                     t[k] = False
                 elif k in ("chapters", "outputFiles"):
                     t[k] = []
                 elif k in ("startSec", "endSec"):
                     t[k] = None
-                elif k in ("progress", "total", "downloaded"):
+                elif k in ("progress", "total", "downloaded", "priority", "recordSeconds",
+                           "nextRetryAt", "retryCount", "retryMax", "resumeTotal",
+                           "expectedDuration"):
                     t[k] = 0
+                elif k == "retryWaiting":
+                    t[k] = False
                 else:
                     t[k] = ""
             t["taskId"] = tid_str
@@ -5002,6 +5333,125 @@ def restore_tasks():
         if restored:
             _write_tasks(_task_snapshot_locked(), True)
     return str(restored)
+
+
+def resume_interrupted_tasks(force=False):
+    """启动后按设置自动恢复上次被中断的下载 / 录制任务；restore_tasks 本身保持旧行为。"""
+    try:
+        settings = _sync_queue_settings()
+    except Exception:
+        settings = dict(_QUEUE_DEFAULT_SETTINGS)
+    if not force and not settings.get("autoResume", True):
+        return json.dumps({"resumed": 0}, ensure_ascii=False)
+    downloads = []
+    recordings = []
+    with task_lock:
+        for tid, t in tasks.items():
+            if t.get("status") != "error":
+                continue
+            err = str(t.get("error") or "")
+            if err == "应用已退出，下载未完成，请重试":
+                downloads.append(tid)
+            elif err == "应用已退出，录制已中断":
+                recordings.append(tid)
+    resumed = 0
+    for tid in downloads:
+        before = _task_error_state(tid)
+        retry_task(tid)
+        if before != _task_error_state(tid) or _task_is_active(tid):
+            resumed += 1
+    for tid in recordings:
+        token = object()
+        restarted = False
+        with task_lock:
+            t = tasks.get(tid)
+            if t is None or t.get("status") != "error" \
+                    or str(t.get("error") or "") != "应用已退出，录制已中断":
+                continue
+            url = str(t.get("url") or "")
+            format_id = str(t.get("formatId") or "")
+            title = str(t.get("title") or "直播录制")
+            try:
+                seconds = max(0, int(t.get("recordSeconds") or 0))
+            except Exception:
+                seconds = 0
+            if not url:
+                continue
+            t.update(status="running", progress=0, speed="连接直播…", error="",
+                     total=0, downloaded=0, outputKind="", outputFiles=[],
+                     _worker=token)
+            cancel_flags[tid] = False
+            pause_flags[tid] = False
+            pause_conds[tid] = threading.Condition()
+            abort_flags[tid] = False
+            last_activity[tid] = time.time()
+            _write_tasks(_task_snapshot_locked(), True)
+            restarted = True
+        if restarted:
+            threading.Thread(target=_record_worker,
+                             args=(tid, url, format_id, title, seconds, token),
+                             daemon=True).start()
+            resumed += 1
+    return json.dumps({"resumed": resumed}, ensure_ascii=False)
+
+
+def _task_error_state(tid):
+    with task_lock:
+        t = tasks.get(tid)
+        if t is None:
+            return ""
+        return str(t.get("error") or "")
+
+
+def _task_is_active(tid):
+    with task_lock:
+        t = tasks.get(tid)
+        return bool(t and t.get("status") in ("running", "paused"))
+
+
+def _is_network_recoverable_error(message):
+    """网络恢复时可自动重试的失败原因（与自动重试分类器分开，不改其语义）。"""
+    text = str(message or "").strip()
+    if not text:
+        return False
+    if text.startswith("网络长时间无响应"):
+        return True
+    return _is_transient_download_error(Exception(text))
+
+
+def retry_network_failed_tasks(force=False):
+    """网络恢复时重试因网络问题失败的任务（受队列设置 networkRetry 控制）。"""
+    try:
+        settings = _sync_queue_settings()
+    except Exception:
+        settings = dict(_QUEUE_DEFAULT_SETTINGS)
+    if not force and not settings.get("networkRetry", True):
+        return json.dumps({"retried": 0}, ensure_ascii=False)
+    candidates = []
+    with task_lock:
+        for tid, t in list(tasks.items()):
+            if t.get("status") != "error":
+                continue
+            if t.get("source") == "record":
+                continue
+            err = str(t.get("error") or "")
+            if err == "已取消" or not _is_network_recoverable_error(err):
+                continue
+            try:
+                tries = int(t.get("_networkRetries") or 0)
+            except Exception:
+                tries = 0
+            if tries >= _NETWORK_RETRY_MAX:
+                continue
+            t["_networkRetries"] = tries + 1
+            candidates.append(tid)
+    retried = 0
+    for tid in candidates:
+        before = _task_error_state(tid)
+        retry_task(tid)
+        if _task_is_active(tid) or _task_error_state(tid) != before:
+            retried += 1
+    return json.dumps({"retried": retried}, ensure_ascii=False)
 
 
 def _task_alive(tid):
@@ -5046,7 +5496,10 @@ def _apply_control_file(tid):
             data.pop(key, None)
             with open(path + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(path + ".tmp", path)
+            _notify_queue()
     except Exception:
         pass
 
@@ -5103,6 +5556,7 @@ def _watchdog_loop():
                 abort_flags[tid] = True
                 _set_task(tid, status="error", speed="",
                           error="网络长时间无响应，请重试")
+                _notify_queue()
 
 
 def _ensure_watchdog():
@@ -5129,7 +5583,8 @@ def _merge_av(video_path, audio_path, out_path):
 def start_download(url, format_id, title, thumb="", needs_merge=False,
                    media_id="", uploader="", source="", name_template="",
                    audio_only=False, index=1, date="",
-                   start_sec=None, end_sec=None, split_chapters=False, chapters=None):
+                   start_sec=None, end_sec=None, split_chapters=False, chapters=None,
+                   priority=0):
     clip_start, clip_end, clip_requested = _normalize_clip_bounds(start_sec, end_sec)
     split_on = _truthy(split_chapters)
     task_chapters = _normalize_task_chapters(chapters)
@@ -5170,6 +5625,11 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
                       "splitChapters": bool(split_on),
                       "chapters": task_chapters,
                       "outputKind": "", "outputFiles": [],
+                      "priority": _normalize_priority(priority),
+                      "failureKind": "", "failureTitle": "", "failureAction": "",
+                      "nextRetryAt": 0, "retryCount": 0, "retryMax": 0,
+                      "retryWaiting": False, "validateMerge": False,
+                      "validationStatus": "", "validationNote": "",
                       # 旧线程收尾时用它判断自己是否已被新一轮重试取代
                       "_worker": worker_token}
         cancel_flags[tid] = False
@@ -5492,21 +5952,105 @@ def _hls_decrypt(data, seg, tid, referer=""):
         return out
 
 
+def _part_meta_path(dest):
+    return str(dest or "") + ".vspmeta"
+
+
+def _load_part_meta(dest):
+    path = _part_meta_path(dest)
+    try:
+        if path and os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_part_meta(dest, meta):
+    path = _part_meta_path(dest)
+    if not path:
+        return
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta or {}, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _clear_part_meta(dest):
+    try:
+        path = _part_meta_path(dest)
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+def _classify_download_failure(exc):
+    """把下载异常归类成稳定的失败类型、标题与用户可执行的下一步。"""
+    text = str(exc or "").strip()
+    low = text.lower()
+    if text == "已取消":
+        return {"kind": "cancelled", "title": "已取消",
+                "action": "可在队列中重新开始或删除记录", "retryable": False}
+    if "磁盘空间不足" in text or "no space" in low or "enospc" in low:
+        return {"kind": "space", "title": "存储空间不足",
+                "action": "清理存储空间后点重试", "retryable": True}
+    if "校验" in text or "时长" in text or "合并" in text and "失败" in text:
+        return {"kind": "validation", "title": "文件校验未通过",
+                "action": "可重试下载或标记保留当前文件", "retryable": True}
+    if "提取的音频轨" in text or "未找到媒体" in text or "没有可提取" in text:
+        return {"kind": "no_media", "title": "未找到可下载媒体",
+                "action": "检查链接是否有效，或换清晰度重试", "retryable": False}
+    if "解析失败" in text or "解析" in text and "失败" in text:
+        return {"kind": "parse", "title": "解析失败",
+                "action": "稍后重试，或更新 Cookie / 自定义规则", "retryable": False}
+    if "来源" in text and ("403" in text or "401" in text) or "forbidden" in low \
+            or "unauthorized" in low or "403" in text or "401" in text:
+        return {"kind": "auth", "title": "需要登录或权限不足",
+                "action": "在设置中更新 Cookie 后重试", "retryable": False}
+    if "空间" in text:
+        return {"kind": "space", "title": "存储空间不足",
+                "action": "清理存储空间后点重试", "retryable": True}
+    if "源站限制" in text or "429" in text or "too many requests" in low:
+        return {"kind": "rate_limit", "title": "源站限制下载",
+                "action": "稍后重试，或更换网络 / 降低并发数", "retryable": True}
+    if "超时" in text or "timed out" in low or "timeout" in low:
+        return {"kind": "timeout", "title": "网络连接超时",
+                "action": "检查网络后点重试", "retryable": True}
+    if _is_transient_download_error(exc):
+        return {"kind": "network", "title": "网络连接中断",
+                "action": "检查网络后点重试", "retryable": True}
+    return {"kind": "unknown", "title": "下载失败",
+            "action": "查看错误信息后重试", "retryable": False}
+
+
 def _http_stream(url, dest, tid, headers=None, on_progress=None,
                  max_stall=8, deadline=3600):
     """把 URL 流式写到 dest，连接被源站掐断时按「已写字节」续传。
 
     源站（这次这个 HLS/CDN 站点）会回完 Content-Length 后只发几 KB 就 RST，
     普通写法一断就得从 0 开始，永远卡在几 MB；这里每次断线都从断点继续。
+    同时保存 ETag / Last-Modified，续传时带 If-Range；源站文件已变化时强制从头下载。
     """
     hdrs = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
         hdrs.update(headers)
 
     done = os.path.getsize(dest) if os.path.exists(dest) else 0
+    meta = _load_part_meta(dest) if done else {}
+    stored_etag = str(meta.get("etag") or "")
+    stored_lastmod = str(meta.get("lastModified") or "")
     attempts = 0
     empty_streak = 0
-    total = 0
+    total = int(meta.get("total") or 0)
     start_time = time.time()
     space_checked = False
     while True:
@@ -5515,28 +6059,60 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
         req_headers = dict(hdrs)
         if done:
             req_headers["Range"] = "bytes=%d-" % done
+            if_range = stored_etag or stored_lastmod
+            if if_range:
+                req_headers["If-Range"] = if_range
         req = urllib.request.Request(url, headers=req_headers)
         got = 0
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 clen = int(r.headers.get("Content-Length") or 0)
+                status = getattr(r, "status", 200) or 200
+                resp_etag = str(r.headers.get("ETag") or "")
+                resp_lastmod = str(r.headers.get("Last-Modified") or "")
+                validator_changed = bool(
+                    (stored_etag and resp_etag and resp_etag != stored_etag)
+                    or (not stored_etag and stored_lastmod and resp_lastmod
+                        and resp_lastmod != stored_lastmod))
+                total_from_range = 0
                 if done:
-                    if getattr(r, "status", 200) != 206:
-                        # 不支持续传：只能整段重来
+                    if status != 206 or validator_changed:
+                        # 不支持续传，或 If-Range 判定源文件已变化：只能整段重来
                         done = 0
                         mode = "wb"
+                        total = clen
+                        _clear_part_meta(dest)
                     else:
                         cr = r.headers.get("Content-Range") or ""
                         m = re.match(r"bytes\s+(\d+)-", cr)
                         if m and int(m.group(1)) != done:
                             done = 0
                             mode = "wb"
+                            total = clen
                         else:
                             mode = "ab"
-                        total = done + clen if clen else 0
+                            tm = re.search(r"/(\d+)\s*$", cr)
+                            if tm:
+                                total_from_range = int(tm.group(1))
+                            total = total_from_range or (done + clen if clen else total)
                 else:
                     mode = "wb"
-                    total = clen
+                    total = clen or total
+                meta_etag = resp_etag or ("" if validator_changed else stored_etag)
+                meta_lastmod = resp_lastmod or ("" if validator_changed else stored_lastmod)
+                if mode == "wb" and validator_changed:
+                    meta_etag, meta_lastmod = resp_etag, resp_lastmod
+                _save_part_meta(dest, {
+                    "url": url, "etag": meta_etag, "lastModified": meta_lastmod,
+                    "total": int(total or 0), "updatedAt": int(time.time() * 1000),
+                })
+                if resp_etag or resp_lastmod:
+                    stored_etag, stored_lastmod = meta_etag, meta_lastmod
+                    try:
+                        _set_task(tid, etag=meta_etag, lastModified=meta_lastmod,
+                                  resumeTotal=int(total or 0))
+                    except Exception:
+                        pass
                 if total and not space_checked:
                     _ensure_free_space(dest, total)
                     space_checked = True
@@ -5560,6 +6136,7 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                     raise Exception("下载大小异常（期望 %d，实际 %d）" % (total, done))
             if done <= 0 or not os.path.exists(dest) or os.path.getsize(dest) <= 0:
                 raise Exception("下载文件为空，请重试")
+            _clear_part_meta(dest)
             return dest
         except Exception as e:
             attempts += 1
@@ -5583,8 +6160,8 @@ _MULTI_MIN_BYTES = 8 * 1024 * 1024
 _MULTI_CONNECTIONS = 4
 
 
-def _probe_ranges(url, headers, timeout=15):
-    """探测文件大小与服务器是否支持 Range。返回 (total, supports_range)。"""
+def _probe_ranges_meta(url, headers, timeout=15):
+    """探测远程大小 / Range 支持及校验器，返回 dict。"""
     hdrs = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
         hdrs.update(headers)
@@ -5592,13 +6169,22 @@ def _probe_ranges(url, headers, timeout=15):
     req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         status = getattr(r, "status", 200) or 200
+        etag = str(r.headers.get("ETag") or "")
+        lastmod = str(r.headers.get("Last-Modified") or "")
         if status == 206:
             cr = r.headers.get("Content-Range") or ""
             m = re.search(r"bytes\s+\d+-\d+/(\d+)", cr)
-            if m:
-                return int(m.group(1)), True
-            return 0, True
-        return int(r.headers.get("Content-Length") or 0), False
+            total = int(m.group(1)) if m else 0
+            return {"total": total, "supportsRange": True,
+                    "etag": etag, "lastModified": lastmod}
+        return {"total": int(r.headers.get("Content-Length") or 0),
+                "supportsRange": False, "etag": etag, "lastModified": lastmod}
+
+
+def _probe_ranges(url, headers, timeout=15):
+    """探测文件大小与服务器是否支持 Range。返回 (total, supports_range)。"""
+    meta = _probe_ranges_meta(url, headers, timeout=timeout)
+    return int(meta.get("total") or 0), bool(meta.get("supportsRange"))
 
 
 def _fatal_transfer_error(exc):
@@ -5669,7 +6255,8 @@ def cleanup_temp_artifacts(max_age_hours=24):
                         shutil.rmtree(path, ignore_errors=True)
                         removed += 1
                     continue
-                if os.path.isfile(path) and (low.endswith((".part", ".ytdl", ".tmp"))
+                if os.path.isfile(path) and (low.endswith((".part", ".ytdl", ".tmp",
+                                                           ".vspmeta", ".vspmm"))
                                              or re.search(r"\.part\d+$", low)):
                     if os.path.getmtime(path) < cutoff:
                         os.remove(path)
@@ -5689,32 +6276,97 @@ def _multi_connection_count(total):
     return 2
 
 
+def _multi_meta_path(dest):
+    return str(dest or "") + ".vspmm"
+
+
+def _load_multi_meta(dest):
+    try:
+        path = _multi_meta_path(dest)
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_multi_meta(dest, meta):
+    try:
+        path = _multi_meta_path(dest)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta or {}, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _clear_multi_meta(dest):
+    try:
+        path = _multi_meta_path(dest)
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
 def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
                        connections=0):
     """多连接分段下载；返回 True 表示完成，False 表示应退回单连接。
 
-    只在服务端明确支持 Range（206）时启动。每个分段自身支持断点续传与重试，
-    分段失败时才停掉其余连接并返回 False，由调用方用 `_http_stream` 续传。
+    只在服务端明确支持 Range（206）时启动。每个分段保存已写字节并支持断点续传，
+    同时用 ETag / Last-Modified 校验源文件是否变化；变化或失败时停掉其余连接，
+    返回 False 由调用方用 `_http_stream` 重新校验并续传。
     """
     try:
-        total, ranges = _probe_ranges(url, headers)
+        probe = _probe_ranges_meta(url, headers)
     except Exception:
         return False
+    total = int(probe.get("total") or 0)
+    ranges = bool(probe.get("supportsRange"))
     if not ranges or total < _MULTI_MIN_BYTES:
         return False
     try:
         _ensure_free_space(dest, total)
     except Exception:
-        # 空间不足时直接走调用方的单连接路径？不行：单连接同样会失败，
-        # 这里返回 False 后 `_http_stream` 会再次检查并抛出明确错误。
-        return False
+        # 空间不足时直接抛出明确错误，避免退回单连接再下载一遍才开始报错。
+        raise
     count = max(2, min(int(connections or _multi_connection_count(total)), 8))
-    part_paths = [dest + ".part%d" % i for i in range(count)]
-    for p in part_paths:
+    etag = str(probe.get("etag") or "")
+    lastmod = str(probe.get("lastModified") or "")
+    stored = _load_multi_meta(dest)
+    same_source = bool(stored) and int(stored.get("total") or 0) == total \
+        and str(stored.get("url") or "") == str(url or "") \
+        and (not etag or not stored.get("etag") or str(stored.get("etag")) == etag) \
+        and (etag or not lastmod or not stored.get("lastModified")
+             or str(stored.get("lastModified")) == lastmod)
+    if same_source:
+        # 续传沿用上次的分段数量和校验器，避免分片边界错位
         try:
-            os.remove(p)
-        except OSError:
+            saved_count = int(stored.get("connections") or 0)
+            if 2 <= saved_count <= 8:
+                count = saved_count
+        except Exception:
             pass
+        etag = str(stored.get("etag") or etag)
+        lastmod = str(stored.get("lastModified") or lastmod)
+    else:
+        for i in range(8):
+            try:
+                os.remove(dest + ".part%d" % i)
+            except OSError:
+                pass
+    part_paths = [dest + ".part%d" % i for i in range(count)]
+    _save_multi_meta(dest, {
+        "url": str(url or ""), "total": total, "connections": count,
+        "etag": etag, "lastModified": lastmod,
+        "updatedAt": int(time.time() * 1000),
+    })
 
     chunk = total // count
     spans = []
@@ -5727,7 +6379,22 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
     stop = threading.Event()
     errors = []
     done_lock = threading.Lock()
-    done_total = [0]
+    initial_done = 0
+    for i, start, end in spans:
+        try:
+            p = dest + ".part%d" % i
+            if os.path.isfile(p):
+                sz = os.path.getsize(p)
+                if sz > (end - start + 1):
+                    sz = 0
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                initial_done += max(0, sz)
+        except Exception:
+            pass
+    done_total = [initial_done]
     fatal = [False]
     pace_lock = threading.Lock()
     pace_start = time.time()
@@ -5756,8 +6423,17 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
         if headers:
             hdrs_base.update(headers)
         try:
-            with open(path, "wb") as f:
-                cur = start
+            have = os.path.getsize(path) if os.path.isfile(path) else 0
+            span_len = end - start + 1
+            if have <= 0 or have > span_len:
+                have = 0
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            cur = start + have
+            mode = "ab" if have > 0 else "wb"
+            with open(path, mode) as f:
                 attempts = 0
                 empty_streak = 0
                 while cur <= end:
@@ -5767,12 +6443,22 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
                         return
                     hdrs = dict(hdrs_base)
                     hdrs["Range"] = "bytes=%d-%d" % (cur, end)
+                    if cur > start and (etag or lastmod):
+                        hdrs["If-Range"] = etag or lastmod
                     got = 0
                     try:
                         req = urllib.request.Request(url, headers=hdrs)
                         with urllib.request.urlopen(req, timeout=30) as r:
                             if getattr(r, "status", 200) != 206:
-                                raise Exception("服务器未返回分段数据")
+                                raise Exception("服务器未返回分段数据（源文件可能已变化）")
+                            resp_etag = str(r.headers.get("ETag") or "")
+                            resp_lastmod = str(r.headers.get("Last-Modified") or "")
+                            validator_changed = bool(
+                                (etag and resp_etag and resp_etag != etag)
+                                or (not etag and lastmod and resp_lastmod
+                                    and resp_lastmod != lastmod))
+                            if validator_changed:
+                                raise Exception("源文件已变化，需要重新下载")
                             cr = r.headers.get("Content-Range") or ""
                             m = re.match(r"bytes\s+(\d+)-", cr)
                             if m and int(m.group(1)) != cur:
@@ -5803,28 +6489,47 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
                             empty_streak += 1
                         else:
                             empty_streak = 0
+                        if "源文件已变化" in str(e) or "范围不匹配" in str(e):
+                            fatal[0] = True
+                            raise
                         if empty_streak >= 4 or attempts >= 8:
                             raise
                         time.sleep(min(0.5 * attempts, 3))
         except Exception as e:
             if stop.is_set():
                 return
-            if _fatal_transfer_error(e):
+            if _fatal_transfer_error(e) or "源文件已变化" in str(e) \
+                    or "范围不匹配" in str(e):
                 fatal[0] = True
             stop.set()
             errors.append(e)
 
+    if initial_done > 0 and on_progress:
+        try:
+            on_progress(initial_done, total)
+        except Exception:
+            pass
     threads = [threading.Thread(target=worker, args=span, daemon=True) for span in spans]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
+    if stop.is_set() or errors:
+        if fatal[0]:
+            # 源站文件变化 / 取消：清掉分段元数据，让单连接从 0 开始且不误用旧校验器
+            if not abort_flags.get(tid) and not cancel_flags.get(tid):
+                for p in part_paths:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                _clear_multi_meta(dest)
+                if not _fatal_transfer_error(errors[0]):
+                    return False
+            raise errors[0]
+        return False
     try:
-        if stop.is_set() or errors:
-            if fatal[0]:
-                raise errors[0]
-            return False
         try:
             with open(dest, "wb") as out:
                 for p in part_paths:
@@ -5849,6 +6554,7 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
                 os.remove(p)
             except OSError:
                 pass
+        _clear_multi_meta(dest)
 
 
 def _unique_file(path):
@@ -5881,6 +6587,7 @@ def start_record(url, title="直播录制", format_id="", seconds=0):
                       "source": "record", "nameTemplate": "",
                       "needsMerge": False, "audioOnly": False,
                       "recordSeconds": max(0, int(seconds or 0)),
+                      "priority": 0,
                       "_worker": token}
         cancel_flags[tid] = False
         pause_flags[tid] = False
@@ -6612,7 +7319,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         return dest
 
     def do_download():
-        if not _take_download_slot(tid):
+        lease = object()
+        if not _take_download_slot(tid, lease):
             # 排队期间被取消 / 删除：不会有下载主体再去跑 finally，
             # 状态容器必须在这里回收，否则取消标记会一直留在字典里。
             with task_lock:
@@ -6626,6 +7334,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     last_activity.pop(tid, None)
             return
         auto_retry_delay = 0.0
+        _pre_merge_duration = [0.0, False]
         tmpdir = tempfile.mkdtemp()
         try:
             if format_id.startswith(IMG_PREFIX):
@@ -6695,6 +7404,15 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
 
                 if merge and not is_hls:
                     wait_if_paused()
+                    # 合并前先记录画面轨时长，供合并后时长校验使用
+                    if fpath:
+                        try:
+                            pre_dur = float(_media_duration_seconds(fpath) or 0)
+                            if pre_dur > 0:
+                                _pre_merge_duration[0] = pre_dur
+                                _set_task(tid, expectedDuration=pre_dur)
+                        except Exception:
+                            pass
                     # 单独补一条音轨，再用系统 muxer 合成带声音的 mp4
                     audio_dir = os.path.join(tmpdir, "audio")
                     os.makedirs(audio_dir, exist_ok=True)
@@ -6710,6 +7428,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                         _set_task(tid, progress=95, speed="合并音视频…")
                         if _merge_av(fpath, apath, merged) and os.path.getsize(merged) > 0:
                             fpath = merged
+                            _pre_merge_duration[1] = True
+                            _set_task(tid, mergeOccurred=True)
                         else:
                             _set_task(tid, progress=97, speed="合并失败，保留画面轨")
                 if not fpath:
@@ -6789,9 +7509,44 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     _set_task(tid, status="error", error="已取消", speed="")
                 return
             out_size = _output_disk_size(out_abs)
+            validation = {"status": "skipped", "note": ""}
+            try:
+                settings = _sync_queue_settings()
+            except Exception:
+                settings = {}
+            if _queue_bool(settings.get("validateMerge"), False) \
+                    and out_kind == "file" and str(out_rel).lower().endswith(".mp4"):
+                task_pre = tasks.get(tid) or {}
+                expected = 0.0
+                try:
+                    expected = float(task_pre.get("expectedDuration") or 0)
+                    if expected <= 0 and _pre_merge_duration[0] > 0:
+                        expected = float(_pre_merge_duration[0])
+                except Exception:
+                    expected = 0.0
+                validation = _validate_merged_output(
+                    out_abs, expected,
+                    merged=bool(task_pre.get("needsMerge") or task_pre.get("mergeOccurred")
+                                or _pre_merge_duration[1]))
+                if validation["status"] == "suspect":
+                    err_msg = validation["note"] or "合并后文件校验未通过"
+                    failure = _classify_download_failure(Exception(err_msg))
+                    _set_task(tid, status="error", error=err_msg, speed="",
+                              downloaded=out_size, total=out_size,
+                              filename=out_rel, outputKind=out_kind, outputFiles=out_files,
+                              validationStatus="suspect", validationNote=err_msg,
+                              failureKind=failure["kind"],
+                              failureTitle=failure["title"],
+                              failureAction=failure["action"])
+                    _save_tasks(True)
+                    return
             _set_task(tid, status="done", progress=100,
                       total=out_size, downloaded=out_size, speed="",
-                      filename=out_rel, outputKind=out_kind, outputFiles=out_files)
+                      filename=out_rel, outputKind=out_kind, outputFiles=out_files,
+                      validationStatus=validation.get("status", "skipped"),
+                      validationNote=validation.get("note", ""),
+                      error="", failureKind="", failureTitle="", failureAction="",
+                      nextRetryAt=0, retryWaiting=False)
             if out_kind == "directory":
                 count = len(out_files)
                 _set_task(tid, postNotes="已按章节拆分为 %d 个文件（目录：%s）" % (count, out_rel))
@@ -6810,15 +7565,29 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 t = tasks.get(tid)
                 if t is not None and t.get("status") == "error" \
                         and t.get("error") == "网络长时间无响应，请重试":
+                    failure = _classify_download_failure(Exception(t.get("error") or ""))
                     t["speed"] = ""
+                    t["failureKind"] = failure["kind"]
+                    t["failureTitle"] = failure["title"]
+                    t["failureAction"] = failure["action"]
+                    t["nextRetryAt"] = 0
+                    t["retryWaiting"] = False
                 elif t is not None and t.get("status") != "error" \
                         and not cancel_flags.get(tid) and not abort_flags.get(tid):
                     tries = int(t.get("_autoRetries") or 0)
+                    failure = _classify_download_failure(e)
                     if tries < _AUTO_RETRY_MAX and _is_transient_download_error(e) \
                             and t.get("source") != "record":
                         delay = _AUTO_RETRY_DELAYS[min(tries, len(_AUTO_RETRY_DELAYS) - 1)]
                         t["_autoRetries"] = tries + 1
                         t["error"] = ""
+                        t["retryCount"] = tries + 1
+                        t["retryMax"] = _AUTO_RETRY_MAX
+                        t["retryWaiting"] = True
+                        t["nextRetryAt"] = int((time.time() + delay) * 1000)
+                        t["failureKind"] = failure["kind"]
+                        t["failureTitle"] = failure["title"]
+                        t["failureAction"] = failure["action"]
                         t["speed"] = "网络波动，%d 秒后自动重试（%d/%d）…" % (
                             int(delay), tries + 1, _AUTO_RETRY_MAX)
                         if not pause_flags.get(tid) and t.get("status") != "paused":
@@ -6829,12 +7598,21 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                         t["status"] = "error"
                         t["error"] = str(e)[:200]
                         t["speed"] = ""
+                        t["failureKind"] = failure["kind"]
+                        t["failureTitle"] = failure["title"]
+                        t["failureAction"] = failure["action"]
+                        t["nextRetryAt"] = 0
+                        t["retryWaiting"] = False
+                        t["retryCount"] = tries
+                        t["retryMax"] = _AUTO_RETRY_MAX
                 elif t is not None:
                     # 已取消 / 看门狗已写错误：只清掉旧速度，不覆盖更准确的状态
                     t["speed"] = ""
+                    t["nextRetryAt"] = 0
+                    t["retryWaiting"] = False
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
-            _download_slots.release()
+            _release_download_slot(lease)
             should_retry = False
             with task_lock:
                 t = tasks.get(tid)
@@ -6892,7 +7670,8 @@ def _auto_retry_later(tid, expected_token, delay, url, format_id, title, needs_m
                         and t.get("status") != "paused":
                     new_token = object()
                     t.update(_worker=new_token, status="running", progress=0,
-                             speed="", error="", total=0, downloaded=0)
+                             speed="", error="", total=0, downloaded=0,
+                             nextRetryAt=0, retryWaiting=False)
                     pause_conds.setdefault(tid, threading.Condition())
                     last_activity[tid] = time.time()
                     _write_tasks(_task_snapshot_locked(), True)
@@ -6918,14 +7697,15 @@ def _auto_retry_later(tid, expected_token, delay, url, format_id, title, needs_m
 
 
 def retry_task(task_id):
-    """网络失败后原地重试：沿用原 taskId，URL / 清晰度参数在创建任务时就已保存。"""
+    """原地重试失败任务；自动重试倒计时中也可立即跳过等待立刻重试。"""
     try:
         tid = int(task_id)
         with task_lock:
             t = tasks.get(tid)
             if t is None:
                 return "ok"
-            if t.get("status") != "error" or t.get("error") == "已取消":
+            waiting = bool(t.get("retryWaiting"))
+            if not waiting and (t.get("status") != "error" or t.get("error") == "已取消"):
                 return "ok"
             url = t.get("url") or ""
             format_id = t.get("formatId") or ""
@@ -6937,7 +7717,9 @@ def retry_task(task_id):
             worker_token = object()
             t.update(status="running", progress=0, speed="", filename="", error="",
                      total=0, downloaded=0, _autoRetries=0, _worker=worker_token,
-                     outputKind="", outputFiles=[])
+                     outputKind="", outputFiles=[], nextRetryAt=0, retryWaiting=False,
+                     retryCount=0, failureKind="", failureTitle="", failureAction="",
+                     validationStatus="", validationNote="")
             cancel_flags[tid] = False
             pause_flags[tid] = False
             pause_conds[tid] = threading.Condition()
@@ -6948,12 +7730,56 @@ def retry_task(task_id):
     return "ok"
 
 
+def retry_failed_tasks(include_cancelled=False):
+    """批量重试失败任务（不含已取消，除非显式要求）；返回实际触发数量。"""
+    targets = []
+    with task_lock:
+        for tid, t in tasks.items():
+            if t.get("status") != "error":
+                continue
+            if not include_cancelled and t.get("error") == "已取消":
+                continue
+            targets.append(tid)
+    count = 0
+    for tid in targets:
+        before = _task_error_state(tid)
+        retry_task(tid)
+        if before != _task_error_state(tid) or _task_is_active(tid):
+            count += 1
+    return json.dumps({"retried": count}, ensure_ascii=False)
+
+
+def accept_task_validation(task_id):
+    """合并校验结果被用户人工确认：把 suspect 失败任务标记为已完成并保留文件。"""
+    try:
+        tid = int(task_id)
+    except Exception:
+        return "ok"
+    with task_lock:
+        t = tasks.get(tid)
+        if t is None:
+            return "ok"
+        err_text = str(t.get("error") or "")
+        if t.get("status") == "error" and (
+                t.get("validationStatus") == "suspect"
+                or "校验" in err_text or "合并" in err_text):
+            note = str(t.get("validationNote") or "")
+            accepted_note = (note + "（已人工确认保留）") if note else "已人工确认保留"
+            t.update(status="done", progress=100, speed="", error="",
+                     validationStatus="accepted", validationNote=accepted_note,
+                     failureKind="", failureTitle="", failureAction="",
+                     nextRetryAt=0, retryWaiting=False)
+            _write_tasks(_task_snapshot_locked(), True)
+    return "ok"
+
+
 def pause_task(task_id):
     try:
         tid = int(task_id)
         if not _task_alive(tid):
             return "ok"
         pause_flags[tid] = True
+        _notify_queue()
         with task_lock:
             if tasks[tid].get("status") == "running":
                 tasks[tid]["status"] = "paused"
@@ -6969,6 +7795,7 @@ def resume_task(task_id):
         tid = int(task_id)
         pause_flags[tid] = False
         _wake(tid)
+        _notify_queue()
         with task_lock:
             if tasks.get(tid, {}).get("status") == "paused":
                 tasks[tid]["status"] = "running"
@@ -6984,6 +7811,7 @@ def cancel_task(task_id):
         tid = int(task_id)
         cancel_flags[tid] = True
         _wake(tid)
+        _notify_queue()
         with task_lock:
             t = tasks.get(tid) or {}
             recording = t.get("source") == "record"
@@ -6993,7 +7821,7 @@ def cancel_task(task_id):
             # 否则队列会闪一下失败再跳成已完成。
             _set_task(tid, speed="正在保存录制…")
         else:
-            _set_task(tid, status="error", error="已取消")
+            _set_task(tid, status="error", error="已取消", speed="")
     except Exception:
         pass
     return "ok"
@@ -7005,6 +7833,7 @@ def delete_task(task_id):
         tid = int(task_id)
         cancel_flags[tid] = True
         _wake(tid)
+        _notify_queue()
         with task_lock:
             t = tasks.pop(tid, None)
             fn = (t or {}).get("filename", "")
@@ -7019,6 +7848,7 @@ def delete_task(task_id):
                 pause_flags.pop(tid, None)
                 pause_conds.pop(tid, None)
             _write_tasks(_task_snapshot_locked(), True)
+        _notify_queue()
         if fn or task_copy.get("outputFiles"):
             _remove_task_outputs(task_copy, get_download_dir())
         # 仍可能活跃任务的取消标记 / 暂停条件留给下载线程收尾时清理：
@@ -7094,8 +7924,20 @@ def get_tasks():
                 "endSec": t.get("endSec"),
                 "splitChapters": bool(t.get("splitChapters")),
                 "chapters": t.get("chapters") or [],
+                "priority": _normalize_priority(t.get("priority", 0)),
                 "outputKind": t.get("outputKind", "file"),
                 "outputFiles": t.get("outputFiles") or [],
+                # 失败分类 / 自动重试倒计时 / 合并校验：供队列界面显示与重试入口
+                "failureKind": t.get("failureKind", ""),
+                "failureTitle": t.get("failureTitle", ""),
+                "failureAction": t.get("failureAction", ""),
+                "retryWaiting": bool(t.get("retryWaiting")),
+                "retryCount": int(t.get("retryCount") or 0),
+                "retryMax": int(t.get("retryMax") or 0),
+                "nextRetryAt": int(t.get("nextRetryAt") or 0),
+                "validationStatus": t.get("validationStatus", ""),
+                "validationNote": t.get("validationNote", ""),
+                "mergeOccurred": bool(t.get("mergeOccurred")),
             })
     return json.dumps(result, ensure_ascii=False)
 
@@ -7560,6 +8402,7 @@ _SUBSCRIPTION_DEFAULT_INTERVAL = 360
 _SUBSCRIPTION_MAX_COUNT = 200
 _SUBSCRIPTION_MAX_SEEN = 500
 _SCHEDULE_MAX_PENDING = 200
+_AUTOMATION_HISTORY_MAX = 100
 _AUTOMATION_STATE_NAME = "vsp_automation.json"
 _AUTOMATION_LOCK_NAME = "vsp_automation.lock"
 
@@ -7736,24 +8579,27 @@ def _normalize_subscription_filters(entry, source=None, only_present=False):
         entry["maxPerRun"] = max(1, min(200, n if n > 0 else 50))
     if present("nameTemplate"):
         entry["nameTemplate"] = str(src.get("nameTemplate") or "").strip()[:200]
+    if present("notifyOnly"):
+        v = src.get("notifyOnly")
+        entry["notifyOnly"] = v if isinstance(v, bool) else _truthy(v)
     return entry
 
 
-def _subscription_item_allowed(sub, item):
-    """按订阅过滤条件判断一条合集条目是否应下载。"""
+def _subscription_item_filter_reason(sub, item):
+    """返回条目被过滤的原因；空字符串表示通过。"""
     if not isinstance(item, dict):
-        return False
+        return "invalid"
     if not isinstance(sub, dict):
-        return True
+        return ""
     title = str(item.get("title") or "")
     url = str(item.get("url") or "")
     hay = (title + " " + url).lower()
     include = _keyword_list(sub.get("includeKeywords"))
     if include and not any(k.lower() in hay for k in include):
-        return False
+        return "include"
     exclude = _keyword_list(sub.get("excludeKeywords"))
     if exclude and any(k.lower() in hay for k in exclude):
-        return False
+        return "exclude"
     try:
         duration = int(float(item.get("duration") or 0))
     except Exception:
@@ -7767,20 +8613,27 @@ def _subscription_item_allowed(sub, item):
     except Exception:
         max_sec = 0
     if min_sec > 0 and duration < min_sec:
-        return False
+        return "min_duration"
     if max_sec > 0 and duration > max_sec:
-        return False
+        return "max_duration"
     if _truthy(sub.get("skipShorts")):
         low_title = title.lower()
         if ("/shorts/" in url.lower() or "#shorts" in low_title
                 or re.search(r"(^|[\s#])shorts($|[\s#])", low_title)):
-            return False
+            return "shorts"
     if _truthy(sub.get("skipLiveReplay")):
         if item.get("liveReplay"):
-            return False
+            return "live_replay"
         if any(k in hay for k in ("直播回放", "直播录像", "live replay", "live_replay", "/replay/")):
-            return False
-    return True
+            return "live_replay"
+    return ""
+
+
+def _subscription_item_allowed(sub, item):
+    """按订阅过滤条件判断一条合集条目是否应下载。"""
+    if not isinstance(sub, dict):
+        return isinstance(item, dict)
+    return not _subscription_item_filter_reason(sub, item)
 
 
 def _normalize_subscription(entry):
@@ -7856,8 +8709,95 @@ def _normalize_job(entry):
     e["source"] = str(e.get("source") or "").strip()[:100]
     e["subscriptionId"] = str(e.get("subscriptionId") or "").strip()
     e["scheduleId"] = str(e.get("scheduleId") or "").strip()
+    e["notifyOnly"] = _truthy(e.get("notifyOnly"))
+    e["retryOf"] = str(e.get("retryOf") or "").strip()[:80]
     e["createdAt"] = _as_int(e.get("createdAt"), 0)
     return e
+
+
+def _normalize_history_entry(entry):
+    if not isinstance(entry, dict):
+        return None
+    e = dict(entry)
+    typ = str(e.get("type") or "subscription").strip().lower()
+    e["runId"] = str(e.get("runId") or "").strip() or _new_short_id()
+    e["at"] = max(0, _as_int(e.get("at"), 0))
+    e["type"] = "schedule" if typ == "schedule" else "subscription"
+    e["sourceId"] = str(e.get("sourceId") or "").strip()[:80]
+    e["url"] = str(e.get("url") or "").strip()[:2048]
+    e["title"] = str(e.get("title") or "").strip()[:200]
+    e["status"] = str(e.get("status") or "").strip()[:40]
+    e["error"] = str(e.get("error") or "").strip()[:300]
+    for key in ("added", "skipped", "filtered", "failed"):
+        e[key] = max(0, _as_int(e.get(key), 0))
+    e["jobId"] = str(e.get("jobId") or "").strip()[:80]
+    raw_ids = e.get("jobIds")
+    job_ids = []
+    if isinstance(raw_ids, list):
+        for jid in raw_ids[:200]:
+            s = str(jid or "").strip()
+            if s:
+                job_ids.append(s)
+    e["jobIds"] = job_ids
+    e["trigger"] = "manual" if str(e.get("trigger") or "").strip().lower() == "manual" else "auto"
+    filtered_items = []
+    raw_filtered = e.get("filteredItems")
+    if isinstance(raw_filtered, list):
+        for it in raw_filtered[:30]:
+            if not isinstance(it, dict):
+                continue
+            filtered_items.append({
+                "title": str(it.get("title") or "")[:200],
+                "url": str(it.get("url") or "")[:2048],
+                "reason": str(it.get("reason") or "")[:40],
+            })
+    e["filteredItems"] = filtered_items
+    failed_jobs = []
+    raw_failed = e.get("failedJobs")
+    if isinstance(raw_failed, list):
+        for it in raw_failed[:50]:
+            if not isinstance(it, dict):
+                continue
+            url = str(it.get("url") or "").strip()[:2048]
+            if not url:
+                continue
+            failed_jobs.append({
+                "jobId": str(it.get("jobId") or "")[:80],
+                "url": url,
+                "formatId": str(it.get("formatId") or "best")[:100] or "best",
+                "title": str(it.get("title") or "")[:200],
+                "saveDir": str(it.get("saveDir") or "")[:512],
+                "source": str(it.get("source") or "")[:100],
+                "subscriptionId": str(it.get("subscriptionId") or "")[:80],
+                "scheduleId": str(it.get("scheduleId") or "")[:80],
+                "notifyOnly": _truthy(it.get("notifyOnly")),
+                "error": str(it.get("error") or "")[:300],
+            })
+    e["failedJobs"] = failed_jobs
+    return e
+
+
+def _history_entry_from_result(result, now, manual=False):
+    if not isinstance(result, dict):
+        return None
+    return _normalize_history_entry({
+        "runId": _new_short_id(),
+        "at": now,
+        "type": result.get("type"),
+        "sourceId": result.get("id"),
+        "url": result.get("url"),
+        "title": result.get("title"),
+        "status": result.get("status"),
+        "error": result.get("error"),
+        "added": result.get("added"),
+        "skipped": result.get("skipped"),
+        "filtered": result.get("filtered"),
+        "failed": result.get("failed"),
+        "jobId": result.get("jobId"),
+        "jobIds": result.get("jobIds"),
+        "filteredItems": result.get("filteredItems"),
+        "trigger": "manual" if manual else "auto",
+    })
 
 
 def _load_automation_state():
@@ -7871,10 +8811,12 @@ def _load_automation_state():
                 raw = data
     except Exception:
         raw = {}
-    state = {"version": 1, "subscriptions": [], "schedules": [], "jobs": []}
+    state = {"version": 1, "subscriptions": [], "schedules": [], "jobs": [],
+             "history": []}
     for key, normalizer in (("subscriptions", _normalize_subscription),
                             ("schedules", _normalize_schedule),
-                            ("jobs", _normalize_job)):
+                            ("jobs", _normalize_job),
+                            ("history", _normalize_history_entry)):
         items = raw.get(key)
         if not isinstance(items, list):
             continue
@@ -7882,10 +8824,14 @@ def _load_automation_state():
             norm = normalizer(item)
             if norm is not None:
                 state[key].append(norm)
+        if key == "history":
+            state[key] = state[key][-_AUTOMATION_HISTORY_MAX:]
     return state
 
 
 def _save_automation_state(state):
+    if isinstance(state, dict) and isinstance(state.get("history"), list):
+        state["history"] = state["history"][-_AUTOMATION_HISTORY_MAX:]
     path = _automation_state_file()
     parent = os.path.dirname(path)
     if parent:
@@ -7894,6 +8840,8 @@ def _save_automation_state(state):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
             f.flush()
             try:
                 os.fsync(f.fileno())
@@ -8532,6 +9480,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
     added = skipped = failed = filtered = 0
     newly_seen = []
     new_jobs = []
+    filtered_items = []
     seen = {str(u).strip().lower() for u in (sub.get("seenUrls") or []) if str(u).strip()}
     try:
         max_per_run = int(sub.get("maxPerRun") or 50)
@@ -8547,8 +9496,15 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
             u = str(item.get("url") or "").strip()
             if not _is_http_url(u):
                 continue
-            if not _subscription_item_allowed(sub, item):
+            reason = _subscription_item_filter_reason(sub, item)
+            if reason:
                 filtered += 1
+                if len(filtered_items) < 20:
+                    filtered_items.append({
+                        "title": str(item.get("title") or "")[:200],
+                        "url": u[:2048],
+                        "reason": reason,
+                    })
                 continue
             ul = u.lower()
             if ul in seen:
@@ -8574,6 +9530,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
                 "scheduleId": "",
                 "nameTemplate": str(sub.get("nameTemplate") or ""),
                 "uploader": str(sub.get("title") or ""),
+                "notifyOnly": bool(sub.get("notifyOnly")),
                 "createdAt": now,
             }
             new_jobs.append(job)
@@ -8595,6 +9552,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
         "failed": failed,
         "error": error,
         "jobIds": job_ids,
+        "filteredItems": filtered_items,
     }
     return {
         "id": str(sub.get("id") or ""),
@@ -8653,8 +9611,9 @@ def _process_schedule_snapshot(sched, now, default_dir, active):
 
 
 def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
-                     fetch_playlist=None):
-    """处理到期的订阅与定时下载，返回 {"jobs": 待宿主入队的 job, "results": 本轮结果}。"""
+                     fetch_playlist=None, dry_run=False):
+    """处理到期的订阅与定时下载，返回 {"jobs": 待宿主入队的 job, "results": 本轮结果}。
+    dry_run=True 时只预演，不写入 seenUrls / nextRunAt / jobs / history。"""
     now = _as_int(now_ms, 0) or _now_ms()
     default_dir = str(default_dir or "").strip()
     force_sub_id = str(force_sub_id or "").strip()
@@ -8695,7 +9654,11 @@ def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
         with _AutomationFileLock():
             fresh = _load_automation_state()
             jobs = fresh["jobs"]
-        return json.dumps({"jobs": jobs, "results": []}, ensure_ascii=False)
+        out = {"jobs": jobs, "results": []}
+        if dry_run:
+            out["dryRun"] = True
+            out["previewJobs"] = []
+        return json.dumps(out, ensure_ascii=False)
 
     sub_updates = []
     for sub in due_subs:
@@ -8707,6 +9670,25 @@ def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
     for sched in due_schedules:
         upd = _process_schedule_snapshot(sched, now, default_dir, active)
         schedule_updates.append(upd)
+
+    if dry_run:
+        preview_results = []
+        preview_jobs = []
+        for item in sub_updates:
+            upd = item["update"]
+            preview_results.append(upd["result"])
+            preview_jobs.extend(upd["newJobs"])
+        for item in schedule_updates:
+            preview_results.append(item["result"])
+            if item.get("job"):
+                preview_jobs.append(item["job"])
+        with _AutomationFileLock():
+            fresh = _load_automation_state()
+            jobs = fresh["jobs"]
+        return json.dumps({
+            "jobs": jobs, "results": preview_results, "dryRun": True,
+            "previewJobs": preview_jobs,
+        }, ensure_ascii=False)
 
     applied_results = []
     with _AutomationFileLock():
@@ -8760,16 +9742,229 @@ def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
                 jobs_by_id[job["jobId"]] = job
             applied_results.append(item["result"])
             changed = True
+        if applied_results:
+            history = list(state.get("history") or [])
+            for result in applied_results:
+                entry = _history_entry_from_result(result, now, bool(force_sub_id))
+                if entry is not None:
+                    history.append(entry)
+            state["history"] = history[-_AUTOMATION_HISTORY_MAX:]
         if changed:
             _save_automation_state(state)
         jobs = state["jobs"]
     return json.dumps({"jobs": jobs, "results": applied_results}, ensure_ascii=False)
 
 
+def preview_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
+                     fetch_playlist=None):
+    """预演到期订阅 / 定时下载：返回将产生的 job 与结果，不改动任何持久状态。"""
+    return collect_due_jobs(active_json=active_json, default_dir=default_dir,
+                            force_sub_id=force_sub_id, now_ms=now_ms,
+                            fetch_playlist=fetch_playlist, dry_run=True)
+
+
+def get_automation_history(limit=50):
+    with _AutomationFileLock():
+        state = _load_automation_state()
+    try:
+        n = int(limit or 50)
+    except Exception:
+        n = 50
+    items = list(reversed(state.get("history") or []))
+    if n > 0:
+        items = items[:n]
+    return json.dumps(items, ensure_ascii=False)
+
+
+def remove_automation_history(run_id):
+    rid = str(run_id or "").strip()
+    if not rid:
+        return False
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        before = len(state.get("history") or [])
+        state["history"] = [h for h in (state.get("history") or [])
+                            if str(h.get("runId")) != rid]
+        removed = len(state["history"]) < before
+        if removed:
+            _save_automation_state(state)
+    return removed
+
+
+def clear_automation_history():
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        had = bool(state.get("history"))
+        state["history"] = []
+        if had:
+            _save_automation_state(state)
+    return True
+
+
 def list_pending_jobs():
     with _AutomationFileLock():
         state = _load_automation_state()
     return json.dumps(state["jobs"], ensure_ascii=False)
+
+
+def _record_job_failure_locked(state, job, error):
+    """把 ack 失败的 job 详情挂到对应历史记录，供历史详情查看和「仅重试失败」恢复。"""
+    jid = str(job.get("jobId") or "").strip()
+    if not jid:
+        return
+    failed_entry = {
+        "jobId": jid,
+        "url": str(job.get("url") or "").strip()[:2048],
+        "formatId": str(job.get("formatId") or "best").strip()[:100] or "best",
+        "title": str(job.get("title") or "").strip()[:200],
+        "saveDir": str(job.get("saveDir") or "").strip()[:512],
+        "source": str(job.get("source") or "").strip()[:100],
+        "subscriptionId": str(job.get("subscriptionId") or "").strip()[:80],
+        "scheduleId": str(job.get("scheduleId") or "").strip()[:80],
+        "notifyOnly": _truthy(job.get("notifyOnly")),
+        "error": str(error or "").strip()[:300],
+    }
+    if not failed_entry["url"]:
+        return
+    for entry in reversed(state.get("history") or []):
+        if not isinstance(entry, dict):
+            continue
+        ids = entry.get("jobIds") or []
+        if entry.get("jobId") == jid or (isinstance(ids, list) and jid in ids):
+            failed = list(entry.get("failedJobs") or [])
+            if not any(isinstance(x, dict) and x.get("jobId") == jid
+                       and x.get("url") == failed_entry["url"] for x in failed):
+                failed.append(failed_entry)
+            entry["failedJobs"] = failed[-50:]
+            entry["failed"] = max(_as_int(entry.get("failed"), 0), len(entry["failedJobs"]))
+            if entry.get("type") == "schedule":
+                entry["status"] = "error"
+            return
+
+
+def enqueue_jobs(jobs_json):
+    """把预演 / 外部生成的 job 直接写入待处理队列（用于预演取消勾选后再入队）。"""
+    try:
+        raw = json.loads(jobs_json) if isinstance(jobs_json, str) else jobs_json
+    except Exception:
+        raw = None
+    if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
+        raw = raw["jobs"]
+    elif isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return json.dumps({"added": 0, "jobs": [], "error": "任务列表格式不正确"},
+                          ensure_ascii=False)
+    added_jobs = []
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        existing_ids = {str(j.get("jobId") or "") for j in state["jobs"]}
+        existing_pairs = {(str(j.get("url") or ""), str(j.get("formatId") or "best"))
+                          for j in state["jobs"]}
+        now = _now_ms()
+        for item in raw[:200]:
+            if not isinstance(item, dict):
+                continue
+            job = _normalize_job(dict(item))
+            if job is None or not _is_http_url(job.get("url") or ""):
+                continue
+            pair = (job.get("url") or "", job.get("formatId") or "best")
+            if pair in existing_pairs:
+                continue
+            if job["jobId"] in existing_ids:
+                job["jobId"] = _new_short_id()
+            if not job.get("saveDir"):
+                try:
+                    job["saveDir"] = get_download_dir()
+                except Exception:
+                    job["saveDir"] = ""
+            if not job.get("createdAt"):
+                job["createdAt"] = now
+            state["jobs"].append(job)
+            existing_ids.add(job["jobId"])
+            existing_pairs.add(pair)
+            added_jobs.append(job)
+        if added_jobs:
+            _save_automation_state(state)
+    return json.dumps({"added": len(added_jobs), "jobs": added_jobs}, ensure_ascii=False)
+
+
+def retry_failed_automation_history(run_id):
+    """仅重试某次自动化记录中失败的 job，保留原历史并重新排入待处理队列。"""
+    rid = str(run_id or "").strip()
+    if not rid:
+        return json.dumps({"added": 0, "jobs": [], "error": "缺少运行记录编号"},
+                          ensure_ascii=False)
+    added_jobs = []
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        entry = next((h for h in state["history"] if str(h.get("runId")) == rid), None)
+        if entry is None:
+            return json.dumps({"added": 0, "jobs": [], "error": "记录不存在"},
+                              ensure_ascii=False)
+        failed = list(entry.get("failedJobs") or [])
+        if not failed:
+            return json.dumps({"added": 0, "jobs": [], "error": "该记录没有失败任务"},
+                              ensure_ascii=False)
+        existing_ids = {str(j.get("jobId") or "") for j in state["jobs"]}
+        existing_pairs = {(str(j.get("url") or ""), str(j.get("formatId") or "best"))
+                          for j in state["jobs"]}
+        now = _now_ms()
+        remaining_failed = []
+        requeued = 0
+        for item in failed:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not _is_http_url(url):
+                remaining_failed.append(item)
+                continue
+            fmt = str(item.get("formatId") or "best").strip() or "best"
+            if not _truthy(item.get("notifyOnly")) and (url, fmt) in existing_pairs:
+                existing = next((j for j in state["jobs"]
+                                 if j.get("url") == url and j.get("formatId") == fmt), None)
+                if existing is not None:
+                    existing["retryOf"] = str(item.get("jobId") or "")
+                    requeued += 1
+                    continue
+            job = _normalize_job({
+                "url": url,
+                "formatId": fmt,
+                "kind": "video",
+                "title": item.get("title") or "重试自动化任务",
+                "saveDir": item.get("saveDir") or "",
+                "source": item.get("source") or "retry",
+                "subscriptionId": item.get("subscriptionId") or "",
+                "scheduleId": item.get("scheduleId") or "",
+                "notifyOnly": item.get("notifyOnly"),
+                "retryOf": str(item.get("jobId") or ""),
+                "createdAt": now,
+            })
+            if job is None:
+                remaining_failed.append(item)
+                continue
+            if job["jobId"] in existing_ids:
+                job["jobId"] = _new_short_id()
+            if not job.get("saveDir"):
+                try:
+                    job["saveDir"] = get_download_dir()
+                except Exception:
+                    job["saveDir"] = ""
+            state["jobs"].append(job)
+            existing_ids.add(job["jobId"])
+            existing_pairs.add((url, fmt))
+            added_jobs.append(job)
+            requeued += 1
+        if requeued:
+            entry["failedJobs"] = remaining_failed
+            entry["retriedAt"] = now
+            entry["retryJobIds"] = [j["jobId"] for j in added_jobs]
+            if not remaining_failed:
+                entry["status"] = "retried"
+            _save_automation_state(state)
+    return json.dumps({"added": len(added_jobs), "requeued": requeued,
+                       "remainingFailed": len(remaining_failed),
+                       "jobs": added_jobs}, ensure_ascii=False)
 
 
 def ack_job(job_id, task_id="", status="done", error=""):
@@ -8785,12 +9980,15 @@ def ack_job(job_id, task_id="", status="done", error=""):
         if job is None:
             return json.dumps({"acked": False}, ensure_ascii=False)
         state["jobs"] = [j for j in state["jobs"] if j.get("jobId") != jid]
+        failed_ack = st in ("error", "failed", "fail", "cancelled", "canceled", "cancel")
+        if failed_ack:
+            _record_job_failure_locked(state, job, err or "下载失败")
         sched_id = str(job.get("scheduleId") or "").strip()
         if sched_id:
             sched = next((s for s in state["schedules"]
                           if str(s.get("id")) == sched_id), None)
             if sched is not None and sched.get("status") == "queued":
-                if st in ("error", "failed", "fail", "cancelled", "canceled", "cancel"):
+                if failed_ack:
                     sched["status"] = "error"
                     sched["taskId"] = ""
                     sched["error"] = err or "下载失败"
@@ -9326,6 +10524,8 @@ def set_ai_config(config):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
         try:
             os.chmod(path, 0o600)
@@ -9740,8 +10940,12 @@ def _ai_multipart(fields, file_field, filename, content_type, file_bytes):
 def _ai_transcribe_core(payload, tmpdir):
     cfg = _ai_read_config_raw()
     _ai_ready_or_raise(cfg)
+    request_id = _ai_normalize_request_id((payload or {}).get("requestId") or (payload or {}).get("request_id"))
+    _ai_check_cancel(request_id)
     source = _ai_resolve_media_source(payload, tmpdir)
+    _ai_check_cancel(request_id)
     audio_path = _ai_extract_audio_for_upload(source, tmpdir)
+    _ai_check_cancel(request_id)
     with open(audio_path, "rb") as f:
         audio_bytes = f.read()
     ext = os.path.splitext(audio_path)[1].lower()
@@ -9765,16 +10969,20 @@ def _ai_transcribe_core(payload, tmpdir):
     headers["Content-Type"] = ctype
     response_text = ""
     try:
+        _ai_check_cancel(request_id)
         raw, _ = _ai_http("POST", url, body=body, headers=headers, timeout=3600)
+        _ai_check_cancel(request_id)
         response_text = raw.decode("utf-8-sig", "replace")
     except _AiError as first_err:
         if first_err.status not in (400, 415, 422):
             raise
+        _ai_check_cancel(request_id)
         fields["response_format"] = "json"
         body, ctype = _ai_multipart(fields, "file",
                                     os.path.basename(audio_path), mime, audio_bytes)
         headers["Content-Type"] = ctype
         raw, _ = _ai_http("POST", url, body=body, headers=headers, timeout=3600)
+        _ai_check_cancel(request_id)
         response_text = raw.decode("utf-8-sig", "replace")
     cues = []
     stripped = response_text.strip()
@@ -9837,8 +11045,10 @@ def _ai_save_artifact(payload, content, suffix, default_stem=""):
             name += suffix
         path = _unique_fs_path(os.path.join(output_dir, name))
         out_dir = output_dir
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".%d.tmp" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(content)
+    os.replace(tmp, path)
     try:
         rel = os.path.relpath(path, out_dir).replace(os.sep, "/")
     except Exception:
@@ -9848,16 +11058,21 @@ def _ai_save_artifact(payload, content, suffix, default_stem=""):
 
 def _ai_transcribe_operation(payload, tmpdir):
     result = _ai_transcribe_core(payload, tmpdir)
+    request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
+    _ai_check_cancel(request_id)
     suffix = ".ai.srt"
     saved_path, saved_name = _ai_save_artifact(
         payload, result["srt"], suffix,
         default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
-    return {
+    out = {
         "ok": True, "action": "transcribe", "srt": result["srt"],
         "cues": len(result["cues"]), "language": result.get("language", ""),
         "model": result.get("model", ""), "savedPath": saved_path,
         "filename": saved_name,
     }
+    if request_id:
+        out["requestId"] = request_id
+    return out
 
 
 def _ai_read_subtitle_payload(payload, tmpdir=None):
@@ -9915,6 +11130,338 @@ def _extract_json_value(text, expected_type):
     return None
 
 
+_AI_CACHE_FILE = "vsp_ai_cache.json"
+_AI_CACHE_MAX = 64
+_ai_cache_lock = threading.Lock()
+_ai_cancel_lock = threading.Lock()
+_ai_cancelled = []
+_ai_active_ids = set()
+
+
+class _AiCancelled(_AiError):
+    pass
+
+
+def _ai_hash_text(text):
+    try:
+        return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+    except Exception:
+        return ""
+
+
+def _ai_cache_key(cfg, action, content, options=None):
+    payload = {
+        "action": str(action or ""),
+        "baseUrl": str((cfg or {}).get("baseUrl") or "").strip().rstrip("/").lower(),
+        "model": str((cfg or {}).get("chatModel") or "").strip(),
+        "content": _ai_hash_text(content),
+        "options": options or {},
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _ai_cache_path():
+    try:
+        return os.path.join(_internal_dir(), _AI_CACHE_FILE)
+    except Exception:
+        return ""
+
+
+def _ai_cache_load():
+    path = _ai_cache_path()
+    if not path:
+        return {}
+    try:
+        if not os.path.isfile(path):
+            return {}
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if isinstance(entries, dict):
+            return entries
+    except Exception:
+        pass
+    return {}
+
+
+def _ai_cache_save(entries):
+    path = _ai_cache_path()
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        if isinstance(entries, dict) and len(entries) > _AI_CACHE_MAX:
+            ordered = sorted(entries.items(), key=lambda kv: int(
+                (kv[1] or {}).get("createdAt") or 0))
+            entries = dict(ordered[-_AI_CACHE_MAX:])
+        tmp = path + ".%d.tmp" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "entries": entries}, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _ai_cache_get(key):
+    if not key:
+        return None
+    with _ai_cache_lock:
+        item = _ai_cache_load().get(key)
+        if isinstance(item, dict) and isinstance(item.get("result"), dict):
+            try:
+                return json.loads(json.dumps(item["result"], ensure_ascii=False))
+            except Exception:
+                return dict(item["result"])
+    return None
+
+
+def _ai_cache_put(key, result):
+    if not key or not isinstance(result, dict):
+        return
+    with _ai_cache_lock:
+        entries = _ai_cache_load()
+        entries[key] = {"createdAt": int(time.time() * 1000), "result": result}
+        _ai_cache_save(entries)
+
+
+def clear_ai_cache(entry_key=""):
+    """清空全部 AI 缓存（或只清指定缓存键）；同时清理分段断点。"""
+    target_key = str(entry_key or "").strip()
+    with _ai_cache_lock:
+        try:
+            path = _ai_cache_path()
+            if target_key:
+                entries = _ai_cache_load()
+                if target_key in entries:
+                    entries.pop(target_key, None)
+                    _ai_cache_save(entries)
+            elif path and os.path.isfile(path):
+                os.remove(path)
+        except Exception:
+            pass
+        if not target_key:
+            # 清缓存时一并清掉分段断点，避免残留半成品下次被误续传
+            try:
+                base = _internal_dir()
+                for name in os.listdir(base):
+                    if name.startswith("vsp_ai_cp_") and name.endswith(".json"):
+                        try:
+                            os.remove(os.path.join(base, name))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+    return True
+
+
+def clear_ai_cache_key(entry_key):
+    return clear_ai_cache(entry_key)
+
+
+def get_ai_cache_stats():
+    """AI 缓存统计：条目数、占用空间、每条摘要与创建时间。返回 JSON 字符串。"""
+    path = _ai_cache_path()
+    entries = _ai_cache_load()
+    items = []
+    total_bytes = 0
+    for key, item in entries.items():
+        if not isinstance(item, dict):
+            continue
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        raw = json.dumps(item, ensure_ascii=False)
+        size = len(raw.encode("utf-8"))
+        total_bytes += size
+        action = str(result.get("action") or "")
+        if not action:
+            if "summary" in result:
+                action = "summarize"
+            elif "srt" in result:
+                action = "translate"
+        summary = str(result.get("summary") or "")
+        if not summary and result.get("srt"):
+            summary = "%d 条字幕" % len(parse_subtitle_cues(str(result.get("srt") or "")))
+        items.append({
+            "key": str(key),
+            "action": action,
+            "summary": summary[:120],
+            "createdAt": _as_int(item.get("createdAt"), 0),
+            "bytes": size,
+        })
+    try:
+        file_bytes = os.path.getsize(path) if path and os.path.isfile(path) else 0
+    except Exception:
+        file_bytes = 0
+    items.sort(key=lambda x: x.get("createdAt") or 0, reverse=True)
+    return json.dumps({
+        "count": len(entries),
+        "bytes": file_bytes or total_bytes,
+        "entryBytes": total_bytes,
+        "maxEntries": _AI_CACHE_MAX,
+        "file": path or "",
+        "entries": items[:100],
+    }, ensure_ascii=False)
+
+
+_AI_PROGRESS = {}
+_AI_PROGRESS_LOCK = threading.Lock()
+
+
+def _ai_progress_update(request_id, phase="", current=0, total=0, message="",
+                        eta_seconds=None, active=True, **extra):
+    """记录 AI 任务进度，供界面轮询显示进度 / 预计剩余时间。"""
+    rid = _ai_normalize_request_id(request_id)
+    if not rid:
+        return
+    try:
+        cur = max(0, int(current or 0))
+        tot = max(0, int(total or 0))
+        pct = int(max(0, min(100, round(cur * 100.0 / tot)))) if tot else 0
+    except Exception:
+        cur, tot, pct = 0, 0, 0
+    data = {
+        "requestId": rid,
+        "active": bool(active),
+        "phase": str(phase or ""),
+        "current": cur,
+        "total": tot,
+        "percent": pct,
+        "message": str(message or ""),
+        "updatedAt": int(time.time() * 1000),
+    }
+    if eta_seconds is not None:
+        try:
+            data["etaSeconds"] = max(0, int(round(float(eta_seconds))))
+        except Exception:
+            pass
+    data.update(extra)
+    with _AI_PROGRESS_LOCK:
+        _AI_PROGRESS[rid] = data
+        if len(_AI_PROGRESS) > 64:
+            for old in sorted(_AI_PROGRESS, key=lambda k: _AI_PROGRESS[k].get("updatedAt") or 0)[:-64]:
+                _AI_PROGRESS.pop(old, None)
+
+
+def get_ai_progress(request_id=""):
+    """读取 AI 任务进度；不传 request_id 时返回最近更新的那条。"""
+    rid = _ai_normalize_request_id(request_id)
+    with _AI_PROGRESS_LOCK:
+        if rid:
+            item = _AI_PROGRESS.get(rid)
+        elif _AI_PROGRESS:
+            last_key = max(_AI_PROGRESS, key=lambda k: _AI_PROGRESS[k].get("updatedAt") or 0)
+            item = _AI_PROGRESS.get(last_key)
+        else:
+            item = None
+        if not item:
+            return json.dumps({}, ensure_ascii=False)
+        return json.dumps(dict(item), ensure_ascii=False)
+
+
+def _ai_checkpoint_path(key):
+    name = re.sub(r"[^0-9a-zA-Z_-]+", "", str(key or ""))[:40]
+    if not name:
+        return ""
+    try:
+        return os.path.join(_internal_dir(), "vsp_ai_cp_" + name + ".json")
+    except Exception:
+        return ""
+
+
+def _ai_checkpoint_load(key):
+    path = _ai_checkpoint_path(key)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and str(data.get("key") or "") == str(key):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def _ai_checkpoint_save(key, data):
+    path = _ai_checkpoint_path(key)
+    if not path or not isinstance(data, dict):
+        return
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        body = dict(data)
+        body["key"] = str(key)
+        body["updatedAt"] = int(time.time() * 1000)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(body, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _ai_checkpoint_clear(key):
+    path = _ai_checkpoint_path(key)
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+def _ai_normalize_request_id(value):
+    return str(value or "").strip()[:120]
+
+
+def _ai_begin_request(request_id):
+    rid = _ai_normalize_request_id(request_id)
+    if rid:
+        with _ai_cancel_lock:
+            _ai_active_ids.add(rid)
+    return rid
+
+
+def _ai_end_request(request_id):
+    rid = _ai_normalize_request_id(request_id)
+    if not rid:
+        return
+    with _ai_cancel_lock:
+        _ai_active_ids.discard(rid)
+        try:
+            _ai_cancelled.remove(rid)
+        except ValueError:
+            pass
+
+
+def cancel_ai_operation(request_id=""):
+    rid = _ai_normalize_request_id(request_id)
+    with _ai_cancel_lock:
+        targets = [rid] if rid else list(_ai_active_ids)
+        for target in targets:
+            if target and target not in _ai_cancelled:
+                _ai_cancelled.append(target)
+        if len(_ai_cancelled) > 128:
+            del _ai_cancelled[:len(_ai_cancelled) - 128]
+    return "ok"
+
+
+def _ai_check_cancel(request_id):
+    rid = _ai_normalize_request_id(request_id)
+    if not rid:
+        return
+    with _ai_cancel_lock:
+        cancelled = rid in _ai_cancelled
+    if cancelled:
+        raise _AiCancelled("已取消")
+
+
 def _language_label(code):
     c = str(code or "").strip().lower().replace("_", "-")
     mapping = {
@@ -9927,9 +11474,23 @@ def _language_label(code):
     return mapping.get(c, str(code or "简体中文").strip() or "简体中文")
 
 
+def _ai_bilingual_join(original, translated, order="original"):
+    orig = str(original or "").strip()
+    trans = str(translated or "").strip()
+    if not trans:
+        return orig
+    if str(order or "original").strip().lower() in (
+            "translation", "translation_first", "target", "target_first", "translated"):
+        return (trans + "\n" + orig).strip()
+    return (orig + "\n" + trans).strip()
+
+
 def _ai_translate_operation(payload, tmpdir=None):
+    payload = payload if isinstance(payload, dict) else {}
     cfg = _ai_read_config_raw()
     _ai_ready_or_raise(cfg)
+    request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
+    _ai_check_cancel(request_id)
     subtitle_text = _ai_read_subtitle_payload(payload, tmpdir)
     if not subtitle_text.strip():
         raise _AiError("请先提供需要翻译的字幕内容（SRT）")
@@ -9941,69 +11502,244 @@ def _ai_translate_operation(payload, tmpdir=None):
     target_label = _language_label(target)
     source_hint = str(payload.get("sourceLang") or "").strip()
     bilingual = _truthy(payload.get("bilingual"))
-    translated = []
+    raw_order = str(payload.get("bilingualOrder") or payload.get("bilingual_order")
+                    or "original").strip().lower()
+    bilingual_order = ("translation" if raw_order in (
+        "translation", "translation_first", "translation-first", "target",
+        "target_first", "target-first", "translated") else "original")
+    retry_failed_only = _truthy(payload.get("retryFailedOnly")
+                                or payload.get("retry_failed_only"))
+    force_regenerate = _truthy(payload.get("forceRegenerate")
+                               or payload.get("force_regenerate")
+                               or payload.get("noCache"))
+    safe_lang = re.sub(r"[^0-9A-Za-z_-]+", "", target) or "translated"
+    suffix = ".ai.bilingual.srt" if bilingual else (".ai.%s.srt" % safe_lang)
+    default_stem = os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0]
+    cache_key = _ai_cache_key(cfg, "translate", subtitle_text, {
+        "target": target,
+        "sourceHint": source_hint,
+        "bilingual": bilingual,
+        "bilingualOrder": bilingual_order,
+    })
+    if force_regenerate:
+        clear_ai_cache(cache_key)
+        _ai_checkpoint_clear(cache_key)
+        retry_failed_only = False
+    cached = None if force_regenerate else _ai_cache_get(cache_key)
+    if cached and cached.get("srt"):
+        srt = cached["srt"]
+        saved_path, saved_name = _ai_save_artifact(payload, srt, suffix,
+                                                   default_stem=default_stem)
+        result = {
+            "ok": True, "action": "translate", "srt": srt,
+            "cues": int(cached.get("cues") or len(cues)),
+            "targetLang": target, "targetLabel": target_label,
+            "bilingual": bilingual, "bilingualOrder": bilingual_order,
+            "savedPath": saved_path, "filename": saved_name, "cached": True,
+        }
+        if request_id:
+            result["requestId"] = request_id
+        _ai_progress_update(request_id, "translate", len(cues), len(cues),
+                            "翻译完成（命中缓存）", eta_seconds=0, active=False)
+        return result
+
+    checkpoint = _ai_checkpoint_load(cache_key)
+    translations = {}
+    if checkpoint and checkpoint.get("action") == "translate":
+        raw_map = checkpoint.get("translations")
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                try:
+                    idx = int(k)
+                except Exception:
+                    continue
+                if 0 <= idx < len(cues):
+                    translations[idx] = str(v if v is not None else "")
+    elif retry_failed_only:
+        result = {
+            "ok": False, "action": "translate",
+            "error": "没有可重试的失败分段，请重新开始翻译",
+            "retryFailedOnly": True, "resumable": False,
+        }
+        if request_id:
+            result["requestId"] = request_id
+        return result
+
+    total_cues = len(cues)
     batch_size = 28
+    total_batches = (total_cues + batch_size - 1) // batch_size
     system_prompt = (
         "你是专业字幕翻译。请把用户提供的字幕条目翻译成%s（%s）。"
         "保持口语自然、忠实原意；只输出 JSON 数组，格式为 "
         "[{\"i\": 条目编号, \"text\": \"译文\"}]，不能遗漏或增加条目，不要输出解释。" %
         (target_label, target))
-    for offset in range(0, len(cues), batch_size):
-        chunk = cues[offset:offset + batch_size]
-        items = [{"i": offset + i, "text": cue["text"]}
-                 for i, cue in enumerate(chunk)]
+    started_at = time.time()
+    attempted_batches = 0
+    batch_errors = {}
+    for batch_idx, offset in enumerate(range(0, total_cues, batch_size)):
+        idxs = list(range(offset, min(offset + batch_size, total_cues)))
+        missing = [i for i in idxs if i not in translations]
+        if not missing:
+            continue
+        _ai_check_cancel(request_id)
+        done_cues = sum(1 for i in range(total_cues) if i in translations)
+        if attempted_batches > 0:
+            elapsed = max(0.001, time.time() - started_at)
+            eta = elapsed / attempted_batches * max(0, total_batches - batch_idx)
+        else:
+            eta = 0
+        _ai_progress_update(
+            request_id, "translate", done_cues, total_cues,
+            "正在翻译第 %d/%d 批（%d/%d 条）" % (
+                batch_idx + 1, total_batches, done_cues, total_cues),
+            eta_seconds=eta, batch=batch_idx + 1, totalBatches=total_batches)
+        items = [{"i": i, "text": cues[i]["text"]} for i in missing]
         user_prompt = json.dumps(items, ensure_ascii=False)
         if source_hint:
             user_prompt = "源语言：%s\n%s" % (source_hint, user_prompt)
-        reply = _ai_chat(cfg, [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ], temperature=0.1, timeout=240)
-        parsed = _extract_json_value(reply, list)
-        batch_map = {}
-        if isinstance(parsed, list):
-            for pos, item in enumerate(parsed):
-                if isinstance(item, dict):
-                    idx = item.get("i", item.get("id", item.get("index", pos)))
-                    txt = item.get("text", item.get("translation", item.get("t")))
-                    try:
-                        idx = int(idx)
-                    except Exception:
-                        idx = offset + pos
-                    if txt is not None:
-                        batch_map[idx] = str(txt).strip()
-                elif isinstance(item, str):
-                    batch_map[offset + pos] = item.strip()
-        if not batch_map:
-            # 兼容模型逐行返回：只取非空行
-            raw_lines = [ln.strip() for ln in _strip_code_fence(reply).splitlines() if ln.strip()]
-            for pos, ln in enumerate(raw_lines[:len(chunk)]):
-                ln = re.sub(r"^\s*\d+\s*[\.\):：\-]\s*", "", ln)
-                batch_map[offset + pos] = ln
-        if not batch_map:
-            raise _AiError("AI 翻译结果格式不正确，请重试")
-        for i, cue in enumerate(chunk):
-            idx = offset + i
-            trans = batch_map.get(idx)
-            if trans is None:
-                trans = next((batch_map[k] for k in range(offset, offset + len(chunk)) if k in batch_map), "")
-            trans = str(trans or "").strip()
-            if bilingual:
-                text_value = (cue["text"] + "\n" + trans).strip()
+        try:
+            reply = _ai_chat(cfg, [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ], temperature=0.1, timeout=240)
+            _ai_check_cancel(request_id)
+            parsed = _extract_json_value(reply, list)
+            batch_map = {}
+            if isinstance(parsed, list):
+                for pos, item in enumerate(parsed):
+                    if isinstance(item, dict):
+                        idx = item.get("i", item.get("id", item.get("index", pos)))
+                        txt = item.get("text", item.get("translation", item.get("t")))
+                        try:
+                            idx = int(idx)
+                        except Exception:
+                            idx = offset + pos
+                        if txt is not None:
+                            batch_map[idx] = str(txt).strip()
+                    elif isinstance(item, str):
+                        batch_map[offset + pos] = item.strip()
+            if not batch_map:
+                # 兼容模型逐行返回：只取非空行
+                raw_lines = [ln.strip() for ln in _strip_code_fence(reply).splitlines()
+                             if ln.strip()]
+                for pos, ln in enumerate(raw_lines[:len(missing)]):
+                    ln = re.sub(r"^\s*\d+\s*[\.\):：\-]\s*", "", ln)
+                    batch_map[idxs[pos]] = ln
+            if not batch_map:
+                raise _AiError("AI 翻译结果格式不正确，请重试")
+            batch_values = {}
+            for pos, i in enumerate(missing):
+                trans = batch_map.get(i)
+                if trans is None:
+                    trans = batch_map.get(pos, batch_map.get(offset + pos))
+                batch_values[i] = str(trans or "").strip()
+            available = next((v for v in batch_values.values() if v), "")
+            for i in missing:
+                translations[i] = batch_values.get(i) or available or ""
+            attempted_batches += 1
+            batch_errors.pop(batch_idx, None)
+            _ai_checkpoint_save(cache_key, {
+                "action": "translate",
+                "translations": {str(k): v for k, v in sorted(translations.items())},
+                "failed": [], "totalCues": total_cues,
+            })
+        except _AiCancelled:
+            _ai_checkpoint_clear(cache_key)
+            raise
+        except Exception as exc:
+            attempted_batches += 1
+            batch_errors[batch_idx] = {
+                "batch": batch_idx + 1,
+                "startCue": idxs[0],
+                "endCue": idxs[-1],
+                "start": cues[idxs[0]]["start"],
+                "end": cues[idxs[-1]]["end"],
+                "error": str(exc)[:200],
+            }
+
+    failed_list = []
+    for batch_idx, offset in enumerate(range(0, total_cues, batch_size)):
+        idxs = list(range(offset, min(offset + batch_size, total_cues)))
+        if any(i not in translations for i in idxs):
+            info = batch_errors.get(batch_idx) or {
+                "batch": batch_idx + 1,
+                "startCue": idxs[0], "endCue": idxs[-1],
+                "start": cues[idxs[0]]["start"], "end": cues[idxs[-1]]["end"],
+                "error": "未返回翻译结果",
+            }
+            failed_list.append(info)
+
+    if failed_list:
+        _ai_checkpoint_save(cache_key, {
+            "action": "translate",
+            "translations": {str(k): v for k, v in sorted(translations.items())},
+            "failed": failed_list, "totalCues": total_cues,
+        })
+        partial_cues = []
+        for i, cue in enumerate(cues):
+            if i in translations:
+                if bilingual:
+                    text_value = _ai_bilingual_join(cue["text"], translations[i], bilingual_order)
+                else:
+                    text_value = translations[i] or cue["text"]
             else:
-                text_value = trans or cue["text"]
-            translated.append({"start": cue["start"], "end": cue["end"], "text": text_value})
+                text_value = cue["text"]
+            partial_cues.append({"start": cue["start"], "end": cue["end"],
+                                 "text": text_value})
+        partial_srt = format_subtitle_cues(partial_cues)
+        completed_cues = sum(1 for i in range(total_cues) if i in translations)
+        completed_batches = max(0, total_batches - len(failed_list))
+        _ai_progress_update(
+            request_id, "translate", completed_cues, total_cues,
+            "部分分段翻译失败，可仅重试失败分段", eta_seconds=0, active=False,
+            failedBatches=len(failed_list))
+        result = {
+            "ok": False, "action": "translate",
+            "error": "翻译未完成：%d/%d 批失败（已完成 %d/%d 条）" % (
+                len(failed_list), total_batches, completed_cues, total_cues),
+            "partial": True, "resumable": True, "retryable": True,
+            "failedSegments": failed_list,
+            "totalSegments": total_cues, "completedSegments": completed_cues,
+            "totalBatches": total_batches, "completedBatches": completed_batches,
+            "partialSrt": partial_srt, "bilingual": bilingual,
+            "bilingualOrder": bilingual_order,
+            "targetLang": target, "targetLabel": target_label,
+            "retryFailedOnly": retry_failed_only,
+        }
+        if request_id:
+            result["requestId"] = request_id
+        return result
+
+    translated = []
+    for i, cue in enumerate(cues):
+        trans = translations.get(i, "")
+        if bilingual:
+            text_value = _ai_bilingual_join(cue["text"], trans, bilingual_order)
+        else:
+            text_value = trans or cue["text"]
+        translated.append({"start": cue["start"], "end": cue["end"], "text": text_value})
     srt = format_subtitle_cues(translated)
-    safe_lang = re.sub(r"[^0-9A-Za-z_-]+", "", target) or "translated"
-    suffix = ".ai.bilingual.srt" if bilingual else (".ai.%s.srt" % safe_lang)
-    saved_path, saved_name = _ai_save_artifact(
-        payload, srt, suffix,
-        default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
-    return {
+    _ai_cache_put(cache_key, {
+        "action": "translate", "srt": srt, "cues": len(translated),
+        "targetLang": target, "targetLabel": target_label,
+        "bilingual": bilingual, "bilingualOrder": bilingual_order,
+    })
+    _ai_checkpoint_clear(cache_key)
+    saved_path, saved_name = _ai_save_artifact(payload, srt, suffix,
+                                               default_stem=default_stem)
+    _ai_progress_update(request_id, "translate", total_cues, total_cues,
+                        "翻译完成", eta_seconds=0, active=False)
+    result = {
         "ok": True, "action": "translate", "srt": srt, "cues": len(translated),
         "targetLang": target, "targetLabel": target_label, "bilingual": bilingual,
+        "bilingualOrder": bilingual_order, "totalCues": total_cues,
+        "totalBatches": total_batches,
+        "totalSegments": total_cues, "completedSegments": total_cues,
         "savedPath": saved_path, "filename": saved_name,
     }
+    if request_id:
+        result["requestId"] = request_id
+    return result
 
 
 def _ai_subtitle_to_transcript(text):
@@ -10017,7 +11753,29 @@ def _ai_subtitle_to_transcript(text):
     return str(text or "").strip(), []
 
 
-def _ai_summary_markdown(result, title=""):
+def _ai_timestamp_href(seconds, source_url=""):
+    try:
+        sec = max(0, int(round(float(seconds or 0))))
+    except Exception:
+        sec = 0
+    src = str(source_url or "").strip()
+    if src:
+        try:
+            parsed = urllib.parse.urlsplit(src)
+            if parsed.scheme in ("http", "https"):
+                path = parsed.path or "/"
+                query = parsed.query
+                sep = "&" if query else "?"
+                # 片段链接在多数浏览器 / 播放器里可直接跳转到指定秒数
+                return "%s://%s%s%s%st=%ds" % (
+                    parsed.scheme, parsed.netloc, path,
+                    ("?" + query) if query else "", sep, sec)
+        except Exception:
+            pass
+    return "#t=%d" % sec
+
+
+def _ai_summary_markdown(result, title="", clickable=False, source_url=""):
     lines = []
     if title:
         lines.extend(["# " + title, ""])
@@ -10031,7 +11789,15 @@ def _ai_summary_markdown(result, title=""):
     if chapters:
         lines.extend(["## 章节", ""])
         for ch in chapters:
-            lines.append("- [%s] %s" % (_clock_label(ch.get("start") or 0), ch.get("title") or ""))
+            if not isinstance(ch, dict):
+                continue
+            start = ch.get("start") or 0
+            label = _clock_label(start)
+            name = str(ch.get("title") or "")
+            if clickable:
+                label = "[%s](%s)" % (label, _ai_timestamp_href(start, source_url))
+            lines.append("- [%s] %s" % (label, name) if not clickable
+                         else "- %s %s" % (label, name))
         lines.append("")
     tags = result.get("tags") or []
     if tags:
@@ -10039,52 +11805,185 @@ def _ai_summary_markdown(result, title=""):
     return "\n".join(lines).strip() + "\n"
 
 
-def _ai_summarize_operation(payload, tmpdir):
-    cfg = _ai_read_config_raw()
-    _ai_ready_or_raise(cfg)
-    text_source = ""
-    for key in ("transcript", "subtitle", "srt", "text"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            text_source = value
-            break
-    if not text_source:
-        text_source = _ai_read_subtitle_payload(payload, tmpdir)
-    if not text_source:
-        # 没给字幕时自动转写媒体（需要配置转写模型）
-        trans_result = _ai_transcribe_core(payload, tmpdir)
-        text_source = trans_result["srt"]
-    transcript, cues = _ai_subtitle_to_transcript(text_source)
-    if not transcript.strip():
-        raise _AiError("没有可用于摘要的字幕或文本内容")
-    language = str(payload.get("language") or "zh-CN").strip() or "zh-CN"
-    lang_label = _language_label(language)
-    trimmed = transcript
-    if len(trimmed) > 120000:
-        trimmed = trimmed[:120000] + "\n…（内容过长已截断）"
-    system_prompt = (
-        "你是视频内容分析助手。请根据带时间标记的字幕，用%s输出结构化内容。"
-        "只输出 JSON 对象，字段：summary（150-300 字摘要）、"
-        "keyPoints（3-8 条要点字符串数组）、"
-        "chapters（建议章节数组，每项 {\"start\": 起始秒数数字, \"title\": 标题}，最多 12 个）、"
-        "tags（3-8 个标签字符串数组）。不要输出 Markdown 代码块或额外解释。" % lang_label)
-    reply = _ai_chat(cfg, [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": trimmed},
-    ], temperature=0.25, timeout=300)
+def _ai_summary_text(result, title="", source_url=""):
+    """纯文本版摘要导出；时间戳保留为 [mm:ss]，源地址单独列在末尾。"""
+    lines = []
+    if title:
+        lines.extend([title, "=" * min(40, max(4, len(title) * 2)), ""])
+    summary = str(result.get("summary") or "").strip()
+    if summary:
+        lines.extend(["【摘要】", summary, ""])
+    points = result.get("keyPoints") or []
+    if points:
+        lines.append("【要点】")
+        for p in points:
+            lines.append("· " + str(p))
+        lines.append("")
+    chapters = result.get("chapters") or []
+    if chapters:
+        lines.append("【章节】")
+        for ch in chapters:
+            if not isinstance(ch, dict):
+                continue
+            lines.append("[%s] %s" % (
+                _clock_label(ch.get("start") or 0), str(ch.get("title") or "")))
+        lines.append("")
+    tags = result.get("tags") or []
+    if tags:
+        lines.extend(["【标签】", "、".join(str(t) for t in tags), ""])
+    src = str(source_url or "").strip()
+    if src:
+        lines.extend(["【来源】", src, ""])
+    return "\n".join(lines).strip() + "\n"
+
+
+def _ai_summary_formats(payload):
+    raw = str(payload.get("exportFormats") or payload.get("exportFormat")
+              or payload.get("format") or "").strip().lower()
+    if raw in ("md", "markdown"):
+        return ["md"]
+    if raw in ("txt", "text"):
+        return ["txt"]
+    if raw in ("both", "all", "md+txt", "md,txt"):
+        return ["md", "txt"]
+    return []
+
+
+def _ai_write_summary_files(payload, result, title, source_url="", clickable=None):
+    """按请求导出 Markdown / TXT 摘要，返回 [(format, abs_path, name)]。"""
+    if clickable is None:
+        clickable = _truthy(payload.get("clickableChapters")
+                            or payload.get("clickable_chapters"))
+    formats = _ai_summary_formats(payload)
+    out = []
+    default_stem = os.path.splitext(
+        os.path.basename(str(payload.get("path") or "")))[0]
+    if "md" in formats:
+        content = _ai_summary_markdown(result, title, clickable=bool(clickable),
+                                       source_url=source_url)
+        path, name = _ai_save_artifact(payload, content, ".ai.summary.md",
+                                       default_stem=default_stem)
+        if path:
+            out.append(("md", path, name, content))
+    if "txt" in formats:
+        content = _ai_summary_text(result, title, source_url=source_url)
+        txt_payload = dict(payload)
+        # outputPath 指向 md 时 TXT 必须另选文件名，避免互相覆盖
+        txt_payload.pop("outputPath", None)
+        path, name = _ai_save_artifact(txt_payload, content, ".ai.summary.txt",
+                                       default_stem=default_stem)
+        if path:
+            out.append(("txt", path, name, content))
+    return out
+
+
+def export_ai_summary(payload):
+    """导出摘要为 Markdown / TXT（可选可点击章节时间戳），返回 JSON 字符串。
+
+    参数可直接带 summary/keyPoints/chapters/tags/title/url，也可带 sourceUrl、
+    exportFormats（md/txt/both）、clickableChapters、outputDir/outputPath。
+    """
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload) if payload.strip() else {}
+        except Exception:
+            return json.dumps({"ok": False, "error": "导出参数不是有效 JSON"},
+                              ensure_ascii=False)
+    if not isinstance(payload, dict):
+        return json.dumps({"ok": False, "error": "导出参数格式不正确"}, ensure_ascii=False)
+    src = payload.get("result") if isinstance(payload.get("result"), dict) else payload
+    result = {
+        "summary": src.get("summary") or payload.get("summary") or "",
+        "keyPoints": src.get("keyPoints") or payload.get("keyPoints") or [],
+        "chapters": src.get("chapters") or payload.get("chapters") or [],
+        "tags": src.get("tags") or payload.get("tags") or [],
+    }
+    if not str(result["summary"]).strip() and not result.get("keyPoints") \
+            and not result.get("chapters"):
+        return json.dumps({"ok": False, "error": "没有可导出的摘要内容"}, ensure_ascii=False)
+    payload = dict(payload)
+    if "exportFormats" not in payload and "exportFormat" not in payload \
+            and "format" not in payload:
+        payload["exportFormats"] = "both"
+    if "save" not in payload:
+        payload["save"] = True
+    clickable = payload.get("clickableChapters")
+    if clickable is None:
+        clickable = payload.get("clickable_chapters")
+    if clickable is None:
+        clickable = True
+    payload["clickableChapters"] = _truthy(clickable)
+    # 导出默认目标：下载目录或 outputDir；未显式要求时不要把 md 写到 outputPath 之外
+    if not payload.get("outputDir") and not payload.get("outputPath") \
+            and not payload.get("saveDir"):
+        try:
+            payload["outputDir"] = get_download_dir()
+        except Exception:
+            pass
+    title = str(payload.get("title") or "").strip()
+    source_url = str(payload.get("sourceUrl") or payload.get("source_url")
+                     or payload.get("url") or "").strip()
+    files = _ai_write_summary_files(payload, result, title, source_url,
+                                    clickable=payload["clickableChapters"])
+    if not files:
+        return json.dumps({"ok": False, "error": "导出失败：无法写入文件"},
+                          ensure_ascii=False)
+    out_files = [{"format": fmt, "path": path, "name": name} for fmt, path, name, _ in files]
+    first_md = next((c for f, p, n, c in files if f == "md"), "")
+    first_txt = next((c for f, p, n, c in files if f == "txt"), "")
+    return json.dumps({
+        "ok": True,
+        "files": out_files,
+        "savedPath": files[0][1],
+        "filename": files[0][2],
+        "markdown": first_md,
+        "text": first_txt,
+        "clickableChapters": bool(payload.get("clickableChapters")),
+    }, ensure_ascii=False)
+
+
+def _ai_split_transcript(text, limit=90000):
+    raw = str(text or "")
+    if len(raw) <= limit:
+        return [raw] if raw.strip() else []
+    chunks = []
+    cur = []
+    cur_len = 0
+    for line in raw.splitlines(keepends=True):
+        while len(line) > limit:
+            if cur:
+                chunks.append("".join(cur))
+                cur = []
+                cur_len = 0
+            chunks.append(line[:limit])
+            line = line[limit:]
+        if cur and cur_len + len(line) > limit:
+            chunks.append("".join(cur))
+            cur = []
+            cur_len = 0
+        if line:
+            cur.append(line)
+            cur_len += len(line)
+    if cur:
+        chunks.append("".join(cur))
+    out = [c for c in chunks if c.strip()]
+    return out or [raw[:limit]]
+
+
+def _ai_parse_summary_reply(reply, cues, total_end):
     parsed = _extract_json_value(reply, dict)
     if isinstance(parsed, dict):
         summary = str(parsed.get("summary") or parsed.get("abstract") or "").strip()
         raw_points = parsed.get("keyPoints", parsed.get("key_points", parsed.get("points")))
         if isinstance(raw_points, str):
-            points = [ln.strip(" -•\t") for ln in raw_points.splitlines() if ln.strip(" -•\t")]
+            points = [ln.strip(" -•\t") for ln in raw_points.splitlines()
+                      if ln.strip(" -•\t")]
         elif isinstance(raw_points, list):
             points = [str(p).strip() for p in raw_points if str(p).strip()]
         else:
             points = []
         raw_chapters = parsed.get("chapters") if isinstance(parsed.get("chapters"), list) else []
         chapters = []
-        total_end = cues[-1]["end"] if cues else 0.0
         for ch in raw_chapters:
             if not isinstance(ch, dict):
                 continue
@@ -10100,26 +11999,387 @@ def _ai_summarize_operation(payload, tmpdir):
                 chapters.append({"start": round(start_val, 3), "title": title})
         chapters.sort(key=lambda c: c["start"])
         for i, ch in enumerate(chapters):
-            ch["end"] = round(chapters[i + 1]["start"] if i + 1 < len(chapters) else total_end, 3)
+            ch["end"] = round(chapters[i + 1]["start"]
+                              if i + 1 < len(chapters) else total_end, 3)
         raw_tags = parsed.get("tags")
-        tags = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
-        if not summary and reply.strip():
+        tags = ([str(t).strip() for t in raw_tags if str(t).strip()]
+                if isinstance(raw_tags, list) else [])
+        if not summary and str(reply or "").strip():
             summary = _strip_code_fence(reply).strip()
+        return {"summary": summary, "keyPoints": points,
+                "chapters": chapters, "tags": tags}
+    return {"summary": _strip_code_fence(reply).strip(),
+            "keyPoints": [], "chapters": [], "tags": []}
+
+
+def _ai_dedupe_strings(items, limit=8):
+    out = []
+    seen = set()
+    for item in items or []:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s[:300])
+        if limit > 0 and len(out) >= limit:
+            break
+    return out
+
+
+def _ai_merge_chapters(chapters, total_end):
+    clean = []
+    seen = set()
+    for ch in chapters or []:
+        if not isinstance(ch, dict):
+            continue
+        title = str(ch.get("title") or "").strip()[:120]
+        if not title:
+            continue
+        try:
+            start = max(0.0, float(ch.get("start") or 0))
+        except Exception:
+            start = 0.0
+        key = (round(start, 1), title.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append({"start": round(start, 3), "title": title})
+    clean.sort(key=lambda c: c["start"])
+    clean = clean[:12]
+    for i, ch in enumerate(clean):
+        ch["end"] = round(clean[i + 1]["start"] if i + 1 < len(clean) else total_end, 3)
+    return clean
+
+
+def _ai_summarize_operation(payload, tmpdir):
+    payload = payload if isinstance(payload, dict) else {}
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
+    _ai_check_cancel(request_id)
+    text_source = ""
+    for key in ("transcript", "subtitle", "srt", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            text_source = value
+            break
+    if not text_source:
+        text_source = _ai_read_subtitle_payload(payload, tmpdir)
+    if not text_source:
+        # 没给字幕时自动转写媒体（需要配置转写模型）
+        _ai_check_cancel(request_id)
+        trans_result = _ai_transcribe_core(payload, tmpdir)
+        text_source = trans_result["srt"]
+    transcript, cues = _ai_subtitle_to_transcript(text_source)
+    if not transcript.strip():
+        raise _AiError("没有可用于摘要的字幕或文本内容")
+    language = str(payload.get("language") or "zh-CN").strip() or "zh-CN"
+    lang_label = _language_label(language)
+    total_end = cues[-1]["end"] if cues else 0.0
+    title = str(payload.get("title") or "")
+    source_url = str(payload.get("sourceUrl") or payload.get("source_url")
+                     or payload.get("url") or "").strip()
+    clickable_chapters = _truthy(payload.get("clickableChapters")
+                                 or payload.get("clickable_chapters"))
+    retry_failed_only = _truthy(payload.get("retryFailedOnly")
+                                or payload.get("retry_failed_only"))
+    force_regenerate = _truthy(payload.get("forceRegenerate")
+                               or payload.get("force_regenerate")
+                               or payload.get("noCache"))
+    default_stem = os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0]
+    export_formats = _ai_summary_formats(payload)
+    system_prompt = (
+        "你是视频内容分析助手。请根据带时间标记的字幕，用%s输出结构化内容。"
+        "只输出 JSON 对象，字段：summary（150-300 字摘要）、"
+        "keyPoints（3-8 条要点字符串数组）、"
+        "chapters（建议章节数组，每项 {\"start\": 起始秒数数字, \"title\": 标题}，最多 12 个）、"
+        "tags（3-8 个标签字符串数组）。不要输出 Markdown 代码块或额外解释。" % lang_label)
+    cache_key = _ai_cache_key(cfg, "summarize", transcript, {"language": language})
+
+    def _finish_summary_artifacts(res):
+        md = _ai_summary_markdown(res, title, clickable=clickable_chapters,
+                                  source_url=source_url)
+        res["markdown"] = md
+        saved_path, saved_name = _ai_save_artifact(
+            payload, md, ".ai.summary.md", default_stem=default_stem)
+        res["savedPath"] = saved_path
+        res["filename"] = saved_name
+        res["clickableChapters"] = bool(clickable_chapters)
+        txt_path = ""
+        txt_name = ""
+        if "txt" in export_formats:
+            txt_content = _ai_summary_text(res, title, source_url=source_url)
+            txt_payload = dict(payload)
+            txt_payload.pop("outputPath", None)
+            if not txt_payload.get("outputDir") and str(payload.get("outputPath") or "").strip():
+                txt_payload["outputDir"] = os.path.dirname(
+                    os.path.abspath(str(payload.get("outputPath"))))
+            txt_path, txt_name = _ai_save_artifact(
+                txt_payload, txt_content, ".ai.summary.txt",
+                default_stem=default_stem)
+            res["savedTxtPath"] = txt_path
+            res["txtFilename"] = txt_name
+            res["text"] = txt_content
+        files = []
+        if saved_path:
+            files.append({"format": "md", "path": saved_path, "name": saved_name})
+        if txt_path:
+            files.append({"format": "txt", "path": txt_path, "name": txt_name})
+        if files:
+            res["savedFiles"] = files
+        return res
+
+    if force_regenerate:
+        clear_ai_cache(cache_key)
+        _ai_checkpoint_clear(cache_key)
+        retry_failed_only = False
+    cached = None if force_regenerate else _ai_cache_get(cache_key)
+    if cached and isinstance(cached.get("summary"), str):
+        result = {
+            "ok": True, "action": "summarize",
+            "summary": cached.get("summary") or "",
+            "keyPoints": list(cached.get("keyPoints") or []),
+            "chapters": list(cached.get("chapters") or []),
+            "tags": list(cached.get("tags") or []),
+            "language": cached.get("language") or language,
+            "model": cached.get("model", cfg.get("chatModel", "")),
+            "segments": int(cached.get("segments") or 1),
+        }
+        if result["segments"] <= 1:
+            result.pop("segments", None)
+        _finish_summary_artifacts(result)
+        result["cached"] = True
+        if request_id:
+            result["requestId"] = request_id
+        _ai_progress_update(request_id, "summarize", 1, 1, "总结完成（命中缓存）",
+                            eta_seconds=0, active=False)
+        return result
+
+    chunks = []
+    segments = 1
+    if len(transcript) > 120000:
+        chunks = _ai_split_transcript(transcript, 90000)
+        segments = len(chunks)
+    checkpoint = _ai_checkpoint_load(cache_key)
+    partials = {}
+    if checkpoint and checkpoint.get("action") == "summarize":
+        raw_partials = checkpoint.get("partials")
+        if isinstance(raw_partials, dict) and segments > 1:
+            for k, v in raw_partials.items():
+                try:
+                    idx = int(k)
+                except Exception:
+                    continue
+                if 1 <= idx <= segments and isinstance(v, dict) \
+                        and isinstance(v.get("summary"), str):
+                    partials[idx] = {
+                        "summary": v.get("summary") or "",
+                        "keyPoints": list(v.get("keyPoints") or []),
+                        "chapters": list(v.get("chapters") or []),
+                        "tags": list(v.get("tags") or []),
+                    }
+    elif retry_failed_only:
+        result = {
+            "ok": False, "action": "summarize",
+            "error": "没有可重试的失败分段，请重新开始总结",
+            "retryFailedOnly": True, "resumable": False,
+        }
+        if request_id:
+            result["requestId"] = request_id
+        return result
+
+    started_at = time.time()
+    attempted = 0
+    total_steps = segments + (1 if segments > 1 else 0)
+    failed_segments = {}
+
+    def _eta_for(step_index):
+        if attempted <= 0:
+            return 0
+        elapsed = max(0.001, time.time() - started_at)
+        return elapsed / attempted * max(0, total_steps - step_index)
+
+    if segments > 1:
+        for idx, chunk in enumerate(chunks, 1):
+            if idx in partials:
+                continue
+            _ai_check_cancel(request_id)
+            _ai_progress_update(
+                request_id, "summarize", len(partials), total_steps,
+                "正在总结第 %d/%d 段" % (idx, segments),
+                eta_seconds=_eta_for(idx - 1), stage="segment",
+                segment=idx, segments=segments)
+            part_prompt = (
+                "你是视频内容分析助手。这是第 %d/%d 段带时间标记的字幕，"
+                "请用%s输出这一段的 JSON 对象：summary（本段摘要）、"
+                "keyPoints（要点字符串数组）、chapters（本章节数组，每项 {\"start\": 绝对起始秒数数字, \"title\": 标题}）、"
+                "tags（标签字符串数组）。不要输出 Markdown 代码块或额外解释。" %
+                (idx, segments, lang_label))
+            try:
+                reply = _ai_chat(cfg, [
+                    {"role": "system", "content": part_prompt},
+                    {"role": "user", "content": chunk},
+                ], temperature=0.2, timeout=300)
+                _ai_check_cancel(request_id)
+                partials[idx] = _ai_parse_summary_reply(reply, cues, total_end)
+                attempted += 1
+                failed_segments.pop(idx, None)
+                _ai_checkpoint_save(cache_key, {
+                    "action": "summarize",
+                    "segments": segments,
+                    "partials": {str(k): v for k, v in sorted(partials.items())},
+                    "failed": [],
+                })
+            except _AiCancelled:
+                _ai_checkpoint_clear(cache_key)
+                raise
+            except Exception as exc:
+                attempted += 1
+                failed_segments[idx] = {
+                    "index": idx, "phase": "segment",
+                    "error": str(exc)[:200],
+                }
+        missing = [idx for idx in range(1, segments + 1) if idx not in partials]
+        if missing:
+            failed_list = []
+            for idx in missing:
+                info = failed_segments.get(idx) or {
+                    "index": idx, "phase": "segment", "error": "未返回分段摘要"}
+                failed_list.append(info)
+            _ai_checkpoint_save(cache_key, {
+                "action": "summarize", "segments": segments,
+                "partials": {str(k): v for k, v in sorted(partials.items())},
+                "failed": failed_list,
+            })
+            _ai_progress_update(
+                request_id, "summarize", len(partials), total_steps,
+                "部分分段总结失败，可仅重试失败分段", eta_seconds=0,
+                active=False, failedSegments=len(failed_list),
+                stage="segment", segments=segments)
+            result = {
+                "ok": False, "action": "summarize",
+                "error": "总结未完成：%d/%d 段失败（已完成 %d 段）" % (
+                    len(failed_list), segments, len(partials)),
+                "partial": True, "resumable": True, "retryable": True,
+                "failedSegments": failed_list,
+                "totalSegments": segments, "completedSegments": len(partials),
+                "segments": segments,
+            }
+            if request_id:
+                result["requestId"] = request_id
+            return result
+        combined_parts = []
+        for idx in range(1, segments + 1):
+            part = partials[idx]
+            lines = ["## 第 %d/%d 段" % (idx, segments)]
+            if part["summary"]:
+                lines.append("摘要：" + part["summary"])
+            if part["keyPoints"]:
+                lines.append("要点：" + "；".join(part["keyPoints"]))
+            if part["chapters"]:
+                lines.append("章节：" + "；".join(
+                    "[%s] %s" % (int(round(float(ch.get("start") or 0))),
+                                 ch.get("title") or "")
+                    for ch in part["chapters"]))
+            if part["tags"]:
+                lines.append("标签：" + "、".join(part["tags"]))
+            combined_parts.append("\n".join(lines))
+        combined = "\n\n".join(combined_parts)
+        if len(combined) > 60000:
+            combined = combined[:60000] + "\n…"
+        _ai_check_cancel(request_id)
+        _ai_progress_update(
+            request_id, "summarize", len(partials), total_steps,
+            "正在汇总结论", eta_seconds=_eta_for(segments), stage="synthesis",
+            segments=segments)
+        try:
+            reply = _ai_chat(cfg, [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": combined},
+            ], temperature=0.25, timeout=300)
+            _ai_check_cancel(request_id)
+            parsed = _ai_parse_summary_reply(reply, cues, total_end)
+        except _AiCancelled:
+            _ai_checkpoint_clear(cache_key)
+            raise
+        except Exception as exc:
+            failed_synthesis = [{
+                "index": 0, "phase": "synthesis", "error": str(exc)[:200]}]
+            _ai_checkpoint_save(cache_key, {
+                "action": "summarize", "segments": segments,
+                "partials": {str(k): v for k, v in sorted(partials.items())},
+                "failed": failed_synthesis,
+            })
+            _ai_progress_update(
+                request_id, "summarize", segments, total_steps,
+                "汇总失败，可仅重试汇总步骤", eta_seconds=0, active=False,
+                stage="synthesis", segments=segments)
+            result = {
+                "ok": False, "action": "summarize",
+                "error": "总结汇总失败：%s" % str(exc)[:160],
+                "partial": True, "resumable": True, "retryable": True,
+                "failedSegments": failed_synthesis,
+                "totalSegments": segments, "completedSegments": segments,
+                "segments": segments,
+            }
+            if request_id:
+                result["requestId"] = request_id
+            return result
+        if not parsed["summary"]:
+            parsed["summary"] = (" ".join(p["summary"] for p in partials.values()
+                                          if p["summary"]).strip()[:2000]
+                                 or _strip_code_fence(reply).strip())
+        if not parsed["keyPoints"]:
+            parsed["keyPoints"] = _ai_dedupe_strings(
+                [pt for p in partials.values() for pt in p["keyPoints"]], 8)
+        if not parsed["tags"]:
+            parsed["tags"] = _ai_dedupe_strings(
+                [t for p in partials.values() for t in p["tags"]], 8)
+        if not parsed["chapters"]:
+            parsed["chapters"] = _ai_merge_chapters(
+                [ch for p in partials.values() for ch in p["chapters"]], total_end)
+        else:
+            parsed["chapters"] = _ai_merge_chapters(parsed["chapters"], total_end)
     else:
-        summary = _strip_code_fence(reply).strip()
-        points, chapters, tags = [], [], []
+        _ai_check_cancel(request_id)
+        _ai_progress_update(request_id, "summarize", 0, 1, "正在总结内容",
+                            eta_seconds=0, stage="single")
+        reply = _ai_chat(cfg, [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": transcript},
+        ], temperature=0.25, timeout=300)
+        _ai_check_cancel(request_id)
+        parsed = _ai_parse_summary_reply(reply, cues, total_end)
+    cache_payload = {
+        "action": "summarize",
+        "summary": parsed["summary"],
+        "keyPoints": parsed["keyPoints"],
+        "chapters": parsed["chapters"],
+        "tags": parsed["tags"],
+        "language": language,
+        "model": cfg.get("chatModel", ""),
+        "segments": segments,
+    }
+    _ai_cache_put(cache_key, cache_payload)
+    _ai_checkpoint_clear(cache_key)
     result = {
-        "ok": True, "action": "summarize", "summary": summary,
-        "keyPoints": points, "chapters": chapters, "tags": tags,
+        "ok": True, "action": "summarize",
+        "summary": parsed["summary"], "keyPoints": parsed["keyPoints"],
+        "chapters": parsed["chapters"], "tags": parsed["tags"],
         "language": language, "model": cfg.get("chatModel", ""),
     }
-    saved_path, saved_name = _ai_save_artifact(
-        payload, _ai_summary_markdown(result, str(payload.get("title") or "")),
-        ".ai.summary.md",
-        default_stem=os.path.splitext(os.path.basename(str(payload.get("path") or "")))[0])
-    result["savedPath"] = saved_path
-    result["filename"] = saved_name
-    result["markdown"] = _ai_summary_markdown(result, str(payload.get("title") or ""))
+    if segments > 1:
+        result["segments"] = segments
+    result["totalSegments"] = segments
+    result["completedSegments"] = segments
+    _finish_summary_artifacts(result)
+    _ai_progress_update(request_id, "summarize", total_steps, total_steps,
+                        "总结完成", eta_seconds=0, active=False)
+    if request_id:
+        result["requestId"] = request_id
     return result
 
 
@@ -10167,8 +12427,11 @@ def ai_operation(payload):
         "summarize": "summarize", "summary": "summarize", "test": "test",
     }
     action = action_alias.get(action, action)
+    request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
+    _ai_begin_request(request_id)
     tmpdir = tempfile.mkdtemp(prefix="vsp-ai-")
     try:
+        _ai_check_cancel(request_id)
         if action == "transcribe":
             result = _ai_transcribe_operation(payload, tmpdir)
         elif action == "translate":
@@ -10179,10 +12442,19 @@ def ai_operation(payload):
             result = _ai_test_operation(payload)
         else:
             raise _AiError("不支持的 AI 操作：" + (action or "未指定"))
+    except _AiCancelled:
+        result = {"ok": False, "action": action, "error": "已取消", "cancelled": True}
+        if request_id:
+            result["requestId"] = request_id
     except _AiError as exc:
         result = {"ok": False, "action": action, "error": str(exc)}
+        if request_id:
+            result["requestId"] = request_id
     except Exception as exc:
         result = {"ok": False, "action": action, "error": str(exc)[:400]}
+        if request_id:
+            result["requestId"] = request_id
     finally:
+        _ai_end_request(request_id)
         shutil.rmtree(tmpdir, ignore_errors=True)
     return json.dumps(result, ensure_ascii=False)
