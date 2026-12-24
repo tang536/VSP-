@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -91,101 +91,13 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- 长按后的批量操作条：格式项=批量下载，队列项=批量删除 -->
-    <LinearLayout
+    <!-- 多选操作面板：状态行（全选 / 已选 / 取消）+ 图标操作条 -->
+    <include
         android:id="@+id/selection_bar"
+        layout="@layout/view_selection_bar"
         android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:background="#1f232c"
-        android:tag="card"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="8dp"
-        android:visibility="gone">
-        <TextView
-            android:id="@+id/sel_count"
-            android:layout_width="0dp"
-            android:minWidth="44dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="已选 0"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="12sp" />
-        <TextView
-            android:id="@+id/sel_all"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="全选"
-            android:textColor="#7a5600"
-            android:tag="accent"
-            android:textSize="13sp"
-            android:padding="8dp" />
-        <TextView
-            android:id="@+id/sel_convert"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="转MP4"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="12sp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/sel_rename"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="重命名"
-            android:textColor="#e8b400"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/sel_privacy"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="隐私箱"
-            android:textColor="#e8b400"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/sel_delete"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="删除"
-            android:textColor="#ef4444"
-            android:tag="danger"
-            android:textSize="12sp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp" />
-        <TextView
-            android:id="@+id/sel_cancel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="取消"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="12sp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp" />
-    </LinearLayout>
+        android:layout_height="wrap_content" />
+
 
     <!-- 底部三个标签：解析 / 互传 / 我的 -->
     <LinearLayout

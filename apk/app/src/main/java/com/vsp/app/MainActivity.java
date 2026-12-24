@@ -6537,23 +6537,30 @@ public class MainActivity extends Activity {
         if (picked.isEmpty()) return;
         exitSelection();
         final File dir = privacyDir();
+        final android.app.Dialog dlg = showFileOpDialog("正在加密移入隐私空间", picked.size());
         new Thread(() -> {
             int moved = 0;
+            int index = 0;
             for (File f : picked) {
-                if (!f.isFile()) continue;
-                File dst = uniqueFileIn(dir, f.getName());
-                if (!PrivacyVault.encryptInto(f, dst)) continue;
-                // encryptInto 只写目标文件，成功后再删除原明文；删除失败则回滚，避免留下明文件副本。
-                if (f.exists() && !f.delete()) {
-                    try { dst.delete(); } catch (Throwable ignored) { }
-                    continue;
+                index++;
+                final int idx = index;
+                final String label = f.getName();
+                if (f.isFile()) {
+                    File dst = uniqueFileIn(dir, f.getName());
+                    // encryptInto 只写目标文件，成功后再删除原明文；删除失败则回滚，避免留下明文件副本。
+                    if (PrivacyVault.encryptInto(f, dst) && (!f.exists() || f.delete())) {
+                        moved++;
+                        forgetPlaybackKey(f.getAbsolutePath());
+                        rescanMediaPath(f.getAbsolutePath());
+                    } else {
+                        try { dst.delete(); } catch (Throwable ignored) { }
+                    }
                 }
-                moved++;
-                forgetPlaybackKey(f.getAbsolutePath());
-                rescanMediaPath(f.getAbsolutePath());
+                ui.post(() -> updateFileOpDialog(dlg, idx, picked.size(), label));
             }
             final int done = moved;
             ui.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) { }
                 Toast.makeText(this, done > 0 ? "已加密移入隐私空间 " + done + " 个文件" : "移入失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
@@ -6573,21 +6580,28 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
             return;
         }
+        final android.app.Dialog dlg = showFileOpDialog("正在解密移出", picked.size());
         new Thread(() -> {
             int moved = 0;
+            int index = 0;
             for (File f : picked) {
-                if (!f.isFile()) continue;
-                File dst = uniqueFileIn(dir, f.getName());
-                if (!PrivacyVault.decryptInto(f, dst)) continue;
-                if (f.exists() && !f.delete()) {
-                    try { dst.delete(); } catch (Throwable ignored) { }
-                    continue;
+                index++;
+                final int idx = index;
+                final String label = f.getName();
+                if (f.isFile()) {
+                    File dst = uniqueFileIn(dir, f.getName());
+                    if (PrivacyVault.decryptInto(f, dst) && (!f.exists() || f.delete())) {
+                        moved++;
+                        rescanMediaPath(dst.getAbsolutePath());
+                    } else {
+                        try { dst.delete(); } catch (Throwable ignored) { }
+                    }
                 }
-                moved++;
-                rescanMediaPath(dst.getAbsolutePath());
+                ui.post(() -> updateFileOpDialog(dlg, idx, picked.size(), label));
             }
             final int done = moved;
             ui.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) { }
                 Toast.makeText(this, done > 0 ? "已解密移出到下载目录 " + done + " 个文件" : "移出失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
@@ -6595,6 +6609,171 @@ public class MainActivity extends Activity {
                 if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
             });
         }, "vsp-privacy-out").start();
+    }
+
+    // ---------------- 批量移动 ----------------
+
+    /** 多选「移动」：搬到下载目录下的任意子文件夹，可现场新建一个。 */
+    private void moveSelectedFiles() {
+        if (selectionOwner != PAGE_FILES) return;
+        final List<File> picked = selectedFilesFromAdapter();
+        if (picked.isEmpty()) return;
+        final File root = downloadRootDir();
+        if (root == null) {
+            Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<File> dirs = new ArrayList<>();
+        collectSubDirs(root, dirs, 0);
+        final List<CharSequence> labels = new ArrayList<>();
+        labels.add("下载根目录");
+        for (File d : dirs) labels.add(relPath(root, d));
+        labels.add("＋ 新建文件夹…");
+        dialogBuilder()
+                .setTitle("移动 " + picked.size() + " 个文件到")
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which == labels.size() - 1) {
+                        promptNewFolderThenMove(picked);
+                    } else {
+                        moveFilesInto(picked, which == 0 ? root : dirs.get(which - 1));
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void promptNewFolderThenMove(final List<File> picked) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("文件夹名称");
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        dialogBuilder()
+                .setTitle("新建文件夹")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("创建并移动", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "请输入文件夹名称", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    name = name.replace('/', '_').replace("\\", "_").replace("..", "");
+                    File root = downloadRootDir();
+                    if (root == null) return;
+                    File dir = new File(root, name);
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        Toast.makeText(this, "创建文件夹失败", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    moveFilesInto(picked, dir);
+                })
+                .show();
+    }
+
+    private void moveFilesInto(final List<File> picked, final File target) {
+        if (target == null || picked.isEmpty()) return;
+        final File root = downloadRootDir();
+        if (root != null && target.getAbsolutePath().equals(root.getAbsolutePath())) {
+            exitSelection();
+            Toast.makeText(this, "已经在下载根目录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        exitSelection();
+        final android.app.Dialog dlg = showFileOpDialog("文件移动中", picked.size());
+        new Thread(() -> {
+            int moved = 0;
+            int failed = 0;
+            int index = 0;
+            for (File f : picked) {
+                index++;
+                final int idx = index;
+                final String label = f.getName();
+                if (f.isFile()) {
+                    File dst = uniqueFileIn(target, f.getName());
+                    if (moveFileTo(f, dst)) {
+                        moved++;
+                        rescanMediaPath(dst.getAbsolutePath());
+                        rescanMediaPath(f.getAbsolutePath());
+                    } else {
+                        failed++;
+                    }
+                } else {
+                    failed++;
+                }
+                ui.post(() -> updateFileOpDialog(dlg, idx, picked.size(), label));
+            }
+            final int okCount = moved;
+            final int badCount = failed;
+            ui.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) { }
+                String text = badCount > 0
+                        ? "已移动 " + okCount + " 个，失败 " + badCount + " 个"
+                        : "已移动 " + okCount + " 个文件";
+                Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+                refreshStorage();
+                if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+            });
+        }, "vsp-file-move").start();
+    }
+
+    /** 递归收集下载目录下的子文件夹，最多两层，避免一层层点进去。 */
+    private void collectSubDirs(File dir, List<File> out, int depth) {
+        if (dir == null || depth > 2) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File c : children) {
+            if (c.isDirectory() && !c.getName().startsWith(".")) {
+                out.add(c);
+                collectSubDirs(c, out, depth + 1);
+            }
+        }
+    }
+
+    private String relPath(File root, File child) {
+        String base = root.getAbsolutePath();
+        String full = child.getAbsolutePath();
+        if (full.startsWith(base)) {
+            String rel = full.substring(base.length());
+            if (rel.startsWith(File.separator)) rel = rel.substring(1);
+            return rel.isEmpty() ? child.getName() : rel;
+        }
+        return child.getName();
+    }
+
+    /** 批量操作进度弹窗：标题 + (已处理/总数) + 进度条 + 百分比 + 当前文件。 */
+    private android.app.Dialog showFileOpDialog(String title, int total) {
+        View content = getLayoutInflater().inflate(R.layout.dialog_file_op, null);
+        TextView titleView = content.findViewById(R.id.fo_title);
+        if (titleView != null) titleView.setText(title);
+        TextView countView = content.findViewById(R.id.fo_count);
+        if (countView != null) countView.setText("(0/" + total + ")");
+        android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dlg.setContentView(content);
+        dlg.setCancelable(false);
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(0x00000000));
+            dlg.getWindow().setDimAmount(0.55f);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.84f);
+            dlg.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return dlg;
+    }
+
+    private void updateFileOpDialog(android.app.Dialog dlg, int done, int total, String file) {
+        if (dlg == null || !dlg.isShowing()) return;
+        int pct = total > 0 ? Math.round(done * 100f / total) : 0;
+        ProgressBar bar = dlg.findViewById(R.id.fo_bar);
+        if (bar != null) bar.setProgress(pct);
+        TextView countView = dlg.findViewById(R.id.fo_count);
+        if (countView != null) countView.setText("(" + done + "/" + total + ")");
+        TextView pctView = dlg.findViewById(R.id.fo_pct);
+        if (pctView != null) pctView.setText(pct + "%");
+        TextView fileView = dlg.findViewById(R.id.fo_file);
+        if (fileView != null) fileView.setText(file == null ? "" : file);
     }
 
     private void deleteSelectedPrivacy() {
@@ -12286,6 +12465,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.sel_cancel).setOnClickListener(v -> exitSelection());
         View selConvert = findViewById(R.id.sel_convert);
         if (selConvert != null) selConvert.setOnClickListener(v -> convertSelectedFilesToMp4());
+        View selMove = findViewById(R.id.sel_move);
+        if (selMove != null) selMove.setOnClickListener(v -> moveSelectedFiles());
         View selRename = findViewById(R.id.sel_rename);
         if (selRename != null) selRename.setOnClickListener(v -> renameSelectedFiles());
         View selPrivacy = findViewById(R.id.sel_privacy);
@@ -28806,12 +28987,13 @@ public class MainActivity extends Activity {
         }
         selectionBar.setVisibility(View.VISIBLE);
         int count = selectedIds.size();
-        selCount.setText("已选 " + count);
+        selCount.setText("已选 " + count + " 项");
 
-        TextView convert = findViewById(R.id.sel_convert);
-        TextView rename = findViewById(R.id.sel_rename);
-        TextView privacy = findViewById(R.id.sel_privacy);
-        TextView action = findViewById(R.id.sel_delete);
+        View move = findViewById(R.id.sel_move);
+        View convert = findViewById(R.id.sel_convert);
+        View rename = findViewById(R.id.sel_rename);
+        View privacy = findViewById(R.id.sel_privacy);
+        View action = findViewById(R.id.sel_delete);
         View selectAllButton = findViewById(R.id.sel_all);
         boolean batchDownload = selectionOwner == PAGE_HOME;
         boolean filesOwner = selectionOwner == PAGE_FILES;
@@ -28829,43 +29011,54 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        if (convert != null) {
-            convert.setVisibility(filesOwner ? View.VISIBLE : View.GONE);
-            convert.setEnabled(canConvert);
-            convert.setClickable(canConvert);
-            convert.setTextColor(canConvert ? P.accentInk : P.dim);
-            convert.setAlpha(canConvert ? 1f : 0.4f);
-        }
-        if (rename != null) {
-            boolean on = filesOwner && count > 0;
-            rename.setVisibility(filesOwner ? View.VISIBLE : View.GONE);
-            rename.setEnabled(on);
-            rename.setClickable(on);
-            rename.setAlpha(on ? 1f : 0.4f);
-            rename.setTextColor(P.accentInk);
-        }
-        if (privacy != null) {
-            boolean show = filesOwner || privacyOwner;
-            boolean on = show && count > 0;
-            privacy.setVisibility(show ? View.VISIBLE : View.GONE);
-            privacy.setText(privacyOwner ? "移出" : "隐私箱");
-            privacy.setEnabled(on);
-            privacy.setClickable(on);
-            privacy.setAlpha(on ? 1f : 0.4f);
-            privacy.setTextColor(P.accentInk);
-        }
-        action.setText(batchDownload ? "下载" : "删除");
-        action.setTextColor(batchDownload ? P.accentInk : P.danger);
-        action.setEnabled(count > 0);
-        action.setClickable(count > 0);
-        action.setAlpha(count > 0 ? 1f : 0.4f);
-        // 文件页 / 隐私空间 / 队列的「全选」挪到右上角，底部只留操作和取消
+        boolean hasFiles = count > 0;
+        // 图标操作条：不可用项整体降到 35% 透明度，图标和文字一起变暗
+        styleSelectAction(move, filesOwner, hasFiles, P.text);
+        styleSelectAction(rename, filesOwner, hasFiles, P.accentInk);
+        styleSelectAction(convert, filesOwner, canConvert, P.accentInk);
+        styleSelectAction(privacy, filesOwner || privacyOwner, hasFiles, P.accentInk);
+        styleSelectAction(action, true, hasFiles, batchDownload ? P.accentInk : P.danger);
+        setSelectActionLabel(privacy, privacyOwner ? "移出" : "隐私箱");
+        setSelectActionLabel(action, batchDownload ? "下载" : "删除");
+        // 文件页 / 隐私空间 / 队列的全选在顶部状态行里，其余场景才显示全选
         if (selectAllButton != null)
             selectAllButton.setVisibility(filesOwner || queueSelecting || privacyOwner
                     ? View.GONE : View.VISIBLE);
         refreshFilesHeader();
         refreshQueueHeader();
         refreshPrivacyHeader();
+    }
+
+    /** 多选操作项统一样式：显隐、可用态、透明度，并把图标和文字刷成同一颜色。 */
+    private void styleSelectAction(View container, boolean visible, boolean enabled, int color) {
+        if (container == null) return;
+        container.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        container.setEnabled(enabled);
+        container.setClickable(enabled);
+        container.setAlpha(enabled ? 1f : 0.35f);
+        if (!(container instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) container;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView) ((TextView) child).setTextColor(color);
+            else if (child instanceof ImageView) {
+                ((ImageView) child).setColorFilter(color);
+                child.setAlpha(enabled ? 1f : 0.55f);
+            }
+        }
+    }
+
+    private void setSelectActionLabel(View container, String text) {
+        if (!(container instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) container;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView) {
+                ((TextView) child).setText(text);
+                return;
+            }
+        }
     }
 
     /** 下载队列右上角：多选时显示「全选」，并把清空记录让位。 */

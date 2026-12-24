@@ -257,6 +257,41 @@
     body{padding:28px 14px 132px}
     .grid{gap:20px}
   }
+
+  /* ---------- V6 剧场横屏（参考 B 站横屏） ---------- */
+  .phone.land{
+    aspect-ratio:16 / 9;max-width:100%;border-radius:16px;
+  }
+  .land .topbar{padding:8px 10px 0}
+  .land .tb{width:26px;height:26px;flex:0 0 26px;background:rgba(8,10,14,.35);border-color:rgba(255,255,255,.1)}
+  .land .tb svg{width:13px;height:13px}
+  .land .top-title b{font-size:10.5px}
+  .land .top-title i{font-size:8.5px}
+  .land .shade{background:linear-gradient(180deg,rgba(4,6,10,.6) 0%,transparent 26%,transparent 58%,rgba(4,6,10,.86) 100%)}
+  .deck.theater{
+    position:relative;z-index:3;margin:0;padding:0 10px 8px;
+    background:linear-gradient(180deg,rgba(0,0,0,0),rgba(0,0,0,.55));
+  }
+  .deck.theater .seek{margin-bottom:6px}
+  .deck.theater .track{height:2.5px}
+  .deck.theater .time{font-size:8.5px}
+  .theater-row{display:flex;align-items:center;gap:7px}
+  .theater-row .play{
+    width:30px;height:30px;flex:0 0 30px;background:none;box-shadow:none;color:#fff;
+  }
+  .theater-row .play svg{width:20px;height:20px}
+  .theater-row .tb{width:26px;height:26px;flex:0 0 26px;background:none;border-color:transparent;color:#dfe5f2}
+  .theater-row .tb svg{width:15px;height:15px}
+  .danmu{
+    flex:1;min-width:0;height:24px;border-radius:99px;display:flex;align-items:center;
+    gap:5px;padding:0 9px;background:rgba(255,255,255,.16);
+    font-size:9px;color:rgba(255,255,255,.82);letter-spacing:.02em;
+  }
+  .danmu i{font-style:normal;font-size:8px;opacity:.7}
+  .theater-row .txt2{font-size:9.5px;color:#e6ebfa;font-weight:600;white-space:nowrap}
+  .theater-row .count{display:flex;flex-direction:column;align-items:center;gap:1px;color:#dfe5f2}
+  .theater-row .count span{font-size:7px;color:rgba(233,237,247,.72);line-height:1}
+  .theater-row .count svg{width:14px;height:14px}
 </style>
 </head>
 <body>
@@ -272,6 +307,8 @@
   <symbol id="i-cast" viewBox="0 0 24 24"><path d="M3 17.5V19h2.5A2.5 2.5 0 003 17.5zM3 13.5V15a5 5 0 015 5h1.6A6.6 6.6 0 003 13.5z" fill="currentColor"/><rect x="3" y="5" width="18" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></g></symbol>
   <symbol id="i-sleep" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4a8.4 8.4 0 1010.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+<symbol id="i-like" viewBox="0 0 24 24"><path d="M7 21V9.6l4.4-6.1 1.5 1.2c.4.3.6.8.5 1.3L12.6 9h5.6c1.2 0 2.1 1.1 1.8 2.3l-1.6 7.4c-.2.9-1 1.5-1.9 1.5H7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 21h4V9.6H3z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="i-comment" viewBox="0 0 24 24"><path d="M4 5.6h16v10.2H9.6L4 20z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
 </svg>
 
 <header>
@@ -506,6 +543,47 @@
     </div>
   </article>
 
+  <!-- ============ V6 剧场横屏 ============ -->
+  <article class="card" data-key="V6" data-name="剧场横屏">
+    <div class="pick">✓</div>
+    <div class="phone land">
+      <div class="poster p2"></div>
+      <div class="shade"></div>
+      <div class="screen">
+        <div>
+          <div class="topbar">
+            <div class="tb"><svg><use href="#i-back"/></svg></div>
+            <div class="top-title"><b>冬天的南方人 be like</b><i>1 人正在看 · 01:25</i></div>
+            <div class="tb"><svg><use href="#i-cast"/></svg></div>
+          </div>
+        </div>
+        <div>
+          <div class="deck theater">
+            <div class="seek">
+              <span class="time">00:07</span>
+              <div class="track"><div class="buf"></div><div class="prog"></div><div class="knob"></div></div>
+              <span class="time">01:25</span>
+            </div>
+            <div class="theater-row">
+              <div class="play"><svg><use href="#i-play"/></svg></div>
+              <div class="tb"><svg><use href="#i-cc"/></svg></div>
+              <div class="danmu"><i>发</i>发弹幕…</div>
+              <div class="txt2">倍速</div>
+              <div class="txt2">自动</div>
+              <div class="count"><svg><use href="#i-like"/></svg><span>973</span></div>
+              <div class="count"><svg><use href="#i-comment"/></svg><span>113</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="meta">
+      <div class="tagline"><span class="tag">V6</span><h2>剧场横屏</h2></div>
+      <p>按你给的横屏参考做的：整块画面铺满，进度线在最底、时间贴着两端，下面一条控制行——大播放键、字幕、一条细长的弹幕/评论输入框、倍速、自动、点赞与评论计数。横屏和投屏时最像「在看片」，按钮全部贴底不挡画面。</p>
+      <ul><li>16:9 满屏</li><li>进度贴底</li><li>输入框居中留白</li><li>计数带数字</li></ul>
+    </div>
+  </article>
+
 </main>
 
 <footer>
@@ -527,7 +605,8 @@
       V2: '画面最干净，适合横屏沉浸观看。',
       V3: '和 App 主题色、胶囊按钮最统一。',
       V4: '留白最多，片名单独成行，最有影院感。',
-      V5: '三胶囊分组，控件不再挤成一条。'
+      V5: '三胶囊分组，控件不再挤成一条。',
+      V6: '按横屏参考做：进度贴底、控制行铺满，横屏投屏时最合适。'
     };
 
     grid.addEventListener('click', function(e){
