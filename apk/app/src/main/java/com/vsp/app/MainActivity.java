@@ -5244,34 +5244,6 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
-        centerDialogTitle(dialog, "扫描选项");
-    }
-
-    /** 只有标题 + 选项的小菜单，标题居中比左对齐更稳。 */
-    private void centerDialogTitle(AlertDialog dialog, CharSequence titleText) {
-        if (dialog == null || dialog.getWindow() == null || titleText == null) return;
-        TextView title = findTextViewByText(dialog.getWindow().getDecorView(), titleText);
-        if (title == null) return;
-        title.setGravity(Gravity.CENTER);
-        ViewGroup.LayoutParams lp = title.getLayoutParams();
-        if (lp != null) {
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            title.setLayoutParams(lp);
-        }
-    }
-
-    private TextView findTextViewByText(View root, CharSequence text) {
-        if (root instanceof TextView && text.equals(((TextView) root).getText())) {
-            return (TextView) root;
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) root;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                TextView hit = findTextViewByText(group.getChildAt(i), text);
-                if (hit != null) return hit;
-            }
-        }
-        return null;
     }
 
     private void bindFiles() {
@@ -5466,20 +5438,20 @@ public class MainActivity extends Activity {
         title.setText("VSP 应用锁");
         title.setTextSize(22);
         title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
+        title.setGravity(Gravity.START);
         title.setTag("text");
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleLp.topMargin = dp(16);
         box.addView(title, titleLp);
 
         TextView sub = new TextView(this);
         sub.setText("请输入应用密码以继续");
         sub.setTextSize(13);
-        sub.setGravity(Gravity.CENTER);
+        sub.setGravity(Gravity.START);
         sub.setTag("dim");
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(6);
         box.addView(sub, subLp);
 
@@ -5756,9 +5728,10 @@ public class MainActivity extends Activity {
         title.setText("应用锁");
         title.setTextSize(18);
         title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
+        title.setGravity(Gravity.START);
         title.setTextColor(P.text);
-        card.addView(title);
+        card.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout badgeRow = new LinearLayout(this);
         badgeRow.setGravity(Gravity.CENTER);
@@ -12684,7 +12657,6 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
-        centerDialogTitle(dialog, "本机媒体");
     }
 
     /** 按大小预筛 + SHA-256 流式比对下载目录里的重复文件，结果可一键移入回收站。 */
@@ -13300,8 +13272,8 @@ public class MainActivity extends Activity {
                 title.setTextColor(P.text);
                 title.setTextSize(18f);
                 title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                // 所有通过 dialogBuilder 出来的弹窗标题统一居中，宽屏也不靠左
-                title.setGravity(Gravity.CENTER);
+                // 所有通过 dialogBuilder 出来的弹窗标题统一靠左
+                title.setGravity(Gravity.START);
                 ViewGroup.LayoutParams tlp = title.getLayoutParams();
                 if (tlp != null) {
                     tlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -16144,12 +16116,13 @@ public class MainActivity extends Activity {
         title.setText("解析历史");
         title.setTextColor(P.text);
         title.setTextSize(16);
-        title.setGravity(android.view.Gravity.CENTER);
+        title.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+        title.setPadding(0, 0, dp(130), 0);
         title.setTypeface(null, Typeface.BOLD);
         FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
-        titleLp.gravity = android.view.Gravity.CENTER;
+        titleLp.gravity = android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL;
         head.addView(title, titleLp);
         LinearLayout headActions = new LinearLayout(this);
         headActions.setOrientation(LinearLayout.HORIZONTAL);
@@ -27948,13 +27921,14 @@ public class MainActivity extends Activity {
         updateDialogTitle.setTextColor(P.text);
         updateDialogTitle.setTextSize(18);
         updateDialogTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        updateDialogTitle.setGravity(android.view.Gravity.CENTER);
-        card.addView(updateDialogTitle);
+        updateDialogTitle.setGravity(android.view.Gravity.START);
+        card.addView(updateDialogTitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         updateDialogSubtitle = new TextView(this);
         updateDialogSubtitle.setTextColor(P.dim);
         updateDialogSubtitle.setTextSize(12);
-        updateDialogSubtitle.setGravity(android.view.Gravity.CENTER);
+        updateDialogSubtitle.setGravity(android.view.Gravity.START);
         LinearLayout.LayoutParams subtitleLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         subtitleLp.topMargin = dp(6);
@@ -29324,7 +29298,6 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
-        centerDialogTitle(dialog, privacyOwner ? "隐私空间" : "更多操作");
     }
 
     /** 多选操作项统一样式：显隐、可用态、透明度，并把图标和文字刷成同一颜色。 */

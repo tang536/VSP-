@@ -13,7 +13,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center"
+        android:gravity="start"
         android:text="主题与图标"
         android:textColor="#1c1c1a"
         android:tag="text"
@@ -23,7 +23,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center"
+        android:gravity="start"
         android:text="选一套配色，界面主题与桌面图标一起换"
         android:textColor="#8b8b85"
         android:tag="dim"
