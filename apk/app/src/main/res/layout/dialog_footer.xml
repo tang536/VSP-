@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 设置类弹窗统一底栏：辅助操作靠左，取消 + 保存靠右，主按钮高亮 -->
+<!-- 设置类弹窗统一底栏：辅助操作靠左，保存靠右，点弹窗外部即可关闭 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -27,21 +27,6 @@
         android:layout_width="0dp"
         android:layout_height="1dp"
         android:layout_weight="1" />
-
-    <TextView
-        android:id="@+id/dialog_btn_cancel"
-        android:layout_width="wrap_content"
-        android:layout_height="42dp"
-        android:gravity="center"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:text="取消"
-        android:textColor="#75756f"
-        android:textSize="14sp"
-        android:tag="dim"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:clickable="true"
-        android:focusable="true" />
 
     <TextView
         android:id="@+id/dialog_btn_save"

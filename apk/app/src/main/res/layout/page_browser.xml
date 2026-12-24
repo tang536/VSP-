@@ -74,12 +74,12 @@
             android:layout_width="40dp"
             android:layout_height="44dp"
             android:layout_marginStart="2dp"
-            android:src="@drawable/ic_settings"
+            android:src="@drawable/ic_more"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="10dp"
             android:tag="icon"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="浏览器设置" />
+            android:contentDescription="浏览器菜单" />
     </LinearLayout>
 
     <!-- 网页区 + 悬浮资源窗 -->
@@ -251,29 +251,5 @@
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="下一级"
             android:visibility="gone" />
-
-        <ImageButton
-            android:id="@+id/browser_tabs"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:src="@drawable/ic_windows"
-            android:tag="icon"
-            android:scaleType="fitCenter"
-            android:padding="11dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="窗口列表" />
-
-        <ImageButton
-            android:id="@+id/browser_home"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:src="@drawable/ic_home"
-            android:tag="icon"
-            android:scaleType="fitCenter"
-            android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="浏览器主页" />
     </LinearLayout>
 </LinearLayout>

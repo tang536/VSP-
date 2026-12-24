@@ -42,6 +42,18 @@
                 android:background="#FFC400"
                 android:tag="accent_bg" />
         </LinearLayout>
+        <ImageButton
+            android:id="@+id/scan_more"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="6dp"
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多扫描选项" />
     </FrameLayout>
 
     <!-- 主区域：大图标 + 状态 + 转圈 -->
@@ -123,66 +135,6 @@
                 android:indeterminateTint="#ffffff"
                 android:visibility="gone" />
         </FrameLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:orientation="horizontal"
-            android:layout_marginTop="10dp">
-            <LinearLayout
-                android:id="@+id/btn_scan_custom"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:background="#1f232c"
-                android:tag="soft_btn"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_folder"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="自定义扫描"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="13sp"
-                    android:layout_marginStart="8dp" />
-            </LinearLayout>
-            <LinearLayout
-                android:id="@+id/btn_scan_filter"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:background="#1f232c"
-                android:tag="soft_btn"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_filter"
-                    android:tag="icon"
-                    android:scaleType="fitCenter" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="扫描过滤"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="13sp"
-                    android:layout_marginStart="8dp" />
-            </LinearLayout>
-        </LinearLayout>
 
         <TextView
             android:id="@+id/scan_scope"

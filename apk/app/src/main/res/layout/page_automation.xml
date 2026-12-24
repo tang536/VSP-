@@ -43,56 +43,18 @@
                 android:background="#FFC400"
                 android:tag="accent_bg" />
         </LinearLayout>
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
+        <ImageButton
+            android:id="@+id/auto_more"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="6dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-            <TextView
-                android:id="@+id/auto_history"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:text="记录"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp"
-                android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:focusable="true" />
-            <TextView
-                android:id="@+id/auto_preview"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:text="预演"
-                android:textColor="#c99a00"
-                android:tag="accent"
-                android:textSize="12sp"
-                android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:focusable="true" />
-            <TextView
-                android:id="@+id/auto_check"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:text="检查"
-                android:textColor="#c99a00"
-                android:tag="accent"
-                android:textSize="12sp"
-                android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:focusable="true" />
-        </LinearLayout>
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多操作" />
     </FrameLayout>
 
     <ScrollView

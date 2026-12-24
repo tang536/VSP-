@@ -172,33 +172,6 @@
                 android:paddingEnd="12dp" />
         </LinearLayout>
 
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-        <TextView
-            android:id="@+id/local_zoom_out"
-            android:layout_width="34dp"
-            android:layout_height="32dp"
-            android:layout_marginEnd="6dp"
-            android:gravity="center"
-            android:text="−"
-            android:textColor="#1c1c1a"
-            android:tag="soft_btn"
-            android:textSize="17sp"
-            android:includeFontPadding="false"
-            android:contentDescription="缩小缩略图" />
-        <TextView
-            android:id="@+id/local_zoom_in"
-            android:layout_width="34dp"
-            android:layout_height="32dp"
-            android:gravity="center"
-            android:text="＋"
-            android:textColor="#1c1c1a"
-            android:tag="soft_btn"
-            android:textSize="15sp"
-            android:includeFontPadding="false"
-            android:contentDescription="放大缩略图" />
     </LinearLayout>
 
     <FrameLayout
