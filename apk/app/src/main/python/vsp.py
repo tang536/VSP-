@@ -1253,7 +1253,7 @@ def _absorb_cookies(headers, jar):
             jar[name] = value
 
 
-def _douyin_http(url, jar=None, extra=None, read_limit=None):
+def _douyin_http(url, jar=None, extra=None, read_limit=None, timeout=25):
     headers = {
         "User-Agent": _DY_WEB_UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -1264,7 +1264,7 @@ def _douyin_http(url, jar=None, extra=None, read_limit=None):
     if extra:
         headers.update(extra)
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=25) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read(read_limit) if read_limit else r.read()
         return r.status, raw, r.headers
 
@@ -1790,6 +1790,24 @@ def _douyin_parse_images(images_raw):
     return image_urls, live_entries
 
 
+def _douyin_share_poster(item_id):
+    """分享页内嵌的 poster 是 720px 清晰封面，接口里的 cover 只有 330px。"""
+    try:
+        _, raw, _ = _douyin_http(
+            "https://www.iesdouyin.com/share/video/%s/" % item_id,
+            extra={"User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+                                 "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                 "Chrome/137.0.0.0 Mobile Safari/537.36"},
+            read_limit=2 * 1024 * 1024, timeout=6)
+        page = raw.decode("utf-8", "ignore")
+        m = re.search(r'<img src="([^"]+)" class="poster"', page)
+        if not m:
+            return ""
+        return _html.unescape(m.group(1))
+    except Exception:
+        return ""
+
+
 def _douyin_from_detail(detail, item_id, real):
     video = detail.get("video") or {}
     desc = (detail.get("desc") or detail.get("title") or "").strip()
@@ -1805,6 +1823,10 @@ def _douyin_from_detail(detail, item_id, real):
     cover_node = video.get("cover") or video.get("origin_cover") or video.get("dynamic_cover") or {}
     cover_urls = _url_list(cover_node)
     cover = cover_urls[0] if cover_urls else ""
+    if cover and (":330" in cover or "360p" in cover or "480p" in cover):
+        poster = _douyin_share_poster(item_id)
+        if poster:
+            cover = poster
 
     music = _url_list((detail.get("music") or {}).get("play_url"))
 

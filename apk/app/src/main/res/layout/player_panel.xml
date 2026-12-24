@@ -39,6 +39,7 @@
             android:orientation="vertical"
             android:gravity="center"
             android:padding="24dp"
+            android:background="@drawable/bg_audio_stage"
             android:visibility="gone">
 
             <ImageView

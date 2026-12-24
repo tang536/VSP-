@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 音频播放页的底色：深色竖向渐变 + 顶部一团很淡的暖光，避免整屏纯黑 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:startColor="#FF1A1A1C"
+                android:endColor="#FF0A0A0B"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.22"
+                android:gradientRadius="420dp"
+                android:startColor="#24FFC400"
+                android:endColor="#00FFC400"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

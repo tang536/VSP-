@@ -96,6 +96,20 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/sel_count_top"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="start|center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="8dp"
+            android:text="已选 1 项"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/sel_all_top"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
@@ -109,18 +123,6 @@
             android:clickable="true"
             android:focusable="true"
             android:background="?android:attr/selectableItemBackground" />
-
-        <TextView
-            android:id="@+id/sel_count_top"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="已选 1 项"
-            android:textColor="#1c1c1a"
-            android:tag="text"
-            android:textSize="17sp"
-            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/sel_cancel_top"

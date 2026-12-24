@@ -11,8 +11,9 @@
     android:tag="panel">
 
     <TextView
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center"
         android:text="主题与图标"
         android:textColor="#1c1c1a"
         android:tag="text"
@@ -20,40 +21,14 @@
         android:textStyle="bold" />
 
     <TextView
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="主题色与桌面图标会立即生效"
+        android:gravity="center"
+        android:text="选一套配色，界面主题与桌面图标一起换"
         android:textColor="#8b8b85"
         android:tag="dim"
         android:textSize="12sp"
         android:layout_marginTop="4dp" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="主题色"
-        android:textColor="#8b8b85"
-        android:tag="dim"
-        android:textSize="12sp"
-        android:layout_marginTop="16dp" />
-
-    <LinearLayout
-        android:id="@+id/theme_row"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginStart="-4dp"
-        android:layout_marginEnd="-4dp"
-        android:layout_marginTop="8dp" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="桌面图标"
-        android:textColor="#8b8b85"
-        android:tag="dim"
-        android:textSize="12sp"
-        android:layout_marginTop="16dp" />
 
     <LinearLayout
         android:id="@+id/icon_row"

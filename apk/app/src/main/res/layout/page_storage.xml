@@ -388,7 +388,7 @@
                     android:tag="divider" />
 
                 <LinearLayout
-                    android:id="@+id/row_m3u"
+                    android:id="@+id/row_ai_cache"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -401,73 +401,23 @@
                     <ImageView
                         android:layout_width="20dp"
                         android:layout_height="20dp"
-                        android:src="@drawable/ic_queue"
+                        android:src="@drawable/ic_subtitle"
                         android:tag="icon"
                         android:scaleType="fitCenter" />
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="M3U 播放列表"
+                        android:text="AI 字幕与摘要缓存"
                         android:textColor="#e8eaed"
                         android:tag="text"
                         android:textSize="14sp"
                         android:layout_marginStart="12dp" />
                     <TextView
+                        android:id="@+id/st_ai_cache"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="导出 / 导入"
-                        android:textColor="#8b909a"
-                        android:tag="dim"
-                        android:textSize="12sp"
-                        android:layout_marginEnd="6dp" />
-                    <ImageView
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:src="@drawable/ic_chevron"
-                        android:tag="icon"
-                        android:alpha="0.5"
-                        android:scaleType="fitCenter" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#262b34"
-                    android:tag="divider" />
-
-                <LinearLayout
-                    android:id="@+id/row_rules"
-                    android:layout_width="match_parent"
-                    android:layout_height="58dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:src="@drawable/ic_tune"
-                        android:tag="icon"
-                        android:scaleType="fitCenter" />
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="解析规则"
-                        android:textColor="#e8eaed"
-                        android:tag="text"
-                        android:textSize="14sp"
-                        android:layout_marginStart="12dp" />
-                    <TextView
-                        android:id="@+id/st_rules"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text=""
+                        android:text="0 B"
                         android:textColor="#8b909a"
                         android:tag="dim"
                         android:textSize="12sp"

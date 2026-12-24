@@ -170,7 +170,8 @@ public class MainActivity extends Activity {
     private static final int PAGE_SETTINGS = 11;
     private static final int PAGE_AUTOMATION = 12;
     private static final int PAGE_PRIVACY = 13;
-    private static final int PAGE_COUNT = 14;
+    private static final int PAGE_FILE_DETAIL = 14;
+    private static final int PAGE_COUNT = 15;
 
     // 多选归属：首页=批量下载；下载中 / 已完成两段队列各自独立选择；隐私空间独立选择
     private static final int SEL_ACTIVE = 10;
@@ -286,7 +287,7 @@ public class MainActivity extends Activity {
     private TextView networkValue;
     private boolean darkMode = true;
     private boolean pinkTheme = false;
-    /** 桌面图标：amber / pink / graphite，对应 manifest 里三个 activity-alias。 */
+    /** 桌面图标：amber / pink 两套，跟随主题色切换，对应 manifest 里两个 activity-alias。 */
     private String appIconKey = "amber";
     /** 自定义图标（用于桌面快捷方式与应用内启动页）与自定义名称 */
     private Bitmap customIconBitmap;
@@ -297,7 +298,7 @@ public class MainActivity extends Activity {
     /** 软键盘弹起时隐藏底部标签，避免三个标签被顶到键盘上方。 */
     private boolean keyboardVisible;
 
-    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings, pageAutomation, pagePrivacy;
+    private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings, pageAutomation, pagePrivacy, pageFileDetail;
     private View topBar, btnHistory, btnMore, btnSettings, btnLanRefresh, btnLanSettings, bottomTab, selectionBar, selectionTop, playerPanel;
 
     // 局域网互传与远控
@@ -544,7 +545,7 @@ public class MainActivity extends Activity {
     private RecyclerView localGrid, videoGrid, filesList;
     /** 本地媒体搜索 / 分类状态：query 为空、type 为 -1 表示全部 */
     private EditText localSearch;
-    private View localFilters;
+    private TextView localFilterBtn;
     private View localGroups;
     private String localQuery = "";
     private int localType = -1;
@@ -557,6 +558,7 @@ public class MainActivity extends Activity {
     private boolean privacyUnlocked = false;
     // 应用锁：全屏遮罩覆盖内容，后台切回 / 冷启动都必须先解锁
     private View appLockOverlay;
+    private boolean splashAfterUnlock;
     private EditText appLockInput;
     private TextView appLockError;
     private Button appLockBiometricBtn;
@@ -579,6 +581,10 @@ public class MainActivity extends Activity {
     private final List<String> mp4BatchFailedNames = new ArrayList<>();
     private final List<File> mp4BatchSourceFiles = new ArrayList<>();
     private final List<File> mp4BatchOutFiles = new ArrayList<>();
+    /** 当前批量任务类型：0 转 MP4，1 去水印，只影响进度页与结果页文案 */
+    private int mediaJobMode = 0;
+    private static final int JOB_MP4 = 0;
+    private static final int JOB_WATERMARK = 1;
     /** 全屏 MP4 转换进度/结果覆盖层：转换中隐藏系统栏并拦截返回，完成后在本页内联询问是否删除源文件 */
     private View mp4Overlay;
     private LinearLayout mp4ProgressGroup, mp4ResultGroup;
@@ -598,8 +604,10 @@ public class MainActivity extends Activity {
     private List<MediaItem> localFiles = new ArrayList<>();
     private List<MediaItem> videoFiles = new ArrayList<>();
     private List<File> storageFiles = new ArrayList<>();
+    /** 下载与文件页的返回目标：从存储管理点进来就回存储管理，其余入口回「我的」 */
+    private int filesReturnPage = PAGE_ME;
     // 存储
-    private TextView stCount, stSize, stCache, stTrash, stRules;
+    private TextView stCount, stSize, stCache, stTrash, stAiCache;
     private ProgressBar clearCacheProgress, clearAllProgress;
     private TextView btnClearCache, btnClearAll;
     private String pendingM3uExport = "";
@@ -1312,6 +1320,8 @@ public class MainActivity extends Activity {
             darkMode = prefs.getBoolean("dark_mode", false);
             pinkTheme = "pink".equals(prefs.getString("accent_theme", "amber"));
             appIconKey = prefs.getString("app_icon", "amber");
+            // 石墨黑图标已下线，旧用户统一回到当前主题色对应的图标
+            if ("graphite".equals(appIconKey)) appIconKey = pinkTheme ? "pink" : "amber";
             customAppName = prefs.getString("custom_app_name", "");
             customIconBitmap = loadCustomIcon();
             installLauncherShortcuts();
@@ -1333,6 +1343,8 @@ public class MainActivity extends Activity {
 
             setContentView(R.layout.activity_main);
             root = findViewById(R.id.root);
+            // 启动时把桌面图标别名与主题色对齐（旧版石墨黑用户在这里被带回主题色图标）
+            syncIconAlias(pinkTheme ? "pink" : "amber");
             setupKeyboardWatcher();
             FrameLayout content = findViewById(R.id.content);
             pageHome = getLayoutInflater().inflate(R.layout.page_home, content, false);
@@ -1349,6 +1361,7 @@ public class MainActivity extends Activity {
             pageSettings = getLayoutInflater().inflate(R.layout.page_settings, content, false);
             pageAutomation = getLayoutInflater().inflate(R.layout.page_automation, content, false);
             pagePrivacy = getLayoutInflater().inflate(R.layout.page_privacy, content, false);
+            pageFileDetail = getLayoutInflater().inflate(R.layout.page_file_detail, content, false);
             content.addView(pageHome);
             content.addView(pageMe);
             content.addView(pageQueue);
@@ -1363,6 +1376,7 @@ public class MainActivity extends Activity {
             content.addView(pageSettings);
             content.addView(pageAutomation);
             content.addView(pagePrivacy);
+            content.addView(pageFileDetail);
             topBar = findViewById(R.id.top_bar);
             btnHistory = findViewById(R.id.btn_history);
             btnMore = findViewById(R.id.btn_more);
@@ -1383,6 +1397,7 @@ public class MainActivity extends Activity {
             bindVideos();
             bindScan();
             bindFiles();
+            bindFileDetail();
             bindPrivacy();
             bindStorage();
             bindBrowser();
@@ -1400,7 +1415,8 @@ public class MainActivity extends Activity {
             loadScanCache();
             loadLastParse();
             resumePendingUpdate();
-            showSplash(savedInstanceState);
+            if (appLocked) splashAfterUnlock = true;
+            else showSplash(savedInstanceState);
 
             new Thread(() -> {
                 try {
@@ -1845,21 +1861,18 @@ public class MainActivity extends Activity {
     /** 启动页小图标：跟着应用图标配色走 */
     private int splashMarkRes() {
         if ("pink".equals(appIconKey)) return R.drawable.brand_mark_pink;
-        if ("graphite".equals(appIconKey)) return R.drawable.brand_mark_graphite;
         return R.drawable.brand_mark;
     }
 
     /** 全屏进场图片：对应应用图标配色的整屏启动图 */
     private int splashFullRes() {
         if ("pink".equals(appIconKey)) return R.drawable.splash_full_pink;
-        if ("graphite".equals(appIconKey)) return R.drawable.splash_full_graphite;
         return R.drawable.splash_full_amber;
     }
 
     /** 内置全屏启动页的铺底颜色，必须与对应 splash_full_* 背景一致 */
     private int splashBgColor() {
         if ("pink".equals(appIconKey)) return 0xFFFF6FA5;
-        if ("graphite".equals(appIconKey)) return 0xFF262523;
         return 0xFFFFC400;
     }
 
@@ -1954,7 +1967,13 @@ public class MainActivity extends Activity {
                     skip.setBackgroundResource(R.drawable.splash_skip_dark_bg);
                     android.view.ViewGroup.MarginLayoutParams slp =
                             (android.view.ViewGroup.MarginLayoutParams) skip.getLayoutParams();
-                    slp.topMargin = dp(18);
+                    int statusBar = 0;
+                    try {
+                        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+                        if (resId > 0) statusBar = getResources().getDimensionPixelSize(resId);
+                    } catch (Throwable ignored) {
+                    }
+                    slp.topMargin = dp(18) + statusBar;
                     skip.setLayoutParams(slp);
                 } catch (Throwable ignored) {
                 }
@@ -2216,8 +2235,6 @@ public class MainActivity extends Activity {
         pageSettings.findViewById(R.id.row_app_lock).setOnClickListener(v -> showAppLockDialog());
         appLockValue = pageSettings.findViewById(R.id.app_lock_value);
         refreshAppLockSummary();
-        View rowConfigBackup = pageSettings.findViewById(R.id.row_config_backup);
-        if (rowConfigBackup != null) rowConfigBackup.setOnClickListener(v -> showConfigBackupDialog());
         pageSettings.findViewById(R.id.row_storage).setOnClickListener(v -> switchPage(PAGE_STORAGE));
         pageSettings.findViewById(R.id.row_update).setOnClickListener(v -> checkUpdate());
         pageSettings.findViewById(R.id.settings_back).setOnClickListener(v -> switchPage(PAGE_ME));
@@ -2474,9 +2491,6 @@ public class MainActivity extends Activity {
         final EditText transcribeInput = view.findViewById(R.id.ai_transcribe_model);
         final TextView clearKeyLabel = view.findViewById(R.id.ai_clear_key);
         final TextView statusView = view.findViewById(R.id.ai_status);
-        final TextView cacheSummary = view.findViewById(R.id.ai_cache_summary);
-        final TextView cacheRefresh = view.findViewById(R.id.ai_cache_refresh);
-        final TextView cacheClear = view.findViewById(R.id.ai_cache_clear);
         final TextView batchEntry = view.findViewById(R.id.ai_batch_entry);
         final Switch forceRegenSwitch = view.findViewById(R.id.ai_force_regenerate);
         styleAutoSwitch(forceRegenSwitch);
@@ -2503,53 +2517,6 @@ public class MainActivity extends Activity {
             batchEntry.setOnClickListener(v -> {
                 if (dialog.isShowing()) dialog.dismiss();
                 showAiBatchQueueDialog();
-            });
-        }
-        refreshAiCacheSummary(cacheSummary);
-        if (cacheRefresh != null) {
-            cacheRefresh.setOnClickListener(v -> {
-                refreshAiCacheSummary(cacheSummary);
-                if (statusView != null) statusView.setText("正在刷新缓存统计…");
-            });
-        }
-        if (cacheSummary != null) {
-            cacheSummary.setOnClickListener(v -> {
-                Object tag = cacheSummary.getTag();
-                if (tag instanceof String && !((String) tag).isEmpty()) {
-                    showAiCacheEntriesDialog((String) tag, cacheSummary);
-                }
-            });
-        }
-        if (cacheClear != null) {
-            cacheClear.setOnClickListener(v -> {
-                if (busy[0]) return;
-                dialogBuilder()
-                        .setTitle("清空 AI 缓存")
-                        .setMessage("将清除全部 AI 翻译与摘要缓存，并清理未完成的分段断点。已导出的文件不受影响。")
-                        .setPositiveButton("清空", (d, w) -> {
-                            busy[0] = true;
-                            new Thread(() -> {
-                                String err = "";
-                                try {
-                                    py.getModule("vsp").callAttr("clear_ai_cache", "");
-                                } catch (Throwable t) {
-                                    err = errorMessage(t);
-                                }
-                                final String error = err;
-                                ui.post(() -> {
-                                    busy[0] = false;
-                                    if (isFinishing() || isDestroyed()) return;
-                                    if (!error.isEmpty() && statusView != null) {
-                                        statusView.setText("清空缓存失败：" + error);
-                                    } else if (statusView != null) {
-                                        statusView.setText("AI 缓存已清空");
-                                    }
-                                    refreshAiCacheSummary(cacheSummary);
-                                });
-                            }, "vsp-ai-cache-clear").start();
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
             });
         }
 
@@ -2773,6 +2740,35 @@ public class MainActivity extends Activity {
     }
 
     private void showAiCacheEntriesDialog(final String raw, final TextView summary) {
+        showAiCacheEntriesDialog(raw, summary, null);
+    }
+
+    /** 存储管理里的 AI 字幕与摘要缓存：先取统计，再列出条目，可单条删或全部清空。 */
+    private void openAiCacheManager() {
+        if (!pyReady || py == null) {
+            Toast.makeText(this, "AI 引擎还没就绪，稍后再试", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "正在读取 AI 缓存…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String raw = "";
+            try {
+                raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+            } catch (Throwable ignored) {
+            }
+            final String result = raw;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (result == null || result.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "缓存统计不可用", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showAiCacheEntriesDialog(result, null, this::refreshStorage);
+            });
+        }, "vsp-ai-cache-open").start();
+    }
+
+    private void showAiCacheEntriesDialog(final String raw, final TextView summary, final Runnable after) {
         final JSONArray entries;
         try {
             JSONObject st = new JSONObject(raw);
@@ -2828,6 +2824,7 @@ public class MainActivity extends Activity {
                                             error.isEmpty() ? "已删除该缓存条目" : "删除失败：" + error,
                                             Toast.LENGTH_SHORT).show();
                                     refreshAiCacheSummary(summary);
+                                    if (after != null) after.run();
                                 });
                             }, "vsp-ai-cache-clear-one").start())
                             .setNegativeButton("取消", null)
@@ -2847,6 +2844,7 @@ public class MainActivity extends Activity {
                                 error.isEmpty() ? "已清空全部 AI 缓存" : "清空失败：" + error,
                                 Toast.LENGTH_SHORT).show();
                         refreshAiCacheSummary(summary);
+                        if (after != null) after.run();
                     });
                 }, "vsp-ai-cache-clear-all").start())
                 .show();
@@ -5036,7 +5034,8 @@ public class MainActivity extends Activity {
         pageLocal.findViewById(R.id.local_more).setOnClickListener(v -> showLocalMenu(v));
 
         localSearch = pageLocal.findViewById(R.id.local_search);
-        localFilters = pageLocal.findViewById(R.id.local_filters);
+        localFilterBtn = pageLocal.findViewById(R.id.local_filter);
+        if (localFilterBtn != null) localFilterBtn.setOnClickListener(this::showLocalTypePicker);
         localSummary = null;
         localGroups = null;
         localGroup = LOCAL_GROUP_NONE;
@@ -5058,19 +5057,6 @@ public class MainActivity extends Activity {
             clearSearch.setOnClickListener(v -> {
                 if (localSearch != null) localSearch.setText("");
             });
-        }
-        int[] tabIds = {R.id.local_tab_all, R.id.local_tab_video, R.id.local_tab_audio, R.id.local_tab_image};
-        int[] tabTypes = {-1, TYPE_VIDEO, TYPE_AUDIO, TYPE_IMAGE};
-        for (int i = 0; i < tabIds.length; i++) {
-            final int type = tabTypes[i];
-            View tab = pageLocal.findViewById(tabIds[i]);
-            if (tab != null) {
-                tab.setOnClickListener(v -> {
-                    localType = type;
-                    refreshLocalFilterColors();
-                    renderLocal();
-                });
-            }
         }
         // 双指捏合缩放：张开手指放大缩略图（列数变少），捏合缩小缩略图（列数变多）。
         final int[] pinchStartCols = {localLm.getSpanCount()};
@@ -5126,7 +5112,7 @@ public class MainActivity extends Activity {
             @Override public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) { }
         });
 
-        refreshLocalFilterColors();
+        refreshLocalFilterLabel();
     }
 
     /** 同一 MotionEvent 可能同时经过 onInterceptTouchEvent 与 onTouchEvent，喂给手势检测器前按时间+动作去重。 */
@@ -5140,7 +5126,7 @@ public class MainActivity extends Activity {
         detector.onTouchEvent(e);
     }
 
-    /** 本地媒体：− 缩小缩略图（列数变多），＋ 放大缩略图（列数变少），双指捏合同样可调，2~6 列。 */
+    /** 本地媒体：双指捏合调整缩略图列数，2~6 列。 */
     private void changeLocalGridCols(GridLayoutManager lm, int delta) {
         if (lm == null) return;
         int cols = lm.getSpanCount() + delta;
@@ -5152,25 +5138,75 @@ public class MainActivity extends Activity {
         if (prefs != null) prefs.edit().putInt("local_grid_cols", cols).apply();
     }
 
-    private void refreshLocalFilterColors() {
-        int[] tabIds = {R.id.local_tab_all, R.id.local_tab_video, R.id.local_tab_audio, R.id.local_tab_image};
-        int[] tabTypes = {-1, TYPE_VIDEO, TYPE_AUDIO, TYPE_IMAGE};
-        for (int i = 0; i < tabIds.length; i++) {
-            TextView tab = pageLocal.findViewById(tabIds[i]);
-            if (tab == null) continue;
-            boolean on = localType == tabTypes[i];
-            tab.setTextColor(on ? P.onAccent : P.dim);
-            tab.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            if (on) accentBg(tab, 11);
-            else tab.setBackground(null);
+    /** 搜索框右侧的类型选择器：显示当前筛选，点开弹小菜单切换。 */
+    private void refreshLocalFilterLabel() {
+        if (localFilterBtn == null || P == null) return;
+        localFilterBtn.setText(localTypeLabel(localType));
+        boolean filtered = localType != -1;
+        localFilterBtn.setTextColor(filtered ? P.onAccent : P.text);
+        if (filtered) accentBg(localFilterBtn, 21);
+        else roundBg(localFilterBtn, P.input, 21, false);
+    }
+
+    private String localTypeLabel(int type) {
+        if (type == TYPE_VIDEO) return "视频";
+        if (type == TYPE_AUDIO) return "音频";
+        if (type == TYPE_IMAGE) return "图片";
+        return "全部";
+    }
+
+    private void showLocalTypePicker(View anchor) {
+        if (anchor == null || P == null) return;
+        final int[] types = {-1, TYPE_VIDEO, TYPE_AUDIO, TYPE_IMAGE};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+        final int pickerWidth = dp(96);
+        PopupWindow popup = new PopupWindow(box, pickerWidth,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(8));
+        for (int type : types) {
+            boolean on = localType == type;
+            TextView row = lanternMenuRow((on ? "✓ " : "") + localTypeLabel(type),
+                    on ? P.accent : P.text);
+            row.setTextSize(12);
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                if (localType == type) return;
+                localType = type;
+                refreshLocalFilterLabel();
+                renderLocal();
+            });
+            box.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
         }
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), Math.min(loc[0] + anchor.getWidth() - pickerWidth,
+                getResources().getDisplayMetrics().widthPixels - pickerWidth - dp(8)));
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START,
+                x, loc[1] + anchor.getHeight() + dp(4));
     }
 
     private android.graphics.drawable.GradientDrawable softPill() {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(P.card);
+        // 选中的胶囊在底托上再填一层淡淡的主色，明显区分「打开的是哪一格」
+        g.setColor(blendColor(P.card, P.accent, 0.22f));
         g.setCornerRadius(dp(13));
         return g;
+    }
+
+    private static int blendColor(int base, int tint, float ratio) {
+        int br = (base >> 16) & 0xff, bg = (base >> 8) & 0xff, bb = base & 0xff;
+        int tr = (tint >> 16) & 0xff, tg = (tint >> 8) & 0xff, tb = tint & 0xff;
+        int r = Math.round(br + (tr - br) * ratio);
+        int gg = Math.round(bg + (tg - bg) * ratio);
+        int b = Math.round(bb + (tb - bb) * ratio);
+        return 0xff000000 | (r << 16) | (gg << 8) | b;
     }
 
     private void bindVideos() {
@@ -5199,13 +5235,43 @@ public class MainActivity extends Activity {
 
     /** 扫描页右上角更多：自定义扫描 / 扫描过滤 */
     private void showScanMenu() {
-        dialogBuilder()
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("扫描选项")
                 .setItems(new CharSequence[]{"自定义扫描", "扫描过滤"}, (d, which) -> {
                     if (which == 0) showScanDirPicker();
                     else showScanFilter();
                 })
-                .show();
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        centerDialogTitle(dialog, "扫描选项");
+    }
+
+    /** 只有标题 + 选项的小菜单，标题居中比左对齐更稳。 */
+    private void centerDialogTitle(AlertDialog dialog, CharSequence titleText) {
+        if (dialog == null || dialog.getWindow() == null || titleText == null) return;
+        TextView title = findTextViewByText(dialog.getWindow().getDecorView(), titleText);
+        if (title == null) return;
+        title.setGravity(Gravity.CENTER);
+        ViewGroup.LayoutParams lp = title.getLayoutParams();
+        if (lp != null) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            title.setLayoutParams(lp);
+        }
+    }
+
+    private TextView findTextViewByText(View root, CharSequence text) {
+        if (root instanceof TextView && text.equals(((TextView) root).getText())) {
+            return (TextView) root;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView hit = findTextViewByText(group.getChildAt(i), text);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     private void bindFiles() {
@@ -5214,7 +5280,7 @@ public class MainActivity extends Activity {
         filesTotal = pageFiles.findViewById(R.id.files_total);
         filesManage = pageFiles.findViewById(R.id.files_manage);
         filesSort = pageFiles.findViewById(R.id.files_sort);
-        if (filesSort != null) filesSort.setOnClickListener(v -> showSortDialog());
+        if (filesSort != null) filesSort.setOnClickListener(this::showSortMenu);
         filesList.setLayoutManager(new LinearLayoutManager(this));
         filesList.setItemAnimator(null);
         fileAdapter = new FileAdapter(new ArrayList<>());
@@ -5224,7 +5290,7 @@ public class MainActivity extends Activity {
         if (privacyHint != null) attachPrivacyPull(privacyHint);
         pageFiles.findViewById(R.id.files_back).setOnClickListener(v -> {
             if (selectionMode && selectionOwner == PAGE_FILES) exitSelection();
-            else switchPage(PAGE_ME);
+            else switchPage(filesReturnPage);
         });
         View tabDownloads = pageFiles.findViewById(R.id.files_tab_downloads);
         if (tabDownloads != null) tabDownloads.setOnClickListener(v -> { });
@@ -5235,6 +5301,12 @@ public class MainActivity extends Activity {
             if (selectionMode && selectionOwner == PAGE_FILES) selectAll();
             else enterSelection(PAGE_FILES, "");
         });
+    }
+
+    private void bindFileDetail() {
+        if (pageFileDetail == null) return;
+        View back = pageFileDetail.findViewById(R.id.fd_back);
+        if (back != null) back.setOnClickListener(v -> switchPage(PAGE_FILES));
     }
 
     /**
@@ -5459,17 +5531,6 @@ public class MainActivity extends Activity {
         bioLp.topMargin = dp(10);
         box.addView(appLockBiometricBtn, bioLp);
 
-        TextView hint = new TextView(this);
-        hint.setText("应用锁密码仅以加盐摘要保存在本机；忘记密码只能清除应用数据。");
-        hint.setTextSize(11);
-        hint.setGravity(Gravity.CENTER);
-        hint.setLineSpacing(dp(2), 1.1f);
-        hint.setTag("dim");
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hintLp.topMargin = dp(20);
-        box.addView(hint, hintLp);
-
         applyThemeToTree(overlay);
         return overlay;
     }
@@ -5600,6 +5661,11 @@ public class MainActivity extends Activity {
         refreshAppLockOverlay();
         refreshSecureFlag();
         checkClipboardLink();
+        if (splashAfterUnlock) {
+            splashAfterUnlock = false;
+            // 解锁遮罩淡出后再播进场动画，避免动画被锁屏压在最下面
+            ui.postDelayed(() -> showSplash(null), 160);
+        }
         if (pendingIntent != null && pyReady) ui.post(this::consumePendingIntent);
     }
 
@@ -5680,43 +5746,42 @@ public class MainActivity extends Activity {
             showSetAppLockPasswordDialog(false);
             return;
         }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        final Dialog dialog = new Dialog(dialogContext());
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(18), dp(20), dp(14));
+        card.setBackground(appLockPanelBg());
 
-        TextView status = new TextView(this);
-        status.setText("应用锁已开启。冷启动应用或从后台切回时需要验证。");
-        status.setTextSize(12);
-        status.setLineSpacing(dp(2), 1.1f);
-        applyTag(status, "dim");
-        box.addView(status);
+        TextView title = new TextView(this);
+        title.setText("应用锁");
+        title.setTextSize(18);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setTextColor(P.text);
+        card.addView(title);
 
-        LinearLayout bioRow = new LinearLayout(this);
-        bioRow.setOrientation(LinearLayout.HORIZONTAL);
-        bioRow.setGravity(Gravity.CENTER_VERTICAL);
-        bioRow.setPadding(0, dp(16), 0, dp(6));
-        TextView bioLabel = new TextView(this);
-        bioLabel.setText("指纹 / 面部解锁");
-        bioLabel.setTextSize(15);
-        applyTag(bioLabel, "text");
-        bioRow.addView(bioLabel, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setGravity(Gravity.CENTER);
+        badgeRow.setPadding(0, dp(10), 0, dp(6));
+        TextView badge = new TextView(this);
+        badge.setText("已开启 · 冷启动与切回时验证");
+        badge.setTextSize(11);
+        badge.setTextColor(P.accentInk);
+        badge.setPadding(dp(12), dp(5), dp(12), dp(5));
+        roundBg(badge, P.soft, 20, false);
+        badgeRow.addView(badge);
+        card.addView(badgeRow);
+
+        boolean bioAvailable = AppLock.canUseBiometric(this);
+        LinearLayout bioRow = appLockRow("指纹 / 面部解锁",
+                bioAvailable ? "解锁页可直接用系统生物识别" : "设备未录入指纹或面部，仅能用密码");
         Switch bioSwitch = new Switch(this);
         styleAutoSwitch(bioSwitch);
-        boolean bioAvailable = AppLock.canUseBiometric(this);
         bioSwitch.setEnabled(bioAvailable);
         bioSwitch.setChecked(bioAvailable && AppLock.isBiometricEnabled(this));
         bioRow.addView(bioSwitch, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(bioRow);
-
-        TextView bioTip = new TextView(this);
-        bioTip.setTextSize(11);
-        bioTip.setText(bioAvailable
-                ? "开启后解锁页可直接用系统指纹或面部验证，验证失败仍可使用密码。"
-                : "当前设备未录入指纹或面部（或硬件不可用），仅能使用密码解锁。");
-        applyTag(bioTip, "dim");
-        box.addView(bioTip);
+        card.addView(bioRow);
 
         bioSwitch.setOnCheckedChangeListener((buttonView, checked) -> {
             if (!AppLock.canUseBiometric(this)) {
@@ -5730,13 +5795,16 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
         });
 
-        TextView timeoutRow = new TextView(this);
-        timeoutRow.setTextSize(15);
-        timeoutRow.setPadding(0, dp(18), 0, dp(10));
-        timeoutRow.setText("切后台自动锁定：" + AppLock.lockTimeoutLabel(AppLock.lockTimeoutSeconds(this)));
-        applyTag(timeoutRow, "text");
-        box.addView(timeoutRow);
+        TextView timeoutArrow = new TextView(this);
+        timeoutArrow.setText("›");
+        timeoutArrow.setTextSize(16);
+        timeoutArrow.setTextColor(P.dim);
 
+        LinearLayout timeoutRow = appLockRow("切后台自动锁定",
+                "当前：" + AppLock.lockTimeoutLabel(AppLock.lockTimeoutSeconds(this)));
+        final TextView timeoutSub = (TextView) ((LinearLayout) timeoutRow.getChildAt(0)).getChildAt(1);
+        timeoutRow.addView(timeoutArrow);
+        card.addView(timeoutRow);
         timeoutRow.setOnClickListener(v -> {
             final String[] labels = {"立即", "30 秒", "1 分钟"};
             final int[] values = {0, 30, 60};
@@ -5747,7 +5815,7 @@ public class MainActivity extends Activity {
                     .setTitle("切后台自动锁定")
                     .setSingleChoiceItems(labels, checked, (d, which) -> {
                         AppLock.setLockTimeoutSeconds(MainActivity.this, values[which]);
-                        timeoutRow.setText("切后台自动锁定：" + labels[which]);
+                        timeoutSub.setText("当前：" + labels[which]);
                         refreshAppLockSummary();
                         d.dismiss();
                     })
@@ -5755,78 +5823,64 @@ public class MainActivity extends Activity {
             picker.show();
             styleDialogPanel(picker);
         });
+        addAppLockDivider(card);
 
-        LinearLayout screenRow = new LinearLayout(this);
-        screenRow.setOrientation(LinearLayout.HORIZONTAL);
-        screenRow.setGravity(Gravity.CENTER_VERTICAL);
-        screenRow.setPadding(0, dp(4), 0, dp(4));
-        TextView screenLabel = new TextView(this);
-        screenLabel.setText("熄屏立即锁定");
-        screenLabel.setTextSize(15);
-        applyTag(screenLabel, "text");
-        screenRow.addView(screenLabel, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout screenRow = appLockRow("熄屏立即锁定", null);
         Switch screenSwitch = new Switch(this);
         styleAutoSwitch(screenSwitch);
         screenSwitch.setChecked(AppLock.isLockOnScreenOff(this));
         screenRow.addView(screenSwitch, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(screenRow);
+        card.addView(screenRow);
         screenSwitch.setOnCheckedChangeListener((b, checked) -> {
             AppLock.setLockOnScreenOff(this, checked);
             refreshAppLockSummary();
-            Toast.makeText(this, checked ? "熄屏后将立即锁定应用" : "熄屏不再单独锁定",
-                    Toast.LENGTH_SHORT).show();
         });
+        addAppLockDivider(card);
 
-        LinearLayout privacyRow = new LinearLayout(this);
-        privacyRow.setOrientation(LinearLayout.HORIZONTAL);
-        privacyRow.setGravity(Gravity.CENTER_VERTICAL);
-        privacyRow.setPadding(0, dp(8), 0, dp(2));
-        TextView privacyLabel = new TextView(this);
-        privacyLabel.setText("进入隐私空间时验证应用锁");
-        privacyLabel.setTextSize(15);
-        applyTag(privacyLabel, "text");
-        privacyRow.addView(privacyLabel, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout privacyRow = appLockRow("进入隐私空间时验证应用锁", null);
         Switch privacySwitch = new Switch(this);
         styleAutoSwitch(privacySwitch);
         privacySwitch.setChecked(AppLock.isPrivacyAppLockAllowed(this));
         privacyRow.addView(privacySwitch, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(privacyRow);
+        card.addView(privacyRow);
         privacySwitch.setOnCheckedChangeListener((b, checked) -> {
             AppLock.setPrivacyAppLockAllowed(this, checked);
             Toast.makeText(this, checked ? "进入隐私空间前需验证应用锁密码或生物识别"
                     : "隐私空间仅使用独立密码验证", Toast.LENGTH_SHORT).show();
         });
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(18), 0, 0);
+        TextView change = new TextView(this);
+        change.setText("修改密码");
+        change.setTextSize(14);
+        change.setGravity(Gravity.CENTER);
+        change.setTextColor(P.text);
+        roundBg(change, P.soft, 14, false);
+        LinearLayout.LayoutParams changeLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        changeLp.setMarginEnd(dp(8));
+        actions.addView(change, changeLp);
+        TextView disable = new TextView(this);
+        disable.setText("关闭应用锁");
+        disable.setTextSize(14);
+        disable.setGravity(Gravity.CENTER);
+        disable.setTextColor(P.danger);
+        roundBg(disable, P.errorBg, 14, false);
+        actions.addView(disable, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        card.addView(actions);
+
         TextView forgot = new TextView(this);
         forgot.setText("忘记应用锁密码怎么办？");
         forgot.setTextSize(12);
-        forgot.setPadding(0, dp(10), 0, dp(2));
-        applyTag(forgot, "dim");
-        box.addView(forgot);
+        forgot.setGravity(Gravity.CENTER);
+        forgot.setTextColor(P.dim);
+        forgot.setPadding(0, dp(12), 0, 0);
+        card.addView(forgot);
         forgot.setOnClickListener(v -> showForgotPasswordGuidance("app"));
 
-        TextView change = new TextView(this);
-        change.setText("修改密码");
-        change.setTextSize(15);
-        change.setPadding(0, dp(18), 0, dp(10));
-        applyTag(change, "accent");
-        box.addView(change);
-
-        TextView disable = new TextView(this);
-        disable.setText("关闭应用锁");
-        disable.setTextSize(15);
-        disable.setPadding(0, dp(4), 0, dp(10));
-        applyTag(disable, "danger");
-        box.addView(disable);
-
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("应用锁")
-                .setView(box)
-                .create();
         change.setOnClickListener(v -> {
             dialog.dismiss();
             showSetAppLockPasswordDialog(true);
@@ -5835,8 +5889,59 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             showDisableAppLockDialog();
         });
+
+        dialog.setContentView(card);
         dialog.show();
-        styleDialogPanel(dialog);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            window.setLayout(Math.min((int) (screenW * 0.9f), dp(440)),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private GradientDrawable appLockPanelBg() {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(P.card);
+        bg.setCornerRadius(dp(22));
+        bg.setStroke(1, P.divider);
+        return bg;
+    }
+
+    /** 应用锁弹窗里的一行：左标题 + 可选副标题，右侧由调用方塞开关或箭头。 */
+    private LinearLayout appLockRow(String label, String sub) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        row.setClickable(true);
+        row.setFocusable(true);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(15);
+        t.setTextColor(P.text);
+        texts.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(11);
+            s.setTextColor(P.dim);
+            s.setPadding(0, dp(2), 0, 0);
+            texts.addView(s);
+        }
+        return row;
+    }
+
+    private void addAppLockDivider(LinearLayout card) {
+        View line = new View(this);
+        line.setBackgroundColor(P.divider);
+        card.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
     }
 
     private void showSetAppLockPasswordDialog(boolean changing) {
@@ -6624,10 +6729,13 @@ public class MainActivity extends Activity {
         labels.add("下载根目录");
         for (File d : dirs) labels.add(relPath(root, d));
         labels.add("＋ 新建文件夹…");
+        labels.add("隐私空间（加密保存）");
         dialogBuilder()
                 .setTitle("移动 " + picked.size() + " 个文件到")
                 .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
                     if (which == labels.size() - 1) {
+                        moveSelectedToPrivacy();
+                    } else if (which == labels.size() - 2) {
                         promptNewFolderThenMove(picked);
                     } else {
                         moveFilesInto(picked, which == 0 ? root : dirs.get(which - 1));
@@ -6822,14 +6930,16 @@ public class MainActivity extends Activity {
         clearAllProgress = pageStorage.findViewById(R.id.clear_all_progress);
         btnClearCache.setOnClickListener(v -> clearCache());
         btnClearAll.setOnClickListener(v -> clearAllDownloads());
-        pageStorage.findViewById(R.id.row_files).setOnClickListener(v -> switchPage(PAGE_FILES));
+        pageStorage.findViewById(R.id.row_files).setOnClickListener(v -> {
+            filesReturnPage = PAGE_STORAGE;
+            switchPage(PAGE_FILES);
+        });
         stTrash = pageStorage.findViewById(R.id.st_trash);
-        stRules = pageStorage.findViewById(R.id.st_rules);
+        stAiCache = pageStorage.findViewById(R.id.st_ai_cache);
         pageStorage.findViewById(R.id.row_trash).setOnClickListener(v -> showTrashDialog());
         pageStorage.findViewById(R.id.row_stats).setOnClickListener(v -> showStorageStats());
         pageStorage.findViewById(R.id.row_duplicates).setOnClickListener(v -> scanDuplicates());
-        pageStorage.findViewById(R.id.row_m3u).setOnClickListener(v -> showM3uDialog());
-        pageStorage.findViewById(R.id.row_rules).setOnClickListener(v -> showRulesDialog());
+        pageStorage.findViewById(R.id.row_ai_cache).setOnClickListener(v -> openAiCacheManager());
     }
 
     /**
@@ -6979,6 +7089,13 @@ public class MainActivity extends Activity {
         // 现代站点（如 Gitee、掘金、知乎）几乎都依赖 localStorage / IndexedDB 才能渲染，
         // 关掉 DOM 存储会表现为「一直白屏或跳到登录页」，因此这里必须开启。
         ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setLoadsImagesAutomatically(true);
+        ws.setBlockNetworkImage(false);
+        ws.setSupportMultipleWindows(false);
+        ws.setTextZoom(100);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setJavaScriptCanOpenWindowsAutomatically(true);
         ws.setMediaPlaybackRequiresUserGesture(true);       // 禁止网页自动播放声音
         // 只做内存缓存：不落盘、不残留，同时避免每次导航都全量重新下载静态资源
         ws.setCacheMode(isBrowserIncognito() ? android.webkit.WebSettings.LOAD_NO_CACHE
@@ -7001,6 +7118,10 @@ public class MainActivity extends Activity {
         // 会被部分站点的风控当成非浏览器直接拒绝（Gitee 就是其中之一）。
         view.setVerticalScrollBarEnabled(true);
         view.setHorizontalScrollBarEnabled(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            view.setRendererPriorityPolicy(
+                    android.webkit.WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
 
         view.setWebViewClient(new android.webkit.WebViewClient() {
             @Override
@@ -8290,6 +8411,10 @@ public class MainActivity extends Activity {
         ensureLan();
         renderLanDevices();
         showLanLoading();
+        if (btnLanRefresh != null) {
+            btnLanRefresh.animate().rotationBy(360f).setDuration(600).start();
+        }
+        Toast.makeText(this, "正在重新搜索附近设备…", Toast.LENGTH_SHORT).show();
     }
 
     private void bindLan() {
@@ -9071,8 +9196,10 @@ public class MainActivity extends Activity {
         refresh.setGravity(android.view.Gravity.CENTER);
         refresh.setBackground(updateRoundRect(P.soft, dp(8), 0, 0));
         refresh.setOnClickListener(v -> {
+            v.animate().rotationBy(360f).setDuration(450).start();
             if (lanAnyEnabled()) ensureLan();
             ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
+            Toast.makeText(this, "正在刷新连接信息…", Toast.LENGTH_SHORT).show();
         });
         ipRow.addView(refresh, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
@@ -12536,92 +12663,28 @@ public class MainActivity extends Activity {
         View cancelTop = findViewById(R.id.sel_cancel_top);
         if (cancelTop != null) cancelTop.setOnClickListener(v -> exitSelection());
         findViewById(R.id.sel_delete).setOnClickListener(v -> confirmSelected());
+        View selMove = findViewById(R.id.sel_move);
+        if (selMove != null) selMove.setOnClickListener(v -> moveSelectedFiles());
+        View selRename = findViewById(R.id.sel_rename);
+        if (selRename != null) selRename.setOnClickListener(v -> renameSelectedFiles());
         View selMore = findViewById(R.id.sel_more);
         if (selMore != null) selMore.setOnClickListener(v -> showSelectionMoreMenu());
     }
 
-    /** 本地页右上角两个点：提取视频配乐 / 缩放网格 / 扫描 / 重复文件 / 大文件。 */
+    /** 本地页右上角两个点：提取视频配乐 / 扫描（缩略图大小用双指捏合）。 */
     private void showLocalMenu(View anchor) {
-        final String[] items = {"提取视频配乐", "缩小缩略图（更密）", "放大缩略图（更大）",
-                "扫描本地媒体", "查找重复文件", "清理大文件"};
-        dialogBuilder()
+        final String[] items = {"提取视频配乐", "扫描本地媒体", "查找重复文件"};
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("本机媒体")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) {
-                        openVideosPage();
-                    } else if (which == 1 || which == 2) {
-                        if (localGrid != null && localGrid.getLayoutManager() instanceof GridLayoutManager) {
-                            changeLocalGridCols((GridLayoutManager) localGrid.getLayoutManager(),
-                                    which == 1 ? 1 : -1);
-                        }
-                    } else if (which == 3) {
-                        switchPage(PAGE_SCAN);
-                    } else if (which == 4) {
-                        scanDuplicates();
-                    } else if (which == 5) {
-                        scanLargeFiles();
-                    }
+                    if (which == 0) openVideosPage();
+                    else if (which == 1) switchPage(PAGE_SCAN);
+                    else scanDuplicates();
                 })
-                .show();
-    }
-
-    /** 按体积挑出最占空间的 20 个文件，勾选后移入回收站。 */
-    private void scanLargeFiles() {
-        Toast.makeText(this, "正在统计文件大小…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            final List<File> big = new ArrayList<>();
-            try {
-                List<File> all = new ArrayList<>();
-                collectDownloadFilesAll(downloadRootDir(), all);
-                for (File f : all) if (f.isFile() && f.length() > 0) big.add(f);
-                big.sort((a, b) -> Long.compare(b.length(), a.length()));
-                while (big.size() > 20) big.remove(big.size() - 1);
-            } catch (Throwable ignored) { }
-            ui.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (big.isEmpty()) {
-                    Toast.makeText(this, "还没有本地文件", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                showLargeFiles(big);
-            });
-        }, "scan-big").start();
-    }
-
-    private void showLargeFiles(final List<File> files) {
-        final CharSequence[] labels = new CharSequence[files.size()];
-        final boolean[] checked = new boolean[files.size()];
-        long total = 0;
-        for (int i = 0; i < files.size(); i++) {
-            File f = files.get(i);
-            total += f.length();
-            labels[i] = f.getName() + " · " + formatSize(f.length());
-        }
-        dialogBuilder()
-                .setTitle("最占空间 · 共 " + formatSize(total))
-                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("移入回收站", (d, w) -> {
-                    int moved = 0;
-                    long freed = 0;
-                    for (int i = 0; i < files.size(); i++) {
-                        if (!checked[i]) continue;
-                        File f = files.get(i);
-                        long size = f.length();
-                        if (moveToTrash(f, "大文件")) {
-                            moved++;
-                            freed += size;
-                        }
-                    }
-                    if (moved == 0) {
-                        Toast.makeText(this, "没有选中文件", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    Toast.makeText(this, "已清理 " + moved + " 个 · 释放 " + formatSize(freed),
-                            Toast.LENGTH_LONG).show();
-                    refreshStorage();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        centerDialogTitle(dialog, "本机媒体");
     }
 
     /** 按大小预筛 + SHA-256 流式比对下载目录里的重复文件，结果可一键移入回收站。 */
@@ -12698,7 +12761,7 @@ public class MainActivity extends Activity {
         }
         P = dark ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
         applyTheme();
-        refreshLocalFilterColors();
+        refreshLocalFilterLabel();
     }
 
     /** 主题色：琥珀黄 / 樱花粉，与深浅色独立组合 */
@@ -12722,9 +12785,11 @@ public class MainActivity extends Activity {
         }
         P = darkMode ? Palette.dark(pink) : Palette.light(pink);
         applyTheme();
+        // 桌面图标与主题色保持一致：换主题时图标跟着换，不再单独维护一个色系
+        if (customIconBitmap == null) applyThemeIcon(pink ? "pink" : "amber");
         updateAccentLabel();
         updateAppIconLabel();
-        refreshLocalFilterColors();
+        refreshLocalFilterLabel();
     }
 
     private void updateAccentLabel() {
@@ -12733,10 +12798,14 @@ public class MainActivity extends Activity {
 
     private void refreshAppearanceSummary() {
         String accent = pinkTheme ? "樱花粉" : "琥珀黄";
-        String icon = customIconBitmap != null ? "自定义" : iconLabel(appIconKey);
-        if (appearanceValue != null) appearanceValue.setText(accent + " · 图标 " + icon);
+        if (appearanceValue != null) {
+            appearanceValue.setText(customIconBitmap != null ? accent + " · 自定义图标" : accent + " · 界面与图标");
+        }
         if (accentValue != null) accentValue.setText(accent + " ›");
-        if (appIconValue != null) appIconValue.setText(icon + " ›");
+        if (appIconValue != null) {
+            String icon = customIconBitmap != null ? "自定义" : iconLabel(appIconKey);
+            appIconValue.setText(icon + " ›");
+        }
     }
 
     // ---------------- 应用图标与名称 ----------------
@@ -12797,13 +12866,11 @@ public class MainActivity extends Activity {
 
     private int iconRes(String key) {
         if ("pink".equals(key)) return R.mipmap.ic_launcher_pink;
-        if ("graphite".equals(key)) return R.mipmap.ic_launcher_graphite;
         return R.mipmap.ic_launcher;
     }
 
     private String iconLabel(String key) {
         if ("pink".equals(key)) return "樱花粉";
-        if ("graphite".equals(key)) return "石墨黑";
         return "琥珀黄";
     }
 
@@ -12820,7 +12887,6 @@ public class MainActivity extends Activity {
     private void applyBrandMark() {
         int mark = R.drawable.brand_mark;
         if ("pink".equals(appIconKey)) mark = R.drawable.brand_mark_pink;
-        else if ("graphite".equals(appIconKey)) mark = R.drawable.brand_mark_graphite;
         View logo = findViewById(R.id.top_logo);
         if (logo != null) {
             if (customIconBitmap != null)
@@ -12834,12 +12900,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 切换真实桌面图标：三个 activity-alias 只留一个启用 */
-    private void setAppIcon(String key) {
+    /** 切换真实桌面图标：只保留主题色两套，切换时静默换、不弹提示。 */
+    private void applyThemeIcon(String key) {
         if (key == null || key.equals(appIconKey)) return;
+        syncIconAlias(key);
+    }
+
+    /** 强制把图标别名与主题色对齐（启动迁移石墨黑时也走这里）。 */
+    private void syncIconAlias(String key) {
+        if (key == null) return;
         PackageManager pm = getPackageManager();
-        String[] keys = {"amber", "pink", "graphite"};
-        String[] classes = {".IconAmber", ".IconPink", ".IconGraphite"};
+        String[] keys = {"amber", "pink"};
+        String[] classes = {".IconAmber", ".IconPink"};
         for (int i = 0; i < keys.length; i++) {
             int state = keys[i].equals(key)
                     ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -12853,6 +12925,11 @@ public class MainActivity extends Activity {
         appIconKey = key;
         prefs.edit().putString("app_icon", key).apply();
         updateAppIconLabel();
+    }
+
+    private void setAppIcon(String key) {
+        if (key == null || key.equals(appIconKey)) return;
+        applyThemeIcon(key);
         Toast.makeText(this, "桌面图标已切换为「" + iconLabel(key) + "」，桌面可能需要几秒刷新",
                 Toast.LENGTH_SHORT).show();
     }
@@ -12886,8 +12963,8 @@ public class MainActivity extends Activity {
 
         // 桌面图标三选一：等宽三列，选中项描边高亮，点击后原位刷新，不再关掉重开
         LinearLayout iconRow = view.findViewById(R.id.icon_row);
-        final String[] iconKeys = {"amber", "pink", "graphite"};
-        final int[] iconResIds = {R.mipmap.ic_launcher, R.mipmap.ic_launcher_pink, R.mipmap.ic_launcher_graphite};
+        final String[] iconKeys = {"amber", "pink"};
+        final int[] iconResIds = {R.mipmap.ic_launcher, R.mipmap.ic_launcher_pink};
         for (int i = 0; i < iconKeys.length; i++) {
             final String key = iconKeys[i];
             final LinearLayout cell = new LinearLayout(this);
@@ -12935,72 +13012,14 @@ public class MainActivity extends Activity {
                     clearedCustom = true;
                 }
                 if (!key.equals(appIconKey)) setAppIcon(key);
+                // 图标与主题色绑定：挑图标的同时把整体配色一起换，避免「粉图标 + 黄界面」
+                boolean wantPink = "pink".equals(key);
+                setAccentTheme(wantPink);
+                applyThemeToTree(view);
                 if (clearedCustom) updateAppIconLabel();
                 refreshAll.run();
             });
             iconRow.addView(cell);
-        }
-
-        // 主题色二选一：与图标区同样的分栏与圆角卡片，带色板、边框和勾选标记
-        LinearLayout themeRow = view.findViewById(R.id.theme_row);
-        for (int i = 0; i < 2; i++) {
-            final boolean pink = i == 1;
-            final LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.HORIZONTAL);
-            cell.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            cell.setPadding(dp(12), 0, dp(10), 0);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
-            lp.setMargins(dp(4), 0, dp(4), 0);
-            cell.setLayoutParams(lp);
-            cell.setClickable(true);
-            cell.setFocusable(true);
-
-            final View swatch = new View(this);
-            int sw = dp(24);
-            swatch.setLayoutParams(new LinearLayout.LayoutParams(sw, sw));
-            cell.addView(swatch);
-
-            final TextView label = new TextView(this);
-            label.setText(pink ? "樱花粉" : "琥珀黄");
-            label.setTextSize(13);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tlp.setMarginStart(dp(8));
-            cell.addView(label, tlp);
-
-            final TextView check = new TextView(this);
-            check.setText("✓");
-            check.setTextSize(15);
-            check.setTypeface(null, Typeface.BOLD);
-            cell.addView(check);
-
-            final Runnable style = () -> {
-                boolean active = pinkTheme == pink;
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(14));
-                bg.setColor(active ? P.soft : P.card);
-                bg.setStroke(dp(active ? 2 : 1), active ? P.accent : P.divider);
-                cell.setBackground(bg);
-                cell.setClipToOutline(true);
-                GradientDrawable dot = new GradientDrawable();
-                dot.setShape(GradientDrawable.OVAL);
-                dot.setColor(pink ? 0xFFFF6FA5 : 0xFFFFC400);
-                dot.setStroke(dp(1), active ? P.accentInk : P.divider);
-                swatch.setBackground(dot);
-                label.setTextColor(active ? P.text : P.dim);
-                label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-                check.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
-                check.setTextColor(P.accentInk);
-            };
-            refreshers.add(style);
-
-            cell.setOnClickListener(v -> {
-                if (pinkTheme != pink) {
-                    setAccentTheme(pink);
-                    applyThemeToTree(view);
-                    refreshAll.run();
-                }
-            });
-            themeRow.addView(cell);
         }
 
         // 自定义图标行：已设置时高亮提示
@@ -13273,10 +13292,21 @@ public class MainActivity extends Activity {
             }
             // 标题和正文也显式上色，避免浅色/深色切换后仍沿用系统 Material 的默认墨色。
             TextView title = window.findViewById(android.R.id.title);
+            if (title == null) {
+                int alertTitleId = getResources().getIdentifier("alertTitle", "id", "android");
+                if (alertTitleId != 0) title = window.findViewById(alertTitleId);
+            }
             if (title != null) {
                 title.setTextColor(P.text);
                 title.setTextSize(18f);
                 title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                // 所有通过 dialogBuilder 出来的弹窗标题统一居中，宽屏也不靠左
+                title.setGravity(Gravity.CENTER);
+                ViewGroup.LayoutParams tlp = title.getLayoutParams();
+                if (tlp != null) {
+                    tlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    title.setLayoutParams(tlp);
+                }
             }
             TextView message = window.findViewById(android.R.id.message);
             if (message != null) {
@@ -13701,6 +13731,7 @@ public class MainActivity extends Activity {
             promptPrivacyEntry();
             return;
         }
+        if (page == PAGE_FILES && currentPage != PAGE_STORAGE) filesReturnPage = PAGE_ME;
         dismissResourceSniffSheet();
         if (selectionMode && page != selectionOwner) exitSelection();
         if (fullscreen && page != currentPage) exitWatch();
@@ -13741,6 +13772,7 @@ public class MainActivity extends Activity {
         if (page == PAGE_SETTINGS) refreshAiSettingsSummary();
         pageAutomation.setVisibility(page == PAGE_AUTOMATION ? View.VISIBLE : View.GONE);
         if (pagePrivacy != null) pagePrivacy.setVisibility(page == PAGE_PRIVACY ? View.VISIBLE : View.GONE);
+        if (pageFileDetail != null) pageFileDetail.setVisibility(page == PAGE_FILE_DETAIL ? View.VISIBLE : View.GONE);
         // 打开互传与远控页面时，只有开关已打开才启动发现；两个都关就什么都不做
         if (page == PAGE_LAN && lanAnyEnabled()) {
             ensureLan();
@@ -13784,6 +13816,7 @@ public class MainActivity extends Activity {
     }
 
     private void switchTab(String tab) {
+        if (selectionMode && selectionOwner == PAGE_HOME) exitSelection();
         currentTab = tab;
         formatExpanded = false;
         refreshFormatTabColors();
@@ -13865,6 +13898,10 @@ public class MainActivity extends Activity {
         }
         if (currentPage == PAGE_AUTOMATION) {
             switchPage(PAGE_ME);
+            return;
+        }
+        if (currentPage == PAGE_FILE_DETAIL) {
+            switchPage(PAGE_FILES);
             return;
         }
         if (currentPage == PAGE_FILES || currentPage == PAGE_LOCAL) {
@@ -14235,7 +14272,7 @@ public class MainActivity extends Activity {
     // ---------------- 缩略图 ----------------
 
     private void loadThumb(ImageView iv, String url) {
-        loadThumb(iv, url, 2);
+        loadThumb(iv, url, 1);
     }
 
     // ---------------- 缩略图磁盘缓存 ----------------
@@ -14366,9 +14403,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** B 站封面常带 @320w_200h_1c.webp 这类裁剪后缀，去掉才能取到原图，详情封面不再糊。 */
+    private String highResThumbUrl(String url) {
+        if (url == null) return "";
+        if (url.contains("hdslb.com") || url.contains("bilibili")) {
+            int at = url.indexOf('@');
+            if (at > 0) return url.substring(0, at);
+        }
+        return url;
+    }
+
     private void loadThumb(ImageView iv, String url, int sample) {
         if (iv == null) return;
-        final String key = url == null ? "" : url;
+        final String src = highResThumbUrl(url);
+        // 缓存 key 带上采样率：以前同一个 URL 先按 1/2 采样落盘，之后高清请求会直接命中糊图
+        final String key = src + "#s" + Math.max(1, sample);
         boolean same = key.equals(iv.getTag(R.id.thumb_url));
         iv.setTag(R.id.thumb_url, key);
         if (!same) {
@@ -15937,7 +15986,7 @@ public class MainActivity extends Activity {
             P = darkMode ? Palette.dark(pinkTheme) : Palette.light(pinkTheme);
             applyTheme();
             updateAccentLabel();
-            refreshLocalFilterColors();
+            refreshLocalFilterLabel();
             applySubtitleStyle();
             updateSubtitleText(currentPlaybackPosition());
             syncPlaybackService();
@@ -16090,16 +16139,26 @@ public class MainActivity extends Activity {
         box.setBackgroundColor(P.card);
         box.setPadding(dp(18), dp(14), dp(14), dp(8));
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        FrameLayout head = new FrameLayout(this);
         TextView title = new TextView(this);
         title.setText("解析历史");
         title.setTextColor(P.text);
         title.setTextSize(16);
+        title.setGravity(android.view.Gravity.CENTER);
         title.setTypeface(null, Typeface.BOLD);
-        head.addView(title, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.gravity = android.view.Gravity.CENTER;
+        head.addView(title, titleLp);
+        LinearLayout headActions = new LinearLayout(this);
+        headActions.setOrientation(LinearLayout.HORIZONTAL);
+        headActions.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams actionsLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.END);
+        head.addView(headActions, actionsLp);
         TextView export = new TextView(this);
         export.setText("导出");
         export.setTextColor(P.accentInk);
@@ -16107,12 +16166,14 @@ public class MainActivity extends Activity {
         export.setPadding(dp(10), dp(8), dp(10), dp(8));
         export.setClickable(true);
         export.setFocusable(true);
-        head.addView(export);
+        headActions.addView(export);
         ImageButton clear = historyIconButton(R.drawable.ic_delete, P.danger, "清空解析历史");
-        head.addView(clear);
+        headActions.addView(clear);
         ImageButton close = historyIconButton(R.drawable.ic_close, P.dim, "关闭");
-        head.addView(close);
-        box.addView(head);
+        headActions.addView(close);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        box.addView(head, headLp);
 
         LinearLayout tools = new LinearLayout(this);
         tools.setOrientation(LinearLayout.HORIZONTAL);
@@ -16164,7 +16225,6 @@ public class MainActivity extends Activity {
             favFilter.setTextColor(favOnly[0] ? P.text : P.dim);
             favFilter.setTypeface(null, favOnly[0] ? Typeface.BOLD : Typeface.NORMAL);
             favFilter.setBackground(favOnly[0] ? softPill() : null);
-            favFilter.setText(favOnly[0] ? "★ 只看收藏" : "只看收藏");
             list.removeAllViews();
             if (arr.length() == 0) {
                 TextView empty = new TextView(this);
@@ -25444,9 +25504,9 @@ public class MainActivity extends Activity {
     }
 
     private void renderLocal() {
-        if (localFilters != null) {
-            localFilters.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
-            refreshLocalFilterColors();
+        if (localFilterBtn != null) {
+            localFilterBtn.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
+            refreshLocalFilterLabel();
         }
         List<MediaItem> shown = filteredLocal();
         boolean filtering = localType >= 0 || !localQuery.isEmpty();
@@ -25707,7 +25767,9 @@ public class MainActivity extends Activity {
         int total = Math.max(1, mp4BatchTotal);
         int done = Math.max(0, Math.min(mp4BatchDone, total));
         int startPct = mp4BatchTotal > 1 ? Math.min(100, done * 100 / total) : 0;
-        mp4ProgressTitle.setText("已完成 (" + done + "/" + total + ")");
+        mp4ProgressTitle.setText(mediaJobMode == JOB_WATERMARK
+                ? "去水印 (" + done + "/" + total + ")"
+                : "已完成 (" + done + "/" + total + ")");
         mp4ProgressFile.setText(label == null ? "" : label);
         mp4ProgressPercent.setText(startPct + "%");
         mp4ProgressStage.setText("正在准备…");
@@ -25733,7 +25795,7 @@ public class MainActivity extends Activity {
 
     /** 重置结果页的 mp4 图标与错误文案，准备展示成功结果。 */
     private void resetMp4ResultVisuals() {
-        if (mp4ResultSheet != null) mp4ResultSheet.setText("MP4");
+        if (mp4ResultSheet != null) mp4ResultSheet.setText(mediaJobMode == JOB_WATERMARK ? "水印" : "MP4");
         if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.VISIBLE);
         if (mp4ResultFailed != null) {
             mp4ResultFailed.setVisibility(View.GONE);
@@ -26122,7 +26184,7 @@ public class MainActivity extends Activity {
                 .setTitle("文件管理")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
-                        showSortDialog();
+                        showSortMenu(filesSort != null ? filesSort : pageFiles);
                     } else if (which == 1) {
                         showBatchFilePicker(true);
                     } else if (which == 2) {
@@ -26166,26 +26228,48 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void showSortDialog() {
+    /** 排序只弹一个贴着按钮的小气泡，不再开整屏弹窗。 */
+    private void showSortMenu(View anchor) {
+        if (anchor == null || P == null) return;
         String current = prefs == null ? "time" : prefs.getString("files_sort", "time");
-        CharSequence[] items = {"按下载时间降序", "按名称", "按大小降序"};
-        int checked = "name".equals(current) ? 1 : "size".equals(current) ? 2 : 0;
-        dialogBuilder()
-                .setTitle("文件排序")
-                .setSingleChoiceItems(items, checked, (d, which) -> {
-                    String key = which == 1 ? "name" : which == 2 ? "size" : "time";
-                    prefs.edit().putString("files_sort", key).apply();
-                    d.dismiss();
-                    refreshFilesPage();
-                })
-                .show();
+        final String[] keys = {"time", "name", "size"};
+        final String[] labels = {"最新在前", "按名称", "大小降序"};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+        int width = dp(140);
+        PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        for (int i = 0; i < keys.length; i++) {
+            final String key = keys[i];
+            boolean on = key.equals(current);
+            TextView row = lanternMenuRow((on ? "✓ " : "") + labels[i], on ? P.accent : P.text);
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                if (prefs != null) prefs.edit().putString("files_sort", key).apply();
+                if (filesSort != null) filesSort.setText(filesSortLabel());
+                refreshFilesPage();
+            });
+            box.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        }
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), Math.min(loc[0] + anchor.getWidth() - width,
+                getResources().getDisplayMetrics().widthPixels - width - dp(8)));
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START,
+                x, loc[1] + anchor.getHeight() + dp(4));
     }
 
     private String filesSortLabel() {
         String sort = prefs == null ? "time" : prefs.getString("files_sort", "time");
         if ("name".equals(sort)) return "名称";
-        if ("size".equals(sort)) return "大小 ↓";
-        return "最新 ↓";
+        if ("size".equals(sort)) return "大小";
+        return "最新";
     }
 
     private void showQueueSortDialog() {
@@ -26471,22 +26555,19 @@ public class MainActivity extends Activity {
             final long trashSize = trashBytes;
             final long cache = cacheBytes;
             final long used = total + cacheBytes + trashBytes;
-            String ruleText = "";
+            long aiCount = 0;
+            long aiBytes = 0;
             if (pyReady && py != null) {
                 try {
-                    String raw = py.getModule("json").callAttr("dumps",
-                            py.getModule("vsp").callAttr("describe_rules")).toString();
-                    JSONArray arr = new JSONArray(raw);
-                    int custom = 0;
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject o = arr.optJSONObject(i);
-                        if (o != null && !o.optBoolean("builtin", false)) custom++;
-                    }
-                    ruleText = arr.length() + " 条" + (custom > 0 ? " · 自定义 " + custom : "");
+                    String raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+                    JSONObject st = new JSONObject(raw);
+                    aiCount = st.optInt("count", 0);
+                    aiBytes = st.optLong("bytes", 0);
                 } catch (Throwable ignored) {
                 }
             }
-            final String ruleSummary = ruleText;
+            final long aiCacheCount = aiCount;
+            final long aiCacheSize = aiBytes;
             ui.post(() -> {
                 storageFiles = files;
                 stCount.setText(files.size() + " 个");
@@ -26495,7 +26576,9 @@ public class MainActivity extends Activity {
                 if (stTrash != null) {
                     stTrash.setText(trashCount + " 个" + (trashCount > 0 ? " · " + humanSize(trashSize) : ""));
                 }
-                if (stRules != null && !ruleSummary.isEmpty()) stRules.setText(ruleSummary);
+                if (stAiCache != null) {
+                    stAiCache.setText(aiCacheCount <= 0 ? "无缓存" : humanSize(aiCacheSize));
+                }
                 if (currentPage == PAGE_FILES) renderFilesPage(files);
             });
         }, "vsp-storage").start();
@@ -29198,8 +29281,12 @@ public class MainActivity extends Activity {
         if (header != null) header.setVisibility(filesOwner ? View.GONE : View.VISIBLE);
 
         View action = findViewById(R.id.sel_delete);
+        View move = findViewById(R.id.sel_move);
+        View rename = findViewById(R.id.sel_rename);
         View more = findViewById(R.id.sel_more);
         styleSelectAction(action, true, hasFiles, batchDownload ? P.accentInk : P.danger);
+        styleSelectAction(move, filesOwner, hasFiles, P.text);
+        styleSelectAction(rename, filesOwner, filesOwner && count == 1, P.text);
         styleSelectAction(more, filesOwner || privacyOwner, true, P.text);
         setSelectActionLabel(action, batchDownload ? "下载" : "删除");
         refreshFilesHeader();
@@ -29207,96 +29294,37 @@ public class MainActivity extends Activity {
         refreshPrivacyHeader();
     }
 
-    /** 多选面板「更多」：新建文件夹 / 移动 / 转 MP4 / 重命名 / 隐私箱 / 详情，底部只留删除与更多。 */
+    /** 多选面板「更多」：转 MP4 / 去水印；移动到、重命名已经移到下方操作栏。 */
     private void showSelectionMoreMenu() {
         final boolean privacyOwner = selectionOwner == SEL_PRIVACY;
         final boolean filesOwner = selectionOwner == PAGE_FILES;
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        if (!privacyOwner) {
-            if (filesOwner) {
-                items.add("新建文件夹");
-                actions.add(this::createFolderAndMoveSelected);
-                items.add("移动到…");
-                actions.add(this::moveSelectedFiles);
-            }
-            items.add("转换视频为 MP4");
-            actions.add(this::convertSelectedFilesToMp4);
-            items.add("批量重命名");
-            actions.add(this::renameSelectedFiles);
-            items.add("移入隐私空间");
-            actions.add(this::moveSelectedToPrivacy);
-        } else {
-            items.add("新建文件夹");
-            actions.add(this::createFolderAndMoveSelected);
+        if (privacyOwner) {
             items.add("移出隐私空间");
             actions.add(this::moveSelectedOutOfPrivacy);
+        } else if (filesOwner) {
+            items.add("转换视频为 MP4");
+            actions.add(this::convertSelectedFilesToMp4);
+            items.add("去水印…");
+            actions.add(this::promptRemoveWatermark);
+            items.add("分享原网页链接");
+            actions.add(this::shareSelectedOriginalPages);
+            items.add("查看详情");
+            actions.add(this::showSelectedFileDetail);
+            items.add("打开原网页");
+            actions.add(this::openSelectedOriginalPage);
         }
-        items.add("查看详情");
-        actions.add(this::showSelectionDetail);
-        dialogBuilder()
+        if (items.isEmpty()) return;
+        AlertDialog dialog = dialogBuilder()
                 .setTitle(privacyOwner ? "隐私空间" : "更多操作")
                 .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
                     if (which >= 0 && which < actions.size()) actions.get(which).run();
                 })
-                .show();
-    }
-
-    private void showSelectionDetail() {
-        int count = selectedIds.size();
-        long bytes = 0;
-        if (selectionOwner == PAGE_FILES) {
-            for (File f : selectedFilesFromAdapter()) bytes += f.length();
-        }
-        dialogBuilder()
-                .setTitle("已选中 " + count + " 项")
-                .setMessage(selectionOwner == PAGE_FILES
-                        ? "合计 " + formatSize(bytes) + "\n下载目录：" + (downloadRootDir() == null
-                        ? "不可用" : downloadRootDir().getAbsolutePath())
-                        : "共 " + count + " 项")
-                .setPositiveButton("知道了", null)
-                .show();
-    }
-
-    /** 多选面板「新建文件夹」：建好后把当前选中的文件一起搬进去。 */
-    private void createFolderAndMoveSelected() {
-        final List<File> picked = selectionOwner == PAGE_FILES
-                ? selectedFilesFromAdapter() : new ArrayList<>();
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("文件夹名称");
-        input.setTextColor(P.text);
-        input.setHintTextColor(P.dim);
-        dialogBuilder()
-                .setTitle("新建文件夹")
-                .setView(input)
-                .setPositiveButton(picked.isEmpty() ? "创建" : "创建并移入", (d, w) -> {
-                    String name = input.getText().toString().trim();
-                    if (name.isEmpty()) {
-                        Toast.makeText(this, "请输入文件夹名称", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    name = name.replace('/', '_').replace("\\", "_").replace("..", "");
-                    File root = downloadRootDir();
-                    if (root == null) {
-                        Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    File dir = new File(root, name);
-                    if (!dir.exists() && !dir.mkdirs()) {
-                        Toast.makeText(this, "创建文件夹失败", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    if (picked.isEmpty()) {
-                        exitSelection();
-                        Toast.makeText(this, "已创建 " + name, Toast.LENGTH_SHORT).show();
-                        refreshStorage();
-                        if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
-                    } else {
-                        moveFilesInto(picked, dir);
-                    }
-                })
-                .show();
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        centerDialogTitle(dialog, privacyOwner ? "隐私空间" : "更多操作");
     }
 
     /** 多选操作项统一样式：显隐、可用态、透明度，并把图标和文字刷成同一颜色。 */
@@ -29356,8 +29384,8 @@ public class MainActivity extends Activity {
     }
 
     /** 主页格式用「位置」当选择键：图集每张图的 formatId 以前都叫 thumb，按 id 去重会全选 / 只选一张。 */
-    private static String formatKey(int index) {
-        return "#" + index;
+    private String formatKey(int index) {
+        return currentTab + "#" + index;
     }
 
     private void selectAll() {
@@ -29407,9 +29435,161 @@ public class MainActivity extends Activity {
     private void renameSelectedFiles() {
         if (selectionOwner != PAGE_FILES) return;
         final List<File> picked = selectedFilesFromAdapter();
-        if (picked.isEmpty()) return;
+        if (picked.size() != 1) return;
         exitSelection();
         showBatchRenamePrompt(picked);
+    }
+
+    /** 按文件名反查下载任务，详情页与「打开原网页」都要从任务里取来源链接。 */
+    private JSONObject taskForDownloadedFile(File f) {
+        if (f == null) return null;
+        List<JSONObject> all = new ArrayList<>();
+        all.addAll(finishedTasks);
+        all.addAll(activeTasks);
+        for (JSONObject t : all) {
+            File cached = downloadedFileOf(t.optString("filename", ""));
+            if (cached != null && cached.getAbsolutePath().equals(f.getAbsolutePath())) return t;
+        }
+        for (JSONObject t : all) {
+            String name = t.optString("filename", "");
+            int slash = name.lastIndexOf('/');
+            if (slash >= 0) name = name.substring(slash + 1);
+            if (!name.isEmpty() && name.equals(f.getName())) return t;
+        }
+        return null;
+    }
+
+    private String originalPageUrlOf(File f) {
+        JSONObject t = taskForDownloadedFile(f);
+        return t == null ? "" : t.optString("url", "").trim();
+    }
+
+    private String downloadUrlOf(JSONObject t) {
+        if (t == null) return "";
+        String fmt = t.optString("formatId", "");
+        if (fmt.startsWith("url:")) return fmt.substring(4);
+        String u = t.optString("url", "").trim();
+        return u;
+    }
+
+    private String mediaTypeLabel(File f) {
+        String ext = "";
+        int dot = f.getName().lastIndexOf('.');
+        if (dot >= 0) ext = f.getName().substring(dot + 1).toUpperCase(Locale.ROOT);
+        int type = resolveMediaType(f.getAbsolutePath(), f.getName(), guessType(f.getName()));
+        String kind = type == TYPE_VIDEO ? "视频" : type == TYPE_AUDIO ? "音频"
+                : type == TYPE_IMAGE ? "图片" : "文件";
+        return ext.isEmpty() ? kind : kind + " · " + ext;
+    }
+
+    /** 文件详情页：下载信息按任务反查，转换/去水印产物没有任务时显示本地属性。 */
+    private void showFileDetail(File f) {
+        if (f == null || !f.isFile() || pageFileDetail == null) return;
+        JSONObject task = taskForDownloadedFile(f);
+        String pageUrl = task == null ? "" : task.optString("url", "").trim();
+        String downloadUrl = downloadUrlOf(task);
+
+        TextView name = pageFileDetail.findViewById(R.id.fd_name);
+        TextView type = pageFileDetail.findViewById(R.id.fd_type);
+        TextView size = pageFileDetail.findViewById(R.id.fd_size);
+        TextView date = pageFileDetail.findViewById(R.id.fd_date);
+        TextView url = pageFileDetail.findViewById(R.id.fd_url);
+        TextView dir = pageFileDetail.findViewById(R.id.fd_dir);
+        if (name != null) name.setText(f.getName());
+        if (type != null) type.setText(mediaTypeLabel(f));
+        if (size != null) size.setText(compactSize(f.length()));
+        if (date != null) {
+            date.setText(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(new java.util.Date(f.lastModified())));
+        }
+        if (url != null) url.setText(downloadUrl.isEmpty() ? "未记录" : downloadUrl);
+        if (dir != null) dir.setText(f.getParent() == null ? "未知" : f.getParent());
+
+        View urlRow = pageFileDetail.findViewById(R.id.fd_url_row);
+        if (urlRow != null) {
+            urlRow.setOnClickListener(v -> {
+                if (downloadUrl.isEmpty()) return;
+                copyText(downloadUrl);
+                Toast.makeText(this, "下载链接已复制", Toast.LENGTH_SHORT).show();
+            });
+        }
+        View share = pageFileDetail.findViewById(R.id.fd_share_page);
+        if (share != null) {
+            share.setAlpha(pageUrl.isEmpty() ? 0.4f : 1f);
+            share.setOnClickListener(v -> {
+                if (pageUrl.isEmpty()) {
+                    Toast.makeText(this, "这个文件没有记录原网页", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                shareText("原网页链接", pageUrl);
+            });
+        }
+        switchPage(PAGE_FILE_DETAIL);
+    }
+
+    private void copyText(String text) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("VSP", text));
+    }
+
+    private void shareText(String subject, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, subject);
+        send.putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(send, "分享"));
+        } catch (Throwable t) {
+            Toast.makeText(this, "没有可用的分享应用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareSelectedOriginalPages() {
+        List<File> picked = selectedFilesFromAdapter();
+        StringBuilder sb = new StringBuilder();
+        String title = "";
+        for (File f : picked) {
+            String u = originalPageUrlOf(f);
+            if (u.isEmpty()) continue;
+            if (title.isEmpty()) {
+                JSONObject t = taskForDownloadedFile(f);
+                title = t == null ? f.getName() : t.optString("title", f.getName());
+            }
+            if (sb.indexOf(u) < 0) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(u);
+            }
+        }
+        if (sb.length() == 0) {
+            Toast.makeText(this, "选中的文件没有记录原网页", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        shareText(title.isEmpty() ? "原网页链接" : title, sb.toString());
+    }
+
+    private void openSelectedOriginalPage() {
+        List<File> picked = selectedFilesFromAdapter();
+        for (File f : picked) {
+            String u = originalPageUrlOf(f);
+            if (u.isEmpty()) continue;
+            exitSelection();
+            switchPage(PAGE_BROWSER);
+            openBrowserWindow(u);
+            return;
+        }
+        Toast.makeText(this, "选中的文件没有记录原网页", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSelectedFileDetail() {
+        List<File> picked = selectedFilesFromAdapter();
+        if (picked.size() != 1) {
+            Toast.makeText(this, "查看详情只能选一个文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File f = picked.get(0);
+        exitSelection();
+        showFileDetail(f);
     }
 
     private void convertSelectedFilesToMp4() {
@@ -29420,6 +29600,7 @@ public class MainActivity extends Activity {
             if (!isConvertibleToMp4(f)) return; // 不能转换时按钮为灰色，点了也不生效
         }
         exitSelection();
+        mediaJobMode = JOB_MP4;
         mp4Queue.clear();
         mp4BatchOkNames.clear();
         mp4BatchFailedNames.clear();
@@ -29429,6 +29610,89 @@ public class MainActivity extends Activity {
         mp4BatchTotal = picked.size();
         mp4Queue.addAll(picked);
         runNextMp4InQueue();
+    }
+
+    /** 去水印入口：水印位置由程序逐帧比对自动判断，直接开跑。 */
+    private void promptRemoveWatermark() {
+        if (selectionOwner != PAGE_FILES) return;
+        final List<File> videos = new ArrayList<>();
+        for (File f : selectedFilesFromAdapter()) {
+            if (f != null && f.isFile() && isVideoForWatermark(f)) videos.add(f);
+        }
+        if (videos.isEmpty()) {
+            Toast.makeText(this, "去水印只支持视频文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        startWatermarkJob(videos);
+    }
+
+    private boolean isVideoForWatermark(File f) {
+        String lower = f.getName().toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp3") || lower.endsWith(".wav")) return false;
+        return resolveMediaType(f.getAbsolutePath(), f.getName(), guessType(f.getName())) == TYPE_VIDEO;
+    }
+
+    private void startWatermarkJob(List<File> videos) {
+        exitSelection();
+        mediaJobMode = JOB_WATERMARK;
+        mp4Queue.clear();
+        mp4BatchOkNames.clear();
+        mp4BatchFailedNames.clear();
+        mp4BatchSourceFiles.clear();
+        mp4BatchOutFiles.clear();
+        mp4BatchDone = 0;
+        mp4BatchTotal = videos.size();
+        mp4Queue.addAll(videos);
+        runNextWatermarkInQueue();
+    }
+
+    private void runNextWatermarkInQueue() {
+        if (convertingMp4 || mp4Queue.isEmpty()) return;
+        File next = mp4Queue.remove(0);
+        removeWatermarkFrom(next.getAbsolutePath(), next.getName());
+    }
+
+    private void removeWatermarkFrom(String source, String label) {
+        final File dir = downloadRootDir();
+        if (dir == null) {
+            mp4BatchFailedNames.add(label);
+            if (!mp4Queue.isEmpty()) runNextWatermarkInQueue();
+            else finishMp4Batch();
+            return;
+        }
+        String base = label;
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) base = base.substring(0, dot);
+        if (base.trim().isEmpty()) base = "视频";
+        final File out = uniqueMediaFile(dir, base + " 去水印.mp4");
+        convertingMp4 = true;
+        showMp4Progress(label);
+        ui.post(() -> updateMp4Progress(0, "正在自动识别水印位置…"));
+        new Thread(() -> {
+            int region = MediaUtil.detectWatermarkRegion(getApplicationContext(), source);
+            android.util.Log.i("VSP-WM", "auto region=" + region + " file=" + label);
+            int ok = MediaUtil.removeWatermark(getApplicationContext(), source, out.getAbsolutePath(),
+                    region, (pct, stage) -> ui.post(() -> {
+                        if (isFinishing() || isDestroyed() || !convertingMp4) return;
+                        updateMp4Progress(pct, stage);
+                    }));
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                convertingMp4 = false;
+                mp4BatchDone++;
+                if (ok > 0) {
+                    mp4BatchOkNames.add(out.getName());
+                    mp4BatchOutFiles.add(out);
+                    mp4BatchSourceFiles.add(new File(source));
+                    rescanMediaPath(out.getAbsolutePath());
+                    refreshStorage();
+                } else {
+                    mp4BatchFailedNames.add(label);
+                }
+                if (!mp4Queue.isEmpty()) runNextWatermarkInQueue();
+                else finishMp4Batch();
+            });
+        }, "vsp-watermark").start();
     }
 
     private void runNextMp4InQueue() {
@@ -29457,10 +29721,13 @@ public class MainActivity extends Activity {
         mp4ProgressGroup.setVisibility(View.GONE);
         mp4ResultGroup.setVisibility(View.VISIBLE);
         if (okNames.isEmpty()) {
+            boolean wm = mediaJobMode == JOB_WATERMARK;
             if (mp4ResultSheet != null) mp4ResultSheet.setText("!");
             if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.GONE);
-            mp4ResultTitle.setText("转换失败");
-            mp4ResultDetail.setText(total > 0 ? "共 " + total + " 个文件均未能转换" : "未能转换文件");
+            mp4ResultTitle.setText(wm ? "去水印失败" : "转换失败");
+            mp4ResultDetail.setText(total > 0
+                    ? (wm ? "共 " + total + " 个视频均未能处理" : "共 " + total + " 个文件均未能转换")
+                    : (wm ? "未能处理视频" : "未能转换文件"));
             if (mp4ResultFailed != null) {
                 if (!failedNames.isEmpty()) {
                     mp4ResultFailed.setText(summarizeMp4FailedNames(failedNames));
@@ -29480,9 +29747,11 @@ public class MainActivity extends Activity {
             return;
         }
         resetMp4ResultVisuals();
-        mp4ResultTitle.setText("MP4 转换完成");
+        boolean wmDone = mediaJobMode == JOB_WATERMARK;
+        mp4ResultTitle.setText(wmDone ? "去水印完成" : "MP4 转换完成");
         StringBuilder msg = new StringBuilder();
-        msg.append("共转换 ").append(okNames.size()).append(" 个文件");
+        msg.append(wmDone ? "共处理 " : "共转换 ").append(okNames.size())
+                .append(wmDone ? " 个视频" : " 个文件");
         if (!failedNames.isEmpty()) msg.append("，失败 ").append(failedNames.size()).append(" 个");
         if (outFiles.size() == 1) {
             File only = outFiles.get(0);
