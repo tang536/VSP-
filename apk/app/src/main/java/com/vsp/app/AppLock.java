@@ -1,6 +1,7 @@
 package com.vsp.app;
 
 import android.app.Activity;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.biometrics.BiometricManager;
@@ -227,6 +228,7 @@ final class AppLock {
             }
             if (Build.VERSION.SDK_INT >= 28) {
                 // API 28 只有系统 FingerprintManager（已在后续 SDK 移除公开类），反射查询是否可用。
+                @SuppressLint("WrongConstant")
                 Object fm = ctx.getSystemService("fingerprint");
                 if (fm == null) return false;
                 boolean hw = Boolean.TRUE.equals(fm.getClass()
@@ -327,8 +329,8 @@ final class AppLock {
             if (Build.VERSION.SDK_INT >= 28) {
                 final String negativeLabel = negative == null ? "使用密码" : negative;
                 BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
-                        .setTitle(title == null ? "验证身份" : title)
-                        .setConfirmationRequired(false);
+                        .setTitle(title == null ? "验证身份" : title);
+                if (Build.VERSION.SDK_INT >= 29) builder.setConfirmationRequired(false);
                 // API 29+ 使用带监听器的 setNegativeButton，API 28 只有 setNegativeButtonText；
                 // 高版本 SDK 已移除旧方法签名，这里按运行时反射选择，兼容各系统版本。
                 try {

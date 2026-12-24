@@ -140,7 +140,7 @@ public class UpdateService extends Service {
         StringBuilder joined = new StringBuilder();
         for (String u : sources) {
             if (u == null || u.trim().isEmpty()) continue;
-            if (!joined.isEmpty()) joined.append('\n');
+            if (joined.length() > 0) joined.append('\n');
             joined.append(u.trim());
         }
         final String urlsJoined = joined.toString();

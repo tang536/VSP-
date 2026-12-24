@@ -97,11 +97,11 @@ final class UpdateStore {
         if (urls != null) {
             for (String u : urls) {
                 if (u == null || u.trim().isEmpty()) continue;
-                if (!joined.isEmpty()) joined.append('\n');
+                if (joined.length() > 0) joined.append('\n');
                 joined.append(u.trim());
             }
         }
-        if (joined.isEmpty() && first != null && !first.trim().isEmpty()) {
+        if (joined.length() == 0 && first != null && !first.trim().isEmpty()) {
             joined.append(first.trim());
         }
         return joined;
@@ -151,7 +151,7 @@ final class UpdateStore {
     static java.util.List<String> urls(Context ctx) {
         java.util.List<String> out = new java.util.ArrayList<>();
         String joined = prefs(ctx).getString(K_URLS, "");
-        if (!joined.isEmpty()) {
+        if (joined.length() > 0) {
             for (String u : joined.split("\\n")) {
                 if (u != null && !u.trim().isEmpty() && !out.contains(u.trim())) out.add(u.trim());
             }
