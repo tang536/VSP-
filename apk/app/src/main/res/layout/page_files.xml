@@ -6,6 +6,7 @@
     android:tag="bg">
 
     <FrameLayout
+        android:id="@+id/files_header"
         android:layout_width="match_parent"
         android:layout_height="54dp">
 

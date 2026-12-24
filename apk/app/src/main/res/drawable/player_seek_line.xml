@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 播放页进度条：3dp 圆角线 + 暖金到橙的渐变已播段 -->
+<!-- 播放页进度条：2dp 细线，已播段用主题暖金 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background">
         <shape android:shape="rectangle">
-            <solid android:color="#40FFFFFF" />
-            <size android:height="3dp" />
-            <corners android:radius="2dp" />
+            <solid android:color="#66FFFFFF" />
+            <size android:height="2dp" />
+            <corners android:radius="1dp" />
         </shape>
     </item>
     <item android:id="@android:id/secondaryProgress">
         <clip>
             <shape android:shape="rectangle">
-                <solid android:color="#70FFFFFF" />
-                <size android:height="3dp" />
-                <corners android:radius="2dp" />
+                <solid android:color="#99FFFFFF" />
+                <size android:height="2dp" />
+                <corners android:radius="1dp" />
             </shape>
         </clip>
     </item>
@@ -25,8 +25,8 @@
                     android:startColor="#FFFFD54A"
                     android:endColor="#FFFF8A1F"
                     android:type="linear" />
-                <size android:height="3dp" />
-                <corners android:radius="2dp" />
+                <size android:height="2dp" />
+                <corners android:radius="1dp" />
             </shape>
         </clip>
     </item>

@@ -84,6 +84,60 @@
             android:contentDescription="设置" />
     </LinearLayout>
 
+    <!-- 多选顶栏：全选 / 已选 N 项 / 取消 -->
+    <LinearLayout
+        android:id="@+id/selection_top"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:background="#ffffff"
+        android:tag="topbar"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/sel_all_top"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="全选"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="15sp"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?android:attr/selectableItemBackground" />
+
+        <TextView
+            android:id="@+id/sel_count_top"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="已选 1 项"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/sel_cancel_top"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="取消"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="15sp"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?android:attr/selectableItemBackground" />
+    </LinearLayout>
+
     <!-- 各页面共用容器 -->
     <FrameLayout
         android:id="@+id/content"

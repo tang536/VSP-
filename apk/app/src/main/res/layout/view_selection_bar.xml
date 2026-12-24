@@ -6,231 +6,135 @@
     android:layout_marginStart="10dp"
     android:layout_marginEnd="10dp"
     android:layout_marginBottom="8dp"
-    android:orientation="vertical"
+    android:orientation="horizontal"
+    android:baselineAligned="false"
     android:background="@drawable/bg_op_card"
-    android:tag="card"
-    android:elevation="12dp"
-    android:paddingStart="6dp"
-    android:paddingEnd="6dp"
+    android:tag="panel"
+    android:elevation="14dp"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
     android:paddingTop="4dp"
-    android:paddingBottom="4dp"
+    android:paddingBottom="6dp"
     android:visibility="gone">
 
-    <!-- 状态行：已选 N 项 · 全选 · 取消 -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:id="@+id/sel_mkdir"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingTop="12dp"
+        android:paddingBottom="10dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:background="?android:attr/selectableItemBackground">
+
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_add"
+            android:scaleType="fitCenter" />
 
         <TextView
-            android:id="@+id/sel_count"
-            android:layout_width="0dp"
+            android:id="@+id/sel_mkdir_label"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="10dp"
-            android:text="已选 0 项"
+            android:layout_marginTop="8dp"
+            android:includeFontPadding="false"
+            android:text="新建文件夹"
             android:textColor="#e8eaed"
             android:tag="text"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/sel_all"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="全选"
-            android:textColor="#e8b400"
-            android:tag="accent"
-            android:textSize="13sp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackgroundBorderless" />
-
-        <TextView
-            android:id="@+id/sel_cancel"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="12dp"
-            android:text="取消"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="13sp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackgroundBorderless" />
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- 操作网格：移动 / 转MP4 / 重命名 / 隐私箱 / 删除 -->
     <LinearLayout
-        android:layout_width="match_parent"
+        android:id="@+id/sel_move"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:baselineAligned="false">
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingTop="12dp"
+        android:paddingBottom="10dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:background="?android:attr/selectableItemBackground">
 
-        <LinearLayout
-            android:id="@+id/sel_move"
-            android:layout_width="0dp"
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_folder"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackground">
+            android:layout_marginTop="8dp"
+            android:includeFontPadding="false"
+            android:text="移动"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="12sp" />
+    </LinearLayout>
 
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:src="@drawable/ic_folder"
-                android:tag="icon"
-                android:scaleType="fitCenter" />
+    <LinearLayout
+        android:id="@+id/sel_delete"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingTop="12dp"
+        android:paddingBottom="10dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:background="?android:attr/selectableItemBackground">
 
-            <TextView
-                android:id="@+id/sel_move_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:includeFontPadding="false"
-                android:text="移动"
-                android:textColor="#e8eaed"
-                android:tag="text"
-                android:textSize="11sp" />
-        </LinearLayout>
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_delete"
+            android:scaleType="fitCenter" />
 
-        <LinearLayout
-            android:id="@+id/sel_convert"
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackground">
+            android:layout_marginTop="8dp"
+            android:includeFontPadding="false"
+            android:text="删除"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="12sp" />
+    </LinearLayout>
 
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:src="@drawable/ic_video"
-                android:tag="icon"
-                android:scaleType="fitCenter" />
+    <LinearLayout
+        android:id="@+id/sel_more"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingTop="12dp"
+        android:paddingBottom="10dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:background="?android:attr/selectableItemBackground">
 
-            <TextView
-                android:id="@+id/sel_convert_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:includeFontPadding="false"
-                android:text="转MP4"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="11sp" />
-        </LinearLayout>
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_more"
+            android:scaleType="fitCenter" />
 
-        <LinearLayout
-            android:id="@+id/sel_rename"
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackground">
-
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:src="@drawable/ic_tune"
-                android:tag="icon"
-                android:scaleType="fitCenter" />
-
-            <TextView
-                android:id="@+id/sel_rename_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:includeFontPadding="false"
-                android:text="重命名"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/sel_privacy"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackground">
-
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:src="@drawable/ic_lock"
-                android:tag="icon"
-                android:scaleType="fitCenter" />
-
-            <TextView
-                android:id="@+id/sel_privacy_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:includeFontPadding="false"
-                android:text="隐私箱"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/sel_delete"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackground">
-
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:src="@drawable/ic_delete"
-                android:tag="icon"
-                android:scaleType="fitCenter" />
-
-            <TextView
-                android:id="@+id/sel_delete_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:includeFontPadding="false"
-                android:text="删除"
-                android:textColor="#ef4444"
-                android:tag="danger"
-                android:textSize="11sp" />
-        </LinearLayout>
+            android:layout_marginTop="8dp"
+            android:includeFontPadding="false"
+            android:text="更多"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

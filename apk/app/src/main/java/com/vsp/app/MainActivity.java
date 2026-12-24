@@ -219,6 +219,8 @@ public class MainActivity extends Activity {
     private static final String STYLE_MINIMAL = "minimal";
     private static final String STYLE_ACCENT = "accent";
     private static final String STYLE_CINEMA = "cinema";
+    /** B 站横屏样式：进度线 + 时间在两端，下面一行「大播放键 + 文字按钮」，无卡片。 */
+    private static final String STYLE_BILI = "bili";
     /** 已通知系统媒体库扫描过的任务指纹：路径|大小|修改时间，避免每次轮询重复通知 */
     private static final String KEY_GALLERY_EXPORTED = "gallery_exported_keys";
     /** 系统分享 / 浏览器打开传进来的 Intent，等 Python 引擎就绪后再处理 */
@@ -301,7 +303,7 @@ public class MainActivity extends Activity {
     private boolean keyboardVisible;
 
     private View root, pageHome, pageMe, pageQueue, pageLocal, pageStorage, pageFiles, pageVideos, pageScan, pageBrowser, pageLan, pageLanDevice, pageSettings, pageAutomation, pagePrivacy;
-    private View topBar, btnHistory, btnMore, btnSettings, btnLanRefresh, btnLanSettings, bottomTab, selectionBar, playerPanel;
+    private View topBar, btnHistory, btnMore, btnSettings, btnLanRefresh, btnLanSettings, bottomTab, selectionBar, selectionTop, playerPanel;
 
     // 局域网互传与远控
     private LanCore lan;
@@ -660,6 +662,8 @@ public class MainActivity extends Activity {
     private boolean headerShown = true;
     /** 观看层实际让开的状态栏 / 导航栏 / 刘海尺寸 */
     private int watchInsetTop, watchInsetBottom, watchInsetLeft, watchInsetRight;
+    /** 当前播放视频的宽高比（宽/高），用来把底部控制条收进视频可视区，避开左右黑边。 */
+    private float playerVideoAspect = 0f;
     /** 当前观看所在的图片列表与下标（缩略图条、左右滑动切换用） */
     private List<MediaItem> watchSiblings;
     private int watchIndex = -1;
@@ -963,8 +967,10 @@ public class MainActivity extends Activity {
     /** 播放状态图标：播放中显示播放态，暂停/结束时显示暂停态（按用户习惯用状态而非动作表示）。 */
     private void setPlayToggle(boolean playing) {
         if (playerAudioToggle == null) return;
-        playerAudioToggle.setImageResource(playing ? R.drawable.ic_play : R.drawable.ic_pause);
-        playerAudioToggle.setColorFilter(P == null ? Color.WHITE : P.onAccent);
+        playerAudioToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        // B 站风是白图标直接叠画面上，其余皮肤是强调色圆底上的深色图标
+        playerAudioToggle.setColorFilter(STYLE_BILI.equals(playerPanelStyle()) || P == null
+                ? Color.WHITE : P.onAccent);
         playerAudioToggle.setContentDescription(playing ? "正在播放，点击暂停" : "已暂停，点击播放");
     }
 
@@ -1102,6 +1108,10 @@ public class MainActivity extends Activity {
         @Override
         public void onVideoSizeChanged(VideoSize videoSize) {
             if (exoActive && exoPrepared) updateVideoInlineMeta(null, exoSource, false);
+            if (videoSize != null && videoSize.width > 0 && videoSize.height > 0) {
+                playerVideoAspect = videoSize.width / (float) videoSize.height;
+                applyWatchVideoInsets();
+            }
         }
 
         @Override
@@ -6560,7 +6570,7 @@ public class MainActivity extends Activity {
             }
             final int done = moved;
             ui.post(() -> {
-                try { dlg.dismiss(); } catch (Throwable ignored) { }
+                dismissFileOpDialog(dlg);
                 Toast.makeText(this, done > 0 ? "已加密移入隐私空间 " + done + " 个文件" : "移入失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
@@ -6601,7 +6611,7 @@ public class MainActivity extends Activity {
             }
             final int done = moved;
             ui.post(() -> {
-                try { dlg.dismiss(); } catch (Throwable ignored) { }
+                dismissFileOpDialog(dlg);
                 Toast.makeText(this, done > 0 ? "已解密移出到下载目录 " + done + " 个文件" : "移出失败",
                         Toast.LENGTH_SHORT).show();
                 refreshStorage();
@@ -6706,7 +6716,7 @@ public class MainActivity extends Activity {
             final int okCount = moved;
             final int badCount = failed;
             ui.post(() -> {
-                try { dlg.dismiss(); } catch (Throwable ignored) { }
+                dismissFileOpDialog(dlg);
                 String text = badCount > 0
                         ? "已移动 " + okCount + " 个，失败 " + badCount + " 个"
                         : "已移动 " + okCount + " 个文件";
@@ -6742,6 +6752,8 @@ public class MainActivity extends Activity {
     }
 
     /** 批量操作进度弹窗：标题 + (已处理/总数) + 进度条 + 百分比 + 当前文件。 */
+    private long fileOpShownAt = 0L;
+
     private android.app.Dialog showFileOpDialog(String title, int total) {
         View content = getLayoutInflater().inflate(R.layout.dialog_file_op, null);
         TextView titleView = content.findViewById(R.id.fo_title);
@@ -6753,11 +6765,12 @@ public class MainActivity extends Activity {
         dlg.setContentView(content);
         dlg.setCancelable(false);
         dlg.show();
+        fileOpShownAt = android.os.SystemClock.elapsedRealtime();
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawable(
                     new android.graphics.drawable.ColorDrawable(0x00000000));
             dlg.getWindow().setDimAmount(0.55f);
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.84f);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.78f);
             dlg.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         return dlg;
@@ -6774,6 +6787,17 @@ public class MainActivity extends Activity {
         if (pctView != null) pctView.setText(pct + "%");
         TextView fileView = dlg.findViewById(R.id.fo_file);
         if (fileView != null) fileView.setText(file == null ? "" : file);
+    }
+
+    /** 同盘移动几乎是瞬时完成的，弹窗至少停留 700ms，避免只闪一下看不清。 */
+    private void dismissFileOpDialog(android.app.Dialog dlg) {
+        if (dlg == null) return;
+        long rest = 700 - (android.os.SystemClock.elapsedRealtime() - fileOpShownAt);
+        Runnable close = () -> {
+            dismissFileOpDialog(dlg);
+        };
+        if (rest > 0) ui.postDelayed(close, rest);
+        else close.run();
     }
 
     private void deleteSelectedPrivacy() {
@@ -11978,6 +12002,10 @@ public class MainActivity extends Activity {
         }
         // 顶部返回键、底部控制行要避开状态栏 / 导航栏 / 刘海
         setupWatchInsets();
+        // 横竖屏切换后视频可视区变化，控制条要重新收窄
+        playerStage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) applyWatchVideoInsets();
+        });
         if (playerOrient != null) playerOrient.setOnClickListener(v -> {
             toggleOrientation();
             showPlayerOverlay();
@@ -12035,6 +12063,26 @@ public class MainActivity extends Activity {
         });
         btnSpeed.setOnClickListener(v -> {
             cycleSpeed();
+            showPlayerOverlay();
+        });
+        // vivo 风控制栏：下一集 / 选集 / 字幕 文字入口
+        View nextBtn = playerPanel.findViewById(R.id.player_next);
+        if (nextBtn != null) nextBtn.setOnClickListener(v -> {
+            if (playQueue.size() > 1) {
+                stepPlayQueue(1, true);
+            } else {
+                Toast.makeText(this, "已是最后一个", Toast.LENGTH_SHORT).show();
+            }
+            showPlayerOverlay();
+        });
+        View episodesBtn = playerPanel.findViewById(R.id.player_episodes);
+        if (episodesBtn != null) episodesBtn.setOnClickListener(v -> {
+            openQueueDrawer();
+            showPlayerOverlay();
+        });
+        View subtitleEntry = playerPanel.findViewById(R.id.player_subtitle_entry);
+        if (subtitleEntry != null) subtitleEntry.setOnClickListener(v -> {
+            showSubtitleDialog();
             showPlayerOverlay();
         });
         btnSpeed.setText(speedLabel());
@@ -12195,7 +12243,8 @@ public class MainActivity extends Activity {
         for (int id : circles) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(playerStyleCircle(style));
+            v.setBackground(STYLE_BILI.equals(style)
+                    ? playerGlassCircleWith(0x00000000, 0x00000000) : playerStyleCircle(style));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
             if (id != R.id.player_sleep && v instanceof ImageView) {
                 ((ImageView) v).setColorFilter(Color.WHITE);
@@ -12205,17 +12254,31 @@ public class MainActivity extends Activity {
         for (int id : pills) {
             View v = playerPanel.findViewById(id);
             if (v == null) continue;
-            v.setBackground(playerStylePill(style));
+            v.setBackground(STYLE_BILI.equals(style)
+                    ? playerGlassPillWith(0x00000000, 0x00000000, 10) : playerStylePill(style));
             try { v.setClipToOutline(true); } catch (Throwable ignored) { }
             if (v instanceof TextView) ((TextView) v).setTextColor(Color.WHITE);
         }
+        if (STYLE_BILI.equals(style)) {
+            // 字幕入口改成右下角文字按钮，旧的图标位不再占地方
+            View subIcon = playerPanel.findViewById(R.id.player_subtitle);
+            if (subIcon != null) subIcon.setVisibility(View.GONE);
+
+        }
         if (playerAudioToggle != null) {
-            applyTag(playerAudioToggle, "overlay_play");
-            if (STYLE_MINIMAL.equals(style) || STYLE_GLASS.equals(style)) {
+            if (STYLE_BILI.equals(style)) {
+                // B 站风：白色三角/双竖条直接绘在画面上，不要主题强调色的圆底
+                applyTag(playerAudioToggle, "overlay_icon");
+                playerAudioToggle.setBackground(playerGlassCircleWith(0x00000000, 0x00000000));
+                playerAudioToggle.setColorFilter(Color.WHITE);
+            } else if (STYLE_MINIMAL.equals(style) || STYLE_GLASS.equals(style)) {
+                applyTag(playerAudioToggle, "overlay_play");
                 playerAudioToggle.setBackground(playerAccentOvalBg());
             } else if (STYLE_ACCENT.equals(style)) {
+                applyTag(playerAudioToggle, "overlay_play");
                 playerAudioToggle.setBackground(playerAccentOvalBg());
             } else {
+                applyTag(playerAudioToggle, "overlay_play");
                 playerAudioToggle.setBackground(playerGlassCircleWith(0xCC000000, 0x66FFFFFF));
             }
         }
@@ -12237,8 +12300,9 @@ public class MainActivity extends Activity {
     }
 
     private String playerPanelStyle() {
-        String s = prefs == null ? STYLE_GLASS : prefs.getString(KEY_PLAYER_STYLE, STYLE_GLASS);
-        if (!STYLE_MINIMAL.equals(s) && !STYLE_ACCENT.equals(s) && !STYLE_CINEMA.equals(s)) s = STYLE_GLASS;
+        String s = prefs == null ? STYLE_BILI : prefs.getString(KEY_PLAYER_STYLE, STYLE_BILI);
+        if (!STYLE_MINIMAL.equals(s) && !STYLE_ACCENT.equals(s)
+                && !STYLE_CINEMA.equals(s) && !STYLE_BILI.equals(s)) s = STYLE_BILI;
         return s;
     }
 
@@ -12246,6 +12310,7 @@ public class MainActivity extends Activity {
         if (STYLE_MINIMAL.equals(style)) return "极简透明";
         if (STYLE_ACCENT.equals(style)) return "主题强调";
         if (STYLE_CINEMA.equals(style)) return "影院宽屏";
+        if (STYLE_BILI.equals(style)) return "B 站横屏";
         return "悬浮玻璃";
     }
 
@@ -12254,8 +12319,9 @@ public class MainActivity extends Activity {
     }
 
     private void showPlayerStyleDialog() {
-        final String[] keys = {STYLE_GLASS, STYLE_MINIMAL, STYLE_ACCENT, STYLE_CINEMA};
-        final String[] labels = {"悬浮玻璃 · 圆角卡片 + 玻璃按钮（默认）",
+        final String[] keys = {STYLE_BILI, STYLE_GLASS, STYLE_MINIMAL, STYLE_ACCENT, STYLE_CINEMA};
+        final String[] labels = {"B 站横屏 · 进度线在两端、下面一行文字按钮（默认）",
+                "悬浮玻璃 · 圆角卡片 + 玻璃按钮",
                 "极简透明 · 无卡片，细图标直接叠在画面上",
                 "主题强调 · 深色卡片 + 主题色描边与进度条",
                 "影院宽屏 · 窄边距大留白，适合横屏观影"};
@@ -12283,16 +12349,20 @@ public class MainActivity extends Activity {
         ViewGroup.MarginLayoutParams lp = deck.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
                 ? (ViewGroup.MarginLayoutParams) deck.getLayoutParams() : null;
         int side = STYLE_GLASS.equals(style) ? 14 : STYLE_MINIMAL.equals(style) ? 8
-                : STYLE_ACCENT.equals(style) ? 12 : 24;
+                : STYLE_ACCENT.equals(style) ? 12 : STYLE_BILI.equals(style) ? 10 : 24;
         if (lp != null) {
             lp.leftMargin = dp(side);
             lp.rightMargin = dp(side);
             deck.setLayoutParams(lp);
         }
         int pad = STYLE_GLASS.equals(style) ? 8 : STYLE_MINIMAL.equals(style) ? 3
-                : STYLE_ACCENT.equals(style) ? 8 : 6;
-        deck.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
-        if (STYLE_GLASS.equals(style)) {
+                : STYLE_ACCENT.equals(style) ? 8 : STYLE_BILI.equals(style) ? 0 : 6;
+        deck.setPadding(dp(pad), dp(STYLE_BILI.equals(style) ? 4 : pad),
+                dp(pad), dp(STYLE_BILI.equals(style) ? 14 : pad));
+        if (STYLE_BILI.equals(style)) {
+            deck.setBackground(null);
+            deck.setElevation(0f);
+        } else if (STYLE_GLASS.equals(style)) {
             deck.setBackgroundResource(R.drawable.player_deck_bg);
             deck.setElevation(dp(6));
         } else if (STYLE_MINIMAL.equals(style)) {
@@ -12318,16 +12388,29 @@ public class MainActivity extends Activity {
     }
 
     private void applyPlayerSeekTint(String style) {
-        int active = STYLE_ACCENT.equals(style) || STYLE_CINEMA.equals(style) ? P.accent : Color.WHITE;
+        boolean bili = STYLE_BILI.equals(style);
+        int active = STYLE_ACCENT.equals(style) || STYLE_CINEMA.equals(style) || bili
+                ? P.accent : Color.WHITE;
+        // vivo 风：进度线已播段纯白、轨道浅灰、滑块是红点
+        int barColor = bili ? Color.WHITE : active;
+        int thumbColor = bili ? 0xFFFF3B4B : active;
         try {
             if (playerAudioSeek != null) {
-                playerAudioSeek.setProgressTintList(ColorStateList.valueOf(active));
-                playerAudioSeek.setThumbTintList(ColorStateList.valueOf(active));
-                playerAudioSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
+                playerAudioSeek.setProgressTintList(ColorStateList.valueOf(barColor));
+                playerAudioSeek.setThumbTintList(ColorStateList.valueOf(thumbColor));
+                playerAudioSeek.setProgressBackgroundTintList(
+                        ColorStateList.valueOf(bili ? 0x40FFFFFF : 0x55FFFFFF));
             }
         } catch (Throwable ignored) { }
         if (playerTime != null) playerTime.setTextColor(Color.WHITE);
-        if (playerDuration != null) playerDuration.setTextColor(0xB8B8BE);
+        if (playerDuration != null) playerDuration.setTextColor(0xCCFFFFFF);
+        // 两端时间必须可见：某些皮肤/入口会把它们收起来，这里强制恢复
+        if (playerTime != null && playerTime.getVisibility() != View.VISIBLE) {
+            playerTime.setVisibility(View.VISIBLE);
+        }
+        if (playerDuration != null && playerDuration.getVisibility() != View.VISIBLE) {
+            playerDuration.setVisibility(View.VISIBLE);
+        }
     }
 
     private Drawable playerStyleCircle(String style) {
@@ -12459,21 +12542,19 @@ public class MainActivity extends Activity {
         findViewById(R.id.tab_me).setOnClickListener(v -> switchPage(PAGE_ME));
         btnHistory.setOnClickListener(v -> showHistory());
         btnMore.setOnClickListener(v -> showLocalMenu(v));
-        selCount = findViewById(R.id.sel_count);
-        findViewById(R.id.sel_all).setOnClickListener(v -> selectAll());
+        selCount = findViewById(R.id.sel_count_top);
+        selectionTop = findViewById(R.id.selection_top);
+        View allTop = findViewById(R.id.sel_all_top);
+        if (allTop != null) allTop.setOnClickListener(v -> selectAll());
+        View cancelTop = findViewById(R.id.sel_cancel_top);
+        if (cancelTop != null) cancelTop.setOnClickListener(v -> exitSelection());
         findViewById(R.id.sel_delete).setOnClickListener(v -> confirmSelected());
-        findViewById(R.id.sel_cancel).setOnClickListener(v -> exitSelection());
-        View selConvert = findViewById(R.id.sel_convert);
-        if (selConvert != null) selConvert.setOnClickListener(v -> convertSelectedFilesToMp4());
+        View selMkdir = findViewById(R.id.sel_mkdir);
+        if (selMkdir != null) selMkdir.setOnClickListener(v -> createFolderAndMoveSelected());
         View selMove = findViewById(R.id.sel_move);
         if (selMove != null) selMove.setOnClickListener(v -> moveSelectedFiles());
-        View selRename = findViewById(R.id.sel_rename);
-        if (selRename != null) selRename.setOnClickListener(v -> renameSelectedFiles());
-        View selPrivacy = findViewById(R.id.sel_privacy);
-        if (selPrivacy != null) selPrivacy.setOnClickListener(v -> {
-            if (selectionOwner == PAGE_FILES) moveSelectedToPrivacy();
-            else if (selectionOwner == SEL_PRIVACY) moveSelectedOutOfPrivacy();
-        });
+        View selMore = findViewById(R.id.sel_more);
+        if (selMore != null) selMore.setOnClickListener(v -> showSelectionMoreMenu());
     }
 
     /** 本地页右上角两个点：提取视频配乐 / 扫描 */
@@ -18276,6 +18357,7 @@ public class MainActivity extends Activity {
             playerSubtitleText.setText("");
             playerSubtitleText.setVisibility(View.GONE);
         }
+        
         if (playerSubtitleBtn != null) {
             playerSubtitleBtn.setVisibility(type == TYPE_VIDEO ? View.VISIBLE : View.GONE);
         }
@@ -18432,6 +18514,10 @@ public class MainActivity extends Activity {
                 playerVideo.setOnPreparedListener(mp -> {
                     currentMp = mp;
                     applyPlaybackSettings(mp);
+                    if (mp.getVideoWidth() > 0 && mp.getVideoHeight() > 0) {
+                        playerVideoAspect = mp.getVideoWidth() / (float) mp.getVideoHeight();
+                        applyWatchVideoInsets();
+                    }
                     maybeResumePlayback(mp, source);
                     setPlayToggle(true);
                     updateVideoInlineMeta(mp, source, local);
@@ -19160,6 +19246,13 @@ public class MainActivity extends Activity {
             actions.add(this::showAbRepeatDialog);
         }
         if (playerType == TYPE_VIDEO) {
+            items.add("画中画小窗");
+            actions.add(this::enterWatchPip);
+            items.add("横竖屏切换");
+            actions.add(() -> {
+                toggleOrientation();
+                showPlayerOverlay();
+            });
             items.add("字幕自动加载规则…");
             actions.add(this::showSubtitleAutoRulesDialog);
         }
@@ -22008,6 +22101,30 @@ public class MainActivity extends Activity {
         playerVolumePop.setLayoutParams(lp);
     }
 
+    /** 播放页控制栏左右留边：视频按比例居中时左右会有黑边，控制条跟着视频可视区收窄，
+     *  否则最左的播放键、最右的时长会落到黑边里看不见。 */
+    private void applyWatchVideoInsets() {
+        View deck = playerPanel == null ? null : playerPanel.findViewById(R.id.player_deck);
+        if (deck == null || playerStage == null) return;
+        int stageW = playerStage.getWidth();
+        int stageH = playerStage.getHeight();
+        int inset = 0;
+        if (playerVideoAspect > 0f && stageW > 0 && stageH > 0 && playerType == TYPE_VIDEO) {
+            float visibleW = Math.min(stageW, stageH * playerVideoAspect);
+            inset = Math.max(0, Math.round((stageW - visibleW) / 2f));
+        }
+        ViewGroup.LayoutParams dlp = deck.getLayoutParams();
+        if (dlp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) dlp;
+            int start = Math.max(dp(14) + watchInsetLeft, inset + dp(6));
+            int end = Math.max(dp(14) + watchInsetRight, inset + dp(6));
+            if (mlp.getMarginStart() == start && mlp.getMarginEnd() == end) return;
+            mlp.setMarginStart(start);
+            mlp.setMarginEnd(end);
+            deck.setLayoutParams(mlp);
+        }
+    }
+
     private void applyWatchPadding() {
         int headerTop = Math.max(dp(10), watchInsetTop + dp(6));
         int bottomGap = Math.max(dp(10), watchInsetBottom + dp(6));
@@ -22048,6 +22165,7 @@ public class MainActivity extends Activity {
         if (playerVolumePop != null && playerVolumePop.getVisibility() == View.VISIBLE) {
             playerVolumePop.post(this::positionVolumePop);
         }
+        applyWatchVideoInsets();
     }
 
     // ---------------- 观看 / 退出 ----------------
@@ -22230,6 +22348,7 @@ public class MainActivity extends Activity {
     /** 退出观看：停播、还原方向与系统栏、收起观看层 */
     private void exitWatch() {
         if (playerPanel == null) return;
+        playerVideoAspect = 0f;
         closeQueueDrawer(false);
         try {
             hideStageCoverNow();
@@ -28950,6 +29069,9 @@ public class MainActivity extends Activity {
         selectionOwner = -1;
         selectedIds.clear();
         selectionBar.setVisibility(View.GONE);
+        if (selectionTop != null) selectionTop.setVisibility(View.GONE);
+        View header = pageFiles == null ? null : pageFiles.findViewById(R.id.files_header);
+        if (header != null) header.setVisibility(View.VISIBLE);
         refreshFilesHeader();
         refreshQueueHeader();
         refreshPrivacyHeader();
@@ -28980,53 +29102,126 @@ public class MainActivity extends Activity {
     private void updateSelectionBar() {
         if (!selectionMode) {
             selectionBar.setVisibility(View.GONE);
+            if (selectionTop != null) selectionTop.setVisibility(View.GONE);
+            View header = pageFiles == null ? null : pageFiles.findViewById(R.id.files_header);
+            if (header != null) header.setVisibility(View.VISIBLE);
             refreshFilesHeader();
             refreshQueueHeader();
             refreshPrivacyHeader();
             return;
         }
         selectionBar.setVisibility(View.VISIBLE);
+        if (selectionTop != null) selectionTop.setVisibility(View.VISIBLE);
         int count = selectedIds.size();
-        selCount.setText("已选 " + count + " 项");
+        if (selCount != null) selCount.setText("已选 " + count + " 项");
 
-        View move = findViewById(R.id.sel_move);
-        View convert = findViewById(R.id.sel_convert);
-        View rename = findViewById(R.id.sel_rename);
-        View privacy = findViewById(R.id.sel_privacy);
-        View action = findViewById(R.id.sel_delete);
-        View selectAllButton = findViewById(R.id.sel_all);
-        boolean batchDownload = selectionOwner == PAGE_HOME;
+        // 多选时把文件页自己的标题栏让出来，顶部只留「全选 / 已选 N 项 / 取消」
         boolean filesOwner = selectionOwner == PAGE_FILES;
         boolean privacyOwner = selectionOwner == SEL_PRIVACY;
-        boolean queueSelecting = selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED;
-
-        boolean canConvert = false;
-        if (filesOwner && count > 0) {
-            canConvert = true;
-            Set<String> ids = new HashSet<>(selectedIds);
-            for (File f : new ArrayList<>(fileAdapter == null ? Collections.emptyList() : fileAdapter.data)) {
-                if (ids.contains(f.getAbsolutePath()) && !isConvertibleToMp4(f)) {
-                    canConvert = false;
-                    break;
-                }
-            }
-        }
+        boolean batchDownload = selectionOwner == PAGE_HOME;
         boolean hasFiles = count > 0;
-        // 图标操作条：不可用项整体降到 35% 透明度，图标和文字一起变暗
+        View header = pageFiles == null ? null : pageFiles.findViewById(R.id.files_header);
+        if (header != null) header.setVisibility(filesOwner ? View.GONE : View.VISIBLE);
+
+        View mkdir = findViewById(R.id.sel_mkdir);
+        View move = findViewById(R.id.sel_move);
+        View action = findViewById(R.id.sel_delete);
+        View more = findViewById(R.id.sel_more);
+        styleSelectAction(mkdir, filesOwner || privacyOwner, true, P.text);
         styleSelectAction(move, filesOwner, hasFiles, P.text);
-        styleSelectAction(rename, filesOwner, hasFiles, P.accentInk);
-        styleSelectAction(convert, filesOwner, canConvert, P.accentInk);
-        styleSelectAction(privacy, filesOwner || privacyOwner, hasFiles, P.accentInk);
         styleSelectAction(action, true, hasFiles, batchDownload ? P.accentInk : P.danger);
-        setSelectActionLabel(privacy, privacyOwner ? "移出" : "隐私箱");
+        styleSelectAction(more, filesOwner || privacyOwner, hasFiles, P.text);
         setSelectActionLabel(action, batchDownload ? "下载" : "删除");
-        // 文件页 / 隐私空间 / 队列的全选在顶部状态行里，其余场景才显示全选
-        if (selectAllButton != null)
-            selectAllButton.setVisibility(filesOwner || queueSelecting || privacyOwner
-                    ? View.GONE : View.VISIBLE);
         refreshFilesHeader();
         refreshQueueHeader();
         refreshPrivacyHeader();
+    }
+
+    /** 多选面板「更多」：把转 MP4 / 重命名 / 隐私箱收进菜单，底部只留四项。 */
+    private void showSelectionMoreMenu() {
+        final boolean privacyOwner = selectionOwner == SEL_PRIVACY;
+        List<String> items = new ArrayList<>();
+        if (!privacyOwner) {
+            items.add("转换视频为 MP4");
+            items.add("批量重命名");
+            items.add("移入隐私空间");
+        } else {
+            items.add("移出隐私空间");
+        }
+        items.add("查看详情");
+        dialogBuilder()
+                .setTitle(privacyOwner ? "隐私空间" : "更多操作")
+                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+                    if (privacyOwner) {
+                        if (which == 0) moveSelectedOutOfPrivacy();
+                        else showSelectionDetail();
+                        return;
+                    }
+                    if (which == 0) convertSelectedFilesToMp4();
+                    else if (which == 1) renameSelectedFiles();
+                    else if (which == 2) moveSelectedToPrivacy();
+                    else showSelectionDetail();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showSelectionDetail() {
+        int count = selectedIds.size();
+        long bytes = 0;
+        if (selectionOwner == PAGE_FILES) {
+            for (File f : selectedFilesFromAdapter()) bytes += f.length();
+        }
+        dialogBuilder()
+                .setTitle("已选中 " + count + " 项")
+                .setMessage(selectionOwner == PAGE_FILES
+                        ? "合计 " + formatSize(bytes) + "\n下载目录：" + (downloadRootDir() == null
+                        ? "不可用" : downloadRootDir().getAbsolutePath())
+                        : "共 " + count + " 项")
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 多选面板「新建文件夹」：建好后把当前选中的文件一起搬进去。 */
+    private void createFolderAndMoveSelected() {
+        final List<File> picked = selectionOwner == PAGE_FILES
+                ? selectedFilesFromAdapter() : new ArrayList<>();
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("文件夹名称");
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        dialogBuilder()
+                .setTitle("新建文件夹")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton(picked.isEmpty() ? "创建" : "创建并移入", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "请输入文件夹名称", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    name = name.replace('/', '_').replace("\\", "_").replace("..", "");
+                    File root = downloadRootDir();
+                    if (root == null) {
+                        Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    File dir = new File(root, name);
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        Toast.makeText(this, "创建文件夹失败", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (picked.isEmpty()) {
+                        exitSelection();
+                        Toast.makeText(this, "已创建 " + name, Toast.LENGTH_SHORT).show();
+                        refreshStorage();
+                        if (currentPage == PAGE_FILES) renderFilesPage(storageFiles);
+                    } else {
+                        moveFilesInto(picked, dir);
+                    }
+                })
+                .show();
     }
 
     /** 多选操作项统一样式：显隐、可用态、透明度，并把图标和文字刷成同一颜色。 */

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 批量文件操作进度：移动 / 加密入隐私空间 / 解密移出 -->
+<!-- 批量文件操作进度：移动 / 加密入隐私空间 / 解密移出（白卡 + 转圈，对齐参考图） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:background="@drawable/bg_op_card"
-    android:paddingStart="22dp"
-    android:paddingEnd="22dp"
-    android:paddingTop="20dp"
-    android:paddingBottom="18dp">
+    android:paddingStart="24dp"
+    android:paddingEnd="24dp"
+    android:paddingTop="22dp"
+    android:paddingBottom="20dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -16,14 +16,21 @@
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
+        <ProgressBar
+            android:id="@+id/fo_spin"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="10dp"
+            android:indeterminateTint="#FFC400" />
+
         <TextView
             android:id="@+id/fo_title"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="文件移动中"
-            android:textColor="#e8eaed"
-            android:textSize="16sp"
+            android:textColor="#141414"
+            android:textSize="16.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -31,46 +38,39 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="(0/0)"
-            android:textColor="#8b909a"
-            android:textSize="12sp" />
+            android:textColor="#141414"
+            android:textSize="16.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <ProgressBar
         android:id="@+id/fo_bar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="16dp"
+        android:layout_height="5dp"
+        android:layout_marginTop="18dp"
         android:max="100"
         android:progress="0"
         android:progressTint="#FFC400"
-        android:progressBackgroundTint="#2b313c" />
+        android:progressBackgroundTint="#EFECE6" />
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/fo_file"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textColor="#9A968E"
+        android:textSize="12sp"
+        android:maxLines="1"
+        android:ellipsize="middle" />
 
-        <TextView
-            android:id="@+id/fo_file"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text=""
-            android:textColor="#8b909a"
-            android:textSize="11.5sp"
-            android:maxLines="1"
-            android:ellipsize="middle" />
-
-        <TextView
-            android:id="@+id/fo_pct"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="0%"
-            android:textColor="#e8b400"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+    <TextView
+        android:id="@+id/fo_pct"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="0%"
+        android:textColor="#9A968E"
+        android:textSize="12sp" />
 </LinearLayout>
