@@ -631,6 +631,7 @@ public class MainActivity extends Activity {
     private SeekBar playerAudioSeek, playerVolume;
     // 图片模式的缩略图条与底部操作
     private View playerImgBar, playerSeekWrap, playerImgActions;
+    /** 右侧功能簇（音量…横竖屏）的横向容器：竖屏放不下时可滑动，功能不丢 */
     private View playerCtrlRow, playerBottom;
     private ImageView playerOrient, playerDownload;
     private ImageView playerPip;
@@ -657,6 +658,8 @@ public class MainActivity extends Activity {
     /** 缩略图条当前对应的媒体列表：同一批图片/视频来回切换时直接复用，避免重建几十个 View */
     private List<MediaItem> watchThumbsFor;
     private HorizontalScrollView playerThumbsScroll;
+    /** 播放器右下角功能簇的横向容器：横屏贴右角，竖屏放不下才允许滑动 */
+    private HorizontalScrollView playerCtrlScroll;
     private View playerImgShare, playerImgInfo, playerImgDelete;
     /** 顶部标题栏（返回 + 文件名）当前是否可见，视频播放时跟随控制条一起自动隐藏 */
     private boolean headerShown = true;
@@ -772,8 +775,13 @@ public class MainActivity extends Activity {
     private String watchImageSource = "";
     private static final float[] SPEEDS = {0.5f, 1.0f, 1.25f, 1.5f, 2.0f};
     private int speedIndex = 1;
-    /** 长按画面时的临时二倍速快进，松手恢复原倍速，不改持久化偏好 */
+    /** 长按画面时的临时快进：长按不动按 boostLevel 倍速播，按住上下滑可在 1x~5x 整数间切换 */
     private boolean holdSpeedActive = false;
+    private int holdBoostLevel = 3;
+    private float holdAnchorY = 0f;
+    private int holdBaseLevel = 3;
+    /** 横滑调到片头 / 片尾还继续拖时，松手翻上一条 / 下一条 */
+    private int stageEdgeDir = 0;
     private boolean stageHoldTriggered = false;
     private boolean holdFromOverlay = false;
     private Runnable stageHoldRunnable;
@@ -11971,6 +11979,12 @@ public class MainActivity extends Activity {
         playerBottom = playerPanel.findViewById(R.id.player_bottom);
         playerCtrlRow = playerPanel.findViewById(R.id.player_ctrl_row);
         playerOrient = playerPanel.findViewById(R.id.player_orient);
+        playerCtrlScroll = playerPanel.findViewById(R.id.player_ctrl_scroll);
+        View playerCtrlTail = playerPanel.findViewById(R.id.player_ctrl_tail);
+        if (playerCtrlTail != null) {
+            playerCtrlTail.addOnLayoutChangeListener(
+                    (v, l, t, r, b, ol, ot, or, ob) -> updatePlayerCtrlTailScroll());
+        }
         playerTime = playerPanel.findViewById(R.id.player_time);
         playerDuration = playerPanel.findViewById(R.id.player_duration);
         btnSpeed = playerPanel.findViewById(R.id.btn_speed);
@@ -12079,11 +12093,6 @@ public class MainActivity extends Activity {
             }
             showPlayerOverlay();
         });
-        View episodesBtn = playerPanel.findViewById(R.id.player_episodes);
-        if (episodesBtn != null) episodesBtn.setOnClickListener(v -> {
-            openQueueDrawer();
-            showPlayerOverlay();
-        });
         View subtitleEntry = playerPanel.findViewById(R.id.player_subtitle_entry);
         if (subtitleEntry != null) subtitleEntry.setOnClickListener(v -> {
             showSubtitleDialog();
@@ -12092,7 +12101,7 @@ public class MainActivity extends Activity {
         btnSpeed.setText(speedLabel());
         playerVolume.setProgress(100);
         playerVolumeVal.setText("100%");
-        // 音量浮层默认收起，点音量图标才在图标上方展开（滑杆是竖排的）
+        // 音量只保留一个入口：点控制条上的音量按钮，在按钮上方展开竖排滑杆
         if (playerVolumePop != null) {
             playerVolumePop.setVisibility(View.GONE);
             GradientDrawable vbg = new GradientDrawable();
@@ -12414,6 +12423,45 @@ public class MainActivity extends Activity {
         }
         if (playerDuration != null && playerDuration.getVisibility() != View.VISIBLE) {
             playerDuration.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** 右侧功能簇够宽时贴右角，竖屏塞不下时滚到最右，保证「横竖屏」总在右手边 */
+    private void updatePlayerCtrlTailScroll() {
+        if (playerCtrlScroll == null) return;
+        playerCtrlScroll.post(() -> {
+            View child = playerCtrlScroll.getChildAt(0);
+            if (child == null) return;
+            int over = child.getWidth() - playerCtrlScroll.getWidth();
+            playerCtrlScroll.scrollTo(over > 0 ? over : 0, 0);
+        });
+    }
+
+    /** 竖屏窄屏时把右侧功能簇收紧一点，音量…横竖屏七个入口尽量一屏排完 */
+    private void applyPlayerCtrlCompact() {
+        if (playerPanel == null) return;
+        View tail = playerPanel.findViewById(R.id.player_ctrl_tail);
+        if (!(tail instanceof ViewGroup)) return;
+        boolean compact = playerPanel.getWidth() > 0 && playerPanel.getHeight() > playerPanel.getWidth();
+        ViewGroup group = (ViewGroup) tail;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (lp == null) continue;
+            if (child instanceof TextView) {
+                TextView tv = (TextView) child;
+                int side = dp(compact ? 8 : 10);
+                if (tv.getId() == R.id.player_subtitle_entry) side = dp(compact ? 8 : 12);
+                tv.setPadding(side, 0, side, 0);
+                tv.setTextSize(compact ? 13f : 15f);
+                if (tv.getId() == R.id.btn_speed) tv.setMinWidth(compact ? 0 : dp(44));
+                lp.height = dp(compact ? 38 : 44);
+            } else {
+                int size = dp(compact ? 36 : 42);
+                lp.width = size;
+                lp.height = size;
+            }
+            child.setLayoutParams(lp);
         }
     }
 
@@ -19328,6 +19376,11 @@ public class MainActivity extends Activity {
                 scheduleStageHold(true);
                 break;
             case MotionEvent.ACTION_MOVE:
+                if (overlayHoldTriggered) {
+                    // 按住不动在快进，手指上下挪就是在 1x~5x 之间挑临时倍速
+                    updateHoldSpeedByDrag(ev.getY());
+                    break;
+                }
                 if (!overlayHoldTriggered && (Math.abs(ev.getX() - overlayDownX) > swipeSlopPx()
                         || Math.abs(ev.getY() - overlayDownY) > swipeSlopPx())) {
                     cancelStageHold();
@@ -19373,9 +19426,37 @@ public class MainActivity extends Activity {
     private void beginHoldSpeed() {
         if (holdSpeedActive) return;
         holdSpeedActive = true;
+        holdBaseLevel = holdBoostLevel;
+        holdAnchorY = holdFromOverlay ? overlayDownY : stageDownY;
         applyCurrentSpeedToPlayer();
-        if (btnSpeed != null) btnSpeed.setText("2.0x");
-        showGestureHint("2.0x 长按快进中，松手恢复");
+        if (btnSpeed != null) btnSpeed.setText(holdSpeedLabel());
+        showHoldSpeedHint("上下滑动");
+    }
+
+    /**
+     * 按住不动 = 临时快进；按住时上下滑切 1x~5x 整数倍速（上滑提速、下滑减速），
+     * 只影响本次按住期间，松手立刻回到原来的倍速。
+     */
+    private void updateHoldSpeedByDrag(float y) {
+        if (!holdSpeedActive) return;
+        int step = Math.round((holdAnchorY - y) / Math.max(1f, dp(56)));
+        int level = clampInt(holdBaseLevel + step, 1, 5);
+        if (level == holdBoostLevel) return;
+        holdBoostLevel = level;
+        applyCurrentSpeedToPlayer();
+        if (btnSpeed != null) btnSpeed.setText(holdSpeedLabel());
+        showHoldSpeedHint("上下滑动");
+    }
+
+    private String holdSpeedLabel() {
+        return holdBoostLevel + ".0x";
+    }
+
+    private void showHoldSpeedHint(String tail) {
+        if (playerGestureHint == null) return;
+        playerGestureHint.setText(holdSpeedLabel() + " 快进中（" + tail + "调倍速，松手恢复）");
+        playerGestureHint.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideGestureHint);
     }
 
     private void endHoldSpeed() {
@@ -19390,7 +19471,7 @@ public class MainActivity extends Activity {
     }
 
     private float effectiveSpeed() {
-        if (holdSpeedActive) return 2.0f;
+        if (holdSpeedActive) return holdBoostLevel;
         return SPEEDS[clampInt(speedIndex, 0, SPEEDS.length - 1)];
     }
 
@@ -19926,10 +20007,15 @@ public class MainActivity extends Activity {
                     stageCancel = false;
                     stageDir = 0;
                     stageGesture = GESTURE_NONE;
+                    stageEdgeDir = 0;
                     scheduleStageHold(false);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
-                    if (stageHoldTriggered) return true;
+                    if (stageHoldTriggered) {
+                        // 长按不动 = 临时快进；按住时上下滑切 1x~5x 整数倍速
+                        updateHoldSpeedByDrag(ev.getY());
+                        return true;
+                    }
                     if (stageCancel && stageGesture == GESTURE_NONE) return true;
                     float dx = ev.getX() - stageDownX;
                     float dy = ev.getY() - stageDownY;
@@ -19940,11 +20026,10 @@ public class MainActivity extends Activity {
                         if (Math.abs(dy) > Math.abs(dx) * 1.15f) {
                             // 左半屏调亮度，右半屏调音量；和主流播放器一致。
                             beginStageVerticalGesture(ev.getX());
-                        } else if (canSwipe) {
-                            stageDir = dx < 0 ? 1 : -1;
-                            stageSwiping = true;
                         } else {
-                            // 单条视频没有「上一条 / 下一条」可翻，横滑改成快进快退。
+                            // 横滑一律先当拖进度：往右是前进、往左是后退。
+                            // 拖到片头 / 片尾还继续拖，松手才翻上一条 / 下一条（见 ACTION_UP）。
+                            stageEdgeDir = 0;
                             beginStageSeek();
                         }
                     }
@@ -19958,6 +20043,15 @@ public class MainActivity extends Activity {
                     }
                     if (stageGesture == GESTURE_SEEK) {
                         updateStageSeek(dx);
+                        // 已经贴到片尾还继续往右拖（或贴片头继续往左拖）：记下来，松手翻页
+                        stageEdgeDir = 0;
+                        if (canSwipe) {
+                            int dur = (int) stageGestureStartValue;
+                            int pos = currentPlaybackPosition();
+                            float edgeSpan = playerStage.getWidth() * 0.16f;
+                            if (dx > edgeSpan && dur > 0 && pos >= dur - 400) stageEdgeDir = 1;
+                            else if (-dx > edgeSpan && pos <= 400) stageEdgeDir = -1;
+                        }
                         return true;
                     }
                     if (stageSwiping) {
@@ -19978,6 +20072,18 @@ public class MainActivity extends Activity {
                     long dt = System.currentTimeMillis() - stageDownTime;
                     final boolean up = ev.getActionMasked() == MotionEvent.ACTION_UP;
                     if (stageGesture != GESTURE_NONE) {
+                        if (stageGesture == GESTURE_SEEK && up && stageEdgeDir != 0
+                                && canSwipe && canStep(stageEdgeDir)) {
+                            // 拖到头还在拖：这次手势改判成翻上下条
+                            final int dir = stageEdgeDir;
+                            stageEdgeDir = 0;
+                            stageGesture = GESTURE_NONE;
+                            stageCancel = false;
+                            hideGestureHintDelayed();
+                            commitStageSwipe(dir);
+                            return true;
+                        }
+                        stageEdgeDir = 0;
                         finishStageGesture(up);
                         return true;
                     }
@@ -22135,20 +22241,36 @@ public class MainActivity extends Activity {
     /** 播放页控制栏左右留边：视频按比例居中时左右会有黑边，控制条跟着视频可视区收窄，
      *  否则最左的播放键、最右的时长会落到黑边里看不见。 */
     private void applyWatchVideoInsets() {
+        applyPlayerCtrlCompact();
         View deck = playerPanel == null ? null : playerPanel.findViewById(R.id.player_deck);
         if (deck == null || playerStage == null) return;
         int stageW = playerStage.getWidth();
         int stageH = playerStage.getHeight();
         int inset = 0;
-        if (playerVideoAspect > 0f && stageW > 0 && stageH > 0 && playerType == TYPE_VIDEO) {
+        // vivo / B 版：控制条铺满整屏宽度，左右黑边也留给播放键与横竖屏，不再按视频比例收窄
+        boolean fullWidthDeck = STYLE_BILI.equals(playerPanelStyle());
+        if (!fullWidthDeck && playerVideoAspect > 0f && stageW > 0 && stageH > 0 && playerType == TYPE_VIDEO) {
             float visibleW = Math.min(stageW, stageH * playerVideoAspect);
             inset = Math.max(0, Math.round((stageW - visibleW) / 2f));
         }
         ViewGroup.LayoutParams dlp = deck.getLayoutParams();
         if (dlp instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) dlp;
-            int start = Math.max(dp(14) + watchInsetLeft, inset + dp(6));
-            int end = Math.max(dp(14) + watchInsetRight, inset + dp(6));
+            int base = dp(fullWidthDeck ? 6 : 14);
+            int start = Math.max(base + watchInsetLeft, inset + dp(6));
+            int end = Math.max(base + watchInsetRight, inset + dp(6));
+            // 左侧锁定键跟控制条左端对齐：不再死贴屏幕边缘，和进度条起点同一列
+            if (playerLockBtn != null) {
+                ViewGroup.LayoutParams llp = playerLockBtn.getLayoutParams();
+                if (llp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams lmlp = (ViewGroup.MarginLayoutParams) llp;
+                    int lockStart = start + dp(4);
+                    if (lmlp.getMarginStart() != lockStart) {
+                        lmlp.setMarginStart(lockStart);
+                        playerLockBtn.setLayoutParams(lmlp);
+                    }
+                }
+            }
             if (mlp.getMarginStart() == start && mlp.getMarginEnd() == end) return;
             mlp.setMarginStart(start);
             mlp.setMarginEnd(end);
@@ -22180,7 +22302,7 @@ public class MainActivity extends Activity {
             playerSeekWrap.setPadding(dp(6), 0, dp(6), 0);
         }
         if (playerCtrlRow != null) {
-            playerCtrlRow.setPadding(dp(4), dp(6), dp(2), dp(2));
+            playerCtrlRow.setPadding(dp(2), dp(6), dp(6), dp(2));
         }
         if (playerThumbsScroll != null) {
             playerThumbsScroll.setPadding(dp(10) + watchInsetLeft, 0, dp(10) + watchInsetRight, 0);
@@ -22197,6 +22319,7 @@ public class MainActivity extends Activity {
             playerVolumePop.post(this::positionVolumePop);
         }
         applyWatchVideoInsets();
+        updatePlayerCtrlTailScroll();
     }
 
     // ---------------- 观看 / 退出 ----------------
