@@ -83,6 +83,15 @@
             android:background="#000000"
             android:visibility="gone"
             android:contentDescription="图片查看" />
+
+        <!-- 视频 / 音频手势层：盖在播放器上，避免 PlayerView / SurfaceView 吞掉上下滑 -->
+        <View
+            android:id="@+id/player_touch_layer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:focusable="false"
+            android:visibility="gone" />
     </FrameLayout>
 
     <!-- 字幕层：自己解析时间轴后叠在画面上，本地 VideoView / 网络 ExoPlayer 通用 -->
