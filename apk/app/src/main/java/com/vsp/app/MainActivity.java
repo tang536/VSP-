@@ -615,8 +615,9 @@ public class MainActivity extends Activity {
     private LinearLayout filesRecent;
     private View filesRecentWrap;
     private TextView filesRecentClear;
-    private TextView scanStatus, scanCount, scanScope, btnScanStart;
-    private ProgressBar scanProgress, scanBtnProgress;
+    private TextView scanStatus, scanCount, btnScanStart;
+    private ProgressBar scanProgress;
+    private android.animation.ValueAnimator scanAnimator;
     private volatile boolean scanning = false;
     private List<MediaItem> localFiles = new ArrayList<>();
     private List<MediaItem> videoFiles = new ArrayList<>();
@@ -2373,8 +2374,31 @@ public class MainActivity extends Activity {
 
     /** 下载与解析设置：网络条件、解析缓存与下载队列调度（并发 / 限速 / 自动恢复 / 断网重试）。 */
     private void showDownloadSettingsDialog() {
+        showDownloadSettingsDialog(false);
+    }
+
+    /** 队列页只显示队列相关的 5 个设置，窗口保持紧凑，不需要滚动。 */
+    private void showQueueSettingsDialog() {
+        showDownloadSettingsDialog(true);
+    }
+
+    private void showDownloadSettingsDialog(boolean queueOnly) {
         View view = getLayoutInflater().inflate(R.layout.dialog_download_settings, null);
         applyThemeToTree(view);
+        if (queueOnly) {
+            TextView head = view.findViewById(R.id.download_settings_title);
+            if (head != null) head.setText("队列设置");
+            int[] hide = {
+                    R.id.download_conditions_title, R.id.download_conditions_panel,
+                    R.id.download_queue_title, R.id.parse_cache_title, R.id.parse_cache_panel
+            };
+            for (int id : hide) {
+                View v = view.findViewById(id);
+                if (v != null) v.setVisibility(View.GONE);
+            }
+            View aux = view.findViewById(R.id.dialog_btn_aux);
+            if (aux != null) aux.setVisibility(View.GONE);
+        }
         Switch wifiOnly = view.findViewById(R.id.download_wifi_only);
         Switch chargingOnly = view.findViewById(R.id.download_charging_only);
         Switch lowBattery = view.findViewById(R.id.download_pause_low_battery);
@@ -2496,7 +2520,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         refreshDownloadSettingsSummary();
-        Toast.makeText(this, "下载与解析设置已保存", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "设置已保存", Toast.LENGTH_SHORT).show();
     }
 
     private void refreshDownloadSettingsSummary() {
@@ -3890,7 +3914,7 @@ public class MainActivity extends Activity {
         queueSettingsButton = pageQueue.findViewById(R.id.queue_settings);
         if (queueSettingsButton != null) {
             queueSettingsButton.setVisibility(View.GONE);
-            queueSettingsButton.setOnClickListener(v -> showDownloadSettingsDialog());
+            queueSettingsButton.setOnClickListener(v -> showQueueSettingsDialog());
         }
         queueMore = pageQueue.findViewById(R.id.queue_more);
         if (queueMore != null) queueMore.setOnClickListener(this::showQueueOverflowMenu);
@@ -3937,7 +3961,7 @@ public class MainActivity extends Activity {
         AlertDialog dialog = dialogBuilder()
                 .setTitle("下载队列")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) showDownloadSettingsDialog();
+                    if (which == 0) showQueueSettingsDialog();
                     else if (which == 1) batchPauseOrResume(false);
                     else if (which == 2) batchPauseOrResume(true);
                     else if (which == 3) batchRetryFailed();
@@ -5635,22 +5659,11 @@ public class MainActivity extends Activity {
     private void bindScan() {
         scanStatus = pageScan.findViewById(R.id.scan_status);
         scanCount = pageScan.findViewById(R.id.scan_count);
-        scanScope = pageScan.findViewById(R.id.scan_scope);
         scanProgress = pageScan.findViewById(R.id.scan_progress);
-        scanBtnProgress = pageScan.findViewById(R.id.scan_btn_progress);
         btnScanStart = pageScan.findViewById(R.id.btn_scan_start);
         pageScan.findViewById(R.id.scan_close).setOnClickListener(v -> switchPage(PAGE_LOCAL));
         pageScan.findViewById(R.id.scan_more).setOnClickListener(v -> showScanMenu());
-        if (scanScope != null) {
-            scanScope.setClickable(true);
-            scanScope.setFocusable(true);
-            scanScope.setBackground(selectableBorderless());
-            scanScope.setPadding(dp(12), dp(8), dp(12), dp(8));
-            scanScope.setOnClickListener(v -> showScanMenu());
-            scanScope.setContentDescription("当前扫描范围与类型，点按修改");
-        }
         btnScanStart.setOnClickListener(v -> startScan());
-        updateScanScope();
     }
 
     /** 扫描页右上角更多：自定义扫描 / 扫描过滤 */
@@ -5806,9 +5819,6 @@ public class MainActivity extends Activity {
             actions.add(this::selectAll);
             items.add("完成选择");
             actions.add(this::exitSelection);
-        } else {
-            items.add("选择文件（多选）");
-            actions.add(() -> enterSelection(PAGE_FILES, ""));
         }
         items.add("排序方式…");
         actions.add(() -> showSortMenu(filesMore != null ? filesMore : pageFiles));
@@ -6246,25 +6256,15 @@ public class MainActivity extends Activity {
         box.addView(icon, new LinearLayout.LayoutParams(dp(58), dp(58)));
 
         TextView title = new TextView(this);
-        title.setText("VSP 应用锁");
+        title.setText("密码锁");
         title.setTextSize(22);
         title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.START);
+        title.setGravity(Gravity.CENTER);
         title.setTag("text");
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleLp.topMargin = dp(16);
         box.addView(title, titleLp);
-
-        TextView sub = new TextView(this);
-        sub.setText("密码正确会自动解锁，也可以使用指纹或面部");
-        sub.setTextSize(13);
-        sub.setGravity(Gravity.START);
-        sub.setTag("dim");
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(6);
-        box.addView(sub, subLp);
 
         appLockInput = new EditText(this);
         appLockInput.setHint("应用密码");
@@ -8392,18 +8392,15 @@ public class MainActivity extends Activity {
         final Switch adblock = view.findViewById(R.id.browser_adblock_sw);
         final Switch sniffVideo = view.findViewById(R.id.browser_sniff_video_sw);
         final Switch sniffAudio = view.findViewById(R.id.browser_sniff_audio_sw);
-        final Switch incognito = view.findViewById(R.id.browser_incognito_sw);
         final EditText include = view.findViewById(R.id.browser_sniff_include);
         final EditText exclude = view.findViewById(R.id.browser_sniff_exclude);
         final TextView clearData = view.findViewById(R.id.browser_clear_data);
         styleAutoSwitch(adblock);
         styleAutoSwitch(sniffVideo);
         styleAutoSwitch(sniffAudio);
-        styleAutoSwitch(incognito);
         adblock.setChecked(isBrowserAdBlockEnabled());
         sniffVideo.setChecked(prefs.getBoolean("browser_sniff_video", true));
         sniffAudio.setChecked(prefs.getBoolean("browser_sniff_audio", true));
-        incognito.setChecked(isBrowserIncognito());
         include.setText(prefs.getString("browser_sniff_include", ""));
         exclude.setText(prefs.getString("browser_sniff_exclude", ""));
 
@@ -8422,28 +8419,20 @@ public class MainActivity extends Activity {
                 adblock.setChecked(true);
                 sniffVideo.setChecked(true);
                 sniffAudio.setChecked(true);
-                incognito.setChecked(false);
                 include.setText("");
                 exclude.setText("");
             });
         }
         if (saveButton != null) {
             saveButton.setOnClickListener(v -> {
-                boolean oldIncognito = isBrowserIncognito();
-                boolean newIncognito = incognito.isChecked();
                 prefs.edit()
                         .putBoolean("browser_adblock", adblock.isChecked())
                         .putBoolean("browser_sniff_video", sniffVideo.isChecked())
                         .putBoolean("browser_sniff_audio", sniffAudio.isChecked())
-                        .putBoolean("browser_incognito", newIncognito)
                         .putString("browser_sniff_include", include.getText().toString().trim())
                         .putString("browser_sniff_exclude", exclude.getText().toString().trim())
                         .apply();
-                if (newIncognito && !oldIncognito) {
-                    resetIncognitoBrowserSession(true);
-                } else {
-                    applyBrowserSettingsToWindows();
-                }
+                applyBrowserSettingsToWindows();
                 Toast.makeText(this, "浏览器设置已保存", Toast.LENGTH_SHORT).show();
                 dialog.dismiss();
             });
@@ -8581,7 +8570,7 @@ public class MainActivity extends Activity {
         TextView history = lanternMenuRow("浏览历史…", P.text);
         TextView windows = lanternMenuRow("窗口列表（" + browserWindows.size() + "）", P.text);
         TextView incognito = lanternMenuRow(isBrowserIncognito()
-                ? "无痕浏览：已开启" : "无痕浏览：未开启", isBrowserIncognito() ? P.accent : P.dim);
+                ? "无痕模式：开" : "无痕模式：关", isBrowserIncognito() ? P.accent : P.dim);
         TextView settings = lanternMenuRow("浏览器设置", P.text);
         int width = dp(180);
         PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
@@ -8609,7 +8598,7 @@ public class MainActivity extends Activity {
         });
         incognito.setOnClickListener(v -> {
             popup.dismiss();
-            showBrowserSettingsDialog();
+            toggleBrowserIncognito();
         });
         settings.setOnClickListener(v -> {
             popup.dismiss();
@@ -8625,6 +8614,19 @@ public class MainActivity extends Activity {
         int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
         int y = loc[1] + anchor.getHeight() + dp(4);
         popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    private void toggleBrowserIncognito() {
+        if (prefs == null) return;
+        boolean enabled = !isBrowserIncognito();
+        prefs.edit().putBoolean("browser_incognito", enabled).apply();
+        if (enabled) {
+            resetIncognitoBrowserSession(true);
+        } else {
+            applyBrowserPrivacyMode();
+        }
+        Toast.makeText(this, enabled ? "无痕模式已开启" : "无痕模式已关闭",
+                Toast.LENGTH_SHORT).show();
     }
 
     /** 上一级 / 下一级按钮只在对应历史存在时出现；没有历史时隐藏整条底栏。 */
@@ -9497,9 +9499,6 @@ public class MainActivity extends Activity {
         ensureLan();
         renderLanDevices();
         showLanLoading();
-        if (btnLanRefresh != null) {
-            btnLanRefresh.animate().rotationBy(360f).setDuration(600).start();
-        }
         Toast.makeText(this, "正在重新搜索附近设备…", Toast.LENGTH_SHORT).show();
     }
 
@@ -10230,60 +10229,39 @@ public class MainActivity extends Activity {
         int pad = dp(18);
         box.setPadding(pad, dp(6), pad, dp(2));
 
-        android.widget.Switch transferSwitch = new android.widget.Switch(this);
-        transferSwitch.setText("互传文件");
-        transferSwitch.setTextColor(P.text);
-        transferSwitch.setTextSize(14);
-        transferSwitch.setChecked(lanTransferEnabled);
-        tintLanSwitch(transferSwitch);
-        transferSwitch.setOnCheckedChangeListener((b, checked) -> {
-            lanTransferEnabled = checked;
-            if (checked) lanNetPermissionAsked = false;
-            saveLanSettings();
-            if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
-            applyLanToggleUi();
-        });
-        box.addView(transferSwitch);
+        android.widget.Switch transferSwitch = addLanSwitchRow(box, "互传文件",
+                lanTransferEnabled, (b, checked) -> {
+                    lanTransferEnabled = checked;
+                    if (checked) lanNetPermissionAsked = false;
+                    saveLanSettings();
+                    if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
+                    applyLanToggleUi();
+                });
+        box.addView(lanSettingsDivider());
 
-        android.widget.Switch controlSwitch = new android.widget.Switch(this);
-        controlSwitch.setText("远程控制");
-        controlSwitch.setTextColor(P.text);
-        controlSwitch.setTextSize(14);
-        controlSwitch.setChecked(lanRemoteEnabled);
-        tintLanSwitch(controlSwitch);
-        controlSwitch.setOnCheckedChangeListener((b, checked) -> {
-            lanRemoteEnabled = checked;
-            if (checked) lanNetPermissionAsked = false;
-            saveLanSettings();
-            if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
-            applyLanToggleUi();
-        });
-        box.addView(controlSwitch);
+        android.widget.Switch controlSwitch = addLanSwitchRow(box, "远程控制",
+                lanRemoteEnabled, (b, checked) -> {
+                    lanRemoteEnabled = checked;
+                    if (checked) lanNetPermissionAsked = false;
+                    saveLanSettings();
+                    if (lan != null) lan.setFeatures(lanTransferEnabled, lanRemoteEnabled);
+                    applyLanToggleUi();
+                });
+        box.addView(lanSettingsDivider());
 
-        android.widget.Switch notifySwitch = new android.widget.Switch(this);
-        notifySwitch.setText("附近有设备可连接时提示我");
-        notifySwitch.setTextColor(P.text);
-        notifySwitch.setTextSize(14);
-        notifySwitch.setChecked(lanNotifyAvailable);
-        tintLanSwitch(notifySwitch);
-        notifySwitch.setOnCheckedChangeListener((b, checked) -> {
-            lanNotifyAvailable = checked;
-            saveLanSettings();
-            if (checked) ensureNotificationPermission();
-        });
-        box.addView(notifySwitch);
+        android.widget.Switch notifySwitch = addLanSwitchRow(box, "附近有设备可连接时提示我",
+                lanNotifyAvailable, (b, checked) -> {
+                    lanNotifyAvailable = checked;
+                    saveLanSettings();
+                    if (checked) ensureNotificationPermission();
+                });
+        box.addView(lanSettingsDivider());
 
-        android.widget.Switch syncSwitch = new android.widget.Switch(this);
-        syncSwitch.setText("同步收藏、历史与设置");
-        syncSwitch.setTextColor(P.text);
-        syncSwitch.setTextSize(14);
-        syncSwitch.setChecked(lanSyncEnabled);
-        tintLanSwitch(syncSwitch);
-        syncSwitch.setOnCheckedChangeListener((b, checked) -> {
-            lanSyncEnabled = checked;
-            saveLanSettings();
-        });
-        box.addView(syncSwitch);
+        android.widget.Switch syncSwitch = addLanSwitchRow(box, "同步收藏、历史与设置",
+                lanSyncEnabled, (b, checked) -> {
+                    lanSyncEnabled = checked;
+                    saveLanSettings();
+                });
 
         LinearLayout ipRow = new LinearLayout(this);
         ipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -10305,10 +10283,18 @@ public class MainActivity extends Activity {
         refresh.setGravity(android.view.Gravity.CENTER);
         refresh.setBackground(updateRoundRect(P.soft, dp(8), 0, 0));
         refresh.setOnClickListener(v -> {
-            v.animate().rotationBy(360f).setDuration(450).start();
             if (lanAnyEnabled()) ensureLan();
-            ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
-            Toast.makeText(this, "正在刷新连接信息…", Toast.LENGTH_SHORT).show();
+            refresh.setEnabled(false);
+            refresh.setText("刷新中");
+            ip.setText("本机 IP：正在获取…");
+            refresh.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                ip.setText("本机 IP：" + (lan == null ? LanCore.previewLocalIp() : lan.getLocalIp()));
+                renderLanDevices();
+                refresh.setText("刷新");
+                refresh.setEnabled(true);
+                Toast.makeText(this, "连接信息已刷新", Toast.LENGTH_SHORT).show();
+            }, 600);
         });
         ipRow.addView(refresh, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
@@ -10319,6 +10305,41 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton("完成", null)
                 .show();
+    }
+
+    private android.widget.Switch addLanSwitchRow(LinearLayout box, String label,
+                                                  boolean checked,
+                                                  android.widget.CompoundButton.OnCheckedChangeListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextColor(P.text);
+        text.setTextSize(14);
+        row.addView(text, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.Switch toggle = new android.widget.Switch(this);
+        toggle.setChecked(checked);
+        toggle.setPadding(0, 0, 0, 0);
+        tintLanSwitch(toggle);
+        if (listener != null) toggle.setOnCheckedChangeListener(listener);
+        row.addView(toggle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        return toggle;
+    }
+
+    private View lanSettingsDivider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(P.divider);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        lp.setMarginStart(dp(14));
+        lp.setMarginEnd(dp(14));
+        divider.setLayoutParams(lp);
+        return divider;
     }
 
     private void renderLanDevices() {
@@ -14081,8 +14102,7 @@ public class MainActivity extends Activity {
     /** 本地页右上角更多：排序 / 视图 / 提取配乐 / 扫描 / 重复文件；缩略图大小仍用双指捏合。 */
     private void showLocalMenu(View anchor) {
         final String[] items = {
-                "排序：" + localSortLabel(),
-                "切换为列表 / 网格视图",
+                "排序",
                 "提取视频配乐",
                 "扫描本地媒体",
                 "查找重复文件"
@@ -14090,10 +14110,9 @@ public class MainActivity extends Activity {
         AlertDialog dialog = dialogBuilder()
                 .setTitle("本机媒体")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) cycleLocalSort();
-                    else if (which == 1) toggleLocalViewMode();
-                    else if (which == 2) openVideosPage();
-                    else if (which == 3) switchPage(PAGE_SCAN);
+                    if (which == 0) showLocalSortDialog();
+                    else if (which == 1) openVideosPage();
+                    else if (which == 2) switchPage(PAGE_SCAN);
                     else scanDuplicates();
                 })
                 .create();
@@ -14101,25 +14120,48 @@ public class MainActivity extends Activity {
         styleDialogPanel(dialog);
     }
 
-    /** 按大小预筛 + SHA-256 流式比对下载目录里的重复文件，结果可一键移入回收站。 */
+    /** 按大小预筛 + SHA-256 流式比对下载目录里的重复文件，先走 0–100% 扫描进度，再列出结果。 */
     private void scanDuplicates() {
-        Toast.makeText(this, "正在扫描重复文件…", Toast.LENGTH_SHORT).show();
+        final AlertDialog progressDialog = showDuplicateProgressDialog();
+        final ProgressBar progressBar = duplicateProgressBar;
+        final TextView progressText = duplicateProgressText;
+
         new Thread(() -> {
             final List<List<File>> groups = new ArrayList<>();
             String error = "";
+            int lastPct = -1;
             try {
                 List<File> all = new ArrayList<>();
                 collectDownloadFilesAll(downloadRootDir(), all);
+                postDuplicateProgress(progressDialog, progressBar, progressText, 5, "正在收集文件…");
+
                 Map<Long, List<File>> bySize = new HashMap<>();
                 for (File f : all) {
                     if (f.length() <= 0) continue;
                     bySize.computeIfAbsent(f.length(), k -> new ArrayList<>()).add(f);
                 }
+                long totalHash = 0;
+                for (List<File> sameSize : bySize.values()) {
+                    if (sameSize.size() > 1) totalHash += sameSize.size();
+                }
+                postDuplicateProgress(progressDialog, progressBar, progressText, 10,
+                        totalHash == 0 ? "正在检查文件…" : "正在比对文件…");
+
+                int hashed = 0;
                 for (List<File> sameSize : bySize.values()) {
                     if (sameSize.size() < 2) continue;
                     Map<String, List<File>> byHash = new LinkedHashMap<>();
                     for (File f : sameSize) {
                         String hash = sha256OfFile(f);
+                        hashed++;
+                        if (totalHash > 0) {
+                            int pct = 10 + (int) (85L * hashed / totalHash);
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                postDuplicateProgress(progressDialog, progressBar, progressText,
+                                        pct, "正在比对文件…");
+                            }
+                        }
                         if (hash.isEmpty()) continue;
                         byHash.computeIfAbsent(hash, k -> new ArrayList<>()).add(f);
                     }
@@ -14136,17 +14178,80 @@ public class MainActivity extends Activity {
             final String err = error;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (!err.isEmpty()) {
-                    Toast.makeText(this, "扫描失败：" + err, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (groups.isEmpty()) {
-                    Toast.makeText(this, "未发现重复文件", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                showDuplicateGroups(groups);
+                if (progressBar != null) progressBar.setProgress(100);
+                if (progressText != null) progressText.setText("扫描完成 100%");
+                ui.postDelayed(() -> {
+                    try { progressDialog.dismiss(); } catch (Throwable ignored) { }
+                    if (isFinishing() || isDestroyed()) return;
+                    if (!err.isEmpty()) {
+                        Toast.makeText(this, "扫描失败：" + err, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (groups.isEmpty()) {
+                        Toast.makeText(this, "未发现重复文件", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    showDuplicateGroups(groups);
+                }, 280);
             });
         }, "vsp-dup-scan").start();
+    }
+
+    private ProgressBar duplicateProgressBar;
+    private TextView duplicateProgressText;
+
+    private AlertDialog showDuplicateProgressDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(8));
+
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(0);
+        if (Build.VERSION.SDK_INT >= 21) {
+            bar.setProgressTintList(ColorStateList.valueOf(P.accent));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(P.divider));
+        }
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        blp.topMargin = dp(8);
+        box.addView(bar, blp);
+
+        TextView status = new TextView(this);
+        status.setText("正在扫描 0%");
+        status.setTextColor(P.text);
+        status.setTextSize(14);
+        status.setPadding(0, dp(10), 0, 0);
+        box.addView(status);
+
+        TextView hint = new TextView(this);
+        hint.setText("正在查找下载目录中的重复文件");
+        hint.setTextColor(P.dim);
+        hint.setTextSize(12);
+        hint.setPadding(0, dp(4), 0, 0);
+        box.addView(hint);
+
+        duplicateProgressBar = bar;
+        duplicateProgressText = status;
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("查找重复文件")
+                .setView(box)
+                .setCancelable(false)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        return dialog;
+    }
+
+    private void postDuplicateProgress(AlertDialog dialog, ProgressBar bar, TextView text,
+                                       int pct, String stage) {
+        if (bar == null || text == null) return;
+        ui.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (dialog != null && !dialog.isShowing()) return;
+            bar.setProgress(Math.max(0, Math.min(100, pct)));
+            text.setText(stage + "  " + pct + "%");
+        });
     }
 
     private String sha256OfFile(File f) {
@@ -15476,16 +15581,12 @@ public class MainActivity extends Activity {
         TextView topTitle = findViewById(R.id.top_title);
         if (topTitle != null) topTitle.setText(page == PAGE_ME ? "我的"
                 : page == PAGE_LAN ? "互传与远控" : "VSP解析");
-        // 顶栏只保留一个「更多」入口，所有次要操作按当前页面收进菜单
-        btnHistory.setVisibility(View.GONE);
-        btnSettings.setVisibility(View.GONE);
-        if (btnLanRefresh != null) btnLanRefresh.setVisibility(View.GONE);
-        if (btnLanSettings != null) btnLanSettings.setVisibility(View.GONE);
-        if (btnMore != null) {
-            btnMore.setVisibility(topLevel ? View.VISIBLE : View.GONE);
-            btnMore.setContentDescription(page == PAGE_HOME ? "解析页更多"
-                    : page == PAGE_LAN ? "互传页更多" : "我的页面更多");
-        }
+        // 三个标签页各自保留原来的右上角入口：解析=历史，互传=刷新+设置，我的=设置
+        btnHistory.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
+        btnSettings.setVisibility(page == PAGE_ME ? View.VISIBLE : View.GONE);
+        if (btnLanRefresh != null) btnLanRefresh.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
+        if (btnLanSettings != null) btnLanSettings.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
+        if (btnMore != null) btnMore.setVisibility(View.GONE);
         updateBottomTabVisibility();
         refreshTabColors();
         // 扫描只由用户主动触发（扫描页 / 切换扫描区域），切页不重扫，结果一直复用
@@ -15497,7 +15598,7 @@ public class MainActivity extends Activity {
         refreshDownloadHubTabs();
         if (page == PAGE_SCAN && !scanning && localFiles.isEmpty()) {
             scanStatus.setText("尚未扫描");
-            scanCount.setText("点下方「开始扫描」扫描手机里的视频、音频和图片");
+            scanCount.setText("点下方「扫描」扫描手机里的视频、音频和图片");
         }
         if (page == PAGE_BROWSER) {
             if (browserWindows.isEmpty()) openBrowserWindow(BROWSER_HOME_URL);
@@ -15863,7 +15964,6 @@ public class MainActivity extends Activity {
                         .putString("scan_tree", tree.toString())
                         .putString("scan_label", "自定义文件夹")
                         .apply();
-                updateScanScope();
                 scanStatus.setText("已切换到自定义文件夹");
                 promptScanManual();
             }
@@ -18083,9 +18183,18 @@ public class MainActivity extends Activity {
             exportHistory(filterHistory(all, search.getText().toString(), favOnly[0]));
         });
         clear.setOnClickListener(v -> {
-            clearAllHistory();
-            render[0].run();
-            Toast.makeText(this, "已清空解析历史", Toast.LENGTH_SHORT).show();
+            AlertDialog confirm = dialogBuilder()
+                    .setTitle("清空解析历史")
+                    .setMessage("清空后无法恢复，确定要删除全部解析记录吗？")
+                    .setPositiveButton("清空", (d, w) -> {
+                        clearAllHistory();
+                        render[0].run();
+                        Toast.makeText(this, "已清空解析历史", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("取消", null)
+                    .create();
+            confirm.show();
+            styleDialogPanel(confirm);
         });
         close.setOnClickListener(v -> historyDialog.dismiss());
         historyDialog.show();
@@ -26874,17 +26983,19 @@ public class MainActivity extends Activity {
         if (scanning) return;
         if (!hasMediaPermission()) {
             scanStatus.setText("需要读取媒体权限");
-            scanCount.setText("点击下方「重新扫描」授权后即可扫描手机里的视频、音频和图片");
+            scanCount.setText("点击下方「扫描」授权后即可扫描手机里的视频、音频和图片");
             requestPermissions(mediaPermissions(), REQ_MEDIA_PERM);
             return;
         }
         scanning = true;
+        final long scanStart = android.os.SystemClock.elapsedRealtime();
         scanProgress.setVisibility(View.VISIBLE);
-        scanBtnProgress.setVisibility(View.VISIBLE);
-        btnScanStart.setText("");
+        scanProgress.setProgress(0);
+        btnScanStart.setText("扫描");
         btnScanStart.setEnabled(false);
-        scanStatus.setText("正在扫描…");
-        scanCount.setText("正在读取媒体库，请稍候");
+        scanStatus.setText("正在扫描 0%");
+        scanCount.setText("正在读取媒体库…");
+        startScanProgressAnimation();
 
         final String mode = prefs.getString("scan_mode", "media");
         final String tree = prefs.getString("scan_tree", "");
@@ -26924,13 +27035,15 @@ public class MainActivity extends Activity {
             if (found.size() > SCAN_MAX) found = new ArrayList<>(found.subList(0, SCAN_MAX));
             final List<MediaItem> result = found;
             final boolean err = failed;
-            ui.post(() -> {
+            long wait = Math.max(0, 1100 - (android.os.SystemClock.elapsedRealtime() - scanStart));
+            ui.postDelayed(() -> {
                 scanning = false;
+                stopScanProgressAnimation();
                 localFiles = result;
                 saveScanCache(result);
-                scanProgress.setVisibility(View.GONE);
-                scanBtnProgress.setVisibility(View.GONE);
-                btnScanStart.setText("重新扫描");
+                scanProgress.setVisibility(View.VISIBLE);
+                scanProgress.setProgress(100);
+                btnScanStart.setText("扫描");
                 btnScanStart.setEnabled(true);
                 renderLocal();
                 renderVideos();
@@ -26939,7 +27052,7 @@ public class MainActivity extends Activity {
                     scanCount.setText("读取媒体库出错，可以改用「自定义扫描」指定文件夹");
                     Toast.makeText(this, "扫描失败，请改用自定义扫描", Toast.LENGTH_LONG).show();
                 } else {
-                    scanStatus.setText("扫描完成");
+                    scanStatus.setText("扫描完成 100%");
                     scanCount.setText("共找到 " + result.size() + " 个文件 · 视频 "
                             + countType(result, TYPE_VIDEO) + " / 音频 "
                             + countType(result, TYPE_AUDIO) + " / 图片 "
@@ -26947,8 +27060,33 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "扫描完成，共 " + result.size() + " 个文件",
                             Toast.LENGTH_SHORT).show();
                 }
-            });
+            }, wait);
         }, "vsp-scan").start();
+    }
+
+    private void startScanProgressAnimation() {
+        stopScanProgressAnimation();
+        scanAnimator = android.animation.ValueAnimator.ofInt(0, 90);
+        scanAnimator.setDuration(6000);
+        scanAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        final int[] lastPct = {-1};
+        scanAnimator.addUpdateListener(a -> {
+            if (!scanning || scanProgress == null) return;
+            int pct = (int) a.getAnimatedValue();
+            if (pct == lastPct[0]) return;
+            lastPct[0] = pct;
+            scanProgress.setProgress(pct);
+            if (scanStatus != null) scanStatus.setText("正在扫描 " + pct + "%");
+            if (scanCount != null) scanCount.setText("正在读取视频、音频和图片…");
+        });
+        scanAnimator.start();
+    }
+
+    private void stopScanProgressAnimation() {
+        if (scanAnimator != null) {
+            scanAnimator.cancel();
+            scanAnimator = null;
+        }
     }
 
     private int countType(List<MediaItem> list, int type) {
@@ -27070,7 +27208,7 @@ public class MainActivity extends Activity {
                         + countType(list, TYPE_IMAGE)
                         + (ts > 0 ? " · " + relativeTime(ts) : ""));
             }
-            if (btnScanStart != null) btnScanStart.setText("重新扫描");
+            if (btnScanStart != null) btnScanStart.setText("扫描");
             // 旧版缓存没有音频标签：后台补读一次，立刻刷新列表和缓存
             final List<MediaItem> needTags = new ArrayList<>();
             for (MediaItem m : list) {
@@ -27379,30 +27517,63 @@ public class MainActivity extends Activity {
         return key + (localSortAsc ? " ↑" : " ↓");
     }
 
-    private void cycleLocalSort() {
-        String[] keys = {"time", "name", "size", "duration"};
+    private void showLocalSortDialog() {
+        if (P == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(4));
+
+        final String[] keys = {"time", "name", "size", "duration"};
         String[] labels = {"按时间", "按名称", "按大小", "按时长"};
-        String[] items = new String[keys.length + 1];
-        int idx = 0;
+        android.widget.RadioGroup group = new android.widget.RadioGroup(this);
+        group.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < keys.length; i++) {
-            if (keys[i].equals(localSort)) idx = i;
-            items[i] = (keys[i].equals(localSort) ? "✓ " : "") + labels[i];
+            android.widget.RadioButton row = new android.widget.RadioButton(this);
+            row.setText(labels[i]);
+            row.setTextColor(P.text);
+            row.setTextSize(15);
+            row.setPadding(0, dp(7), 0, dp(7));
+            row.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{P.accent, P.icon}));
+            final String key = keys[i];
+            row.setChecked(key.equals(localSort));
+            row.setOnCheckedChangeListener((b, checked) -> {
+                if (!checked) return;
+                localSort = key;
+                saveLocalSort();
+            });
+            group.addView(row);
         }
-        items[keys.length] = localSortAsc ? "✓ 升序 ↑" : "✓ 降序 ↓";
-        dialogBuilder().setTitle("排序：" + localSortLabel())
-                .setItems(items, (d, which) -> {
-                    if (which < keys.length) {
-                        localSort = keys[which];
-                    } else {
-                        localSortAsc = !localSortAsc;
-                    }
-                    if (prefs != null) {
-                        prefs.edit().putString("local_sort", localSort)
-                                .putBoolean("local_sort_asc", localSortAsc).apply();
-                    }
-                    renderLocal();
-                    showSnackbar("本机媒体排序：" + localSortLabel(), null, null, false);
-                }).show();
+        box.addView(group);
+
+        Switch asc = new Switch(this);
+        asc.setText("升序");
+        asc.setTextColor(P.text);
+        asc.setTextSize(15);
+        asc.setChecked(localSortAsc);
+        styleAutoSwitch(asc);
+        asc.setOnCheckedChangeListener((b, checked) -> {
+            localSortAsc = checked;
+            saveLocalSort();
+        });
+        box.addView(asc);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("排序方式")
+                .setView(box)
+                .setPositiveButton("完成", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+    }
+
+    private void saveLocalSort() {
+        if (prefs != null) {
+            prefs.edit().putString("local_sort", localSort)
+                    .putBoolean("local_sort_asc", localSortAsc).apply();
+        }
+        renderLocal();
     }
 
     private void toggleLocalViewMode() {
@@ -27972,13 +28143,6 @@ public class MainActivity extends Activity {
                 new int[]{P.accent, P.icon}));
         box.addView(onlyNew);
 
-        TextView hint = new TextView(this);
-        hint.setText("勾选：扫描前清空上次结果；不勾：与上次结果合并保留。");
-        hint.setTextColor(P.dim);
-        hint.setTextSize(11);
-        hint.setPadding(0, 0, 0, dp(6));
-        box.addView(hint);
-
         dialogBuilder()
                 .setTitle("扫描过滤设置")
                 .setView(box)
@@ -27998,34 +28162,18 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 扫描范围 / 过滤条件改动后只更新提示：扫描必须由用户点「开始扫描」触发 */
+    /** 扫描范围 / 过滤条件改动后只更新提示：扫描必须由用户点「扫描」触发 */
     private void promptScanManual() {
-        updateScanScope();
         if (scanStatus != null) scanStatus.setText("扫描范围已更新");
         if (scanCount != null) {
             scanCount.setText(localFiles.isEmpty()
-                    ? "点下方「开始扫描」开始，不会自动执行"
-                    : "现有 " + localFiles.size() + " 个文件，可点「重新扫描」刷新");
+                    ? "点下方「扫描」开始，不会自动执行"
+                    : "现有 " + localFiles.size() + " 个文件，可点「扫描」刷新");
         }
         if (btnScanStart != null) {
-            btnScanStart.setText(localFiles.isEmpty() ? "开始扫描" : "重新扫描");
+            btnScanStart.setText("扫描");
             btnScanStart.setEnabled(true);
         }
-    }
-
-    private void updateScanScope() {
-        if (scanScope == null) return;
-        String where = prefs.getString("scan_label", "手机全部媒体");
-        StringBuilder types = new StringBuilder();
-        if (prefs.getBoolean("filter_video", true)) types.append("视频 ");
-        if (prefs.getBoolean("filter_audio", true)) types.append("音频 ");
-        if (prefs.getBoolean("filter_image", true)) types.append("图片 ");
-        if (types.length() == 0) types.append("未选择");
-        String replace = prefs.getBoolean("scan_replace", true) ? "覆盖旧结果" : "合并旧结果";
-        scanScope.setText("扫描范围：" + where + " · 类型：" + types.toString().trim()
-                + " · " + replace + "  · 点按修改");
-        scanScope.setContentDescription("扫描范围 " + where + "，类型 "
-                + types.toString().trim() + "，" + replace + "，点按修改");
     }
 
     // ---------------- 存储空间 ----------------
@@ -33512,6 +33660,7 @@ public class MainActivity extends Activity {
         if (lan != null) { try { lan.stop(); } catch (Throwable ignored) { } lan = null; }
         PlaybackService.unbindController(playbackController);
         cancelSleepTimer(false);
+        stopScanProgressAnimation();
         ui.removeCallbacksAndMessages(null);
         stopPlayer();
     }
