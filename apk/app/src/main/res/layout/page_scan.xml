@@ -99,52 +99,31 @@
 
         <ProgressBar
             android:id="@+id/scan_progress"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:indeterminate="true"
-            android:indeterminateTint="#f97316"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="220dp"
+            android:layout_height="6dp"
+            android:max="100"
+            android:progress="0"
+            android:progressTint="#f97316"
             android:layout_marginTop="22dp"
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- 底部：重新扫描 + 自定义扫描 / 扫描过滤 -->
+    <!-- 底部：只保留一个「扫描」按钮 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp">
 
-        <FrameLayout
+        <Button
+            android:id="@+id/btn_scan_start"
             android:layout_width="match_parent"
-            android:layout_height="46dp">
-            <Button
-                android:id="@+id/btn_scan_start"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:text="重新扫描"
-                android:textColor="#ffffff"
-                android:background="#f97316"
-                android:tag="accent_bg"
-                android:textSize="14sp" />
-            <ProgressBar
-                android:id="@+id/scan_btn_progress"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_gravity="center"
-                android:indeterminate="true"
-                android:indeterminateTint="#ffffff"
-                android:visibility="gone" />
-        </FrameLayout>
-
-        <TextView
-            android:id="@+id/scan_scope"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="范围：手机全部媒体 · 类型：视频 / 音频 / 图片"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:gravity="center"
-            android:layout_marginTop="10dp" />
+            android:layout_height="46dp"
+            android:text="扫描"
+            android:textColor="#ffffff"
+            android:background="#f97316"
+            android:tag="accent_bg"
+            android:textSize="14sp" />
     </LinearLayout>
 </LinearLayout>

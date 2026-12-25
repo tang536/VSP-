@@ -20,16 +20,6 @@
         android:textSize="17sp"
         android:textStyle="bold" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="start"
-        android:text="选一套配色，界面主题与桌面图标一起换"
-        android:textColor="#8b8b85"
-        android:tag="dim"
-        android:textSize="12sp"
-        android:layout_marginTop="4dp" />
-
     <LinearLayout
         android:id="@+id/icon_row"
         android:layout_width="match_parent"
@@ -121,16 +111,6 @@
             android:tag="dim"
             android:textSize="12sp" />
     </LinearLayout>
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="系统不允许直接改已安装应用的名称，自定义图标与名称会生成一个桌面快捷方式，点它进入的就是本应用。"
-        android:textColor="#8b8b85"
-        android:tag="dim"
-        android:textSize="11sp"
-        android:lineSpacingExtra="2dp"
-        android:layout_marginTop="8dp" />
 
     <LinearLayout
         android:layout_width="match_parent"

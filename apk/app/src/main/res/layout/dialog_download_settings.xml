@@ -15,6 +15,7 @@
         android:paddingBottom="10dp">
 
         <TextView
+            android:id="@+id/download_settings_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="下载与解析"
@@ -24,6 +25,7 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/download_conditions_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="下载条件"
@@ -34,6 +36,7 @@
             android:layout_marginTop="18dp" />
 
         <LinearLayout
+            android:id="@+id/download_conditions_panel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -121,6 +124,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/download_queue_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="下载队列"
@@ -149,7 +153,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="同时下载任务数（1–6）"
+                    android:text="同时下载任务数"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="14sp" />
@@ -184,7 +188,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="限速（KB/s，0 不限速）"
+                    android:text="限速"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="14sp" />
@@ -219,7 +223,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="启动后自动恢复中断任务"
+                    android:text="自动恢复中断任务"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="14sp" />
@@ -247,7 +251,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="网络恢复后自动重试失败任务"
+                    android:text="自动重试失败任务"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="14sp" />
@@ -266,7 +270,7 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="62dp"
+                android:layout_height="50dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:paddingStart="14dp"
@@ -279,18 +283,10 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="合并后校验 MP4 时长与大小"
+                        android:text="合并后校验 MP4"
                         android:textColor="#e8eaed"
                         android:tag="text"
                         android:textSize="14sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="异常时标记为可疑并允许重试或人工保留"
-                        android:textColor="#8b909a"
-                        android:tag="dim"
-                        android:textSize="11sp"
-                        android:layout_marginTop="2dp" />
                 </LinearLayout>
                 <Switch
                     android:id="@+id/download_validate_merge"
@@ -300,6 +296,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/parse_cache_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="解析缓存"
@@ -310,6 +307,7 @@
             android:layout_marginTop="18dp" />
 
         <LinearLayout
+            android:id="@+id/parse_cache_panel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -320,7 +318,7 @@
             <LinearLayout
                 android:id="@+id/row_parse_cache"
                 android:layout_width="match_parent"
-                android:layout_height="62dp"
+                android:layout_height="50dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:paddingStart="14dp"
@@ -337,14 +335,6 @@
                         android:textColor="#e8eaed"
                         android:tag="text"
                         android:textSize="14sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="10 分钟内再次解析同一链接直接使用缓存"
-                        android:textColor="#8b909a"
-                        android:tag="dim"
-                        android:textSize="11sp"
-                        android:layout_marginTop="2dp" />
                 </LinearLayout>
                 <Switch
                     android:id="@+id/parse_cache_switch"
@@ -353,6 +343,8 @@
             </LinearLayout>
         </LinearLayout>
 
-        <include layout="@layout/dialog_footer" />
+        <include
+            android:id="@+id/download_settings_footer"
+            layout="@layout/dialog_footer" />
     </LinearLayout>
 </ScrollView>

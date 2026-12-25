@@ -156,15 +156,6 @@
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="14sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="在 WebView 内直接屏蔽常见广告域名和广告路径"
-                    android:textColor="#8b8b85"
-                    android:tag="dim"
-                    android:textSize="11sp" />
             </LinearLayout>
 
             <Switch
@@ -172,52 +163,6 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="无痕浏览"
-                    android:textColor="#e8eaed"
-                    android:tag="text"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="不保存标签与历史；离开浏览器后清除本次窗口、Cookie、缓存与站点存储"
-                    android:textColor="#8b8b85"
-                    android:tag="dim"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <Switch
-                android:id="@+id/browser_incognito_sw"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="网页内的下载请求仍会被拦截，只有安全媒体直链会加入下载队列，APK 等文件不会直接落盘。"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="11sp" />
 
         <TextView
             android:id="@+id/browser_clear_data"
