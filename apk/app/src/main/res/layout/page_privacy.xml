@@ -7,6 +7,7 @@
     android:tag="bg">
 
     <FrameLayout
+        android:id="@+id/privacy_top"
         android:layout_width="match_parent"
         android:layout_height="54dp">
 
