@@ -642,6 +642,8 @@ public class MainActivity extends Activity {
     private String previewPageUrl = "", previewFormatId = "";
     private boolean exoTriedDropAudio = false, exoTriedRefresh = false;
     private View playerAudio, playerHeader, playerStage, playerOverlay;
+    /** 视频/音频全屏手势层，避免 PlayerView/SurfaceView 吞掉上下滑 */
+    private View playerTouchLayer;
     private int playerType = TYPE_IMAGE;
     private ImageView playerImage, playerAudioCover, playerAudioToggle;
     private TextView playerAudioTitle, playerAudioTime, playerTime, playerDuration, btnSpeed,
@@ -2247,7 +2249,7 @@ public class MainActivity extends Activity {
             });
         }
         dirPath = pageSettings.findViewById(R.id.dir_path);
-        dirPath.setText("打开 ›");
+        dirPath.setText("›");
         updateVersion = pageSettings.findViewById(R.id.update_version);
         updateProgress = pageSettings.findViewById(R.id.update_progress);
         themeSwitch = pageSettings.findViewById(R.id.theme_switch);
@@ -13482,6 +13484,7 @@ public class MainActivity extends Activity {
         playerAudioToggle = playerPanel.findViewById(R.id.player_audio_toggle);
         playerHeader = playerPanel.findViewById(R.id.player_header);
         playerStage = playerPanel.findViewById(R.id.player_stage);
+        playerTouchLayer = playerPanel.findViewById(R.id.player_touch_layer);
         playerOverlay = playerPanel.findViewById(R.id.player_overlay);
         playerGestureHint = playerPanel.findViewById(R.id.player_gesture_hint);
         playerBottom = playerPanel.findViewById(R.id.player_bottom);
@@ -20452,6 +20455,9 @@ public class MainActivity extends Activity {
         playerAudio.setVisibility(type == TYPE_AUDIO ? View.VISIBLE
                 : (deferVideoStop ? playerAudio.getVisibility() : View.GONE));
         playerImage.setVisibility(type == TYPE_IMAGE ? View.VISIBLE : View.GONE);
+        if (playerTouchLayer != null) {
+            playerTouchLayer.setVisibility(type == TYPE_IMAGE ? View.GONE : View.VISIBLE);
+        }
         // 等图片画出来的这段时间，主图这层先别铺黑，否则会把下面的旧画面盖成黑屏
         if (deferVideoStop) playerImage.setBackgroundColor(Color.TRANSPARENT);
         playerAudioSeek.setProgress(0);
@@ -21943,10 +21949,10 @@ public class MainActivity extends Activity {
                     stageDir = 0;
                     stageGesture = GESTURE_NONE;
                     stageEdgeDir = 0;
-                    scheduleStageHold(false);
+                    if (!watchLocked) scheduleStageHold(false);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
-                    if (stageHoldTriggered) {
+                    if (stageHoldTriggered && !watchLocked) {
                         // 长按不动 = 临时快进；按住时上下滑切 1x~5x 整数倍速
                         updateHoldSpeedByDrag(ev.getY());
                         return true;
@@ -21954,6 +21960,27 @@ public class MainActivity extends Activity {
                     if (stageCancel && stageGesture == GESTURE_NONE) return true;
                     float dx = ev.getX() - stageDownX;
                     float dy = ev.getY() - stageDownY;
+                    if (watchLocked) {
+                        // 锁屏只保留亮度 / 音量手势，横滑和点击都不响应。
+                        if (stageGesture == GESTURE_NONE) {
+                            float slop = swipeSlopPx();
+                            if (Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
+                            if (Math.abs(dy) > Math.abs(dx) * 1.15f) {
+                                beginStageVerticalGesture(ev.getX());
+                            } else {
+                                return true;
+                            }
+                        }
+                        if (stageGesture == GESTURE_BRIGHTNESS) {
+                            updateStageBrightness(dy);
+                            return true;
+                        }
+                        if (stageGesture == GESTURE_VOLUME) {
+                            updateStageVolume(dy);
+                            return true;
+                        }
+                        return true;
+                    }
                     if (stageGesture == GESTURE_NONE && !stageSwiping) {
                         float slop = swipeSlopPx();
                         if (Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
@@ -21999,6 +22026,14 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
                     cancelStageHold();
+                    if (watchLocked) {
+                        stageHoldTriggered = false;
+                        stageGesture = GESTURE_NONE;
+                        stageCancel = false;
+                        stageSwiping = false;
+                        hideGestureHintDelayed();
+                        return true;
+                    }
                     if (stageHoldTriggered) {
                         stageHoldTriggered = false;
                         endHoldSpeed();
@@ -22050,6 +22085,7 @@ public class MainActivity extends Activity {
         // VideoView / ExoPlayer / 音频层自己带着点击监听，会先把事件吃掉，
         // 所以同一套手势要挂到所有播放层上，否则只有黑边能滑、画面本身滑不动。
         playerStage.setOnTouchListener(listener);
+        if (playerTouchLayer != null) playerTouchLayer.setOnTouchListener(listener);
         if (playerVideo != null) playerVideo.setOnTouchListener(listener);
         if (playerExo != null) playerExo.setOnTouchListener(listener);
         playerAudio.setOnTouchListener(listener);
