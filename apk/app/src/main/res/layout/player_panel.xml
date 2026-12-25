@@ -327,12 +327,12 @@
                     <!-- 下一集 / 队列下一个 -->
                     <ImageButton
                         android:id="@+id/player_next"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
                         android:src="@drawable/ic_next"
                         android:tag="overlay_icon"
                         android:scaleType="fitCenter"
-                        android:padding="9dp"
+                        android:padding="11dp"
                         android:background="@android:color/transparent"
                         android:contentDescription="下一集" />
 
@@ -538,12 +538,12 @@
 
         <ImageButton
             android:id="@+id/player_close"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:src="@drawable/ic_arrow_left"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="11dp"
             android:background="@drawable/btn_pill"
             android:contentDescription="退出观看" />
 
@@ -572,39 +572,39 @@
         <!-- 播放队列：上一条 / 下一条、顺序 / 列表循环 / 单集循环 -->
         <ImageButton
             android:id="@+id/player_queue"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:layout_marginStart="6dp"
             android:src="@drawable/ic_queue"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="11dp"
             android:background="@drawable/btn_pill"
             android:contentDescription="播放队列" />
 
         <!-- 睡眠定时：自定义分钟数或播完当前停止 -->
         <ImageButton
             android:id="@+id/player_sleep"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:src="@drawable/ic_timer"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="11dp"
             android:background="@drawable/btn_pill"
             android:contentDescription="睡眠定时" />
 
         <!-- 更多：书签、A-B 重复、投屏等（长按画面改为二倍速快进） -->
         <ImageButton
             android:id="@+id/player_more"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:src="@drawable/ic_more"
             android:tag="overlay_icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="11dp"
             android:background="@drawable/btn_pill"
             android:contentDescription="更多操作" />
 

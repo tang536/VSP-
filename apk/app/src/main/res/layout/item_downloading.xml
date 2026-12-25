@@ -82,7 +82,7 @@
             <TextView
                 android:id="@+id/t_priority"
                 android:layout_width="wrap_content"
-                android:layout_height="30dp"
+                android:layout_height="38dp"
                 android:paddingStart="6dp"
                 android:paddingEnd="6dp"
                 android:gravity="center"
@@ -93,13 +93,14 @@
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
-                android:contentDescription="设置任务优先级" />
+                android:contentDescription="设置任务优先级"
+                android:minWidth="44dp" />
 
             <ImageView
                 android:id="@+id/t_link"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:padding="6dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:padding="8dp"
                 android:src="@drawable/ic_link"
                 android:scaleType="fitCenter"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
@@ -170,7 +171,7 @@
             <TextView
                 android:id="@+id/t_retry_now"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="38dp"
                 android:gravity="center"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
@@ -185,7 +186,7 @@
             <TextView
                 android:id="@+id/t_accept_validation"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="8dp"
                 android:gravity="center"
                 android:paddingStart="12dp"

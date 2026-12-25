@@ -12,14 +12,14 @@
 
         <ImageButton
             android:id="@+id/privacy_back"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
 
@@ -46,46 +46,31 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+        <!-- 密码 / 全选 / 导入统一收进右上角更多菜单 -->
+        <ImageButton
+            android:id="@+id/privacy_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="4dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_marginEnd="6dp"
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="隐私空间更多操作" />
 
-            <TextView
-                android:id="@+id/privacy_password"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:gravity="center"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="添加密码"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="13sp"
-                android:clickable="true"
-                android:focusable="true"
-                android:background="?android:attr/selectableItemBackgroundBorderless" />
-
-            <!-- 平时不显示「管理」，长按文件直接进入多选；多选时才出现「全选」 -->
-            <TextView
-                android:id="@+id/privacy_manage"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="10dp"
-                android:text="全选"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="13sp"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone"
-                android:background="?android:attr/selectableItemBackgroundBorderless" />
-        </LinearLayout>
+        <!-- 旧入口保留隐藏占位，逻辑仍兼容 -->
+        <TextView
+            android:id="@+id/privacy_password"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/privacy_manage"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <FrameLayout
@@ -141,21 +126,20 @@
                 android:textStyle="bold"
                 android:layout_marginTop="16dp" />
 
-            <Button
+            <TextView
                 android:id="@+id/privacy_import"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginTop="18dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingStart="26dp"
-                android:paddingEnd="26dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
                 android:gravity="center"
-                android:text="导入文件"
-                android:textColor="#ffffff"
-                android:tag="accent_bg"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:text="点此导入文件"
+                android:textColor="#e8b400"
+                android:tag="accent"
+                android:textSize="13sp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

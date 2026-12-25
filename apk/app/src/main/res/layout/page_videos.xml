@@ -10,14 +10,14 @@
         android:layout_height="54dp">
         <ImageButton
             android:id="@+id/video_back"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
         <LinearLayout

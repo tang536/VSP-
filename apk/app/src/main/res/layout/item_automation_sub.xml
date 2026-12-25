@@ -31,7 +31,18 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:showText="false"
-            android:contentDescription="启用或停用订阅" />
+            android:contentDescription="启用或暂停订阅" />
+        <ImageButton
+            android:id="@+id/as_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="订阅更多操作" />
     </LinearLayout>
 
     <TextView
@@ -64,56 +75,4 @@
         android:textSize="11sp"
         android:lineSpacingExtra="1dp"
         android:layout_marginTop="4dp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="end|center_vertical"
-        android:layout_marginTop="4dp">
-        <TextView
-            android:id="@+id/as_run"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:text="立即运行"
-            android:textColor="#c99a00"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:clickable="true"
-            android:focusable="true" />
-        <TextView
-            android:id="@+id/as_edit"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="2dp"
-            android:text="编辑"
-            android:textColor="#c99a00"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:clickable="true"
-            android:focusable="true" />
-        <TextView
-            android:id="@+id/as_delete"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="2dp"
-            android:text="删除"
-            android:textColor="#d92d45"
-            android:tag="danger"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:clickable="true"
-            android:focusable="true" />
-    </LinearLayout>
 </LinearLayout>

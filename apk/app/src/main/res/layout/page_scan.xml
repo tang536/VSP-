@@ -10,14 +10,14 @@
         android:layout_height="54dp">
         <ImageButton
             android:id="@+id/scan_close"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:layout_marginStart="6dp"
             android:src="@drawable/ic_close"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="关闭" />
         <LinearLayout
@@ -44,14 +44,14 @@
         </LinearLayout>
         <ImageButton
             android:id="@+id/scan_more"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="6dp"
             android:src="@drawable/ic_more"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="更多扫描选项" />
     </FrameLayout>

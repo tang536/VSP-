@@ -1109,6 +1109,79 @@ def _player_config_urls(text, base_url=""):
     return out
 
 
+def _x_status_parse(url):
+    """X/Twitter 单条推文兜底：不登录时 yt-dlp 常被 guest token 挡住，
+    官方 syndication 接口通常仍能拿到视频/图片直链。失败就返回 None，继续走原流程。"""
+    if not _host_is(url, "x.com", "twitter.com", "mobile.twitter.com"):
+        return None
+    m = re.search(r"/status(?:es)?/(\d+)", urllib.parse.urlparse(url).path or "", re.I)
+    if not m:
+        return None
+    status_id = m.group(1)
+    try:
+        raw = _fetch("https://cdn.syndication.twimg.com/tweet-result?id=%s&token=x" % status_id)
+        tweet = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(tweet, dict):
+        return None
+
+    videos, images = [], []
+    thumb = ""
+    media = tweet.get("mediaDetails") or []
+    for item in media:
+        if not isinstance(item, dict):
+            continue
+        media_url = str(item.get("media_url_https") or item.get("media_url") or "")
+        if media_url and not thumb:
+            thumb = media_url
+        kind = str(item.get("type") or "")
+        if kind == "photo":
+            if media_url:
+                images.append(_image_format(media_url, "图片", len(images)))
+            continue
+        if kind not in ("video", "animated_gif"):
+            continue
+        info = item.get("video_info") or {}
+        variants = []
+        for v in (info.get("variants") or []):
+            if not isinstance(v, dict):
+                continue
+            u = str(v.get("url") or "")
+            if not u.startswith("http"):
+                continue
+            if "m3u8" in u.lower():
+                continue
+            variants.append((int(v.get("bitrate") or 0), u))
+        if not variants:
+            continue
+        variants.sort(reverse=True)
+        fmt = _direct_format(variants[0][1], len(videos))
+        fmt["quality"] = "X 视频"
+        videos.append(fmt)
+
+    if not videos and not images:
+        return None
+    text = re.sub(r"\s+", " ", str(tweet.get("text") or "")).strip()
+    return {
+        "title": text[:120] or ("X / @" + str(tweet.get("user_screen_name") or "")),
+        "id": status_id,
+        "uploader": str(tweet.get("user_name") or tweet.get("user_screen_name") or ""),
+        "duration": 0,
+        "thumbnail": thumb,
+        "description": text,
+        "webpageUrl": url,
+        "videos": videos,
+        "audios": [],
+        "images": images,
+        "subtitles": [],
+        "source": "x",
+        "isLive": False,
+        "playlistCount": 0,
+        "pageCount": 0,
+    }
+
+
 def _generic_parse(url):
     """yt-dlp 不认的页面：直接从 HTML 里挖媒体直链。"""
     try:
@@ -1142,6 +1215,19 @@ def _generic_parse(url):
 
     # 优先按播放器配置逐段取，页面上有几个播放器就解析出几段。
     media = _player_config_urls(html, url)
+    # 很多站点把视频放在 og:video / twitter:player:stream 里，页面脚本再动态换源；
+    # 先把这些标准 meta 收进来，能覆盖一部分“HTML 里明明有视频却解析不到”的页面。
+    for prop in ("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"):
+        m = _OG_RE(prop).search(html)
+        if not m:
+            continue
+        u = _unescape(m.group(1)).strip()
+        if u.startswith("//"):
+            u = "https:" + u
+        elif u.startswith("/"):
+            u = urllib.parse.urljoin(url, u)
+        if u.startswith("http") and u not in media:
+            media.insert(0, u)
     if media:
         for m in _JSONLD_RE.finditer(_unescape(html)):
             u = m.group(1)
@@ -4392,6 +4478,13 @@ def parse(url):
                 errors[rule.get("name") or "custom"] = str(e)
 
     real = _resolve_short(url)
+    if _host_is(real, "x.com", "twitter.com", "mobile.twitter.com"):
+        try:
+            xdata = _x_status_parse(real)
+            if xdata:
+                return finish(json.dumps(xdata, ensure_ascii=False))
+        except Exception as e:
+            errors["x"] = str(e)
     generic_data = None
     if not _has_dedicated_extractor(real):
         # 没有专用提取器的普通网页：先直接扫 HTML。yt-dlp 对这类站点的
@@ -4432,6 +4525,9 @@ def parse(url):
             raise Exception("B 站解析失败：" + errors["bilibili"])
         if "douyin" in errors:
             raise Exception(errors["douyin"])
+        host = (urllib.parse.urlparse(real).hostname or "").lower()
+        if host.endswith(("x.com", "twitter.com", "mobile.twitter.com")):
+            raise Exception("X（Twitter）视频通常需要登录 Cookie 才能解析；请在设置里导入 Cookie 后重试，或换一条公开视频链接")
         raise Exception("该页面找不到可下载的音视频直链（可能需要登录或由脚本动态加载）")
     return finish(json.dumps(data, ensure_ascii=False))
 
@@ -8712,6 +8808,10 @@ def _normalize_schedule(entry):
     e["timezone"] = str(e.get("timezone") or "").strip()[:100]
     status = str(e.get("status") or "").strip()
     e["status"] = status or "pending"
+    enabled = e.get("enabled")
+    if isinstance(enabled, str):
+        enabled = _truthy(enabled)
+    e["enabled"] = True if enabled is None else bool(enabled)
     e["taskId"] = str(e.get("taskId") or "")
     e["error"] = str(e.get("error") or "")[:300]
     return e
@@ -9266,6 +9366,39 @@ def remove_subscription(sub_id):
     return removed
 
 
+def remove_subscription_ex(sub_id):
+    """删除订阅并返回被删条目的 JSON（以便界面撤销）；不存在时返回空串。"""
+    sid = str(sub_id or "").strip()
+    if not sid:
+        return ""
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        removed = next((s for s in state["subscriptions"] if s.get("id") == sid), None)
+        if removed is None:
+            return ""
+        state["subscriptions"] = [s for s in state["subscriptions"] if s.get("id") != sid]
+        _save_automation_state(state)
+    return json.dumps(removed, ensure_ascii=False)
+
+
+def restore_subscription(entry_json):
+    """撤销删除：把 remove_subscription_ex 返回的原始条目恢复进状态。"""
+    try:
+        raw = json.loads(entry_json) if isinstance(entry_json, str) else entry_json
+    except Exception:
+        return False
+    entry = _normalize_subscription(raw)
+    if not entry or not entry.get("id"):
+        return False
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        if any(s.get("id") == entry["id"] for s in state["subscriptions"]):
+            return False
+        state["subscriptions"].append(entry)
+        _save_automation_state(state)
+    return True
+
+
 # ---- 定时下载 CRUD ----------------------------------------------------------
 
 def get_schedules():
@@ -9323,6 +9456,7 @@ def add_schedule(req):
             "cron": cron,
             "timezone": timezone,
             "status": "pending",
+            "enabled": True,
             "taskId": "",
             "error": "",
         })
@@ -9344,6 +9478,66 @@ def remove_schedule(schedule_id):
         if removed:
             _save_automation_state(state)
     return removed
+
+
+def remove_schedule_ex(schedule_id):
+    """删除定时任务并返回原始条目 JSON（供界面撤销）；不存在时返回空串。"""
+    sid = str(schedule_id or "").strip()
+    if not sid:
+        return ""
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        removed = next((s for s in state["schedules"] if s.get("id") == sid), None)
+        if removed is None:
+            return ""
+        state["schedules"] = [s for s in state["schedules"] if s.get("id") != sid]
+        _save_automation_state(state)
+    return json.dumps(removed, ensure_ascii=False)
+
+
+def restore_schedule(entry_json):
+    """撤销删除：把 remove_schedule_ex 返回的定时任务恢复进状态。"""
+    try:
+        raw = json.loads(entry_json) if isinstance(entry_json, str) else entry_json
+    except Exception:
+        return False
+    entry = _normalize_schedule(raw)
+    if not entry or not entry.get("id"):
+        return False
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        if any(s.get("id") == entry["id"] for s in state["schedules"]):
+            return False
+        state["schedules"].append(entry)
+        _save_automation_state(state)
+    return True
+
+
+def set_schedule_enabled(schedule_id, enabled, now_ms=0):
+    """暂停 / 恢复定时任务；恢复 cron 任务时从当前时间重新计算下一次执行。"""
+    sid = str(schedule_id or "").strip()
+    if not sid:
+        raise Exception("定时任务不存在")
+    now = _as_int(now_ms, 0) or _now_ms()
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        entry = next((s for s in state["schedules"] if s.get("id") == sid), None)
+        if entry is None:
+            raise Exception("定时任务不存在或已被删除")
+        entry["enabled"] = bool(enabled)
+        entry["updatedAt"] = max(now, _as_int(entry.get("updatedAt"), 0) + 1)
+        if entry["enabled"] and entry.get("status") == "pending":
+            cron = str(entry.get("cron") or "").strip()
+            if cron:
+                next_at, error = _cron_next(cron, entry.get("timezone"), now)
+                if error:
+                    raise Exception(error)
+                entry["runAt"] = next_at
+            elif _as_int(entry.get("runAt"), 0) <= 0:
+                entry["runAt"] = now
+        _save_automation_state(state)
+        result = dict(entry)
+    return json.dumps(result, ensure_ascii=False)
 
 
 # ---- 到期收集 / 待办 job 队列 / 确认 ----------------------------------------
@@ -9664,6 +9858,8 @@ def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
 
     due_schedules = []
     for sched in snapshot["schedules"]:
+        if not sched.get("enabled", True):
+            continue
         if sched.get("status") != "pending":
             continue
         run_at = _as_int(sched.get("runAt"), 0)

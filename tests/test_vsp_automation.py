@@ -801,6 +801,112 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(history[0]["at"], 123)
         self.assertEqual(history[0]["trigger"], "manual")
 
+    def test_subscription_remove_ex_and_restore_preserves_state(self):
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://example.com/remove-undo",
+            "intervalMinutes": 15,
+            "nowMs": 50_000,
+        }))
+        with vsp._AutomationFileLock():
+            state = vsp._load_automation_state()
+            entry = next(s for s in state["subscriptions"] if s["id"] == sub["id"])
+            entry["seenUrls"] = ["https://example.com/seen-1"]
+            entry["lastStatus"] = "ok"
+            entry["lastAdded"] = 2
+            entry["nextRunAt"] = 123456
+            vsp._save_automation_state(state)
+        raw = vsp.remove_subscription_ex(sub["id"])
+        self.assertTrue(raw)
+        self.assertEqual(vsp.remove_subscription_ex(sub["id"]), "")
+        self.assertEqual(json.loads(vsp.get_subscriptions()), [])
+        self.assertTrue(vsp.restore_subscription(raw))
+        self.assertFalse(vsp.restore_subscription(raw))
+        restored = json.loads(vsp.get_subscriptions())[0]
+        self.assertEqual(restored["id"], sub["id"])
+        self.assertEqual(restored["seenUrls"], ["https://example.com/seen-1"])
+        self.assertEqual(restored["lastStatus"], "ok")
+        self.assertEqual(restored["lastAdded"], 2)
+        self.assertEqual(restored["nextRunAt"], 123456)
+
+    def test_schedule_remove_ex_and_restore_preserves_state(self):
+        now = 95_000_000
+        sched = json.loads(vsp.add_schedule({
+            "url": "https://example.com/sched-undo",
+            "runAt": now + 5000,
+            "nowMs": now,
+        }))
+        with vsp._AutomationFileLock():
+            state = vsp._load_automation_state()
+            entry = next(s for s in state["schedules"] if s["id"] == sched["id"])
+            entry["status"] = "error"
+            entry["taskId"] = "task-abc"
+            entry["error"] = "boom"
+            entry["enabled"] = False
+            vsp._save_automation_state(state)
+        raw = vsp.remove_schedule_ex(sched["id"])
+        self.assertTrue(raw)
+        self.assertEqual(vsp.remove_schedule_ex(sched["id"]), "")
+        self.assertEqual(json.loads(vsp.get_schedules()), [])
+        self.assertTrue(vsp.restore_schedule(raw))
+        self.assertFalse(vsp.restore_schedule(raw))
+        restored = json.loads(vsp.get_schedules())[0]
+        self.assertEqual(restored["id"], sched["id"])
+        self.assertEqual(restored["status"], "error")
+        self.assertEqual(restored["taskId"], "task-abc")
+        self.assertEqual(restored["error"], "boom")
+        self.assertFalse(restored["enabled"])
+
+    def test_schedule_enabled_pause_resume_and_cron_recalc(self):
+        now = 1766000000000  # 2025-12-18 03:33:20 Asia/Shanghai
+        one_shot = json.loads(vsp.add_schedule({
+            "url": "https://example.com/timed-pause",
+            "runAt": now,
+            "nowMs": now,
+        }))
+        legacy = vsp._normalize_schedule({
+            "id": "legacy-sched",
+            "url": "https://example.com/legacy",
+            "runAt": now,
+            "createdAt": now - 1000,
+        })
+        self.assertTrue(legacy["enabled"])
+        paused = json.loads(vsp.set_schedule_enabled(one_shot["id"], False, now))
+        self.assertFalse(paused["enabled"])
+        self.assertEqual(paused["status"], "pending")
+        # Paused schedule is skipped by due collection.
+        out = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now))
+        self.assertEqual(out["results"], [])
+        self.assertEqual(out["jobs"], [])
+        self.assertEqual(self._schedules()[0]["status"], "pending")
+        resumed = json.loads(vsp.set_schedule_enabled(one_shot["id"], True, now + 1))
+        self.assertTrue(resumed["enabled"])
+        out2 = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now + 2))
+        self.assertEqual(len(out2["jobs"]), 1)
+        self.assertEqual(out2["jobs"][0]["scheduleId"], one_shot["id"])
+
+        # Cron schedule: enabling recomputes the next run from the current time.
+        cron = json.loads(vsp.add_schedule({
+            "url": "https://example.com/cron-pause",
+            "cron": "0 4 * * *",
+            "timezone": "Asia/Shanghai",
+            "nowMs": now,
+        }))
+        original_run_at = cron["runAt"]
+        vsp.set_schedule_enabled(cron["id"], False, now)
+        later = now + 2 * 86400000  # two days later, after original runAt
+        reenabled = json.loads(vsp.set_schedule_enabled(cron["id"], True, later))
+        expected, err = vsp._cron_next("0 4 * * *", "Asia/Shanghai", later)
+        self.assertEqual(err, "")
+        self.assertEqual(reenabled["runAt"], expected)
+        self.assertGreater(reenabled["runAt"], later)
+        self.assertNotEqual(reenabled["runAt"], original_run_at)
+        with self.assertRaises(Exception):
+            vsp.set_schedule_enabled("missing-schedule", True, later)
+        with self.assertRaises(Exception):
+            vsp.set_schedule_enabled("", False, later)
+
 
 class AutomationCliTests(unittest.TestCase):
     def setUp(self):

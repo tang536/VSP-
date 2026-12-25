@@ -36,6 +36,7 @@ public class PlaybackService extends Service {
         void onMediaPrevious();
         void onMediaNext();
         void onMediaSeek(long positionMs);
+        void onMediaSeekRelative(long deltaMs);
         void onMediaStop();
         void onAudioFocusDuck(boolean duck);
         void onAudioFocusPause();
@@ -50,12 +51,16 @@ public class PlaybackService extends Service {
     private static final int REQ_PREV = 0x1312;
     private static final int REQ_NEXT = 0x1313;
     private static final int REQ_STOP = 0x1314;
+    private static final int REQ_REW = 0x1315;
+    private static final int REQ_FWD = 0x1316;
 
     private static final String ACTION_UPDATE = "com.vsp.app.action.PLAYBACK_UPDATE";
     private static final String ACTION_TOGGLE = "com.vsp.app.action.PLAYBACK_TOGGLE";
     private static final String ACTION_PREV = "com.vsp.app.action.PLAYBACK_PREV";
     private static final String ACTION_NEXT = "com.vsp.app.action.PLAYBACK_NEXT";
     private static final String ACTION_STOP = "com.vsp.app.action.PLAYBACK_STOP";
+    private static final String ACTION_REWIND = "com.vsp.app.action.PLAYBACK_REWIND";
+    private static final String ACTION_FORWARD = "com.vsp.app.action.PLAYBACK_FORWARD";
 
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUB = "sub";
@@ -255,6 +260,16 @@ public class PlaybackService extends Service {
                     if (c == null) return;
                     main.post(() -> c.onMediaSeek(Math.max(0L, pos)));
                 }
+
+                @Override
+                public void onRewind() {
+                    dispatchSeekRelative(-10000L);
+                }
+
+                @Override
+                public void onFastForward() {
+                    dispatchSeekRelative(10000L);
+                }
             });
             updateMediaSession();
             session.setActive(true);
@@ -420,6 +435,11 @@ public class PlaybackService extends Service {
         if (c != null) main.post(c::onMediaPrevious);
     }
 
+    private void dispatchSeekRelative(long deltaMs) {
+        Controller c = controller;
+        if (c != null) main.post(() -> c.onMediaSeekRelative(deltaMs));
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
@@ -446,6 +466,14 @@ public class PlaybackService extends Service {
         }
         if (ACTION_STOP.equals(action)) {
             dispatchStop();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_REWIND.equals(action)) {
+            dispatchSeekRelative(-10000L);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_FORWARD.equals(action)) {
+            dispatchSeekRelative(10000L);
             return START_NOT_STICKY;
         }
         return START_NOT_STICKY;
@@ -559,6 +587,12 @@ public class PlaybackService extends Service {
             compactList.add(actionIndex++);
         }
         b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_rew),
+                "后退 10 秒", serviceIntent(ACTION_REWIND, REQ_REW)).build());
+        b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_ff),
+                "前进 10 秒", serviceIntent(ACTION_FORWARD, REQ_FWD)).build());
+        b.addAction(new Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_close),
                 "停止", serviceIntent(ACTION_STOP, REQ_STOP)).build());
 
@@ -610,7 +644,8 @@ public class PlaybackService extends Service {
             s.setMetadata(md.build());
             long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                     | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
-                    | PlaybackState.ACTION_SEEK_TO;
+                    | PlaybackState.ACTION_SEEK_TO
+                    | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD;
             if (canPrev) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
             if (canNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
             int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;

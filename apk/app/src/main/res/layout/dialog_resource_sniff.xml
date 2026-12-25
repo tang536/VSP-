@@ -12,7 +12,7 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="34dp">
+        android:layout_height="46dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -25,12 +25,12 @@
 
         <ImageView
             android:id="@+id/sheet_close"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_gravity="end|center_vertical"
             android:src="@drawable/ic_close"
             android:tint="#111111"
-            android:padding="7dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:clickable="true"

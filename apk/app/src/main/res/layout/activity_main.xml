@@ -41,44 +41,44 @@
             android:layout_weight="1" />
         <ImageButton
             android:id="@+id/btn_more"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:src="@drawable/ic_more"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:visibility="gone"
             android:contentDescription="更多" />
         <ImageButton
             android:id="@+id/btn_history"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:src="@drawable/ic_history"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="最近解析" />
         <ImageButton
             android:id="@+id/btn_lan_settings"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:src="@drawable/ic_settings"
             android:tag="accent_icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:visibility="gone"
             android:contentDescription="连接设置" />
         <ImageButton
             android:id="@+id/btn_settings"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:src="@drawable/ic_settings"
             android:tag="accent_icon"
             android:scaleType="fitCenter"
-            android:padding="10dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:visibility="gone"
             android:contentDescription="设置" />
@@ -170,7 +170,8 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:gravity="center"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:contentDescription="解析标签页">
             <ImageView
                 android:id="@+id/tab_home_icon"
                 android:layout_width="22dp"
@@ -194,7 +195,8 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:gravity="center"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:contentDescription="互传标签页">
             <ImageView
                 android:id="@+id/tab_local_icon"
                 android:layout_width="22dp"
@@ -218,7 +220,8 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:gravity="center"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:contentDescription="我的标签页">
             <ImageView
                 android:id="@+id/tab_me_icon"
                 android:layout_width="22dp"

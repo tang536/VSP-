@@ -28,8 +28,8 @@
 
             <LinearLayout
                 android:id="@+id/lan_device_back"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:orientation="horizontal"
                 android:gravity="center"
                 android:clickable="true"
@@ -77,12 +77,12 @@
             <!-- 发送文件 / 发送文本收进更多菜单，顶栏只保留一个入口。 -->
             <ImageButton
                 android:id="@+id/lan_device_more"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:src="@drawable/ic_more"
                 android:tag="icon"
                 android:scaleType="fitCenter"
-                android:padding="10dp"
+                android:padding="12dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="更多" />
         </LinearLayout>
@@ -105,7 +105,7 @@
             <Button
                 android:id="@+id/lan_btn_control"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="42dp"
                 android:layout_gravity="top|start"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
@@ -203,12 +203,12 @@
                         <TextView
                             android:id="@+id/lan_quality_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="26dp"
+                            android:layout_height="30dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="画质：720p"
                             android:gravity="center"
                             android:includeFontPadding="false"
-                            android:minWidth="40dp"
+                            android:minWidth="44dp"
                             android:paddingStart="8dp"
                             android:paddingEnd="8dp"
                             android:text="720p"
@@ -219,13 +219,13 @@
                         <TextView
                             android:id="@+id/lan_fps_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="26dp"
+                            android:layout_height="30dp"
                             android:layout_marginStart="5dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="帧率：60帧"
                             android:gravity="center"
                             android:includeFontPadding="false"
-                            android:minWidth="40dp"
+                            android:minWidth="44dp"
                             android:paddingStart="8dp"
                             android:paddingEnd="8dp"
                             android:text="60帧"
@@ -237,26 +237,26 @@
                     <!-- 远控快捷操作（切换显示屏 / 截图 / 键盘 / 声音）统一收进一个菜单。 -->
                     <ImageButton
                         android:id="@+id/lan_controls_more"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
                         android:layout_gravity="top|start"
                         android:layout_marginStart="10dp"
                         android:layout_marginTop="10dp"
                         android:background="@drawable/lan_orb"
                         android:contentDescription="更多远控操作"
-                        android:padding="7dp"
+                        android:padding="10dp"
                         android:scaleType="centerInside"
                         android:src="@drawable/ic_more" />
 
                     <ImageButton
                         android:id="@+id/lan_fullscreen"
-                        android:layout_width="30dp"
-                        android:layout_height="30dp"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
                         android:layout_gravity="bottom|end"
                         android:layout_margin="6dp"
                         android:background="@drawable/lan_orb"
                         android:contentDescription="横屏全屏"
-                        android:padding="7dp"
+                        android:padding="10dp"
                         android:scaleType="centerInside"
                         android:src="@drawable/ic_fullscreen" />
 
@@ -265,14 +265,14 @@
                 <!-- 常驻手柄：放在浮层外面，浮层自动隐藏后仍可点它唤出。 -->
                 <ImageButton
                     android:id="@+id/lan_controls_handle"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:layout_gravity="end|center_vertical"
                     android:layout_marginEnd="4dp"
                     android:alpha="0.82"
                     android:background="@drawable/lan_orb"
                     android:contentDescription="显示远控控件"
-                    android:padding="9dp"
+                    android:padding="10dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_tune" />
             </com.vsp.app.SixteenNineFrameLayout>
@@ -311,8 +311,8 @@
 
             <TextView
                 android:id="@+id/lan_text_back"
-                android:layout_width="38dp"
-                android:layout_height="42dp"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
                 android:contentDescription="退格"
@@ -324,8 +324,8 @@
 
             <TextView
                 android:id="@+id/lan_text_enter"
-                android:layout_width="38dp"
-                android:layout_height="42dp"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
                 android:contentDescription="回车"
@@ -497,12 +497,12 @@
                 <TextView
                     android:id="@+id/lan_quality_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="26dp"
+                    android:layout_height="30dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="画质：720p"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:minWidth="40dp"
+                    android:minWidth="44dp"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
                     android:text="720p"
@@ -513,13 +513,13 @@
                 <TextView
                     android:id="@+id/lan_fps_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="26dp"
+                    android:layout_height="30dp"
                     android:layout_marginStart="5dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="帧率：60帧"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:minWidth="40dp"
+                    android:minWidth="44dp"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
                     android:text="60帧"
@@ -531,26 +531,26 @@
             <!-- 全屏快捷操作同样收进一个菜单。 -->
             <ImageButton
                 android:id="@+id/lan_controls_more_full"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:layout_gravity="top|start"
                 android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
                 android:background="@drawable/lan_orb"
                 android:contentDescription="更多远控操作"
-                android:padding="7dp"
+                android:padding="10dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_more" />
 
             <ImageButton
                 android:id="@+id/lan_fullscreen_exit"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:layout_gravity="bottom|end"
                 android:layout_margin="9dp"
                 android:background="@drawable/lan_orb"
                 android:contentDescription="退出全屏"
-                android:padding="10dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_fullscreen_exit" />
 
@@ -593,8 +593,8 @@
 
             <TextView
                 android:id="@+id/lan_text_back_full"
-                android:layout_width="38dp"
-                android:layout_height="42dp"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
                 android:contentDescription="退格"
@@ -606,8 +606,8 @@
 
             <TextView
                 android:id="@+id/lan_text_enter_full"
-                android:layout_width="38dp"
-                android:layout_height="42dp"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
                 android:contentDescription="回车"
@@ -638,14 +638,14 @@
         <!-- 全屏常驻手柄：同样放在浮层外，控件自动隐藏后仍可唤出。 -->
         <ImageButton
             android:id="@+id/lan_controls_handle_full"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="4dp"
             android:alpha="0.82"
             android:background="@drawable/lan_orb"
             android:contentDescription="显示远控控件"
-            android:padding="9dp"
+            android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_tune" />
     </FrameLayout>

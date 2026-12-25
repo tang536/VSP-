@@ -147,6 +147,7 @@ final class Automation {
         String status = "pending";
         String taskId = "";
         String error = "";
+        boolean enabled = true;
         long runAt = 0L;
         long createdAt = 0L;
 
@@ -163,6 +164,7 @@ final class Automation {
             s.status = o.optString("status", "pending");
             s.taskId = o.optString("taskId", "");
             s.error = o.optString("error", "");
+            s.enabled = o.optBoolean("enabled", true);
             s.runAt = o.optLong("runAt", 0L);
             s.createdAt = o.optLong("createdAt", 0L);
             return s;
@@ -477,6 +479,20 @@ final class Automation {
         return "true".equalsIgnoreCase(res) || "1".equals(res);
     }
 
+    /** 删除订阅并返回原始条目 JSON（供撤销）；不存在返回空串。 */
+    static String removeSubscriptionForUndo(Context context, String id) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("remove_subscription_ex", id == null ? "" : id));
+        if (res == null || "null".equals(res) || res.trim().isEmpty()) return "";
+        return res;
+    }
+
+    static boolean restoreSubscription(Context context, String raw) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("restore_subscription", raw == null ? "" : raw));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
     static Sched addSchedule(Context context, String url, String title, String kind,
                              long runAtMs, String cron, String timezone) throws Exception {
         PyObject vsp = ensureEngine(context);
@@ -503,6 +519,27 @@ final class Automation {
         PyObject vsp = ensureEngine(context);
         String res = String.valueOf(vsp.callAttr("remove_schedule", id == null ? "" : id));
         return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
+    /** 删除定时任务并返回原始条目 JSON（供撤销）；不存在返回空串。 */
+    static String removeScheduleForUndo(Context context, String id) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("remove_schedule_ex", id == null ? "" : id));
+        if (res == null || "null".equals(res) || res.trim().isEmpty()) return "";
+        return res;
+    }
+
+    static boolean restoreSchedule(Context context, String raw) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("restore_schedule", raw == null ? "" : raw));
+        return "true".equalsIgnoreCase(res) || "1".equals(res);
+    }
+
+    static Sched setScheduleEnabled(Context context, Sched sched, boolean enabled) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        String res = String.valueOf(vsp.callAttr("set_schedule_enabled",
+                sched == null ? "" : sched.id, enabled, System.currentTimeMillis()));
+        return Sched.from(new JSONObject(res));
     }
 
     static CronInfo cronNext(Context context, String expression, String timezone,
@@ -825,7 +862,8 @@ final class Automation {
             JSONArray scheds = new JSONArray(vsp.callAttr("get_schedules").toString());
             for (int i = 0; i < scheds.length(); i++) {
                 JSONObject s = scheds.optJSONObject(i);
-                if (s == null || !"pending".equals(s.optString("status", ""))) continue;
+                if (s == null || !s.optBoolean("enabled", true)) continue;
+                if (!"pending".equals(s.optString("status", ""))) continue;
                 long t = s.optLong("runAt", 0L);
                 if (t <= 0L) continue;
                 long candidate = t <= now ? now : t;

@@ -190,6 +190,7 @@ public final class LanCore {
     // 互传 / 远控开关由服务端真正执行，不只是隐藏 UI。
     private volatile boolean transferEnabled = true;
     private volatile boolean remoteEnabled = true;
+    private volatile boolean transferCancelled = false;
     private final Object connLock = new Object();
     private volatile String connectedPeerId;
     private volatile Device connectedPeer;
@@ -257,7 +258,8 @@ public final class LanCore {
         String peer = nullToEmpty(uri.getQueryParameter("id"));
         String p = nullToEmpty(path);
         // 静态令牌只用于发现和配对握手；文件、剪贴板、远控等业务接口必须用会话密钥。
-        boolean bootstrap = "/hello".equals(p) || "/pair".equals(p) || "/pair-result".equals(p);
+        boolean bootstrap = "/hello".equals(p) || "/pair".equals(p) || "/pair-result".equals(p)
+                || "/ping".equals(p);
         boolean hasSession = sessionKeys.containsKey(peer);
         if (!bootstrap && !hasSession) return false;
         String canon = canonical(uri);
@@ -276,7 +278,7 @@ public final class LanCore {
         all.put("v", "2");
         String p = nullToEmpty(path);
         // 配对握手用静态令牌；其余接口（包括 /unpair）必须用会话密钥。
-        boolean bootstrap = "/pair".equals(p) || "/pair-result".equals(p);
+        boolean bootstrap = "/pair".equals(p) || "/pair-result".equals(p) || "/ping".equals(p);
         all.put("s", sign(d.id, method, path, canonicalFromMap(all), body, bootstrap ? TOKEN : null));
         Uri.Builder b = Uri.parse(base(d) + path).buildUpon().appendQueryParameter("k", TOKEN);
         for (Map.Entry<String, String> e : all.entrySet()) b.appendQueryParameter(e.getKey(), e.getValue());
@@ -704,7 +706,9 @@ public final class LanCore {
             }
 
             String path = uri.getPath();
-            if ("/hello".equals(path)) {
+            if ("/ping".equals(path)) {
+                respond(out, 200, "text/plain; charset=utf-8", "pong".getBytes(StandardCharsets.UTF_8));
+            } else if ("/hello".equals(path)) {
                 // full=1：返回结构化信息。电脑端 UDP 广播被防火墙拦掉时，
                 // 会主动 TCP 探测这个接口，只有纯文本 "名字|android" 拿不到设备 Id，配对就无从谈起。
                 if ("1".equals(uri.getQueryParameter("full"))) {
@@ -1564,6 +1568,26 @@ public final class LanCore {
         try { callback.onDevicesChanged(); } catch (Throwable ignored) { }
     }
 
+    /** 当前传输是否已被用户取消；开始新的传输前调用 resetTransferCancel(). */
+    public void cancelTransfer() { transferCancelled = true; }
+
+    public void resetTransferCancel() { transferCancelled = false; }
+
+    public boolean isTransferCancelled() { return transferCancelled; }
+
+    /** 轻量测延迟：走签名 /ping 接口，返回毫秒；失败返回 -1。 */
+    public long ping(Device d) {
+        if (d == null) return -1;
+        long start = System.nanoTime();
+        try {
+            String r = httpGetRaw(signedUrl(d, "/ping", null, "GET", null));
+            if (r != null && r.trim().startsWith("pong")) {
+                return Math.max(1L, (System.nanoTime() - start) / 1000000L);
+            }
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
     /** 读取对端目录；返回 null 表示请求失败，空列表表示目录确实为空。 */
     public List<FileEntry> listRemote(Device d, String dirB64) {
         try {
@@ -1599,6 +1623,7 @@ public final class LanCore {
                 byte[] buf = new byte[16384];
                 long read = append ? have : 0; int n;
                 while ((n = in.read(buf)) > 0) {
+                    if (transferCancelled) return false;
                     fos.write(buf, 0, n); read += n;
                     if (progress != null && total > 0) progress.onProgress((double) read / total);
                 }
@@ -1648,7 +1673,10 @@ public final class LanCore {
             long done = off;
             byte[] buf = new byte[chunk];
             int n;
-            while ((n = in.read(buf)) > 0) {
+            while (done < size) {
+                if (transferCancelled) return false;
+                n = in.read(buf);
+                if (n <= 0) break;
                 byte[] piece = new byte[n];
                 System.arraycopy(buf, 0, piece, 0, n);
                 boolean last = done + n >= size;

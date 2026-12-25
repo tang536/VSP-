@@ -31,13 +31,13 @@
             android:visibility="gone" />
         <ImageButton
             android:id="@+id/v_extract"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_gravity="bottom|end"
             android:layout_margin="3dp"
             android:src="@drawable/ic_music"
             android:scaleType="fitCenter"
-            android:padding="6dp"
+            android:padding="11dp"
             android:background="#CC171a21"
             android:contentDescription="提取配乐" />
     </com.vsp.app.RatioFrameLayout>

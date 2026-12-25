@@ -109,22 +109,22 @@
             android:layout_marginTop="2dp">
             <ImageButton
                 android:id="@+id/btn_desktop_enqueue"
-                android:layout_width="34dp"
-                android:layout_height="38dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:src="@drawable/ic_windows"
                 android:tag="accent_icon"
                 android:scaleType="fitCenter"
-                android:padding="9dp"
+                android:padding="10dp"
                 android:background="#00000000"
                 android:contentDescription="发送到电脑入队"
                 android:visibility="gone" />
             <FrameLayout
-                android:layout_width="38dp"
-                android:layout_height="38dp">
+                android:layout_width="42dp"
+                android:layout_height="42dp">
                 <ImageButton
                     android:id="@+id/btn_download"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
                     android:src="@drawable/ic_download"
                     android:tag="download_btn"
                     android:scaleType="fitCenter"
@@ -133,8 +133,8 @@
                     android:contentDescription="下载" />
                 <com.vsp.app.DownloadProgressView
                     android:id="@+id/f_download_progress"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
                     android:layout_gravity="center"
                     android:clickable="true"
                     android:focusable="true"

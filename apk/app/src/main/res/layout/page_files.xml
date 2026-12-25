@@ -12,14 +12,14 @@
 
         <ImageButton
             android:id="@+id/files_back"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:layout_marginStart="6dp"
             android:src="@drawable/ic_back"
             android:tag="icon"
             android:scaleType="fitCenter"
-            android:padding="9dp"
+            android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
 
@@ -48,22 +48,25 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
+        <!-- 旧入口保留隐藏占位，所有操作收进右上角更多菜单 -->
         <TextView
             android:id="@+id/files_manage"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/files_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="8dp"
-            android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="10dp"
-            android:text="管理"
-            android:textColor="#e8b400"
-            android:tag="accent"
-            android:textSize="13sp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?android:attr/selectableItemBackgroundBorderless" />
+            android:layout_marginEnd="6dp"
+            android:src="@drawable/ic_more"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="文件页更多操作" />
     </FrameLayout>
 
             <LinearLayout
@@ -113,19 +116,29 @@
         android:paddingBottom="4dp">
 
         <TextView
+            android:id="@+id/files_crumb"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="本机文件"
+            android:layout_height="40dp"
+            android:gravity="center_vertical"
+            android:maxWidth="200dp"
+            android:singleLine="true"
+            android:ellipsize="start"
+            android:paddingStart="2dp"
+            android:paddingEnd="8dp"
+            android:text="下载文件"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="16sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
 
         <TextView
             android:id="@+id/files_total"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="2dp"
             android:text="0 个"
             android:textColor="#8b909a"
             android:tag="dim"
@@ -138,22 +151,9 @@
 
         <TextView
             android:id="@+id/files_sort"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:minHeight="0dp"
-            android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="10dp"
-            android:text="最新 ↓"
-            android:textColor="#1c1c1a"
-            android:tag="soft_btn"
-            android:textSize="12sp"
-            android:drawableEnd="@drawable/ic_chevron_down"
-            android:drawableTint="#75756f"
-            android:drawablePadding="2dp"
-            android:includeFontPadding="false"
-            android:clickable="true"
-            android:focusable="true" />
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout

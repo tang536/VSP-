@@ -331,6 +331,12 @@ final class AppLock {
                 BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
                         .setTitle(title == null ? "验证身份" : title);
                 if (Build.VERSION.SDK_INT >= 29) builder.setConfirmationRequired(false);
+                // Android 10+ 的 BiometricPrompt 默认只允许强生物识别，面部（weak）会被排除；
+                // 应用锁只需要验证本机用户，显式允许 BIOMETRIC_WEAK，指纹和面部才能都出现在系统弹窗里。
+                if (Build.VERSION.SDK_INT >= 30) {
+                    builder.setAllowedAuthenticators(
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK);
+                }
                 // API 29+ 使用带监听器的 setNegativeButton，API 28 只有 setNegativeButtonText；
                 // 高版本 SDK 已移除旧方法签名，这里按运行时反射选择，兼容各系统版本。
                 try {
