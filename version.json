@@ -3,8 +3,8 @@
     "version": "1.7.4"
   },
   "android": {
-    "version": "1.9.1",
-    "versionCode": 11901
+    "version": "1.9.2",
+    "versionCode": 11902
   },
   "tagPrefix": {
     "desktop": "desktop-v",
