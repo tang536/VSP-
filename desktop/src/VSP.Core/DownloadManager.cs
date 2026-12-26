@@ -34,16 +34,16 @@ public sealed class DownloadTaskInfo : BindableBase
     public string Uploader { get; init; } = "";
     public string Source { get; init; } = "";
     public DateTime StartedAt { get; } = DateTime.Now;
-    /// <summary>解析引擎内部任务 ID，用于跨进程 pause / resume / cancel。</summary>
+    
     public string EngineTaskId { get; set; } = "";
-    /// <summary>由订阅/定时任务创建的下载任务记录来源 jobId，完成/失败/取消后回传给引擎 ack。</summary>
+    
     public string AutomationJobId { get; init; } = "";
-    /// <summary>片段裁剪起止秒；与章节拆分互斥。</summary>
+    
     public double? StartSec { get; init; }
     public double? EndSec { get; init; }
     public bool SplitChapters { get; init; }
     public List<ChapterInfo> Chapters { get; init; } = [];
-    /// <summary>file=普通文件（含片段），directory=章节拆分输出目录。</summary>
+    
     private string _outputKind = "file";
     public string OutputKind
     {
@@ -148,7 +148,7 @@ public sealed class DownloadManager
 
     public ObservableCollection<DownloadTaskInfo> Tasks { get; } = [];
 
-    /// <summary>下载队列落盘位置：与设置同一个 %APPDATA%\VSP解析 目录。</summary>
+    
     private static string QueueFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "VSP解析", "queue.json");
@@ -164,8 +164,8 @@ public sealed class DownloadManager
         _saveTimer = new System.Threading.Timer(_ => SaveQueueNow(), null,
                                                 Timeout.Infinite, Timeout.Infinite);
         RestoreQueue();
-        // 上次退出时还没开始的排队任务继续下载；下载到一半的仍按失败处理，
-        // 因为分片状态不可靠，贸然续传可能得到损坏文件。
+        
+        
         Pump();
     }
 
@@ -207,7 +207,7 @@ public sealed class DownloadManager
         public CancellationTokenSource Cts { get; }
     }
 
-    /// <summary>并发数允许时从等待队列头部取任务启动。</summary>
+    
     private void Pump()
     {
         List<QueueItem> starting = [];
@@ -229,7 +229,7 @@ public sealed class DownloadManager
             _ = Task.Run(() => ExecuteAsync(item));
     }
 
-    /// <summary>设置里的并发数改变后立即按新上限调度。</summary>
+    
     public void Reschedule() => Pump();
 
     private void Track(DownloadTaskInfo task)
@@ -303,7 +303,7 @@ public sealed class DownloadManager
         }
         finally
         {
-            // 快速取消后马上重试时，旧任务可能晚于新任务收尾；只清理自己登记的那份。
+            
             if (_cancellations.TryGetValue(task.TaskId, out var current) && ReferenceEquals(current, cts))
                 _cancellations.TryRemove(task.TaskId, out _);
             cts.Dispose();
@@ -341,7 +341,7 @@ public sealed class DownloadManager
         var name = MediaUtil.SafeFileName(task.Title) + ext;
         Directory.CreateDirectory(task.SaveDir);
         var path = Path.Combine(task.SaveDir, name);
-        // 图集里多张图共用标题时不能互相覆盖：第二张起自动加 (2)、(3)。
+        
         if (File.Exists(path))
         {
             var stem = Path.Combine(task.SaveDir, MediaUtil.SafeFileName(task.Title));
@@ -400,7 +400,7 @@ public sealed class DownloadManager
             _saveTimer.Change(800, Timeout.Infinite);
     }
 
-    /// <summary>退出前调用，把最后一份队列状态立即写盘。</summary>
+    
     public void FlushQueue()
     {
         try { _saveTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
@@ -437,7 +437,7 @@ public sealed class DownloadManager
         catch { }
     }
 
-    /// <summary>启动时恢复上一次的队列。等待中的任务继续排队，运行到一半的改成可重试的失败态。</summary>
+    
     private void RestoreQueue()
     {
         try
@@ -530,7 +530,7 @@ public sealed class DownloadManager
         }
         if (queued is not null)
         {
-            // 还没开始跑：直接移出等待队列，不占用并发名额。
+            
             try { queued.Cts.Cancel(); } catch { }
             queued.Cts.Dispose();
         }
@@ -540,8 +540,8 @@ public sealed class DownloadManager
                 _ = _engine.ControlAsync("cancel", task.EngineTaskId, task.SaveDir);
             if (task.Kind == "record")
             {
-                // 录制不能直接杀掉进程，否则已录内容来不及落盘；引擎收到
-                // cancel 后会收尾并输出 done，界面状态由 ExecuteAsync 更新。
+                
+                
                 if (task.Status is "running" or "paused")
                 {
                     task.Speed = "正在保存录制…";
@@ -577,7 +577,7 @@ public sealed class DownloadManager
         Pump();
     }
 
-    /// <summary>重试所有失败任务；用户主动取消的不算失败。</summary>
+    
     public int RetryAllFailed()
     {
         var ids = Tasks.Where(t => t.Status == "error" && t.Error != "已取消")
@@ -586,7 +586,7 @@ public sealed class DownloadManager
         return ids.Count;
     }
 
-    /// <summary>在等待队列里上移/下移，delta 为 -1 或 +1。</summary>
+    
     public bool Move(string taskId, int delta)
     {
         lock (_queueLock)
@@ -597,7 +597,7 @@ public sealed class DownloadManager
             var a = _pending[index].Task;
             var b = _pending[target].Task;
             (_pending[index], _pending[target]) = (_pending[target], _pending[index]);
-            // 界面直接按 Tasks 的顺序渲染，队列顺序也要同步过去。
+            
             var ia = Tasks.IndexOf(a);
             var ib = Tasks.IndexOf(b);
             if (ia >= 0 && ib >= 0) Tasks.Move(ia, ib);
@@ -615,7 +615,7 @@ public sealed class DownloadManager
         }
     }
 
-    /// <summary>线程安全地取一份任务列表快照，供后台轮询/自动化服务读取。</summary>
+    
     public List<DownloadTaskInfo> SnapshotTasks()
     {
         lock (_queueLock) return Tasks.ToList();
@@ -655,7 +655,7 @@ public sealed class DownloadManager
         ScheduleSave();
     }
 
-    /// <summary>列出任务实际产出（兼容旧版单文件、片段文件与章节拆分目录），只允许删保存目录内的内容。</summary>
+    
     private static List<string> CollectOutputPaths(DownloadTaskInfo task)
     {
         var paths = new List<string>();

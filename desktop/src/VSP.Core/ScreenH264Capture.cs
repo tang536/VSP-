@@ -7,10 +7,10 @@ using System.Runtime.Versioning;
 
 namespace VSP.Core;
 
-/// <summary>
-/// 桌面被控端的 H.264 原始帧采集：DXGI 抓取整屏 BGRA（含鼠标指针），缩放后转成 NV12；
-/// DXGI 不可用时退回 GDI StretchBlt。与 JPEG 流水线分开，但同一时刻只让一方持有屏幕复制。
-/// </summary>
+
+
+
+
 [SupportedOSPlatform("windows")]
 internal sealed class ScreenH264Capture : IDisposable
 {
@@ -36,7 +36,7 @@ internal sealed class ScreenH264Capture : IDisposable
     public byte[] Nv12 => _nv12;
     public bool UsesDxgi => _dxgi is not null && _dxgi.IsAvailable;
 
-    /// <summary>准备当前显示器的采集源并刷新源分辨率；失败返回 false，调用方回 503 让主控端走 MJPEG。</summary>
+    
     public bool Prepare(int monitor)
     {
         monitor = Math.Clamp(monitor, 0, 15);
@@ -96,7 +96,7 @@ internal sealed class ScreenH264Capture : IDisposable
         return false;
     }
 
-    /// <summary>抓取并转换一帧到 NV12；没有新画面时返回 false，Nv12 仍保留上一帧供定时补帧。</summary>
+    
     public bool TryCapture(int outW, int outH, int maxFps)
     {
         outW = Math.Max(2, outW & ~1);
@@ -123,7 +123,7 @@ internal sealed class ScreenH264Capture : IDisposable
             }
             else if (w > 0 && h > 0 && (w != _srcW || h != _srcH))
             {
-                // 桌面分辨率变化：外层下一轮会重查尺寸并重建编码器。
+                
                 _srcW = w;
                 _srcH = h;
             }

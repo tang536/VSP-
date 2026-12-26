@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 本机文件卡片：与下载队列一致，左侧 16:9 缩略图 + 时长 / 新角标，右侧两行标题与观看状态、大小、格式 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

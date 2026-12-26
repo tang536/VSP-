@@ -9,9 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
-import index_signature as sig  # noqa: E402
+import index_signature as sig
 
-# 固定测试私钥（仅用于仓库内测试向量，与发布密钥无关）
+
 TEST_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 OTHER_KEY_HEX = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 
@@ -137,9 +137,9 @@ class IndexSignatureTests(unittest.TestCase):
         self.assertTrue(sig.verify_index(index, pinned), "desktop/dist/latest.json signature invalid")
         expected = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["desktop"]["version"]
         if index["version"] != expected:
-            # version.json 在发布提交中先于安装包构建更新；标签触发的发布流程
-            # 提交新的已签名索引之前，仓库内索引仍指向上一版安装包。
-            # 允许索引短暂落后，但绝不允许索引领先于代码版本或指向其他版本。
+
+
+
             self.assertLess(
                 tuple(int(part) for part in index["version"].split(".")),
                 tuple(int(part) for part in expected.split(".")),

@@ -43,12 +43,12 @@ import java.util.concurrent.Executors;
 
 import android.net.Uri;
 
-/**
- * 全能工具箱 —— 局域网直连核心。
- * UDP 广播发现 + 内嵌 HTTP 服务（文件互传 / 屏幕查看 / 输入注入）+ HTTP 客户端。
- * 两端协议完全一致：全部走局域网 IP，不经公网服务器、不消耗移动流量。
- * 仅接受私网地址，且所有请求必须带配对令牌 TOKEN。
- */
+ 
+                    
+                                                       
+                                      
+                              
+ 
 @android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanCore {
 
@@ -57,7 +57,7 @@ public final class LanCore {
     public static final String TOKEN = "TBOX2026";
     private static final String TAG = "LanCore";
 
-    /** 远控画质档位：按实际分辨率选择，旧版的 low/medium/high 仍兼容。 */
+                                               
     public static final String QUALITY_LOW = "480p";
     public static final String QUALITY_MEDIUM = "720p";
     public static final String QUALITY_HIGH = "1080p";
@@ -83,7 +83,7 @@ public final class LanCore {
         return FPS_30;
     }
 
-    /** 采集长边上限：480p/720p/1080p/2K 对应实际画面规格。 */
+                                          
     public static int maxSideForQuality(String quality) {
         switch (normalizeQuality(quality)) {
             case QUALITY_LOW: return 854;
@@ -94,7 +94,7 @@ public final class LanCore {
     }
 
     public static final class Device {
-        // 发现循环会复用同一个实例并刷新字段：UI 列表按引用缓存，新建对象会让“已连接”标记刷新不到。
+        
         public String id, name, kind, ip;
         public int port;
         public long lastSeen;
@@ -127,7 +127,7 @@ public final class LanCore {
         }
     }
 
-    /** 对方发来的远控申请。cid 由主控端生成，用于轮询审批结果。 */
+                                     
     public static final class ControlRequest {
         public final String cid, id, name, kind, ip;
         public final int port;
@@ -138,31 +138,31 @@ public final class LanCore {
         }
     }
 
-    /**
-     * 主控端发起远控后拿到的会话：cid 用于轮询，result 为 ok / wait / busy。
-     */
+     
+                                                        
+     
         public record ControlSession(String cid, String result) {
     }
 
     public interface Callback {
         void onDevicesChanged();
         void onStatus(String text);
-        /** 对方发来连接申请，UI 应弹窗让用户选择同意/拒绝 */
+                                    
         default void onPairRequest(PairRequest req) { }
-        /** 对方申请查看/控制本机，UI 必须弹窗询问，不能默认授权 */
+                                       
         default void onControlRequest(ControlRequest req) { }
-        /** 连接建立/断开（含对方通过 hello 同步过来的状态） */
+                                       
         default void onConnectionChanged() { }
-        /** 收到对方发来的文件（每个分片都会回调一次，UI 可据此显示实时进度） */
+                                             
         default void onFileIncoming(String name, long received, long total) { }
-        /** 对方发完整个文件，UI 应弹出通知，避免用户在别的页面错过 */
+                                        
         default void onFileReceived(String name, long total) { }
-        /** 收到对方发来的文本 / 剪贴板内容（已写入本机剪贴板） */
+                                      
         default void onTextReceived(String text) { }
-        /**
-         * 已连接对端发来 /sync 快照：返回与本地合并后的 JSON；返回 null 表示本机未开启同步或失败。
-         * 在 HTTP 工作线程调用，实现方必须线程安全，且不能阻塞太久。
-         */
+         
+                                                                
+                                           
+         
         default String onSyncSnapshot(String snapshotJson) { return null; }
     }
 
@@ -184,17 +184,17 @@ public final class LanCore {
     private volatile String activeControllerId;
     private final Map<String, String> sessionKeys = new ConcurrentHashMap<>();
     private final Map<String, Long> seenNonces = new ConcurrentHashMap<>();
-    // 配对答复与来源 IP 绑定；配对申请限速，避免同网段刷弹窗。
+    
     private final Map<String, String> pairAnswerIps = new ConcurrentHashMap<>();
     private final Map<String, long[]> pairRate = new ConcurrentHashMap<>();
-    // 互传 / 远控开关由服务端真正执行，不只是隐藏 UI。
+    
     private volatile boolean transferEnabled = true;
     private volatile boolean remoteEnabled = true;
     private volatile boolean transferCancelled = false;
     private final Object connLock = new Object();
     private volatile String connectedPeerId;
     private volatile Device connectedPeer;
-    // 对端 hello 声明"连着我"的最后时间，用于 /unpair 丢失时兜底检测断开。
+    
     private volatile long peerClaimsMeAt;
     private android.net.wifi.WifiManager.MulticastLock multicastLock;
 
@@ -203,7 +203,7 @@ public final class LanCore {
     private ServerSocket http;
     private String localIp = "";
 
-    // ---------------- 请求签名（配对后使用会话密钥，配对前用 TOKEN） ----------------
+    
 
     private static String hex(byte[] bytes) {
         StringBuilder sb = new StringBuilder();
@@ -247,7 +247,7 @@ public final class LanCore {
     }
 
     private boolean verify(Uri uri, String method, String path, byte[] body) {
-        // 所有接口都必须带 v2 签名；旧版“无签名直接放行”的兼容分支等于门不上锁。
+        
         if (!"2".equals(nullToEmpty(uri.getQueryParameter("v")))) return false;
         String sig = uri.getQueryParameter("s"), nonce = uri.getQueryParameter("n");
         if (sig == null || nonce == null) return false;
@@ -257,7 +257,7 @@ public final class LanCore {
         if (seenNonces.putIfAbsent(nonce, now) != null) return false;
         String peer = nullToEmpty(uri.getQueryParameter("id"));
         String p = nullToEmpty(path);
-        // 静态令牌只用于发现和配对握手；文件、剪贴板、远控等业务接口必须用会话密钥。
+        
         boolean bootstrap = "/hello".equals(p) || "/pair".equals(p) || "/pair-result".equals(p)
                 || "/ping".equals(p);
         boolean hasSession = sessionKeys.containsKey(peer);
@@ -277,7 +277,7 @@ public final class LanCore {
         all.put("n", java.util.UUID.randomUUID().toString().replace("-", ""));
         all.put("v", "2");
         String p = nullToEmpty(path);
-        // 配对握手用静态令牌；其余接口（包括 /unpair）必须用会话密钥。
+        
         boolean bootstrap = "/pair".equals(p) || "/pair-result".equals(p) || "/ping".equals(p);
         all.put("s", sign(d.id, method, path, canonicalFromMap(all), body, bootstrap ? TOKEN : null));
         Uri.Builder b = Uri.parse(base(d) + path).buildUpon().appendQueryParameter("k", TOKEN);
@@ -285,8 +285,8 @@ public final class LanCore {
         return b.toString();
     }
 
-    // 被控：屏幕捕获由 LanScreenService（mediaProjection 前台服务）承载，
-    // 这里只通过静态方法取帧，不再直接持有 MediaProjection。
+    
+    
 
     public LanCore(Context ctx, File shareDir, String deviceName, Callback callback) {
         this.ctx = ctx.getApplicationContext();
@@ -299,10 +299,10 @@ public final class LanCore {
 
     public String getLocalIp() { return localIp; }
 
-    /** 不启动服务也能展示本机 Wi-Fi 地址，设置页在开关关闭时也有内容可看。 */
+                                            
     public static String previewLocalIp() { return findPrivateIp(); }
 
-    /** 获取真实屏幕像素：API 30+ 用 WindowMetrics，低版本才用已弃用的 getRealMetrics。 */
+                                                                 
     @SuppressWarnings("deprecation")
     public static void fillRealDisplayMetrics(Context ctx, DisplayMetrics dm) {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -323,7 +323,7 @@ public final class LanCore {
     public Device getConnectedDevice() { return connectedPeer; }
     public boolean isConnectedTo(String id) { return id != null && id.equals(connectedPeerId); }
 
-    /** 设置互传 / 远控是否允许；关闭远控时立即撤销当前授权并停止共享。 */
+                                        
     public void setFeatures(boolean transfer, boolean control) {
         transferEnabled = transfer;
         boolean wasRemote = remoteEnabled;
@@ -334,7 +334,7 @@ public final class LanCore {
         }
     }
 
-    /** 把一段文本（例如剪贴板里的链接）发给已连接设备；调用方应在后台线程执行。 */
+                                           
     public boolean sendText(String text) {
         Device d = connectedPeer;
         if (d == null || text == null || text.trim().isEmpty()) return false;
@@ -347,7 +347,7 @@ public final class LanCore {
         }
     }
 
-    /** 把链接发送到已连接的电脑端下载队列：对方解析后自动入队。 */
+                                   
     public boolean enqueueOnDesktop(String url, String title) {
         Device d = connectedPeer;
         if (d == null || d.isAndroid()) return false;
@@ -366,13 +366,13 @@ public final class LanCore {
         }
     }
 
-    /** 当前是否已连接电脑端设备（用于显示发送到桌面入队入口）。 */
+                                   
     public boolean hasConnectedDesktop() {
         Device d = connectedPeer;
         return d != null && !d.isAndroid();
     }
 
-    /** 被控端当前焦点是否在可编辑输入框里；用于远程键盘提示。 */
+                                  
     public boolean isRemoteTextFocused(Device d) {
         if (d == null) return false;
         try {
@@ -388,8 +388,8 @@ public final class LanCore {
         running = true;
         localIp = findPrivateIp();
         collectLocalIps();
-        // Android 必须持有 MulticastLock 才能收发 UDP 广播/组播，
-        // 否则多数机型（尤其息屏后）静默丢弃广播包，导致两端互相发现不了。
+        
+        
         try {
             android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
                     ctx.getSystemService(Context.WIFI_SERVICE);
@@ -401,7 +401,7 @@ public final class LanCore {
         } catch (Throwable ignored) { }
         startLanThread("lan-discover", this::discoverLoop);
         startLanThread("lan-http", this::httpLoop);
-        // 用户在系统通知/设置里停掉屏幕共享时，同步清掉远控会话，避免主控端一直等待。
+        
         LanScreenService.onStopped = () -> {
             if (activeControlCid != null) {
                 clearControlState();
@@ -410,8 +410,8 @@ public final class LanCore {
         };
         LanScreenService.onError = message -> {
             status("屏幕共享失败：" + message);
-            // 授权之后才失败时，必须把已放行的远控一并撤销并通知主控端，
-            // 否则电脑端会一直停在"远控中"却一帧都拿不到。
+            
+            
             String cid = activeControlCid;
             String controllerId = activeControllerId;
             if (cid != null && controllerId != null) {
@@ -436,7 +436,7 @@ public final class LanCore {
         pool.shutdownNow();
     }
 
-    // ---------------- 设备发现 ----------------
+    
 
     private void discoverLoop() {
         DatagramSocket sock = null;
@@ -446,8 +446,8 @@ public final class LanCore {
                     sock = new DatagramSocket(null);
                     sock.setReuseAddress(true);
                     sock.setBroadcast(true);
-                    // 协议只认 IPv4 私网地址；显式绑定 0.0.0.0，避免系统默认落到 IPv6 通配地址后
-                    // 收不到局域网里的 IPv4 广播（部分机型/转发环境会直接丢包）。
+                    
+                    
                     sock.bind(new InetSocketAddress(InetAddress.getByName("0.0.0.0"), UDP_PORT));
                     break;
                 } catch (Throwable t) {
@@ -456,39 +456,39 @@ public final class LanCore {
                 }
             }
             if (sock == null) { status("发现服务启动失败：端口不可用"); return; }
-            // start()/stop() 可能在绑定期间并发发生；停止后不要把 socket 留在后台占着端口。
+            
             if (!running) { try { sock.close(); } catch (Throwable ignored) { } return; }
             udp = sock;
 
-            // Android 10+ 对受限广播 255.255.255.255 有系统限制，很多机型直接丢弃，
-            // 导致 PC 永远收不到 hello。改用每个网卡的子网定向广播地址（如 192.168.1.255），
-            // 这是 Android 上可靠发送 UDP 广播的标准做法；全局广播仅作为兜底保留。
+            
+            
+            
             final java.util.List<InetAddress> broadcastTargets = broadcastAddresses();
             pool.execute(() -> {
                 int round = 0;
                 while (running) {
-                    // 每次重建 hello，使其携带最新的已连接对端 id
+                    
                     byte[] hello = helloJson().getBytes(StandardCharsets.UTF_8);
                     for (InetAddress target : broadcastTargets) {
                         try {
                             udp.send(new DatagramPacket(hello, hello.length, target, UDP_PORT));
                         } catch (Throwable ignored) { }
                     }
-                    // 跨网段/AP 隔离时广播不可达；对已知设备补定向 hello，解决单向发现。
+                    
                     for (Device d : new ArrayList<>(devices.values())) {
                         try {
                             udp.send(new DatagramPacket(hello, hello.length,
                                     InetAddress.getByName(d.ip), UDP_PORT));
                         } catch (Throwable ignored) { }
                     }
-                    // 兜底：部分路由器/Android 版本会把广播丢掉，但允许同网段单播。
-                    // 没发现任何设备时，每隔约 12 秒对本机 /24 发一轮定向 hello。
+                    
+                    
                     if ((++round % 6 == 0) && devices.isEmpty()) sweepSubnet(hello);
                     sleep(2000);
                 }
             });
 
-            // 超时剔除线程（必须在阻塞的 receive 循环之前启动，否则永远执行不到）
+            
             pool.execute(() -> {
                 while (running) {
                     sleep(3000);
@@ -498,7 +498,7 @@ public final class LanCore {
                     while (it.hasNext()) {
                         Map.Entry<String, Device> e = it.next();
                         if (e.getValue().lastSeen < cutoff) {
-                            // 已连接设备不因超时自动断开；断开由 /unpair 或下面的心跳兜底处理。
+                            
                             it.remove(); removed = true;
                         }
                     }
@@ -506,7 +506,7 @@ public final class LanCore {
                     if (connectedPeerId != null) {
                         long last = peerClaimsMeAt;
                         if (last == 0) peerClaimsMeAt = System.currentTimeMillis();
-                        // 30 秒：满速远控时 UDP hello 可能连续丢包，纯视频流活跃也会刷新心跳。
+                        
                         else if (System.currentTimeMillis() - last > 30000) {
                             status("对方已断开连接");
                             clearConnected();
@@ -521,9 +521,9 @@ public final class LanCore {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     udp.receive(p);
                     String ip = hostOf(p.getAddress());
-                    // 模拟器的 NAT 会把宿主 UDP 包的来源报成 10.0.2.3（不可达），
-                    // 只有在这种环境才改走宿主别名 10.0.2.2。
-                    // 之前无条件覆盖，真机上所有附近设备都被连到 10.0.2.2，互传直接失效。
+                    
+                    
+                    
                     if (isEmulator() && "10.0.2.3".equals(ip)) ip = "10.0.2.2";
                     if (!isPrivate(ip) || localIps.contains(ip)) continue;
                     JSONObject o = new JSONObject(new String(p.getData(), p.getOffset(), p.getLength(), StandardCharsets.UTF_8));
@@ -531,15 +531,15 @@ public final class LanCore {
                     String id = o.optString("id");
                     if (id.isEmpty() || id.equals(deviceId)) continue;
                     String peerConnectedTo = o.optString("c", "");
-                    // 复用同一个 Device 实例：UI 列表和 connectedPeer 都按引用持有，
-                    // 每次 hello 新建对象会让“已连接”标记刷新不到，也破坏断开检测。
+                    
+                    
                     Device d = devices.get(id);
                     if (d == null) {
                         d = new Device(id, o.optString("n", "设备"), o.optString("t", "pc"),
                                 ip, o.optInt("p", HTTP_PORT));
                         devices.put(id, d);
-                        // 收到陌生设备的 hello 立刻单播回一条：Windows 防火墙对 UDP 是状态化的，
-                        // 这笔「回包」会被认作刚才广播的应答而放行，电脑端才可能真正看到手机。
+                        
+                        
                         try {
                             byte[] reply = helloJson().getBytes(StandardCharsets.UTF_8);
                             udp.send(new DatagramPacket(reply, reply.length, p.getAddress(), UDP_PORT));
@@ -552,7 +552,7 @@ public final class LanCore {
                     }
                     d.lastSeen = System.currentTimeMillis();
                     if (peerConnectedTo.equals(deviceId)) {
-                        // 对方 hello 声明连着我：刷新心跳并补上连接状态。
+                        
                         peerClaimsMeAt = System.currentTimeMillis();
                         if (!isConnectedTo(id)) setConnected(d);
                     }
@@ -563,14 +563,14 @@ public final class LanCore {
         } catch (Throwable t) {
             status("发现服务运行失败：" + t.getMessage());
         } finally {
-            // 退出发现循环后释放 UDP 端口；否则 Activity 重建时新实例会绑定失败。
+            
             DatagramSocket old = udp;
             udp = null;
             try { if (old != null) old.close(); } catch (Throwable ignored) { }
         }
     }
 
-    /** 收集所有私网网卡的子网定向广播地址；拿不到时用全局广播兜底。 */
+                                     
     private java.util.List<InetAddress> broadcastAddresses() {
         java.util.List<InetAddress> list = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
@@ -589,7 +589,7 @@ public final class LanCore {
                 }
             }
         } catch (Throwable ignored) { }
-        // 兜底：全局广播 + 从本机私网 IP 推出 /24 广播地址（只要有私网 IP，不依赖接口返回的广播值）
+        
         try {
             InetAddress all = InetAddress.getByName("255.255.255.255");
             if (seen.add(hostOf(all))) list.add(all);
@@ -604,7 +604,7 @@ public final class LanCore {
         return list;
     }
 
-    /** 广播不可达时的兜底：对本机同网段的每个地址发一条单播 hello（254 个 UDP 小包，开销很低）。 */
+                                                           
     private void sweepSubnet(byte[] hello) {
         if (!isPrivate(localIp)) return;
         int dot = localIp.lastIndexOf('.');
@@ -630,7 +630,7 @@ public final class LanCore {
         } catch (Throwable t) { return "{}"; }
     }
 
-    // ---------------- HTTP 服务（被控 / 被传） ----------------
+    
 
     private void httpLoop() {
         try {
@@ -642,8 +642,8 @@ public final class LanCore {
         while (running) {
             try {
                 Socket s = http.accept();
-                // 连接在读取请求/回包时可能被对端重置；异常若逃出线程池会触发
-                // 默认未捕获异常处理器直接杀进程，这里必须就地吞掉。
+                
+                
                 pool.execute(() -> {
                     try { handle(s); }
                     catch (Throwable t) { Log.e(TAG, "request failed", t); }
@@ -653,10 +653,10 @@ public final class LanCore {
     }
 
     private void handle(Socket s) {
-        // Socket 实现 Closeable，用 try-with-resources 自动关闭，避免 finally 手动 close。
+        
         try (Socket socket = s) {
             socket.setSoTimeout(15000);
-            // 远控输入是小包高频请求，Nagle 会额外叠加几十毫秒延迟。
+            
             socket.setTcpNoDelay(true);
             InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
@@ -709,8 +709,8 @@ public final class LanCore {
             if ("/ping".equals(path)) {
                 respond(out, 200, "text/plain; charset=utf-8", "pong".getBytes(StandardCharsets.UTF_8));
             } else if ("/hello".equals(path)) {
-                // full=1：返回结构化信息。电脑端 UDP 广播被防火墙拦掉时，
-                // 会主动 TCP 探测这个接口，只有纯文本 "名字|android" 拿不到设备 Id，配对就无从谈起。
+                
+                
                 if ("1".equals(uri.getQueryParameter("full"))) {
                     org.json.JSONObject hello = new org.json.JSONObject();
                     try {
@@ -726,7 +726,7 @@ public final class LanCore {
                     respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/sync".equals(path)) {
-                // 同步快照只接受已配对连接的设备；快照内容由会话密钥签名保护。
+                
                 String requester = uri.getQueryParameter("id");
                 if (!isConnectedTo(requester)) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
@@ -754,7 +754,7 @@ public final class LanCore {
                 String dir = decode(uri.getQueryParameter("dir"));
                 JSONArray files = listFiles(dir);
                 if (files == null) {
-                    // 读取失败返回 500，客户端才能和「空目录」区分开。
+                    
                     respond(out, 500, "text/plain", "read failed".getBytes(StandardCharsets.UTF_8));
                 } else {
                     respond(out, 200, "application/json; charset=utf-8", files.toString().getBytes(StandardCharsets.UTF_8));
@@ -766,7 +766,7 @@ public final class LanCore {
                 }
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
             } else if ("/ul-stat".equals(path)) {
-                // 断点续传：发送方先问这里已经收了多少字节，再从该偏移继续。
+                
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "transfer disabled".getBytes());
                     return;
@@ -785,7 +785,7 @@ public final class LanCore {
                 receiveUpload(decode(uri.getQueryParameter("name")), body, off, total, last);
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/screen".equals(path)) {
-                // 只有当前被授权的主控端才能取帧，防止配对后任意设备直接窥屏。
+                
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -802,7 +802,7 @@ public final class LanCore {
                     finally { LanScreenService.releaseFrame(); }
                 }
             } else if ("/screen-stream".equals(path)) {
-                // 长连接推帧：每帧 4 字节大端长度 + JPEG。主控端不用再每 600ms 发一次请求。
+                
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -810,24 +810,24 @@ public final class LanCore {
                 serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
                         uri.getQueryParameter("fps"));
             } else if ("/screen-h264".equals(path)) {
-                // 硬件编码长连接：主控端优先请求这个接口，失败再退回 /screen-stream 的 MJPEG。
+                
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
                 if (!serveScreenH264(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
                         uri.getQueryParameter("fps"))) {
-                    // 编码器不可用（老设备/软件编码被占用）时明确告诉主控端换 MJPEG。
+                    
                     respond(out, 503, "text/plain", "h264 unavailable".getBytes());
                 }
             } else if ("/pair".equals(path)) {
-                // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
-                // 对方自报 0.0.0.0 / VPN 地址时仍要从 socket 拿到可达地址。
+                
+                
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 String remoteIp = hostOf(socket.getInetAddress());
                 String rip = nullToEmpty(uri.getQueryParameter("ip"));
-                // 回连地址以 TCP 对端为准：对方自报的私网地址可能是 VPN/虚拟网卡，
-                // 手机按那个地址发远控申请会一直收不到回执，最后落进空白远控页。
+                
+                
                 String ip;
                 if (isPrivate(remoteIp) && !isLoopback(remoteIp)) ip = remoteIp;
                 else if (isPrivate(rip)) ip = rip;
@@ -845,7 +845,7 @@ public final class LanCore {
                 } else if (isConnectedTo(rid)) {
                     respond(out, 200, "text/plain", "ok".getBytes());
                 } else {
-                    // 老申请没被处理就过期：否则对方重试时永远收到 wait。
+                    
                     PairRequest old = pairRequests.get(rid);
                     if (old != null && System.currentTimeMillis() - old.time > 30000) {
                         pairRequests.remove(rid);
@@ -872,7 +872,7 @@ public final class LanCore {
                     }
                 }
             } else if ("/pair-result".equals(path)) {
-                // 发起方轮询：已连接 / 我是否同意 / 拒绝它的申请
+                
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 String remoteIp = hostOf(socket.getInetAddress());
                 String expectedIp = pairAnswerIps.get(rid);
@@ -889,13 +889,13 @@ public final class LanCore {
                     pairAnswerIps.remove(rid); pairRequests.remove(rid);
                 }
             } else if ("/unpair".equals(path)) {
-                // 对端主动断开：同步清除本机状态（clearConnected 会停止被控共享）
+                
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 if (!isConnectedTo(rid)) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
                     return;
                 }
-                // 明确解除配对：会话密钥一并作废，避免旧密钥继续可用。
+                
                 clearConnected(true);
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/control-request".equals(path)) {
@@ -909,7 +909,7 @@ public final class LanCore {
                     respond(out, 403, "text/plain", "bad request".getBytes());
                 } else {
                     if (!isConnectedTo(requester)) {
-                        // 会话密钥还在说明之前配对过：借这次申请把两端状态同步回来。
+                        
                         Device known = devices.get(requester);
                         if (known == null || !sessionKeys.containsKey(requester)) {
                             respond(out, 403, "text/plain", "not connected".getBytes());
@@ -918,7 +918,7 @@ public final class LanCore {
                         setConnected(known);
                     }
                     if (isControlActiveFor(requester)) {
-                        // 同一台设备重复申请：直接视为已授权，方便主控端重连。
+                        
                         respond(out, 200, "text/plain", "ok".getBytes());
                     } else if (activeControllerId != null || !controlRequests.isEmpty()) {
                         respond(out, 200, "text/plain", "busy".getBytes());
@@ -935,8 +935,8 @@ public final class LanCore {
                         controlRequests.put(cid, req);
                         controlAnswers.remove(cid);
                         try { callback.onControlRequest(req); } catch (Throwable ignored) { }
-                        // 先回 wait：必须等用户在手机上点“允许”并完成系统屏幕共享授权，
-                        // 主控端轮询 /control-result 看到 ok 后才能开始拉流。
+                        
+                        
                         respond(out, 200, "text/plain", "wait".getBytes(StandardCharsets.UTF_8));
                     }
                 }
@@ -952,7 +952,7 @@ public final class LanCore {
                     if (activeControlCid != null && requester.equals(activeControllerId)) {
                         result = "ok";
                     } else if (controlAnswers.containsKey(cid)) {
-                        // 已点允许但还没拿到系统屏幕共享授权：保持 wait。
+                        
                         result = Boolean.TRUE.equals(controlAnswers.get(cid)) ? "wait" : "no";
                     } else if (controlRequests.containsKey(cid)) {
                         ControlRequest req = controlRequests.get(cid);
@@ -994,7 +994,7 @@ public final class LanCore {
                 boolean ok = applyInput(body);
                 respond(out, ok ? 200 : 503, "text/plain", (ok ? "ok" : "no accessibility").getBytes());
             } else if ("/clip".equals(path)) {
-                // 文本 / 剪贴板互传：只接受已配对设备，收到后直接写入系统剪贴板。
+                
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
                 } else {
@@ -1015,7 +1015,7 @@ public final class LanCore {
                     respond(out, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/text-focus".equals(path)) {
-                // 主控端轮询：当前焦点是不是可编辑输入框，用来决定是否自动弹输入法。
+                
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -1031,7 +1031,7 @@ public final class LanCore {
         }
     }
 
-    /** 读取共享目录；null 表示路径非法或读取失败，空数组表示目录确实为空。 */
+                                           
     private JSONArray listFiles(String dir) {
         JSONArray arr = new JSONArray();
         try {
@@ -1059,7 +1059,7 @@ public final class LanCore {
     }
 
     private void serveDownload(OutputStream out, String rel, String range) throws java.io.IOException {
-        // 按块流式写出，支持 Range 断点续传。
+        
         File f = serveFile(rel);
         long len = f.length();
         long start = 0;
@@ -1090,7 +1090,7 @@ public final class LanCore {
         } catch (Throwable ignored) { }
     }
 
-    /** 顺手校验路径，返回共享目录内的文件；非法路径抛异常让调用方回 404。 */
+                                          
     private File serveFile(String rel) throws java.io.IOException {
         if (rel == null) throw new IllegalArgumentException("missing");
         File f = canonical(new File(shareDir, rel));
@@ -1100,7 +1100,7 @@ public final class LanCore {
         return f;
     }
 
-    /** 把上传的相对路径收敛到共享目录内：越界、绝对路径、.. 一律拒绝。 */
+                                        
     private File uploadTarget(String rel) {
         if (rel == null) return null;
         String cleaned = rel.replace('\\', '/').trim();
@@ -1131,7 +1131,7 @@ public final class LanCore {
                 status("正在接收：" + relPath + " · " + formatBytes(received)
                         + (total > 0 ? " / " + formatBytes(total) : ""));
                 try { callback.onFileIncoming(relPath, received, total); } catch (Throwable ignored) { }
-                // last 由新版发送方在最后一片带上；老版本没有这个参数时按文件名去重通知一次。
+                
                 if (last || (offset == 0 && body.length < 4 * 1024 * 1024)) {
                     try { callback.onFileReceived(relPath, total > 0 ? total : received); }
                     catch (Throwable ignored) { }
@@ -1146,9 +1146,9 @@ public final class LanCore {
         return String.format(Locale.CHINA, "%.1f MB", n / 1024.0 / 1024.0);
     }
 
-    // ---------------- 被控：截屏与输入 ----------------
+    
 
-    /** 拉起系统屏幕共享选择界面前，用占位前台服务把进程维持在可见优先级。 */
+                                        
     public void startPrepareService() {
         try {
             Intent i = new Intent(ctx, LanPrepareService.class);
@@ -1161,7 +1161,7 @@ public final class LanCore {
         try { ctx.stopService(new Intent(ctx, LanPrepareService.class)); } catch (Throwable ignored) { }
     }
 
-    /** 由 Activity 在拿到 MediaProjection 授权回调后调用：转交 mediaProjection 前台服务。 */
+                                                                      
     public boolean startProjection(int resultCode, Intent data) {
         try {
             Intent i = new Intent(ctx, LanScreenService.class);
@@ -1182,17 +1182,17 @@ public final class LanCore {
         try { ctx.stopService(new Intent(ctx, LanScreenService.class)); } catch (Throwable ignored) { }
     }
 
-    /** 当前取帧/输入是否来自已被用户授权的那台主控设备。 */
+                                
     public boolean isControlActiveFor(String id) {
         return id != null && !id.isEmpty() && id.equals(activeControllerId) && activeControlCid != null;
     }
 
-    /** 弹窗点「允许」前检查申请是否还在，避免对端已取消后仍去申请系统权限。 */
+                                         
     public boolean hasControlRequest(String cid) {
         return cid != null && controlRequests.containsKey(cid);
     }
 
-    /** 用户拒绝/取消：立即让主控端拿到 no，不再保持等待。 */
+                                  
     public void decideControl(String cid, boolean accept) {
         ControlRequest req = controlRequests.get(cid);
         if (req == null) return;
@@ -1203,7 +1203,7 @@ public final class LanCore {
         }
     }
 
-    /** 系统屏幕共享授权成功后调用：正式建立取帧/输入通道。 */
+                                 
     public boolean approveControl(String cid) {
         ControlRequest req = controlRequests.remove(cid);
         if (req == null) return false;
@@ -1221,7 +1221,7 @@ public final class LanCore {
         controlAnswers.clear();
     }
 
-    /** 同一来源 10 秒内最多 6 次配对申请，避免弹窗被刷屏。 */
+                                    
     private synchronized boolean pairRateAllowed(String ip) {
         if (ip == null || ip.isEmpty()) return false;
         long now = System.currentTimeMillis();
@@ -1234,21 +1234,21 @@ public final class LanCore {
         return old[0] <= 6;
     }
 
-    /** 正在推流/拉流说明对端还活着，刷新连接心跳，避免满速 Wi-Fi 丢掉 UDP hello 后误判断开。 */
+                                                           
     private void notePeerAlive(String peerId) {
         if (peerId != null && peerId.equals(connectedPeerId))
             peerClaimsMeAt = System.currentTimeMillis();
     }
 
-    /**
-     * 持续把最新帧写给主控端。手机端把虚拟屏 RGBA 帧压成 JPEG，这里只控制发送节奏：
-     * 有新帧最多 8ms 发一次（约 120fps），画面静止时每秒补一帧保活。
-     * 帧缓冲由 LanScreenService 复用，写完必须 releaseFrame；网络慢时编码线程会自动丢帧。
-     */
+     
+                                                   
+                                            
+                                                                
+     
     private void serveScreenStream(OutputStream out, String controllerId, String quality, String fpsParam) {
         LanScreenService.beginStream();
         try {
-            // 主控端带画质/帧率时在推流开始时切换采集规格；旧版不带参数则回到默认档位。
+            
             int fps = LanCore.normalizeFps(parseInt(fpsParam, LanCore.FPS_60));
             LanScreenService.setProfile(quality, fps);
             String head = """
@@ -1299,10 +1299,10 @@ public final class LanCore {
         }
     }
 
-    /**
-     * H.264 长连接：先发 5 字节头（4 字节大端长度 + 1 字节标志），再发 Annex-B 访问单元。
-     * 标志位 1=关键帧，2=SPS/PPS 配置包。关键帧本身也带 SPS/PPS，Windows 解码器依赖这个。
-     */
+     
+                                                             
+                                                               
+     
     private boolean serveScreenH264(OutputStream out, String controllerId, String quality, String fpsParam) {
         LanScreenService.beginStream();
         LanH264Encoder encoder = null;
@@ -1361,7 +1361,7 @@ public final class LanCore {
         out.flush();
     }
 
-    // 被控端记录按下位置，主控端用 down/move/up 手势时在抬手时合成点击或滑动。
+    
     private volatile float inputDownX, inputDownY;
     private volatile boolean inputDown;
 
@@ -1393,9 +1393,9 @@ public final class LanCore {
                     return true;
                 }
                 case "move" -> {
-                    // 无障碍不能连续注入“移动中”的指针；保留接口，抬手时按轨迹合成手势。
+                    
                     return true;
-                    // 无障碍不能连续注入“移动中”的指针；保留接口，抬手时按轨迹合成手势。
+                    
                 }
                 case "up" -> {
                     float x = (float) (o.getDouble("x") * dm.widthPixels);
@@ -1420,23 +1420,23 @@ public final class LanCore {
         return false;
     }
 
-    // ---------------- 客户端（主控 / 传文件） ----------------
+    
 
-    // ---------------- 连接握手 ----------------
+    
 
-    /** 向对方发起连接申请，携带本机信息；对方 UI 会弹窗确认。 */
+                                    
     public boolean requestPair(Device d) {
         try {
             Map<String, String> p = new HashMap<>();
             p.put("dn", deviceName); p.put("t", "android");
             p.put("p", String.valueOf(HTTP_PORT));
             String myIp = preferredLocalIp();
-            // 拿不到私网 IP 时干脆不报：对方会从 TCP 连接里取真实来源地址。
+            
             if (myIp != null) p.put("ip", myIp);
             for (int i = 0; i < 3; i++) {
                 String r = nullToEmpty(httpGetRaw(signedUrl(d, "/pair", p, "GET", null))).trim();
                 if (r.startsWith("ok:")) sessionKeys.put(d.id, r.substring(3).trim());
-                // wait 表示申请已送达、对方正在等用户确认；继续 /pair-result 轮询即可。
+                
                 if (r.equals("ok") || r.startsWith("ok:") || r.equals("wait")) return true;
                 sleep(500);
             }
@@ -1444,7 +1444,7 @@ public final class LanCore {
         } catch (Throwable t) { return false; }
     }
 
-    /** 轮询对方是否已同意我的申请：wait / ok / no。拿到 ok 即两端同时连接。 */
+                                                  
     public String pollPair(Device d) {
         try {
             String r = nullToEmpty(httpGetRaw(signedUrl(d, "/pair-result", null, "GET", null))).trim();
@@ -1454,7 +1454,7 @@ public final class LanCore {
         } catch (Throwable t) { return "wait"; }
     }
 
-    /** 本地审批对方发来的申请；同意后本机立即进入已连接状态。 */
+                                  
     public void decidePair(String reqId, boolean accept) {
         PairRequest req = pairRequests.get(reqId);
         if (req == null) return;
@@ -1478,18 +1478,18 @@ public final class LanCore {
         }
     }
 
-    /** 断开连接：清除本机状态并通知对端同步清除。 */
+                            
     public void disconnect() {
         Device d = connectedPeer;
         final String oldId = connectedPeerId;
         if (d == null && connectedPeerId != null) d = devices.get(connectedPeerId);
-        // 先清连接状态但保留会话密钥，后面的 /unpair 还需要它来签名；
-        // 通知发送完再吊销，避免“本机已断开、对端还连着”的残留授权。
+        
+        
         clearConnected();
         final Device target = d;
         pool.execute(() -> {
             if (target != null) {
-                // 重试几次，避免一次 UDP/TCP 丢包让对端一直停在"已连接"。
+                
                 for (int i = 0; i < 3; i++) {
                     try {
                         httpGetRaw(signedUrl(target, "/unpair", null, "GET", null));
@@ -1510,7 +1510,7 @@ public final class LanCore {
             connectedPeerId = d.id; connectedPeer = d;
         }
         peerClaimsMeAt = System.currentTimeMillis();
-        // 换成另一台设备时，撤销上一台的远控授权，避免旧主控端继续取帧。
+        
         if (peerChanged) {
             boolean wasControlling = activeControlCid != null;
             clearControlState();
@@ -1532,18 +1532,18 @@ public final class LanCore {
             connectedPeer = null;
         }
         peerClaimsMeAt = 0;
-        // 待领取的配对答复必须清掉：否则断开后 60 秒内轮询 /pair-result
-        // 还能拿到旧的 ok，出现“已断开却自动连回”的假连接。
+        
+        
         if (oldPeerId != null) {
             pairAnswers.remove(oldPeerId);
             pairAnswerTimes.remove(oldPeerId);
             pairAnswerIps.remove(oldPeerId);
             pairRequests.remove(oldPeerId);
-            // 明确解除配对时连会话密钥一起作废；心跳超时保留密钥，
-            // 允许同一台已配对设备用 /control-request 重新同步状态。
+            
+            
             if (revoke) sessionKeys.remove(oldPeerId);
         }
-        // 断开时立即撤销申请并停止被控：否则对端断开后手机还在后台共享屏幕。
+        
         boolean wasControlling = activeControlCid != null;
         clearControlState();
         if (wasControlling) stopProjectionService();
@@ -1568,14 +1568,14 @@ public final class LanCore {
         try { callback.onDevicesChanged(); } catch (Throwable ignored) { }
     }
 
-    /** 当前传输是否已被用户取消；开始新的传输前调用 resetTransferCancel(). */
+                                                    
     public void cancelTransfer() { transferCancelled = true; }
 
     public void resetTransferCancel() { transferCancelled = false; }
 
     public boolean isTransferCancelled() { return transferCancelled; }
 
-    /** 轻量测延迟：走签名 /ping 接口，返回毫秒；失败返回 -1。 */
+                                       
     public long ping(Device d) {
         if (d == null) return -1;
         long start = System.nanoTime();
@@ -1588,7 +1588,7 @@ public final class LanCore {
         return -1;
     }
 
-    /** 读取对端目录；返回 null 表示请求失败，空列表表示目录确实为空。 */
+                                         
     public List<FileEntry> listRemote(Device d, String dirB64) {
         try {
             List<FileEntry> list = new ArrayList<>();
@@ -1633,12 +1633,12 @@ public final class LanCore {
         finally { if (r != null) r.close(); }
     }
 
-    /** 流式发送：不再把整个文件读进内存，大文件也不会把 App 撑爆。 */
+                                       
     public boolean upload(Device d, File local, final ProgressListener progress) {
         return upload(d, local, null, progress);
     }
 
-    /** 按远端相对路径发送；对端已经收到的字节会跳过，实现断点续传。 */
+                                     
     public boolean upload(Device d, File local, String remoteRel, final ProgressListener progress) {
         java.io.InputStream in = null;
         try {
@@ -1651,7 +1651,7 @@ public final class LanCore {
                 return true;
             }
             final int chunk = 4 * 1024 * 1024;
-            // 空文件没有分片可读，远端永远不会收到 /ul；补发一次空分片让对端落盘。
+            
             if (size == 0) {
                 byte[] empty = new byte[0];
                 Map<String, String> p = new HashMap<>();
@@ -1694,7 +1694,7 @@ public final class LanCore {
         finally { if (in != null) try { in.close(); } catch (Throwable ignored) { } }
     }
 
-    /** 对端相对路径：缺省用文件名，去掉前导斜杠并拒绝 .. 越界。 */
+                                     
     private static String uploadRel(String remoteRel, File local) {
         String rel = remoteRel == null ? "" : remoteRel.trim();
         if (rel.isEmpty()) return local.getName();
@@ -1704,7 +1704,7 @@ public final class LanCore {
         return rel;
     }
 
-    /** 问对端「这个相对路径已经收了多少字节」；老版本没有该接口时返回 0。 */
+                                         
     private long remoteUploaded(Device d, String rel) {
         try {
             Map<String, String> p = new HashMap<>();
@@ -1714,7 +1714,7 @@ public final class LanCore {
         } catch (Throwable t) { return 0; }
     }
 
-    /** 先向对端申请远控；对方弹窗同意并完成系统授权后才返回 ok。 */
+                                     
     public ControlSession requestControl(Device d) {
         try {
             String cid = java.util.UUID.randomUUID().toString().replace("-", "");
@@ -1729,7 +1729,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-    /** wait / ok / no / busy。 */
+                             
     public String pollControl(Device d, String cid) {
         try {
             Map<String, String> p = new HashMap<>();
@@ -1739,7 +1739,7 @@ public final class LanCore {
         } catch (Throwable t) { return "wait"; }
     }
 
-    /** 主控端停止远控：通知被控端立即关闭屏幕共享。 */
+                             
     public void stopControl(Device d, String cid) {
         if (d == null || cid == null) return;
         try {
@@ -1753,7 +1753,7 @@ public final class LanCore {
         return screen(d, QUALITY_MEDIUM, FPS_60);
     }
 
-    /** 向已连接对端发起同步：发送本地快照并返回对方合并后的快照 JSON；失败返回 null。 */
+                                                   
     public String requestSync(Device d, String snapshotJson) {
         if (d == null || snapshotJson == null || !isConnectedTo(d.id)) return null;
         try {
@@ -1762,7 +1762,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-    /** 被控端显示器列表：索引、名称、宽高、是否主屏。 */
+                              
     public String screens(Device d) {
         try {
             return nullToEmpty(httpGetRaw(signedUrl(d, "/screens", null, "GET", null)));
@@ -1782,7 +1782,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-    /** 远程系统声音：4 字节大端长度 + Opus 包。失败返回 null，远控画面仍照常工作。 */
+                                                    
     public static final class AudioStream {
         private final Socket socket;
         private final InputStream in;
@@ -1829,7 +1829,7 @@ public final class LanCore {
         }
     }
 
-    /** 主控端的长连接推流；失败返回 null，由调用方退回 /screen 轮询。 */
+                                             
     public static final class ScreenStream {
         private final Socket socket;
         private final InputStream in;
@@ -1840,7 +1840,7 @@ public final class LanCore {
             this.onFrame = onFrame;
         }
 
-        /** 读取下一帧 JPEG；连接断开或数据异常时返回 null。 */
+                                        
         public byte[] readFrame() {
             try {
                 byte[] len = new byte[4];
@@ -1863,7 +1863,7 @@ public final class LanCore {
         }
     }
 
-    /** 主控端读取被控端硬件编码的 H.264 长连接。接口不存在/编码器不可用时返回 null，由调用方退回 MJPEG。 */
+                                                                 
     public static final class ScreenH264Stream {
         private final Socket socket;
         private final InputStream in;
@@ -1886,11 +1886,11 @@ public final class LanCore {
 
         public int height() { return height; }
 
-        /**
-         * 读取下一个访问单元：4 字节大端长度 + 1 字节标志 + Annex-B 数据。
-         * 返回的对象和内部数据缓冲会被下一次读取复用，调用方必须当场消费。
-         * flags: 1=关键帧，2=SPS/PPS 配置包。连接断开或数据异常时返回 null。
-         */
+         
+                                                    
+                                           
+                                                        
+         
         public H264Packet readPacket() {
             try {
                 if (!readFully(in, head, 5)) return null;
@@ -1941,7 +1941,7 @@ public final class LanCore {
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);
-            // 1080p 单个关键帧可达数百 KB，和 MJPEG 一样加大接收缓冲，避免 TCP 窗口卡顿。
+            
             try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
             s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
             s.setSoTimeout(15000);
@@ -1999,7 +1999,7 @@ public final class LanCore {
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);
-            // 1080p 单帧 100~250KB，默认接收缓冲只有几十 KB，容易被 TCP 窗口卡住。
+            
             try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
             s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
             s.setSoTimeout(15000);
@@ -2014,7 +2014,7 @@ public final class LanCore {
                 try { s.close(); } catch (Throwable ignored) { }
                 return null;
             }
-            // 读到空行表示 HTTP 头结束
+            
             while (true) {
                 String line = readLine(in);
                 if (line == null || line.isEmpty()) break;
@@ -2089,7 +2089,7 @@ public final class LanCore {
 
     public boolean input(Device d, JSONObject payload) {
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-        // 输入事件不能套 30 秒文件超时：网络一抖就会堵住后续手势。
+        
         return httpPostUrl(signedUrl(d, "/input", null, "POST", body), body, 4000);
     }
 
@@ -2097,13 +2097,13 @@ public final class LanCore {
 
     private String base(Device d) { return "http://" + d.ip + ":" + d.port; }
 
-    /*
-     * 局域网 HTTP 客户端统一走原始 Socket：
-     * 1) Android 的 Network Security Config 已默认禁止普通明文 HTTP，而局域网直连
-     *    只能使用 http://私网IP:端口，无法用域名白名单覆盖动态网段；
-     * 2) 原始 Socket 不受明文策略拦截，但这里强制校验目标必须是私网 / 回环地址，
-     *    不会把任意公网 HTTP 流量绕过安全策略。TLS 解码 / 播放仍走系统策略。
-     */
+    
+                                
+                                                                 
+                                             
+                                                   
+                                                  
+     
     private static final class RawHttpResponse {
         final int code;
         final InputStream body;
@@ -2158,7 +2158,7 @@ public final class LanCore {
             }
             if (remaining <= 0) {
                 eof = true;
-                // 消费末尾 CRLF / trailer 行，连接本身随后关闭。
+                
                 while (true) {
                     String trailer = readLine(in);
                     if (trailer == null || trailer.isEmpty()) break;
@@ -2285,14 +2285,14 @@ public final class LanCore {
             headers.put("Content-Type", "application/octet-stream");
             r = rawHttpRequest(url, "POST", body, headers, 8000, readTimeout);
             if (r == null) return false;
-            // 读完小响应体，避免服务端写响应时连接提前关闭留下 broken pipe。
+            
             try { readAll(r.body); } catch (Throwable ignored) { }
             return r.code == 200;
         } catch (Throwable ignored) { return false; }
         finally { if (r != null) r.close(); }
     }
 
-    /** POST JSON 并返回 200 响应体；非 200/网络失败返回 null。 */
+                                               
     private String httpPostRaw(String url, byte[] body) {
         RawHttpResponse r = null;
         try {
@@ -2305,15 +2305,15 @@ public final class LanCore {
         finally { if (r != null) r.close(); }
     }
 
-    // ---------------- 工具 ----------------
+    
 
     private void status(String s) { if (callback != null) main.post(() -> callback.onStatus(s)); }
     private void changed() { if (callback != null) main.post(callback::onDevicesChanged); }
 
-    /**
-     * 发现/HTTP 服务线程必须自行兜底：Android 的默认未捕获异常处理器会直接杀掉整个进程。
-     * 网络异常、Socket 关闭时的竞态都只应结束当前线程，不能把用户正在进行的远控带崩。
-     */
+     
+                                                       
+                                                  
+     
     private void startLanThread(String name, Runnable body) {
         Thread t = new Thread(() -> {
             try {
@@ -2337,10 +2337,10 @@ public final class LanCore {
             if (c == '\n') break;
             if (c != '\r') b.write(c);
         }
-        // 连接关闭时返回 null，让调用方的 null 判断真正有意义。
+        
         if (!any) return null;
-        // ByteArrayOutputStream.toString(Charset) 是 API 33 才有的重载，Android 12 及以下
-        // 会走进旧分支直接返回空串，导致所有入站 HTTP 请求都被当成非法请求关闭。
+        
+        
         return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
@@ -2355,7 +2355,7 @@ public final class LanCore {
         respond(out, code, type, body, body.length);
     }
 
-    /** 复用帧缓冲通常比实际 JPEG 长，必须按 length 写，不能把尾部旧数据发出去。 */
+                                                  
     private static void respond(OutputStream out, int code, String type, byte[] body, int length)
             throws java.io.IOException {
         String reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 503 ? "Service Unavailable" : "Not Found";
@@ -2408,7 +2408,7 @@ public final class LanCore {
         if (!"0.0.0.0".equals(localIp)) localIps.add(localIp);
     }
 
-    /** 发给对端的本机 IP：优先用已经确认过的活动网卡地址，拿不到就不传（让对端按连接来源判断）。 */
+                                                     
     private String preferredLocalIp() {
         for (String ip : localIps) if (isPrivate(ip)) return ip;
         if (isPrivate(nullToEmpty(localIp))) return localIp;

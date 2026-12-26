@@ -4,39 +4,39 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- Android 17（API 37）起访问局域网需要运行时授权，否则 UDP 发现与 HTTP 互传都会被系统拦截 -->
+     
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- Android 13+ 分类媒体权限：扫描本地音视频图片是本应用核心功能，需长期读取共享存储 -->
+     
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"
         tools:ignore="SelectedPhotoAccess,BroadStorage" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"
         tools:ignore="SelectedPhotoAccess,BroadStorage" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"
         tools:ignore="SelectedPhotoAccess,BroadStorage" />
-    <!-- 检查更新后由用户明确点击「安装」才安装新版本 APK，不捆绑、不静默安装 -->
+     
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"
         tools:ignore="RequestInstallPackages" />
-    <!-- Android 13+ 下载通知需要运行时授权，否则通知栏看不到下载进度 -->
+     
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- 自建前台服务下载更新：通知栏才能显示速度与已下载/总大小 -->
+     
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServiceType" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
         tools:ignore="ForegroundServiceType" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
         tools:ignore="ForegroundServiceType" />
-    <!-- Android 14+ MediaProjection 必须运行在 mediaProjection 类型的前台服务中 -->
+     
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
         tools:ignore="ForegroundServiceType" />
-    <!-- 应用锁 / 隐私空间可使用指纹或面部解锁 -->
+     
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 订阅更新 / 定时下载：重启后恢复闹钟，以及到点允许唤醒设备 -->
+     
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
@@ -92,8 +92,8 @@
             </intent-filter>
         </activity>
 
-        <!-- 图标切换：三套桌面图标各挂一个 activity-alias，只能同时启用一个。
-             默认启用琥珀黄，另外两个初始禁用，用户在设置里切换。 -->
+         
+
         <activity-alias
             android:name=".IconAmber"
             android:enabled="true"
@@ -152,26 +152,26 @@
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- 局域网远控被控端：mediaProjection 类型前台服务承载屏幕捕获 -->
+         
         <service
             android:name=".LanScreenService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- 系统屏幕共享选择期间占位前台，防止应用在后台被厂商省电策略清理 -->
+         
         <service
             android:name=".LanPrepareService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- 普通下载保活：有任务时挂前台通知，切后台不被系统很快冻结 -->
+         
         <service
             android:name=".DownloadService"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- 订阅更新 / 定时下载：闹钟到点、开机、应用更新、时间/时区变化时补跑 -->
+         
         <receiver
             android:name=".AutomationReceiver"
             android:exported="false">
@@ -183,19 +183,19 @@
             </intent-filter>
         </receiver>
 
-        <!-- 后台音频 / 视频播放：锁屏、通知栏、耳机与蓝牙媒体控制 -->
+         
         <service
             android:name=".PlaybackService"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- 睡眠定时到点：由 AlarmManager 唤醒后暂停播放 -->
+         
         <receiver
             android:name=".SleepTimerReceiver"
             android:exported="false" />
 
-        <!-- 局域网远控被控端：无障碍注入点击/滑动/系统按键 -->
+         
         <service
             android:name=".LanAccessibilityService"
             android:exported="true"

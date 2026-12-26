@@ -23,13 +23,13 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/**
- * 隐私空间静态加密：Keystore AES-GCM 分块流式加解密。
- *
- * 文件在原位置保留原文件名，文件头写入 {@code VSPV1} 魔数。每个 64 KiB 分块使用独立随机
- * nonce 与 AAD（魔数 + 文件 ID + 分块序号 + 结束标记），末尾写入经过认证的空结束块，
- * 因此截断、重排或替换分块都会在解密时被发现。大视频无需整文件读入内存。
- */
+ 
+                                     
+  
+                                                         
+                                                       
+                                      
+ 
 final class PrivacyVault {
     private static final byte[] MAGIC = "VSPV1".getBytes(StandardCharsets.US_ASCII);
     private static final String KEYSTORE = "AndroidKeyStore";
@@ -67,7 +67,7 @@ final class PrivacyVault {
         }
     }
 
-    /** 用 Keystore 密钥加密文件到目标路径；成功返回 true，失败时不留下半成品。 */
+                                                  
     static boolean encryptInto(File src, File dst) {
         if (src == null || dst == null || !src.isFile()) return false;
         if (isEncrypted(src)) {
@@ -84,7 +84,7 @@ final class PrivacyVault {
         }
     }
 
-    /** 解密到目标路径；失败返回 false 且不留下明文半成品。 */
+                                    
     static boolean decryptInto(File src, File dst) {
         if (src == null || dst == null || !src.isFile()) return false;
         if (!isEncrypted(src)) {
@@ -143,7 +143,7 @@ final class PrivacyVault {
             if (n <= 0) break;
             writeRecord(dos, key, fileId, index++, buf, n, false);
         }
-        // 经过认证的结束块，防止尾部被截断而静默丢失内容。
+        
         writeRecord(dos, key, fileId, index, buf, 0, true);
         dos.flush();
     }
@@ -169,7 +169,7 @@ final class PrivacyVault {
             dis.readFully(ct);
             boolean last = plainLen == 0;
             if (last && index == 0 && ctLen == TAG_BITS / 8) {
-                // 空文件：仅有结束块
+                
             } else if (last && ctLen != TAG_BITS / 8) {
                 throw new IOException("结束块格式无效");
             }
@@ -237,7 +237,7 @@ final class PrivacyVault {
         if (tmp == null || !tmp.isFile()) return false;
         try {
             if (dst.exists() && !dst.delete()) {
-                // 目标无法删除时保留并返回失败，避免覆盖失败留下损坏文件。
+                
                 tmp.delete();
                 return false;
             }
@@ -272,7 +272,7 @@ final class PrivacyVault {
         }
     }
 
-    /** 把隐私目录里旧版本遗留的明文文件就地加密；返回成功加密数量。 */
+                                     
     static int migratePlainFiles(File dir) {
         if (dir == null || !dir.isDirectory()) return 0;
         File[] files = dir.listFiles();
@@ -286,9 +286,9 @@ final class PrivacyVault {
                 SecretKey key = getOrCreateKey();
                 encryptFileWithKey(f, tmp, key);
                 if (commitTemp(tmp, f)) {
-                    // 覆盖后旧文件已删除，替换为加密文件
+                    
                     if (!isEncrypted(f) && tmp.exists()) {
-                        // commitTemp 失败时目标仍可能是旧文件，防止误删
+                        
                     } else {
                         count++;
                     }

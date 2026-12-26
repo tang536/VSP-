@@ -5,7 +5,7 @@ using Avalonia.Threading;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>轻量转圈指示器：8 个点绕圈，解析时替代进度条。</summary>
+
 public sealed class Spinner : Control
 {
     public static readonly StyledProperty<IBrush?> BrushProperty =

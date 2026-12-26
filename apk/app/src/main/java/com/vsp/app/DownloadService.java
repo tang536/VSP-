@@ -38,14 +38,14 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * 后台下载保活 + 进度通知。
- *
- * 真正的下载线程在应用进程的 Python 引擎里；本服务每 2 秒直接读取引擎任务表，
- * 因此 Activity 被系统回收、用户切到后台后，通知仍会持续刷新，并在全部任务
- * 结束后自动停止前台服务、补一条完成通知。服务不再依赖 Activity 调 sync 停止，
- * 避免「界面没了，通知永远停在 1 个任务」的问题。
- */
+ 
+                 
+  
+                                              
+                                            
+                                                 
+                            
+ 
 public class DownloadService extends Service {
     private static final String CHANNEL = "vsp_download_keepalive";
     private static final String DONE_CHANNEL = "vsp_download_done";
@@ -77,7 +77,7 @@ public class DownloadService extends Service {
     private String lastText = "";
 
     private final Map<String, String> lastStatus = new HashMap<>();
-    /** 因 Wi-Fi / 充电 / 电量条件被服务自动暂停的任务：条件满足后只自动恢复这一批 */
+                                                  
     private final Set<String> conditionPaused = new HashSet<>();
     private final AtomicBoolean triggerPending = new AtomicBoolean(false);
     private final AtomicBoolean networkRetryPending = new AtomicBoolean(false);
@@ -90,13 +90,13 @@ public class DownloadService extends Service {
     private long lastAutomationCheck;
     private static final long AUTOMATION_CHECK_INTERVAL_MS = 12_000L;
 
-    /** Activity 只负责在有任务时把服务拉起来；停止由服务自己轮询任务表决定。 */
+                                              
     public static void sync(Context context, int activeCount) {
         if (activeCount <= 0) return;
         ensureStarted(context);
     }
 
-    /** 入队后立刻拉起服务，避免等下一次 2 秒轮询才出现通知。 */
+                                   
     public static void ensureStarted(Context context) {
         if (context == null || running) return;
         try {
@@ -105,7 +105,7 @@ public class DownloadService extends Service {
                 context.startForegroundService(i);
             else context.startService(i);
         } catch (Throwable ignored) {
-            // Android 12 起后台启动前台服务可能被拒；下载本身仍在继续，不要因此崩溃。
+            
         }
     }
 
@@ -113,7 +113,7 @@ public class DownloadService extends Service {
         return running;
     }
 
-    /** 设置页改动了下载条件开关后调用，让正在运行的服务立即重新判断。 */
+                                      
     public static void recheckConditions() {
         DownloadService s = instance;
         if (s != null) s.triggerPoll();
@@ -261,16 +261,16 @@ public class DownloadService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         timedOut = false;
         String action = intent == null ? "" : intent.getAction();
-        // startForeground 必须在 startForegroundService 后 5 秒内调用；
-        // 后续重复 start 只刷新通知，不重复登记前台服务。
+        
+        
         if (!foreground) {
             try {
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(DONE_ID);
                 startForegroundCompat(buildProgress(1, 0, 0, -1, "正在准备下载…"));
             } catch (Throwable t) {
-                // 个别系统会因省电策略拒绝 dataSync 前台服务；停止服务，
-                // Python 下载线程仍在应用进程里继续，不能让进程被异常拖垮。
+                
+                
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -289,7 +289,7 @@ public class DownloadService extends Service {
         return START_NOT_STICKY;
     }
 
-    /** 通知栏快捷操作：全部暂停 / 全部继续 / 全部取消 / 重试失败。 */
+                                         
     private void handleNotificationAction(String action) {
         if (!EngineRuntime.ensureStarted(getApplicationContext()) || !Python.isStarted()) return;
         Python py = Python.getInstance();
@@ -327,10 +327,10 @@ public class DownloadService extends Service {
         }
     }
 
-    /**
-     * Android 15+ 对 dataSync 前台服务累计运行时长设限，超时会回调 onTimeout。
-     * 这里暂停所有运行中的任务并主动退出前台，保留队列进度，用户回到前台后可手动继续。
-     */
+     
+                                                           
+                                               
+     
     @Override
     public void onTimeout(int startId, int fgsType) {
         handleForegroundTimeout();
@@ -368,16 +368,16 @@ public class DownloadService extends Service {
         stopSelf();
     }
 
-    /**
-     * 直接读 Python 的 get_tasks()。任务状态按轮询前后变化统计，
-     * 避免把服务启动前就已完成的记录算进本次下载结果。
-     */
+     
+                                              
+                               
+     
     private void pollOnce() {
         if (!EngineRuntime.isReady() || !Python.isStarted()) {
             idleStop();
             return;
         }
-        // 下载服务在跑时顺带触发到期检查（单线程队列 + 节流，避免和闹钟 / 界面检查并发堆积）。
+        
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastAutomationCheck >= AUTOMATION_CHECK_INTERVAL_MS) {
             lastAutomationCheck = nowMs;
@@ -408,8 +408,8 @@ public class DownloadService extends Service {
             return;
         }
 
-        // 先按 Wi-Fi / 充电 / 电量开关约束任务：被条件挡住时暂停运行中的任务并记住，
-        // 条件满足后只自动恢复这一批，不碰用户手动暂停的任务。
+        
+        
         boolean allowed = DownloadPolicy.isAllowed(this);
         String waitMsg = allowed ? "" : DownloadPolicy.waitMessage(this);
         Map<String, String> effectiveStatus = new HashMap<>();
@@ -479,8 +479,8 @@ public class DownloadService extends Service {
                 String error = o.optString("error", "");
                 if (!id.isEmpty()) {
                     String prev = lastStatus.put(id, status);
-                    // 服务刚启动时已经在跑的任务也要算进本次结果；首次看到就是
-                    // done/error 的旧记录则不计，避免拉起服务就弹一条旧完成通知。
+                    
+                    
                     boolean wasActive = prev != null
                             ? ("running".equals(prev) || "paused".equals(prev))
                             : ("running".equals(status) || "paused".equals(status));
@@ -527,7 +527,7 @@ public class DownloadService extends Service {
         }
     }
 
-    /** 服务被误拉起 / 任务在首次轮询前就被删掉：30 秒内没有工作就收尾，避免常驻。 */
+                                               
     private void idleStop() {
         long now = System.currentTimeMillis();
         if (emptySince == 0) emptySince = now;
@@ -588,7 +588,7 @@ public class DownloadService extends Service {
                 .setCategory(Notification.CATEGORY_PROGRESS);
         if (percent >= 0) b.setProgress(100, percent, false);
         else b.setProgress(0, 0, true);
-        // 通知优先级由 NotificationChannel 控制，不再调用已废弃的 setPriority
+        
         if (text != null && text.length() > 24) {
             b.setStyle(new Notification.BigTextStyle().bigText(text));
         }
@@ -679,7 +679,7 @@ public class DownloadService extends Service {
         }
     }
 
-    /** 完成通知的分享快捷入口：把最新完成的文件通过 FileProvider 交给系统分享面板。 */
+                                                    
     private PendingIntent shareDoneIntent() {
         try {
             if (lastDoneFilename == null || lastDoneFilename.isEmpty()) return null;
@@ -739,7 +739,7 @@ public class DownloadService extends Service {
             try {
                 startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } catch (Throwable t) {
-                // 个别 ROM 不认 dataSync 类型，退化成普通前台服务；仍失败则交给外层停止服务。
+                
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 startForeground(NOTI_ID, n);
             }

@@ -299,7 +299,7 @@ button { font-family: inherit; touch-action: manipulation; }
 }
 .f-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
-/* 行内下载状态与进度 */
+           
 .row-state {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -409,7 +409,7 @@ button { font-family: inherit; touch-action: manipulation; }
 .modal-content video, .modal-content audio { width: 100%; }
 .modal-content img { max-width: 100%; max-height: 70vh; }
 
-/* ---------- 媒体预览 / 播放队列 ---------- */
+                                   
 .preview-modal { max-width: 980px; overflow: hidden; }
 .preview-head-info {
   display: flex;
@@ -590,7 +590,7 @@ button { font-family: inherit; touch-action: manipulation; }
   color: var(--danger);
 }
 
-/* ---------- 图标按钮 ---------- */
+                            
 .icon-btn {
   background: transparent;
   border: 1px solid var(--line);
@@ -601,7 +601,7 @@ button { font-family: inherit; touch-action: manipulation; }
 }
 .icon-btn:hover { border-color: var(--ink-dim); }
 
-/* ---------- 我的页面 ---------- */
+                            
 .me-page { max-width: 640px; }
 .me-head {
   display: flex; align-items: center; gap: 16px;
@@ -671,7 +671,7 @@ button { font-family: inherit; touch-action: manipulation; }
 .setting-label { flex: 1; font-size: 14px; }
 .setting-value { font-size: 13px; color: var(--ink-dim); }
 
-/* ---------- 跨设备同步 ---------- */
+                             
 .sync-card {
   background: var(--surface);
   padding: 14px 16px;
@@ -739,7 +739,7 @@ button { font-family: inherit; touch-action: manipulation; }
 .sync-device.paired { border-color: var(--accent); }
 .sync-device.paused { opacity: 0.72; }
 
-/* ---------- 代理 / Cookie / 订阅 / 定时下载 ---------- */
+                                               
 .setting-input {
   flex: 0 1 280px;
   min-width: 140px;
@@ -819,7 +819,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
   padding: 24px 0;
 }
 
-/* ---------- 历史与队列工具栏 ---------- */
+                                
 .section-head {
   display: flex;
   align-items: center;
@@ -924,7 +924,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
 }
 .setting-select:focus { border-color: var(--accent); }
 
-/* ---------- 合集 / 频道选条目 ---------- */
+                                  
 .playlist-toolbar {
   display: flex;
   align-items: center;
@@ -995,7 +995,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
 }
 .playlist-count { font-size: 12px; color: var(--ink-dim); }
 
-/* ---------- 批量链接 / 批量粘贴 / 拖拽导入 / 一键入队 ---------- */
+                                                 
 .batch-panel { margin-bottom: 18px; }
 .batch-row { cursor: default; }
 .batch-row-actions {
@@ -1081,7 +1081,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
 .drop-title { font-size: 18px; font-weight: 600; }
 .drop-sub { font-size: 13px; color: var(--ink-dim); line-height: 1.6; }
 
-/* ---------- 移动端底部 tab ---------- */
+                                 
 .mobile-tabbar { display: none; }
 
 @media (max-width: 720px) {
@@ -1209,7 +1209,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
   .mobile-tabbar { display: none; }
 }
 
-/* ---------- 合集主页信息 / 搜索排序 / 下载后处理 / 实时弹幕 ---------- */
+                                                    
 .playlist-channel {
   display: flex;
   align-items: center;
@@ -1430,7 +1430,7 @@ a.ghost-btn { text-decoration: none; display: inline-flex; align-items: center; 
   .sub-filter-grid { grid-template-columns: 1fr; }
 }
 
-/* 无障碍：跳转链接、键盘焦点与减少动效 */
+                    
 .skip-link {
   position: absolute;
   left: 12px;
@@ -1462,7 +1462,7 @@ textarea:focus-visible,
 .net-chip.live-chip { color: var(--ink-dim); }
 .net-chip.live-chip.online { color: #2f9e66; }
 
-/* 解析结果章节 / 音轨摘要 */
+               
 .parse-extras {
   display: flex;
   align-items: center;
@@ -1476,7 +1476,7 @@ textarea:focus-visible,
   margin-right: 2px;
 }
 
-/* 预览章节 / 音轨选择 */
+             
 .preview-chapter-panel,
 .preview-track-panel {
   border-top: 1px solid var(--line);
@@ -1489,7 +1489,7 @@ textarea:focus-visible,
   overflow: auto;
 }
 
-/* 回收站 / 存储统计 / 重复清理 / M3U / 规则可视化 */
+                                 
 .maint-card {
   margin: 4px 12px 12px;
 }
@@ -1704,7 +1704,7 @@ textarea:focus-visible,
   .maint-trash-row { flex-direction: column; align-items: stretch; }
   .maint-bar-row { grid-template-columns: minmax(60px, 110px) 1fr auto; }
 }
-/* 下载片段裁剪 / 章节拆分 */
+               
 .download-options-panel {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1768,7 +1768,7 @@ textarea:focus-visible,
   font-family: ui-monospace, Menlo, monospace;
 }
 
-/* AI 配置与预览操作 */
+            
 .ai-status-badge {
   font-size: 11px;
   color: var(--ink-dim);

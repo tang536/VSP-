@@ -8,7 +8,6 @@ on:
       - "version.json"
       - "apk/dist/latest.json"
       - "desktop/dist/latest.json"
-      - "README.md"
       - ".github/scripts/gitee_sync.py"
       - ".github/workflows/gitee-sync.yml"
   workflow_dispatch:

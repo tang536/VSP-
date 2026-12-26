@@ -6,10 +6,10 @@ using Avalonia.Media;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>
-/// 通用的信息弹窗：更新说明、站点规则、重复文件结果都复用它。
-/// 之前这些内容只写进底部状态栏一行字，用户基本看不到，于是被当成「没实现」。
-/// </summary>
+
+
+
+
 public sealed class InfoWindow : Window
 {
     public InfoWindow(string title, string body, string? actionLabel = null, Action? action = null)
@@ -53,8 +53,8 @@ public sealed class InfoWindow : Window
         Grid.SetRow(scroll, 1);
         root.Children.Add(scroll);
 
-        // 标题栏右侧已有系统关闭按钮，底部不再重复放「关闭」；
-        // 只有需要额外动作（如「下载并安装」）时才出现按钮行。
+        
+        
         if (action is not null)
         {
             var buttons = new StackPanel

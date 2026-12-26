@@ -38,11 +38,11 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/**
- * 轻量 DLNA / UPnP AVTransport 投屏：
- * SSDP 发现局域网 MediaRenderer，手机端起一个本地 HTTP 媒体服务（支持 Range），
- * 再通过 SOAP 控制对方播放 / 暂停 / 停止。不依赖任何第三方 SDK。
- */
+ 
+                                 
+                                                         
+                                          
+ 
 public final class DlnaCast {
     private static final String TAG = "DlnaCast";
     private static final String SSDP_ADDR = "239.255.255.250";
@@ -71,7 +71,7 @@ public final class DlnaCast {
         void onDone(List<Renderer> devices, String error);
     }
 
-    /** 局域网 SSDP 搜索 MediaRenderer，结果回调在后台线程。 */
+                                           
     public static void discover(Context ctx, DiscoverCallback callback) {
         new Thread(() -> {
             List<Renderer> result = new ArrayList<>();
@@ -230,7 +230,7 @@ public final class DlnaCast {
                 .replace("\"", "&quot;").replace("'", "&apos;");
     }
 
-    /** 单台 DLNA 设备的 AVTransport 控制。 */
+                                  
     public static final class Controller {
         private final Renderer renderer;
 
@@ -313,7 +313,7 @@ public final class DlnaCast {
         }
     }
 
-    /** 单媒体轻量 HTTP 服务：支持本地文件 / content:// / 远端链接代理与 Range。 */
+                                                         
     public static final class MediaServer {
         private ServerSocket server;
         private Thread acceptThread;
@@ -349,7 +349,7 @@ public final class DlnaCast {
             if (source.isEmpty()) throw new IOException("没有可投屏的媒体");
             if (source.startsWith("content://") || source.startsWith("http://")
                     || source.startsWith("https://")) {
-                // content:// 或远端链路
+                
             } else {
                 String path = source;
                 if (path.startsWith("file://")) path = Uri.parse(path).getPath();
@@ -499,7 +499,7 @@ public final class DlnaCast {
             if (afd != null) {
                 try { afd.close(); } catch (Throwable ignored) { }
             }
-            // 拿不到长度时落一份缓存文件再按普通文件服务。
+            
             if (tempFile == null) {
                 File tmp = new File(ctx.getCacheDir(),
                         "dlna-" + System.currentTimeMillis() + guessExt(source));
@@ -584,7 +584,7 @@ public final class DlnaCast {
             out.flush();
         }
 
-        /** 返回 [start, end, ok]；ok < 0 表示范围非法。 */
+                                             
         private static long[] parseRange(String header, long total) {
             if (header == null || total <= 0) return new long[]{0, Math.max(0, total - 1), 0};
             try {

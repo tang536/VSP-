@@ -27,7 +27,7 @@
                 </Grid>
                 <TextBlock Text="{Binding DownloadDir}" Classes="sub" Margin="2,8,0,0" />
 
-                <!-- 占用空间：缓存 + 已下载文件合计 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,18,0,0">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <Border Grid.Column="0" Width="44" Height="44" Background="{DynamicResource AccentSoft}"
@@ -45,7 +45,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 磁盘 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,10,0,0">
                     <StackPanel Spacing="12">
                         <Grid ColumnDefinitions="Auto,*,Auto">
@@ -61,7 +61,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 缓存 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,10,0,0">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <PathIcon Grid.Column="0" Data="{StaticResource IconImage}" Width="16" Height="16"
@@ -80,7 +80,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 下载文件 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,10,0,0">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <PathIcon Grid.Column="0" Data="{StaticResource IconDownload}" Width="16" Height="16"
@@ -98,7 +98,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 空间分布 / 回收站 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,10,0,0">
                     <StackPanel Spacing="10">
                         <TextBlock Text="空间分布" FontSize="14" />
@@ -120,7 +120,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- M3U 播放列表 -->
+                 
                 <Border Classes="card" Padding="18" Margin="0,10,0,0">
                     <StackPanel Spacing="8">
                         <TextBlock Text="M3U 播放列表" FontSize="14" />

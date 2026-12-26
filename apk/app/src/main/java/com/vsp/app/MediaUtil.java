@@ -19,17 +19,17 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * 音视频封装工具。
+ 
+           
 
- * 用系统自带的 MediaExtractor + MediaMuxer 做「无损封装」：
- * 把两条轨道原样搬进同一个 mp4，不解码也不重编码，
- * 等价于 ffmpeg 的 -c copy，但不用把几十 MB 的 ffmpeg 打进安装包。
- */
+                                              
+                             
+                                                 
+ 
 public final class MediaUtil {
 
-    // MediaCodec.BUFFER_FLAG_PARTIAL_FRAME 是 API 26 才公开，数值固定为 4，
-    // 这里用本地常量避免 minSdk 24 的 InlinedApi 警告。
+    
+    
     private static final int BUFFER_FLAG_PARTIAL_FRAME = 4;
 
     private MediaUtil() {
@@ -37,7 +37,7 @@ public final class MediaUtil {
 
     private static final int BUF_SIZE = 4 * 1024 * 1024;
 
-    /** 封装进度回调：percent 0-100，-1 表示时长未知（不定进度）；stage 为当前阶段说明。 */
+                                                          
     public interface ProgressListener {
         void onProgress(int percent, String stage);
     }
@@ -60,14 +60,14 @@ public final class MediaUtil {
         }
     }
 
-    /**
-     * 合并画面轨与音轨。
-     *
-     * @param videoPath 含画面（可能没有声音）的文件
-     * @param audioPath 含音轨的文件
-     * @param outPath   输出的 mp4
-     * @return 成功返回 true；轨道不兼容（例如 opus 装不进 mp4）时返回 false
-     */
+     
+                
+      
+                                      
+                              
+                               
+                                                        
+     
     public static boolean merge(String videoPath, String audioPath, String outPath) {
         MediaExtractor vEx = null, aEx = null;
         MediaMuxer muxer = null;
@@ -146,9 +146,9 @@ public final class MediaUtil {
         }
     }
 
-    /**
-     * 截取 [startUs, endUs] 片段：关键帧对齐，按时间戳偏移后重新封装，不重编码。
-     */
+     
+                                                     
+     
     public static boolean clip(Context ctx, String source, String outPath, long startUs, long endUs) {
         MediaExtractor ex = null;
         MediaMuxer muxer = null;
@@ -269,7 +269,7 @@ public final class MediaUtil {
             if ((flags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0)
                 codecFlags |= BUFFER_FLAG_PARTIAL_FRAME;
             long sampleTimeUs = ex.getSampleTime();
-            // mp4 要求画面第一帧是关键帧，否则部分播放器会黑屏
+            
             if (first && skipUntilKeyFrame && (codecFlags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
                 ex.advance();
                 continue;
@@ -300,13 +300,13 @@ public final class MediaUtil {
         }
     }
 
-    /**
-     * HLS AES-128-CBC 分片解密（无去填充，PKCS7 由 Python 侧统一处理）。
-     *
-     * Python 里 yt-dlp 的纯 Python AES 只有 ~65 KB/s，1.5MB 的分片要 20 多秒，
-     * 手机上是 60 秒看门狗的几倍，加密 HLS 会一直失败；交给系统 javax.crypto
-     * 走硬件加速后是毫秒级。
-     */
+     
+                                                       
+      
+                                                                  
+                                                     
+                  
+     
     public static byte[] aesCbcDecrypt(byte[] data, byte[] key, byte[] iv) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
@@ -321,13 +321,13 @@ public final class MediaUtil {
         }
     }
 
-    /**
-     * 无损转换为标准 MP4：把视频轨和音频轨原样重新封装（等价 ffmpeg -c copy，不重编码）。
-     * 适用于 HLS 下载得到的 .ts、.mkv、.flv、.mov 等容器；如果音频编码（如部分 Opus/Vorbis）
-     * 无法装进 MP4，会退化为只封装画面轨的无声 MP4。
-     *
-     * @return 1 = 音视频完整封装；2 = 仅画面（原音频编码不兼容）；0 = 失败
-     */
+     
+                                                          
+                                                                   
+                                  
+      
+                                                   
+     
     public static int convertToMp4(Context ctx, String source, String outPath) {
         return convertToMp4(ctx, source, outPath, null);
     }
@@ -445,11 +445,11 @@ public final class MediaUtil {
         }
     }
 
-    /**
-     * 提取音轨：把视频里的音频单独导出成 m4a（同样是 -c copy）。
-     *
-     * @param source 文件路径或 content:// Uri
-     */
+     
+                                          
+      
+                                         
+     
     public static boolean extractAudio(Context ctx, String source, String outPath) {
         MediaExtractor ex = null;
         MediaMuxer muxer = null;
@@ -508,7 +508,7 @@ public final class MediaUtil {
         }
     }
 
-    // ---------------- 去水印（逐帧解码 → 区域填充 → 重新编码） ----------------
+    
 
     public static final int WM_RIGHT_BOTTOM = 0;
     public static final int WM_LEFT_BOTTOM = 1;
@@ -516,19 +516,19 @@ public final class MediaUtil {
     public static final int WM_LEFT_TOP = 3;
     public static final int WM_BOTTOM_BAND = 4;
 
-    /**
-     * 去水印：把视频逐帧解码，用水印边缘附近的画面把水印区域填平，再重新编码成 H.264，
-     * 音频轨原样搬过去（-c copy）。不做 AI 修补，所以处理过程是可见的逐帧进度。
-     *
-     * @return 成功返回 1；没有视频轨、编解码器不支持或中途失败返回 0
-     */
+     
+                                                  
+                                                 
+      
+                                            
+     
     public static int removeWatermark(Context ctx, String source, String outPath,
                                       int region, ProgressListener listener) {
         WmTranscoder job = new WmTranscoder(ctx, source, outPath, region, listener);
         return job.run();
     }
 
-    /** 解码 / 编码都在这里，音频最后用 copyTrack 原样搬，避免二次压缩声音。 */
+                                                
     private static final class WmTranscoder {
         private static final long DEQ_TIMEOUT_US = 10000;
 
@@ -607,8 +607,8 @@ public final class MediaUtil {
                 } catch (Throwable ignored) {
                 }
 
-                // 模拟器/部分机型上的硬件解码器只认 Surface 输出，直接吃 ByteBuffer 会报 error_14，
-                // 这里统一走 ImageReader：解码器画到 Surface，我们再把 YUV 帧读出来。
+                
+                
                 reader = ImageReader.newInstance(width, height,
                         android.graphics.ImageFormat.YUV_420_888, 4);
                 decoder = createSoftwareDecoder(mime);
@@ -748,7 +748,7 @@ public final class MediaUtil {
                         }
                         if (eos) decDone = true;
                     } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        // 解码器可能报出实际宽高，编码器仍按源尺寸走，无需处理
+                        
                     }
                 }
 
@@ -779,7 +779,7 @@ public final class MediaUtil {
             try { encoder.releaseOutputBuffer(idx, false); } catch (Throwable ignored) { }
         }
 
-        /** 编码器有输出就取干净：写封装、记录 EOS，输入缓冲才不会一直排队等着。 */
+                                               
         private void drainEncoder() {
             while (true) {
                 int idx = encoder.dequeueOutputBuffer(info, encoderEos ? DEQ_TIMEOUT_US : 0);
@@ -807,7 +807,7 @@ public final class MediaUtil {
             encoderEos = true;
         }
 
-        /** 解码器每画好一帧就从 ImageReader 取出并送进编码器。 */
+                                           
         private void pumpDecodedFrames() {
             if (reader == null) return;
             while (true) {
@@ -825,7 +825,7 @@ public final class MediaUtil {
             }
         }
 
-        /** 把解码帧搬进编码器，并在编码器里把水印区域填平。 */
+                                   
         private void feedEncoder(Image src, long ptsUs) {
             int idx;
             while (true) {
@@ -849,7 +849,7 @@ public final class MediaUtil {
             encoder.queueInputBuffer(idx, 0, outW * outH * 3 / 2, ptsUs, 0);
         }
 
-        /** 逐平面拷贝，兼容 I420 / NV12 的 rowStride、pixelStride 差异。 */
+                                                           
         private static void copyImage(Image src, Image dst) {
             int planes = Math.min(src.getPlanes().length, dst.getPlanes().length);
             for (int p = 0; p < planes; p++) {
@@ -883,10 +883,10 @@ public final class MediaUtil {
             }
         }
 
-        /**
-         * 水印区域填充：用区域上方一行的亮度与左侧一列混出一块柔和过渡，
-         * 色度同样从上方复制，避免留下彩色色块。
-         */
+         
+                                          
+                              
+         
         private void eraseWatermark(Image img) {
             int w = img.getWidth();
             int h = img.getHeight();
@@ -959,7 +959,7 @@ public final class MediaUtil {
         }
     }
 
-    /** 优先挑软件解码器：模拟器的 goldfish 硬解和软件编码器同时开时会报 error_14。 */
+                                                      
     private static MediaCodec createSoftwareDecoder(String mime) throws java.io.IOException {
         try {
             MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
@@ -982,12 +982,12 @@ public final class MediaUtil {
         return MediaCodec.createDecoderByType(mime);
     }
 
-    /**
-     * 自动判断水印位置：抽几帧缩略图，比对角落/底边条与画面中心的帧间变化，
-     * 水印是贴死的，变化明显小于画面主体，就落在那一块。
-     *
-     * @return WM_* 常量；识别不出时返回 WM_RIGHT_BOTTOM
-     */
+     
+                                          
+                                
+      
+                                              
+     
     public static int detectWatermarkRegion(Context ctx, String source) {
         android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
         try {
@@ -1058,13 +1058,13 @@ public final class MediaUtil {
             }
             if (frames < 3) return WM_RIGHT_BOTTOM;
 
-            // 水印是贴死的像素：比较整段抽帧里的亮度波动，波动小的像素占比高的那块就是水印区
+            
             double[] staticRatios = new double[boxes.length];
             for (int b = 0; b < boxes.length; b++) {
                 staticRatios[b] = staticRatio(minLum, maxLum, w, boxes[b], 12);
             }
             double centerStatic = staticRatio(minLum, maxLum, w, center, 12);
-            // 整段几乎不动（纯色/静止镜头）时判断不可靠，按最常见的右下角处理
+            
             if (centerStatic > 0.6) return WM_RIGHT_BOTTOM;
 
             int best = 0;

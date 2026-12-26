@@ -98,7 +98,7 @@ class AndroidSecurityInvariantTests(unittest.TestCase):
         self.assertIn('MessageDigest.getInstance("SHA-256")', text)
         self.assertIn("verifyFileSha256", text)
         self.assertIn("SHA_MISMATCH_MSG", text)
-        # 下载完成后检查与安装前复查都必须存在
+
         self.assertGreaterEqual(text.count("isExpectedSha("), 2)
         self.assertIn("verifyFileSha256", text)
         main_activity = (JAVA_DIR / "MainActivity.java").read_text(encoding="utf-8")

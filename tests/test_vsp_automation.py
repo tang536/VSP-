@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APK_PY = ROOT / "apk" / "app" / "src" / "main" / "python"
 CLI = ROOT / "web" / "back" / "python" / "vsp_cli.py"
 sys.path.insert(0, str(APK_PY))
-import vsp  # noqa: E402
+import vsp
 
 
 def _b64(obj):
@@ -22,7 +22,7 @@ def _b64(obj):
 
 
 class CronAndTimezoneTests(unittest.TestCase):
-    # 2025-12-17 19:33:20 UTC -> 2025-12-18 03:33:20 Asia/Shanghai
+
     NOW_MS = 1766000000000
 
     def _utc(self, ms):
@@ -31,7 +31,7 @@ class CronAndTimezoneTests(unittest.TestCase):
     def test_cron_weekday_sunday_zero_and_seven_alias(self):
         monday, err = vsp._cron_next("0 0 * * 1", "America/New_York", self.NOW_MS)
         self.assertEqual(err, "")
-        # 2025-12-22 00:00 EST = 05:00 UTC
+
         self.assertEqual(self._utc(monday).isoformat(), "2025-12-22T05:00:00+00:00")
         sunday, err = vsp._cron_next("0 0 * * 0", "America/New_York", self.NOW_MS)
         self.assertEqual(err, "")
@@ -52,14 +52,14 @@ class CronAndTimezoneTests(unittest.TestCase):
         self.assertEqual(windows, shanghai)
 
     def test_cron_step_range_list_and_dom_dow(self):
-        # 每 15 分钟：下一分钟为 19:45 UTC
+
         n, err = vsp._cron_next("*/15 * * * *", "UTC", self.NOW_MS)
         self.assertEqual(err, "")
         self.assertEqual(self._utc(n).isoformat(), "2025-12-17T19:45:00+00:00")
         n, err = vsp._cron_next("30 8 * * 1-5", "Europe/London", self.NOW_MS)
         self.assertEqual(err, "")
         self.assertEqual(self._utc(n).isoformat(), "2025-12-18T08:30:00+00:00")
-        # 日与周同时指定时取并集（cron 语义）
+
         fields, err = vsp._cron_parse("0 0 1 * 1")
         self.assertEqual(err, "")
         self.assertFalse(fields[2].wildcard)
@@ -223,12 +223,12 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(updated["lastAdded"], 1)
         self.assertEqual(updated["nextRunAt"], now + 60 * 60000)
         self.assertEqual(updated["seenUrls"], ["https://example.com/video/1"])
-        # 下一轮未到期：仍返回待办 job，但不重复生成
+
         out2 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=now + 1000))
         self.assertEqual(len(out2["jobs"]), 1)
         self.assertEqual(out2["results"], [])
-        # 到期后再次运行：URL 已见过，跳过；nextRunAt 继续前进
+
         later = now + 60 * 60000
         out3 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=later))
@@ -254,7 +254,7 @@ class AutomationEngineTests(unittest.TestCase):
         updated = self._subs()[0]
         self.assertEqual(updated["seenUrls"], ["https://example.com/audio/1"])
         self.assertEqual(updated["nextRunAt"], now + 360 * 60000)
-        # 强制立即运行仍遵守 seenUrls 去重
+
         forced = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, force_sub_id=sub["id"], now_ms=now + 10))
         self.assertEqual(forced["jobs"], [])
@@ -282,7 +282,7 @@ class AutomationEngineTests(unittest.TestCase):
         out = json.loads(vsp.collect_due_jobs(
             active_json=[{"url": "https://www.youtube.com/watch?v=v3", "formatId": "best"}],
             default_dir=self.download_dir, now_ms=now, fetch_playlist=fake_fetch))
-        # 只取前 50 条，其中 v3 活跃被跳过 -> 49 个 job
+
         self.assertEqual(len(out["jobs"]), 49)
         self.assertEqual(out["results"][0]["added"], 49)
         self.assertEqual(out["results"][0]["skipped"], 1)
@@ -294,13 +294,13 @@ class AutomationEngineTests(unittest.TestCase):
         updated_sub = self._subs()[0]
         self.assertIn("https://www.youtube.com/watch?v=v3", updated_sub["seenUrls"])
         self.assertEqual(len(updated_sub["seenUrls"]), 50)
-        # 条目 title/source 搬运
+
         job0 = next(j for j in out["jobs"] if j["url"].endswith("v0"))
         self.assertEqual(job0["title"], "视频 0")
         self.assertEqual(job0["source"], "subscription")
         job1 = next(j for j in out["jobs"] if j["url"].endswith("v1"))
         self.assertEqual(job1["source"], "youtube")
-        # 第二轮：所有 50 条都 seen；但 pending jobs 仍返回
+
         out2 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, force_sub_id=sub["id"],
             now_ms=now + 1000, fetch_playlist=fake_fetch))
@@ -377,7 +377,7 @@ class AutomationEngineTests(unittest.TestCase):
         now = 70_000_000
         sched = json.loads(vsp.add_schedule({
             "url": "https://example.com/timed",
-            "runAt": now - 1000,  # 过去时间按 now 处理
+            "runAt": now - 1000,
             "nowMs": now,
         }))
         self.assertEqual(sched["runAt"], now)
@@ -394,12 +394,12 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(out["results"][0]["status"], "queued")
         queued = self._schedules()[0]
         self.assertEqual(queued["status"], "queued")
-        # 未 ack 前不会重复生成 job
+
         out2 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=now + 1000))
         self.assertEqual(len(out2["jobs"]), 1)
         self.assertEqual(out2["results"], [])
-        # ack 成功
+
         acked = json.loads(vsp.ack_job(job["jobId"], "engine-123", "done", ""))
         self.assertTrue(acked["acked"])
         self.assertEqual(self._jobs(), [])
@@ -458,7 +458,7 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertIn("下载目录不可用", stored["error"])
 
     def test_schedule_cron_reschedules_and_creates_new_jobs(self):
-        # 2025-12-17 19:33:20 UTC = 上海 2025-12-18 03:33:20
+
         now = 1766000000000
         sched = json.loads(vsp.add_schedule({
             "url": "https://example.com/daily",
@@ -466,7 +466,7 @@ class AutomationEngineTests(unittest.TestCase):
             "nowMs": now,
         }))
         self.assertEqual(sched["timezone"], "Asia/Shanghai")
-        # 下一次上海 04:00 = UTC 20:00 当日
+
         self.assertEqual(sched["runAt"], 1766001600000)
         out = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=sched["runAt"]))
@@ -476,13 +476,13 @@ class AutomationEngineTests(unittest.TestCase):
         stored = self._schedules()[0]
         self.assertEqual(stored["status"], "pending")
         self.assertEqual(stored["runAt"], 1766001600000 + 86400000)
-        # ack 不应改动已重排的重复任务
+
         json.loads(vsp.ack_job(job["jobId"], "t-1", "done", ""))
         stored = self._schedules()[0]
         self.assertEqual(stored["status"], "pending")
         self.assertEqual(stored["runAt"], 1766001600000 + 86400000)
         self.assertEqual(self._jobs(), [])
-        # 下一次到期再生成新 job
+
         out2 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=stored["runAt"]))
         self.assertEqual(len(out2["jobs"]), 1)
@@ -539,7 +539,7 @@ class AutomationEngineTests(unittest.TestCase):
         out = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=now))
         self.assertEqual(len(out["jobs"]), 50)
-        # 其余 10 条仍 pending，下轮处理
+
         remaining = [s for s in self._schedules() if s["status"] == "pending"]
         self.assertEqual(len(remaining), 10)
         self.assertEqual(len([s for s in self._schedules() if s["status"] == "queued"]), 50)
@@ -590,7 +590,7 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(self._schedules()[0]["status"], "pending")
         self.assertEqual(self._jobs(), [])
 
-        # 真正执行后才写入状态与历史，并标记为自动触发
+
         real = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=now))
         self.assertEqual(len(real["jobs"]), 2)
@@ -725,12 +725,12 @@ class AutomationEngineTests(unittest.TestCase):
         enq = json.loads(vsp.enqueue_jobs([chosen]))
         self.assertEqual(enq["added"], 1)
         self.assertEqual(enq["jobs"][0]["jobId"], chosen["jobId"])
-        # 重复入队按 url/format 去重
+
         again = json.loads(vsp.enqueue_jobs([chosen]))
         self.assertEqual(again["added"], 0)
         self.assertEqual(len(self._jobs()), 1)
 
-        # 失败的 job 记录到历史并在「仅重试失败」时重新入队
+
         sub = json.loads(vsp.upsert_subscription({
             "url": "https://www.youtube.com/playlist?list=PLfail",
             "title": "失败重试",
@@ -857,7 +857,7 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertFalse(restored["enabled"])
 
     def test_schedule_enabled_pause_resume_and_cron_recalc(self):
-        now = 1766000000000  # 2025-12-18 03:33:20 Asia/Shanghai
+        now = 1766000000000
         one_shot = json.loads(vsp.add_schedule({
             "url": "https://example.com/timed-pause",
             "runAt": now,
@@ -873,7 +873,7 @@ class AutomationEngineTests(unittest.TestCase):
         paused = json.loads(vsp.set_schedule_enabled(one_shot["id"], False, now))
         self.assertFalse(paused["enabled"])
         self.assertEqual(paused["status"], "pending")
-        # Paused schedule is skipped by due collection.
+
         out = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, now_ms=now))
         self.assertEqual(out["results"], [])
@@ -886,7 +886,7 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(len(out2["jobs"]), 1)
         self.assertEqual(out2["jobs"][0]["scheduleId"], one_shot["id"])
 
-        # Cron schedule: enabling recomputes the next run from the current time.
+
         cron = json.loads(vsp.add_schedule({
             "url": "https://example.com/cron-pause",
             "cron": "0 4 * * *",
@@ -895,7 +895,7 @@ class AutomationEngineTests(unittest.TestCase):
         }))
         original_run_at = cron["runAt"]
         vsp.set_schedule_enabled(cron["id"], False, now)
-        later = now + 2 * 86400000  # two days later, after original runAt
+        later = now + 2 * 86400000
         reenabled = json.loads(vsp.set_schedule_enabled(cron["id"], True, later))
         expected, err = vsp._cron_next("0 4 * * *", "Asia/Shanghai", later)
         self.assertEqual(err, "")
@@ -957,7 +957,7 @@ class AutomationCliTests(unittest.TestCase):
         self.assertEqual(sched["kind"], "audio")
         self.assertEqual(json.loads(self._run("schedules").stdout)[0]["id"], sched["id"])
 
-        # 到期 poll：订阅未到期，只有定时任务进入 job
+
         proc = self._run("poll", _b64([]), self.download_dir, "", str(now + 6000),
                          "", "")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -967,7 +967,7 @@ class AutomationCliTests(unittest.TestCase):
         self.assertEqual(job["formatId"], "audio:best")
         self.assertEqual(job["scheduleId"], sched["id"])
 
-        # 强制运行订阅立即产生 job
+
         proc = self._run("poll", _b64([]), self.download_dir, sub["id"], str(now + 7000),
                          "", "")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -977,7 +977,7 @@ class AutomationCliTests(unittest.TestCase):
         self.assertEqual(sub_job["url"], "https://example.com/cli")
         self.assertEqual(len(json.loads(self._run("jobs").stdout)), 2)
 
-        # job-ack 定时任务成功，订阅任务失败
+
         proc = self._run("job-ack", _b64({
             "jobId": job["jobId"], "taskId": "t-9", "status": "done",
         }))
@@ -995,7 +995,7 @@ class AutomationCliTests(unittest.TestCase):
         subs = json.loads(self._run("subs").stdout)
         self.assertEqual(subs[0]["lastStatus"], "ok")
 
-        # 删除
+
         proc = self._run("sub-remove", sub["id"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["removed"])

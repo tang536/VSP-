@@ -54,11 +54,11 @@ async function openVsp(rawUrl, rawText) {
   if (text && text !== url) params.set("text", text);
   if (!params.toString()) return;
   const token = String(local.token || "").trim();
-  // 令牌只放在 URL 片段里，不上传到服务器日志；前端读取后立即从地址栏清除。
+  
   let target = base + "?" + params.toString();
   if (token) target += "#token=" + encodeURIComponent(token);
 
-  // 已经打开过 VSP Web 标签页时复用并更新地址，避免每次新开一堆标签页。
+  
   try {
     const tabs = await chrome.tabs.query({});
     const existing = tabs.find((tab) => tab.id != null && String(tab.url || "").startsWith(base));
@@ -70,7 +70,7 @@ async function openVsp(rawUrl, rawText) {
       return;
     }
   } catch (_) {
-    // 查询失败时回退到新开标签页
+    
   }
   await chrome.tabs.create({ url: target });
 }

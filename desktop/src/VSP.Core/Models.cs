@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
-/// <summary>One downloadable entry returned by vsp.parse().</summary>
+
 public sealed class MediaFormat
 {
     public string FormatId { get; set; } = "";
@@ -53,7 +53,7 @@ public sealed class ChapterInfo
         : MediaUtil.FormatDuration(Math.Max(0, Start));
 }
 
-/// <summary>片段起止时间输入解析：支持纯秒数或 mm:ss / hh:mm:ss。</summary>
+
 public static class ClipTime
 {
     public static bool TryParseOptional(string? text, out double? seconds, out string error)
@@ -127,7 +127,7 @@ public sealed class ParseResult
     public List<MediaFormat> Audios { get; } = [];
     public List<MediaFormat> Images { get; } = [];
     public bool IsEmpty => Videos.Count == 0 && Audios.Count == 0 && Images.Count == 0;
-    /// <summary>合集 / 多 P 视频：解析只展示第一条，下载按钮可以展开全部。</summary>
+    
     public bool HasPlaylist => Math.Max(PlaylistCount, PageCount) > 1;
     public bool CanFetchSubtitles =>
         Source.Equals("bilibili", StringComparison.OrdinalIgnoreCase) || SubtitleCount > 0;

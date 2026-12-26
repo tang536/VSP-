@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apk" / "app" / "src" / "main" / "python"))
-import vsp  # noqa: E402
+import vsp
 
 PAYLOAD = b"0" * 5000
 
@@ -312,7 +312,7 @@ class DownloadReliabilityTests(unittest.TestCase):
         self.assertEqual(req.get("If-Range"), '"v1"')
         self.assertFalse(os.path.exists(vsp._part_meta_path(dest)))
 
-        # 源站文件已变化：If-Range 不匹配，服务器回 200 全量，应从头覆盖
+
         new_payload = b"ABCDEFGH" * 800
         self.server.payload = new_payload
         self.server.etag = '"v2"'
@@ -357,7 +357,7 @@ class DownloadReliabilityTests(unittest.TestCase):
                           if h.get("Range", "").startswith("bytes=1234-")]
             self.assertTrue(range_reqs)
             self.assertEqual(range_reqs[0].get("If-Range"), '"multi-v1"')
-            # 全新下载（无历史分段）也能完成并清理临时文件
+
             dest2 = os.path.join(self.base, "multi2.bin")
             self.assertTrue(vsp._http_stream_multi(self.url, dest2, 77778))
             with open(dest2, "rb") as f:
@@ -447,7 +447,7 @@ class DownloadReliabilityTests(unittest.TestCase):
                     self.assertEqual(vsp.tasks[904]["validationStatus"], "accepted")
                     self.assertIn("人工确认", vsp.tasks[904]["validationNote"])
                 out = json.loads(vsp.retry_failed_tasks())
-                self.assertEqual(out["retried"], 1)  # 仅 902，不含已确认 904 / 已取消 903
+                self.assertEqual(out["retried"], 1)
                 self.assertIn(902, [c[0] for c in calls])
                 self.assertNotIn(903, [c[0] for c in calls])
             finally:
@@ -592,7 +592,7 @@ class QueueEnhancementTests(unittest.TestCase):
         self.assertEqual(saved["concurrency"], vsp._QUEUE_CONCURRENCY_MAX)
         self.assertFalse(saved["autoResume"])
 
-        # 部分更新沿用已保存的其它字段；限速同步到 yt-dlp 选项
+
         out2 = json.loads(vsp.set_queue_settings(json.dumps({
             "concurrency": 3, "speedLimitKbps": 512,
         })))
@@ -615,7 +615,7 @@ class QueueEnhancementTests(unittest.TestCase):
         self.assertEqual(out4["concurrency"], vsp._QUEUE_CONCURRENCY_MIN)
         self.assertEqual(out4["speedLimitKbps"], vsp._QUEUE_SPEED_LIMIT_MAX_KBPS)
 
-        # 损坏配置文件回退默认值
+
         with open(qpath, "w", encoding="utf-8") as f:
             f.write("{not-json")
         vsp._sync_queue_settings(True)
@@ -649,24 +649,24 @@ class QueueEnhancementTests(unittest.TestCase):
             self.assertTrue(self._wait_until(
                 lambda l=lease: (lambda: self._wait_contains(l))()), 5.0)
 
-        # 空位只有一个：高优先级先拿，其它继续等
+
         vsp._release_download_slot(occupant)
         self.assertTrue(self._wait_until(
             lambda: self._queue_snapshot()[0] == {14}, 5.0))
         self.assertTrue(acquired.get(14))
 
-        # 提高并发后立即唤醒下一个等待者（普通优先级中先入队的 12）
+
         vsp.set_queue_settings(json.dumps({"concurrency": 2}))
         self.assertTrue(self._wait_until(
             lambda: self._queue_snapshot()[0] == {14, 12}, 5.0))
         self.assertTrue(acquired.get(12))
 
-        # 释放高优先级 -> 下一个普通优先级 13 先于低优先级 11
+
         vsp._release_download_slot(leases[14])
         self.assertTrue(self._wait_until(
             lambda: 13 in self._queue_snapshot()[0], 5.0))
         self.assertTrue(acquired.get(13))
-        # 释放普通任务 12 -> 低优先级 11 才能拿到空位
+
         vsp._release_download_slot(leases[12])
         self.assertTrue(self._wait_until(
             lambda: 11 in self._queue_snapshot()[0], 5.0))
@@ -697,7 +697,7 @@ class QueueEnhancementTests(unittest.TestCase):
         self.assertEqual(vsp.tasks[31]["priority"], -1)
         vsp.set_task_priority(31, "bad")
         self.assertEqual(vsp.tasks[31]["priority"], 0)
-        # 不存在的任务安全返回
+
         self.assertEqual(vsp.set_task_priority(99999, 1), "ok")
 
     def test_restore_legacy_tasks_and_startup_resume(self):
@@ -754,7 +754,7 @@ class QueueEnhancementTests(unittest.TestCase):
 
         with mock.patch.object(vsp, "retry_task", fake_retry), \
                 mock.patch.object(vsp, "_record_worker", fake_record):
-            # 关闭自动恢复时不启动任何任务，保留可手动重试的失败态
+
             vsp.set_queue_settings(json.dumps({"autoResume": False}))
             off = json.loads(vsp.resume_interrupted_tasks())
             self.assertEqual(off["resumed"], 0)
@@ -772,7 +772,7 @@ class QueueEnhancementTests(unittest.TestCase):
             self.assertEqual(vsp.tasks[1]["status"], "running")
             self.assertEqual(vsp.tasks[2]["status"], "running")
 
-            # force=True 无视开关（先模拟再次中断）
+
             vsp.set_queue_settings(json.dumps({"autoResume": False}))
             with vsp.task_lock:
                 vsp.tasks[1].update(status="error",
@@ -831,7 +831,7 @@ class QueueEnhancementTests(unittest.TestCase):
             self.assertEqual(vsp.tasks[42]["_networkRetries"], 1)
             self.assertEqual(vsp.tasks[43]["status"], "error")
 
-            # 再次失败后第二次网络恢复仍可重试，第三次达到上限不再重试
+
             for tid in (41, 42):
                 vsp.tasks[tid].update(status="error",
                                       error="网络长时间无响应，请重试")

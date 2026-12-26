@@ -34,7 +34,7 @@ document.getElementById("save").addEventListener("click", async () => {
     baseUrl: (baseEl.value || DEFAULTS.baseUrl).trim(),
     port
   });
-  // 令牌只存本机，不随浏览器账号同步到其它设备。
+  
   await chrome.storage.local.set({ token });
   portEl.value = port;
   statusEl.textContent = "已保存";

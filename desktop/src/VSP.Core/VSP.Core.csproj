@@ -5,25 +5,25 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <!-- DXGI 映射内存到普通 Bitmap 的整屏拷贝用 Buffer.MemoryCopy -->
+     
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 局域网远程控制需要截屏；桌面端仅 Windows x64 发布 -->
+     
     <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
-    <!-- 远控 60fps：DXGI Desktop Duplication 直接从 GPU 取帧，绕开 GDI 截屏的几十毫秒开销 -->
+     
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.2" />
     <PackageReference Include="Vortice.DXGI" Version="3.8.2" />
-    <!-- 远控 H.264：Windows 自带解码器 MFT，低延迟直接解 Annex-B，不走 LibVLC 的缓存管线。 -->
+     
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.2" />
-    <!-- 远程音频：WASAPI loopback 采集 + Opus 低延迟编码 -->
+     
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Concentus" Version="2.2.3" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 版本号单一来源：仓库根目录 version.json，运行时嵌入读取，不再写死在 C# 里 -->
+     
     <EmbeddedResource Include="..\..\..\version.json" LogicalName="VSP.Version.json" />
   </ItemGroup>
 

@@ -1,9 +1,9 @@
 namespace VSP.Core;
 
-/// <summary>
-/// Mirrors vsp.py::_SITE_REFERERS. Only User-Agent and Referer are sent to CDNs;
-/// Origin / text/html Accept make several video CDNs return 403 or an HTML page.
-/// </summary>
+
+
+
+
 public static class RefererPolicy
 {
     private static readonly (string Host, string Referer)[] Rules =

@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 下载中任务：左侧淡紫圆角方形占位（文件夹图标 + 数量），右侧正在缓存 / 文件名 / 细进度条 / 状态 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:background="?android:attr/selectableItemBackground"
-    android:paddingStart="16dp"
+        android:paddingStart="16dp"
     android:paddingEnd="16dp"
     android:paddingTop="10dp"
     android:paddingBottom="10dp">

@@ -9,7 +9,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.annotation.NonNull;
 
-/** 局域网远控的被控端：用无障碍手势注入点击 / 滑动 / 系统按键 / 文字。 */
+                                         
 @SuppressWarnings({"AccessibilityServiceUsage", "AccessibilityServiceApiUsage"})
 @android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanAccessibilityService extends AccessibilityService {
@@ -49,13 +49,13 @@ public final class LanAccessibilityService extends AccessibilityService {
         return performGlobalAction(action);
     }
 
-    /** 当前焦点是否是可编辑输入框；主控端据此自动弹出输入法。 */
+                                  
     public boolean hasEditableFocus() {
         AccessibilityNodeInfo node = focusedInput();
         return node != null && node.isEditable();
     }
 
-    /** 把文字追加到当前焦点输入框；没有焦点输入框时返回 false。 */
+                                      
     public boolean typeText(String text) {
         if (text == null || text.isEmpty()) return true;
         AccessibilityNodeInfo node = focusedInput();
@@ -78,7 +78,7 @@ public final class LanAccessibilityService extends AccessibilityService {
             CharSequence old = node.getText();
             String s = old == null ? "" : old.toString();
             if (s.isEmpty()) return true;
-            // 代理对（emoji）要一次删两个 char，否则会留下半个字符。
+            
             int cut = Character.isLowSurrogate(s.charAt(s.length() - 1)) && s.length() > 1
                     ? s.length() - 2 : s.length() - 1;
             Bundle args = new Bundle();
@@ -94,7 +94,7 @@ public final class LanAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo node = focusedInput();
         if (node == null) return false;
         try {
-            // AccessibilityNodeInfo.ACTION_IME_ENTER（API 30），编译 SDK 较低时用常量值。
+            
             return node.performAction(0x01000000);
         } catch (Throwable ignored) {
             return false;

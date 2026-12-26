@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """Remove older release entries after a new version has been published.
 
 Only release entries whose tag matches one of the configured platform tag

@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 内置浏览器独立页面：地址栏 + WebView 容器 + 可拖动悬浮资源窗 + 底部导航。
-     悬浮窗在嗅探到资源时自动弹出，可拖动、可收成小圆钮、可关闭删除。
-     底部导航：上一级 / 下一级（可返回时才显示）、窗口列表、主页。 -->
+ 
+
+
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:tag="bg">
 
-    <!-- 地址栏自带返回按钮，可直接回到全能工具箱；系统返回键行为保持一致 -->
+     
 
-    <!-- 播放器：浏览器里打开视频时挂到这里 -->
+     
     <FrameLayout
         android:id="@+id/player_slot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
-    <!-- 地址栏：仅接受 http(s)，左侧是回到工具箱的入口，中间圆角地址框，右侧圆形搜索按钮 -->
+     
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -103,13 +103,13 @@
         </FrameLayout>
     </LinearLayout>
 
-    <!-- 网页区 + 悬浮资源窗 -->
+     
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- 多窗口宿主：每个窗口一个独立 WebView，由代码动态挂进来 -->
+         
         <FrameLayout
             android:id="@+id/browser_view_host"
             android:layout_width="match_parent"
@@ -125,7 +125,7 @@
             android:visibility="gone"
             style="?android:attr/progressBarStyleHorizontal" />
 
-        <!-- 可拖动资源浮窗：嗅探到资源自动弹出 -->
+         
         <LinearLayout
             android:id="@+id/browser_res_float"
             android:layout_width="292dp"
@@ -212,7 +212,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- 收起后的小圆钮：点一下重新展开浮窗 -->
+         
         <TextView
             android:id="@+id/browser_res_fab"
             android:layout_width="wrap_content"
@@ -235,7 +235,7 @@
             android:text="资源 0" />
     </FrameLayout>
 
-    <!-- 浏览器底部导航：上一级 / 下一级 / 窗口 / 主页 -->
+     
     <LinearLayout
         android:id="@+id/browser_nav"
         android:layout_width="match_parent"

@@ -4,7 +4,7 @@
              xmlns:core="clr-namespace:VSP.Core;assembly=VSP.Core"
              x:Class="VSP.Desktop.Views.PlayerControls"
              x:DataType="vm:PreviewViewModel">
-    <!-- 视频/音频共用控制层：上排进度（当前时间 / 进度条 / 总时长），下排播放与右侧功能 -->
+     
     <StackPanel>
         <TextBlock Text="{Binding Error}" IsVisible="{Binding ShowBarError}"
                    Foreground="#FFB4B4" FontSize="12" TextWrapping="Wrap"
@@ -68,7 +68,7 @@
             </Button>
         </Grid>
 
-        <!-- 队列 / 定时 / 字幕样式：放第三排，避免窄窗口把主控制条挤爆 -->
+         
         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0" VerticalAlignment="Center">
             <Button Classes="player" Height="30" FontSize="11"
                     Content="{Binding QueueModeText}" Command="{Binding ToggleQueueModeCommand}"

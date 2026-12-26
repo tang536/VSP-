@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 全 app 唯一的观看层，对齐系统相册 / 系统播放器：
-     纯黑底、细线白图标；顶部返回 + 文件名；底部横向进度条 + 控制行。
-     视频直接进完整播放器，不再保留「竖屏预览 + 全屏播放」那一行。
-     顶部 / 底部的安全区内边距由 Java 按系统栏与刘海动态叠加，避免压到状态栏时间。 -->
+ 
+
+
+
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/player_panel"
     android:layout_width="match_parent"
@@ -23,8 +23,8 @@
             android:layout_height="match_parent"
             android:layout_gravity="center" />
 
-        <!-- 网络视频统一走 ExoPlayer（HLS / DASH / FLV / MKV / 分离音轨都能处理），
-             本地文件仍用上面的 VideoView，互不影响。控制器由 App 自己画。 -->
+         
+
         <androidx.media3.ui.PlayerView
             android:id="@+id/player_exo"
             android:layout_width="match_parent"
@@ -84,7 +84,7 @@
             android:visibility="gone"
             android:contentDescription="图片查看" />
 
-        <!-- 视频 / 音频手势层：盖在播放器上，避免 PlayerView / SurfaceView 吞掉上下滑 -->
+         
         <View
             android:id="@+id/player_touch_layer"
             android:layout_width="match_parent"
@@ -94,7 +94,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- 字幕层：自己解析时间轴后叠在画面上，本地 VideoView / 网络 ExoPlayer 通用 -->
+     
     <TextView
         android:id="@+id/player_subtitle_text"
         android:layout_width="wrap_content"
@@ -121,7 +121,7 @@
         android:ellipsize="end"
         android:visibility="gone" />
 
-    <!-- 手势提示：亮度 / 音量 / 快进快退时短暂出现 -->
+     
     <TextView
         android:id="@+id/player_gesture_hint"
         android:layout_width="wrap_content"
@@ -139,8 +139,8 @@
         android:clickable="false"
         android:focusable="false" />
 
-    <!-- 视频预览态：画面照常播放，下方给一行「时长 · 分辨率」和一个全屏播放按钮。
-         全屏播放、或点画面唤出控制条时这一行自动让位。 -->
+     
+
     <LinearLayout
         android:id="@+id/player_inline_bar"
         android:layout_width="wrap_content"
@@ -179,15 +179,15 @@
             android:background="@drawable/btn_pill" />
     </LinearLayout>
 
-    <!-- 视频 / 音频控制层：无背景条，直接叠在画面上（系统播放器风格） -->
+     
     <FrameLayout
         android:id="@+id/player_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone">
 
-        <!-- 音量浮层：点音量图标才出现。竖直排列（和系统媒体音量一致），
-             旋转 -90 的 SeekBar 外面套一个固定大小的框，保证视觉尺寸稳定。 -->
+         
+
         <LinearLayout
             android:id="@+id/player_volume_pop"
             android:layout_width="52dp"
@@ -243,7 +243,7 @@
             android:background="@drawable/player_scrim_bottom"
             android:paddingTop="18dp">
 
-            <!-- 底部悬浮控制台：进度 + 控制行 -->
+             
             <LinearLayout
                 android:id="@+id/player_deck"
                 android:layout_width="match_parent"
@@ -258,7 +258,7 @@
                 android:paddingBottom="8dp"
                 android:elevation="6dp">
 
-                <!-- B 版式：当前时间贴左角、总时长贴右角，中间整条通栏进度线（红点滑块） -->
+                 
                 <LinearLayout
                     android:id="@+id/player_seek_wrap"
                     android:layout_width="match_parent"
@@ -310,7 +310,7 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- 控制行：左播放/下一集，右下角功能图标 + 文字入口 -->
+                 
                 <LinearLayout
                     android:id="@+id/player_ctrl_row"
                     android:layout_width="match_parent"
@@ -333,7 +333,7 @@
                         android:background="@drawable/player_deck_bg"
                         android:contentDescription="播放或暂停" />
 
-                    <!-- 下一集 / 队列下一个 -->
+                     
                     <ImageButton
                         android:id="@+id/player_next"
                         android:layout_width="46dp"
@@ -345,12 +345,12 @@
                         android:background="@android:color/transparent"
                         android:contentDescription="下一集" />
 
-                    <!-- 音量：只显示图标，点一下在图标上方展开竖排滑杆 -->
-                    <!-- 画中画：把正在播放的视频缩成系统小窗 -->
-                    <!-- 横竖屏切换：点一下在横屏播放 / 竖屏播放之间切换 -->
+                     
+                     
+                     
 
 
-                    <!-- 章节：仅当页面提供章节信息时出现，点选后跳转 -->
+                     
                     <TextView
                         android:id="@+id/player_chapters"
                         android:layout_width="wrap_content"
@@ -367,7 +367,7 @@
                         android:visibility="gone" />
 
 
-                    <!-- 音轨：仅当检测到多条音轨时出现 -->
+                     
                     <TextView
                         android:id="@+id/player_audio_track"
                         android:layout_width="wrap_content"
@@ -383,7 +383,7 @@
                         android:paddingEnd="12dp"
                         android:visibility="gone" />
 
-                    <!-- 字幕：自动匹配同目录字幕，也可以手动选文件 -->
+                     
                     <ImageView
                         android:id="@+id/player_subtitle"
                         android:layout_width="0dp"
@@ -396,7 +396,7 @@
                         android:contentDescription="字幕"
                         android:visibility="gone" />
 
-                    <!-- 右侧功能簇：横屏时整排贴右角；竖屏放不下时可横向滑动，功能一个都不少 -->
+                     
                     <HorizontalScrollView
                         android:id="@+id/player_ctrl_scroll"
                         android:layout_width="0dp"
@@ -414,7 +414,7 @@
                             android:gravity="end|center_vertical"
                             android:paddingStart="6dp">
 
-                            <!-- 右下角功能图标：音量 / 画中画 -->
+                             
                             <ImageView
                                 android:id="@+id/player_volume_icon"
                                 android:layout_width="42dp"
@@ -438,7 +438,7 @@
                                 android:background="@android:color/transparent"
                                 android:contentDescription="画中画" />
 
-                            <!-- 片段：任意区间裁剪 / 按章节拆分（本地直接导出，网络走下载队列） -->
+                             
                             <TextView
                                 android:id="@+id/player_clip"
                                 android:layout_width="wrap_content"
@@ -469,7 +469,7 @@
                                 android:paddingStart="10dp"
                                 android:paddingEnd="14dp" />
 
-                            <!-- 下载：仅网络来源（解析预览 / 浏览器打开）显示，点了直接加入下载队列 -->
+                             
                             <ImageView
                                 android:id="@+id/player_download"
                                 android:layout_width="40dp"
@@ -482,7 +482,7 @@
                                 android:contentDescription="下载"
                                 android:visibility="gone" />
 
-                            <!-- 右端文字按钮：字幕 -->
+                             
                             <TextView
                                 android:id="@+id/player_subtitle_entry"
                                 android:layout_width="wrap_content"
@@ -496,7 +496,7 @@
                                 android:paddingStart="12dp"
                                 android:paddingEnd="12dp" />
 
-                            <!-- 横竖屏切换固定压在最右端 -->
+                             
                             <ImageView
                                 android:id="@+id/player_orient"
                                 android:layout_width="42dp"
@@ -516,7 +516,7 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 左侧锁定键：锁定后画面不再响应点击，只有这颗锁能解 -->
+     
     <ImageView
         android:id="@+id/player_lock"
         android:layout_width="46dp"
@@ -531,7 +531,7 @@
         android:alpha="0.85"
         android:visibility="gone"
         android:contentDescription="锁定屏幕" />
-    <!-- 顶部：圆形返回 + 单行标题 + 圆形队列 / 睡眠定时 -->
+     
     <LinearLayout
         android:id="@+id/player_header"
         android:layout_width="match_parent"
@@ -578,7 +578,7 @@
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- 播放队列：上一条 / 下一条、顺序 / 列表循环 / 单集循环 -->
+         
         <ImageButton
             android:id="@+id/player_queue"
             android:layout_width="46dp"
@@ -591,7 +591,7 @@
             android:background="@drawable/btn_pill"
             android:contentDescription="播放队列" />
 
-        <!-- 睡眠定时：自定义分钟数或播完当前停止 -->
+         
         <ImageButton
             android:id="@+id/player_sleep"
             android:layout_width="46dp"
@@ -604,7 +604,7 @@
             android:background="@drawable/btn_pill"
             android:contentDescription="睡眠定时" />
 
-        <!-- 更多：书签、A-B 重复、投屏等（长按画面改为二倍速快进） -->
+         
         <ImageButton
             android:id="@+id/player_more"
             android:layout_width="46dp"
@@ -619,7 +619,7 @@
 
     </LinearLayout>
 
-    <!-- A-B 重复区间提示，点击可修改或关闭 -->
+     
     <TextView
         android:id="@+id/player_ab_badge"
         android:layout_width="wrap_content"
@@ -635,7 +635,7 @@
         android:textSize="11sp"
         android:visibility="gone" />
 
-    <!-- 保留字段供信息弹窗使用，不再在右上角展示文件类型 -->
+     
     <TextView
         android:id="@+id/player_kind"
         android:layout_width="0dp"
@@ -647,7 +647,7 @@
         android:layout_height="0dp"
         android:visibility="gone" />
 
-    <!-- 图片模式：底部缩略图条 + 操作行（对照系统相册看图界面） -->
+     
     <LinearLayout
         android:id="@+id/player_img_bar"
         android:layout_width="match_parent"
@@ -674,7 +674,7 @@
                 android:gravity="center_vertical" />
         </HorizontalScrollView>
 
-        <!-- 头像观看时整行隐藏，更换 / 恢复默认改由长按头像触发 -->
+         
         <LinearLayout
             android:id="@+id/player_img_actions"
             android:layout_width="match_parent"

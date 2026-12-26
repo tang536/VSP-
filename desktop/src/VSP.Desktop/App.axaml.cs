@@ -22,8 +22,8 @@ public partial class App : Application
     private static bool _exitRequested;
     internal static bool IsTrayHidden { get; private set; }
 
-    // 桌面端增强：剪贴板链接监听 + 全局热键。都只在主窗创建后启动，
-    // 关闭对应开关立即停止，不需要重启。
+    
+    
     private static MainWindow? _mainWindow;
     private static MainViewModel? _mainViewModel;
     private static DispatcherTimer? _clipboardTimer;
@@ -35,7 +35,7 @@ public partial class App : Application
     private static volatile bool _mediaKeysActive;
     private static uint _hotkeyThreadId;
     private static ManualResetEventSlim? _hotkeyReady;
-    private const int HotkeyId = 0x5653; // "VS"
+    private const int HotkeyId = 0x5653; 
     private const int MediaPlayPauseId = 0x5654;
     private const int MediaNextId = 0x5655;
     private const int MediaPrevId = 0x5656;
@@ -77,7 +77,7 @@ public partial class App : Application
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
-    /// <summary>窗口收进托盘时，接收通知至少能通过托盘提示文本让用户看见。</summary>
+    
     public static void SetTrayHint(string message)
     {
         if (_tray is not null)
@@ -89,18 +89,18 @@ public partial class App : Application
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
-    /// <summary>换图标时同步通知区图标，托盘菜单不用重开。</summary>
+    
     public static void RefreshTrayIcon(WindowIcon? icon)
     {
         if (_tray is null || icon is null) return;
         try { _tray.Icon = icon; } catch { }
     }
 
-    /// <summary>
-    /// 旧版引擎在没有私有目录时把 vsp_tasks.json / vsp_control.json 写进了下载目录，
-    /// 用户会以为是自己下载的文件。任务快照搬到 APPDATA 继续用（保留未完成队列），
-    /// 控制文件是一次性的暂停标记，直接删掉。
-    /// </summary>
+    
+    
+    
+    
+    
     private static void CleanupLegacyEngineFiles(string? downloadDir)
     {
         if (string.IsNullOrWhiteSpace(downloadDir) || !Directory.Exists(downloadDir)) return;
@@ -143,12 +143,12 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // 上一轮换图标留下的 exe 备份，启动成功后可以删。
+            
             IconTheme.CleanupAfterSwap();
             try { IconTheme.Build(Services.Settings.AppIconTheme, Services.Settings.AppIconCustomPath); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine("icon build failed: " + ex.Message); }
 
-            // 之后新开的弹窗（更新说明 / 站点规则 / 重复文件…）自动继承应用图标。
+            
             Window.WindowOpenedEvent.AddClassHandler<Window>((w, _) =>
             {
                 try { if (IconTheme.CurrentIcon is not null) w.Icon = IconTheme.CurrentIcon; } catch { }
@@ -168,7 +168,7 @@ public partial class App : Application
             SetupTray(desktop, window);
             SetupIntegration(window, vm);
             try { Services.Automation.Start(); } catch { }
-            // 冷启动进场动画：先显示 Splash，播完后再显示主窗口。
+            
             var splash = new SplashWindow();
             splash.Show();
             _ = ShowMainWindowAsync(desktop, splash, window);
@@ -176,9 +176,9 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>
-    /// 点关闭只把窗口收进托盘：后台下载 / 局域网服务继续运行，托盘菜单可以重新打开或退出。
-    /// </summary>
+    
+    
+    
     private static void SetupTray(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window)
     {
         window.Closing += (_, e) =>
@@ -232,7 +232,7 @@ public partial class App : Application
 
         var tray = new TrayIcon { Menu = menu, ToolTipText = "全能工具箱" };
         tray.Clicked += (_, _) => RestoreFromTray(window);
-        // 先设图标再设 IsVisible，顺序反了 Windows 上有机会注册出无图标的空白托盘项。
+        
         try
         {
             if (IconTheme.CurrentIcon is not null)
@@ -250,8 +250,8 @@ public partial class App : Application
             System.Diagnostics.Debug.WriteLine("tray icon failed: " + ex.Message);
         }
 
-        // Avalonia 12 的托盘图标只有挂到 Application.Icons 上才会创建平台实现；
-        // 单独 new TrayIcon + IsVisible=true 只是改了一个属性，不会在通知区注册任何图标。
+        
+        
         _tray = tray;
         _trayIcons = new TrayIcons { tray };
         TrayIcon.SetIcons(Current!, _trayIcons);
@@ -265,7 +265,7 @@ public partial class App : Application
         };
     }
 
-    /// <summary>主窗就绪后挂上剪贴板监听和全局热键；两者都由设置页即时开关。</summary>
+    
     private static void SetupIntegration(MainWindow window, MainViewModel vm)
     {
         _mainWindow = window;
@@ -310,7 +310,7 @@ public partial class App : Application
             var clipboard = TopLevel.GetTopLevel(_mainWindow)?.Clipboard;
             if (clipboard is null) return;
             var text = (await clipboard.TryGetTextAsync())?.Trim() ?? "";
-            // 启动后的第一次读取只作为基线，不把旧剪贴板内容硬塞给用户。
+            
             if (!_clipboardSeeded)
             {
                 _clipboardSeeded = true;
@@ -320,14 +320,14 @@ public partial class App : Application
             if (text.Length == 0 || string.Equals(text, _lastClipboardText, StringComparison.Ordinal))
                 return;
             _lastClipboardText = text;
-            // 智能剪贴板：不再要求整段文本只能是纯链接；论坛/分享文案里带的第一条 http(s) 链接也能识别。
+            
             var link = UrlExtractor.FirstHttpUrl(text);
             if (link.Length == 0) return;
             _mainViewModel?.ApplyClipboardLink(link);
         }
         catch
         {
-            // 剪贴板被其他程序占用时忽略这一轮，下一轮继续。
+            
         }
         finally
         {
@@ -342,7 +342,7 @@ public partial class App : Application
         RestartHotkeyThread();
     }
 
-    /// <summary>预览打开期间注册系统媒体键；关闭预览后立即注销，不抢占其他播放器。</summary>
+    
     internal static void SetMediaKeysActive(bool active)
     {
         if (_mediaKeysActive == active) return;
@@ -387,7 +387,7 @@ public partial class App : Application
             _hotkeyThreadId = 0;
             return;
         }
-        // 注册到线程消息队列，不依赖窗口句柄；托盘隐藏时热键仍然有效。
+        
         bool globalRegistered = _globalHotkeyEnabled &&
             RegisterHotKey(IntPtr.Zero, HotkeyId, MOD_CONTROL | MOD_ALT, VK_V);
         bool playRegistered = _mediaKeysActive &&
@@ -465,19 +465,19 @@ public partial class App : Application
     {
         await splash.PlayAsync();
         window.Show();
-        try { splash.Close(); } catch { /* 进场窗关闭失败不影响主窗 */ }
-        // 冷启动带参数（vsp:// 协议、文件关联、右键「用 VSP 解析」）时直接交给主流程。
+        try { splash.Close(); } catch {                }
+        
         var startupArgs = desktop.Args ?? [];
         if (startupArgs.Length > 0 && window.DataContext is MainViewModel startupVm)
         {
-            try { startupVm.HandleCommandLine(startupArgs); } catch { /* 参数解析失败不阻塞启动 */ }
+            try { startupVm.HandleCommandLine(startupArgs); } catch {               }
         }
     }
 
-    /// <summary>
-    /// Web 端用 CSS 变量切换主题；桌面端用同名调色板替换 DynamicResource。
-    /// 两套颜色值取自 Web/front/src/App.css 与 Android res/values。
-    /// </summary>
+    
+    
+    
+    
     public static void ApplyTheme(string theme)
     {
         var dark = string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase);
@@ -529,7 +529,7 @@ public partial class App : Application
             Add("PlayerBar", "#E6192231");
         }
 
-        // 主题色（琥珀黄 / 樱花粉）与深浅色独立组合。
+        
         if (string.Equals(Services?.Settings.AccentTheme, "pink", StringComparison.OrdinalIgnoreCase))
         {
             if (dark)
@@ -554,10 +554,10 @@ public partial class App : Application
             }
         }
 
-        // 只覆盖调色板键，保留 XAML 里定义的图标几何等静态资源。
+        
         var res = Current!.Resources;
         foreach (var (key, hex) in palette) res[key] = B(hex);
-        // 品牌色保持纯黄平涂，不再使用蓝紫渐变。
+        
         res["AccentGradient"] = B((string)palette["Accent"]);
         Current.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
     }

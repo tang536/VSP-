@@ -3,10 +3,10 @@ package com.vsp.app;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 本地视频批量 AI 任务的纯状态队列（不依赖 Android / Python，便于 JVM 单元测试）。
- * 实际 AI 调用与文件读写由界面层按 nextQueued() 逐个驱动。
- */
+ 
+                                                        
+                                        
+ 
 public class AiBatchQueue {
 
     public static final String STATUS_QUEUED = "queued";
@@ -89,7 +89,7 @@ public class AiBatchQueue {
         return jobs.size();
     }
 
-    /** 取出下一个等待任务并置为 running；已有运行中任务时返回 null。 */
+                                            
     public synchronized Job nextQueued() {
         if (current != null) return null;
         for (Job j : jobs) {
@@ -138,7 +138,7 @@ public class AiBatchQueue {
         if (current == job) current = null;
     }
 
-    /** 取消仍在排队的任务；对 running 任务不做处理（需界面通知底层取消）。 */
+                                             
     public synchronized boolean cancelQueued(Job job) {
         if (job == null) return false;
         if (STATUS_QUEUED.equals(job.status)) {
@@ -155,7 +155,7 @@ public class AiBatchQueue {
         return true;
     }
 
-    /** 只把失败任务重置为等待；返回重置数量。 */
+                          
     public synchronized int retryFailed() {
         int count = 0;
         for (Job j : jobs) {
@@ -167,7 +167,7 @@ public class AiBatchQueue {
         return count;
     }
 
-    /** 重试失败任务或重新排队已取消任务；返回是否成功重置。 */
+                                 
     public synchronized boolean retryJob(Job job) {
         if (job == null) return false;
         if (STATUS_ERROR.equals(job.status) || STATUS_CANCELLED.equals(job.status)) {
@@ -185,7 +185,7 @@ public class AiBatchQueue {
         j.cancelRequested = false;
     }
 
-    /** 移除所有已结束且非当前的任务，返回移除数量。 */
+                             
     public synchronized int clearFinished() {
         int before = jobs.size();
         List<Job> keep = new ArrayList<>();
@@ -203,7 +203,7 @@ public class AiBatchQueue {
         return jobs.remove(job);
     }
 
-    /** 返回 {queued, running, done, error, cancelled} 计数。 */
+                                                       
     public synchronized int[] stats() {
         int[] s = new int[5];
         for (Job j : jobs) {

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """Publish or update the matching release on Gitee from a tag-driven workflow.
 
 The token is read from the GITEE_TOKEN environment variable and is never
@@ -75,7 +75,7 @@ class GiteeClient:
         except urllib.error.HTTPError as exc:
             body = exc.read()
             status = exc.code
-        except Exception as exc:  # network error, timeout, etc.
+        except Exception as exc:
             fail(redact(f"Gitee request failed ({method} {url.split('?')[0]}): {exc}", self.token))
         text = body.decode("utf-8", "replace")
         if not text:
@@ -94,8 +94,8 @@ class GiteeClient:
         if status == 200 and isinstance(data, dict) and data.get("id"):
             return data
         if status not in (404, 400):
-            # Gitee's by-tag endpoint is not available on every instance; fall back
-            # to scanning the release list instead of failing the publish.
+
+
             pass
         page = 1
         while page <= 20:
@@ -187,7 +187,7 @@ class GiteeClient:
         body = MultipartBody()
         req = urllib.request.Request(
             url,
-            data=body,  # type: ignore[arg-type]
+            data=body,
             headers={
                 "Accept": "application/json",
                 "User-Agent": "VSP-Release-Bot/1.0",

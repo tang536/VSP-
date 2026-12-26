@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * 内置浏览器策略（纯 Java，便于 JVM 单元测试）：
- * 媒体嗅探分类与过滤、广告/追踪域名拦截、网页下载请求判定。
- */
+ 
+                               
+                                
+ 
 public final class BrowserPolicy {
 
     private BrowserPolicy() {
@@ -48,7 +48,7 @@ public final class BrowserPolicy {
         return u.startsWith("http://") || u.startsWith("https://");
     }
 
-    /** 常见广告/追踪域名与路径拦截。 */
+                      
     public static boolean isAdUrl(String url) {
         if (!isHttpUrl(url)) return false;
         try {
@@ -79,7 +79,7 @@ public final class BrowserPolicy {
         return false;
     }
 
-    /** 根据 URL / MIME 判断媒体类型：0 非媒体，1 视频，2 音频。 */
+                                            
     public static int mediaKind(String url, String hintMime) {
         if (url == null) return KIND_NONE;
         try {
@@ -114,7 +114,7 @@ public final class BrowserPolicy {
         return path.contains("favicon") || path.contains("logo") || path.contains("icon");
     }
 
-    /** 按类型开关与包含/排除关键词过滤嗅探结果。 */
+                            
     public static boolean passSniffFilter(String url, String name, int kind,
                                           boolean allowVideo, boolean allowAudio,
                                           String includeCsv, String excludeCsv) {
@@ -148,10 +148,10 @@ public final class BrowserPolicy {
         return out;
     }
 
-    /**
-     * 网页触发的下载请求：只允许 http(s)，且必须是可识别的媒体资源才转入安全下载队列；
-     * 其它类型（APK 等）由调用方直接拦截并提示。
-     */
+     
+                                                   
+                              
+     
     public static boolean isInterceptableDownload(String url, String hintMime) {
         if (!isHttpUrl(url)) return false;
         if (isAdUrl(url)) return false;

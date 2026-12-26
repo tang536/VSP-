@@ -41,7 +41,7 @@
 
             <TextBlock Text="{Binding LocalSummary}" Classes="dim" Margin="0,14,0,4" />
 
-            <!-- 最近播放：点一下直接接着上次的进度继续 -->
+             
             <StackPanel IsVisible="{Binding HasRecentPlayed}" Margin="0,6,0,10">
                 <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Text="最近播放" Classes="h2" />
@@ -67,7 +67,7 @@
                 </ItemsControl>
             </StackPanel>
 
-            <!-- 批量管理：勾选任意文件后出现 -->
+             
             <Border Classes="card" Padding="12,8" Margin="0,6,0,8"
                     IsVisible="{Binding HasLocalSelection}">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">

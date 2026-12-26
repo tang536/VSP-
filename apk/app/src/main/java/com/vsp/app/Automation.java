@@ -26,15 +26,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Android 端订阅更新 / 定时下载宿主。
- *
- * 状态由共享 Python 引擎持久化（vsp_automation.json），这里只负责：
- * 1) 所有 Python 调用放到单线程后台队列，避免和 UI 线程 / 下载轮询并发卡顿；
- * 2) 到期任务收集、按「URL + formatId」去重入队、ack 引擎 job；
- * 3) 根据下一次到期时间设置 AlarmManager 唤醒（可用时用精确闹钟，否则退回 Doze 允许的唤醒）；
- * 4) 给订阅 / 定时管理界面提供 CRUD 与 cron 预览封装。
- */
+ 
+                          
+  
+                                                 
+                                                 
+                                              
+                                                            
+                                      
+ 
 final class Automation {
     static final String ACTION_CHECK_DUE = "com.vsp.app.action.AUTOMATION_CHECK_DUE";
     private static final int ALARM_REQUEST_CODE = 0x56535001;
@@ -80,7 +80,7 @@ final class Automation {
         long createdAt = 0L;
         long nextRunAt = 0L;
         long lastRunAt = 0L;
-        // 订阅过滤 / 命名设置（与 Python 引擎 _normalize_subscription_filters 对齐）
+        
         final List<String> includeKeywords = new ArrayList<>();
         final List<String> excludeKeywords = new ArrayList<>();
         int minDurationSec = 0;
@@ -202,7 +202,7 @@ final class Automation {
         final List<String> previewTitles = new ArrayList<>();
     }
 
-    // ---- 后台任务调度 ------------------------------------------------------------
+    
 
     static void run(final Task task, final Done done) {
         WORKER.execute(() -> {
@@ -221,12 +221,12 @@ final class Automation {
         run(task, null);
     }
 
-    /** 界面的「立即检查」：在后台执行一次到期收集，主线程回调。 */
+                                   
     static void runCheck(Context context, final CheckCallback cb) {
         runCheckInternal(context, "", false, cb);
     }
 
-    /** 界面的「预演」：只计算到期任务会产生哪些新下载，不改动 seen / nextRunAt / 历史。 */
+                                                         
     static void runPreviewCheck(Context context, final CheckCallback cb) {
         runCheckInternal(context, "", true, cb);
     }
@@ -253,12 +253,12 @@ final class Automation {
         });
     }
 
-    /** 订阅行「立即运行」：强制按 subscription id 检查一次（不依赖是否启用 / nextRunAt）。 */
+                                                               
     static void runSubscriptionNow(Context context, String subId, final CheckCallback cb) {
         runCheckInternal(context, subId, false, cb);
     }
 
-    /** 下载服务轮询时的节流触发：已有检查排队就跳过，避免堆积。 */
+                                   
     static void requestCheck(Context context) {
         if (!EngineRuntime.isReady()) return;
         if (!CHECK_QUEUED.compareAndSet(false, true)) return;
@@ -273,7 +273,7 @@ final class Automation {
         });
     }
 
-    /** Alarm / 开机 Receiver 使用：跑完到期检查后回调（goAsync 的 PendingResult.finish）。 */
+                                                                        
     static void runDueCheckAsync(Context context, final Runnable onComplete) {
         final Context app = appContext(context);
         WORKER.execute(() -> {
@@ -291,7 +291,7 @@ final class Automation {
         });
     }
 
-    /** 引擎首次就绪时补跑一次到期任务并安排下一次唤醒。 */
+                               
     static void onEngineReady(Context context) {
         final Context app = appContext(context);
         WORKER.execute(() -> {
@@ -306,7 +306,7 @@ final class Automation {
         });
     }
 
-    // ---- 引擎访问 ----------------------------------------------------------------
+    
 
     private static Context appContext(Context context) {
         if (context == null) return null;
@@ -353,7 +353,7 @@ final class Automation {
         return msg;
     }
 
-    // ---- 列表 / CRUD -------------------------------------------------------------
+    
 
     static List<Sub> listSubscriptions(Context context) throws Exception {
         PyObject vsp = ensureEngine(context);
@@ -383,10 +383,10 @@ final class Automation {
         return arr.length();
     }
 
-    /**
-     * 保存订阅。引擎按 URL 小写去重；编辑时改了 URL 的话，
-     * 必须先成功写入新 URL，再删除旧 id，写入失败时旧订阅保持不动。
-     */
+     
+                                      
+                                         
+     
     static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
                                 String saveDir, int intervalMinutes, boolean enabled,
                                 boolean runNow) throws Exception {
@@ -405,10 +405,10 @@ final class Automation {
                 skipShorts, skipLiveReplay, maxPerRun, nameTemplate, false);
     }
 
-    /**
-     * 保存订阅（含过滤与命名设置）。关键词列表与时长限制由 Python 再规范化，
-     * 编辑时传入界面上完整的过滤字段，确保清空也能保存下来。
-     */
+     
+                                              
+                                  
+     
     static Sub saveSubscription(Context context, Sub old, String url, String title, String kind,
                                 String saveDir, int intervalMinutes, boolean enabled,
                                 boolean runNow, List<String> includeKeywords,
@@ -448,7 +448,7 @@ final class Automation {
         return saved;
     }
 
-    /** 启停复用 upsert 同 URL；未改动的字段沿用原值，避免误把音频订阅重置成视频。 */
+                                                  
     static Sub setSubscriptionEnabled(Context context, Sub sub, boolean enabled) throws Exception {
         PyObject vsp = ensureEngine(context);
         JSONObject req = new JSONObject();
@@ -479,7 +479,7 @@ final class Automation {
         return "true".equalsIgnoreCase(res) || "1".equals(res);
     }
 
-    /** 删除订阅并返回原始条目 JSON（供撤销）；不存在返回空串。 */
+                                     
     static String removeSubscriptionForUndo(Context context, String id) throws Exception {
         PyObject vsp = ensureEngine(context);
         String res = String.valueOf(vsp.callAttr("remove_subscription_ex", id == null ? "" : id));
@@ -495,6 +495,17 @@ final class Automation {
 
     static Sched addSchedule(Context context, String url, String title, String kind,
                              long runAtMs, String cron, String timezone) throws Exception {
+        return saveSchedule(context, "", url, title, kind, runAtMs, cron, timezone);
+    }
+
+    static Sched updateSchedule(Context context, String id, String url, String title, String kind,
+                                long runAtMs, String cron, String timezone) throws Exception {
+        return saveSchedule(context, id, url, title, kind, runAtMs, cron, timezone);
+    }
+
+    private static Sched saveSchedule(Context context, String id, String url, String title,
+                                      String kind, long runAtMs, String cron,
+                                      String timezone) throws Exception {
         PyObject vsp = ensureEngine(context);
         JSONObject req = new JSONObject();
         req.put("url", url == null ? "" : url.trim());
@@ -511,8 +522,11 @@ final class Automation {
         } else {
             req.put("runAt", runAtMs);
         }
+        boolean editing = id != null && !id.trim().isEmpty();
+        if (editing) req.put("id", id.trim());
+        String method = editing ? "update_schedule" : "add_schedule";
         return Sched.from(new JSONObject(
-                vsp.callAttr("add_schedule", req.toString()).toString()));
+                vsp.callAttr(method, req.toString()).toString()));
     }
 
     static boolean removeSchedule(Context context, String id) throws Exception {
@@ -521,7 +535,7 @@ final class Automation {
         return "true".equalsIgnoreCase(res) || "1".equals(res);
     }
 
-    /** 删除定时任务并返回原始条目 JSON（供撤销）；不存在返回空串。 */
+                                       
     static String removeScheduleForUndo(Context context, String id) throws Exception {
         PyObject vsp = ensureEngine(context);
         String res = String.valueOf(vsp.callAttr("remove_schedule_ex", id == null ? "" : id));
@@ -557,7 +571,7 @@ final class Automation {
         return info;
     }
 
-    // ---- 到期收集 / 入队 / ack ----------------------------------------------------
+    
 
     private static CheckSummary checkDueNow(Context context, String forceSubId) throws Exception {
         return checkDueNow(context, forceSubId, false);
@@ -620,7 +634,7 @@ final class Automation {
                 String title = job.optString("title", "").trim();
                 if (title.isEmpty()) title = "自动化下载";
                 if (job.optBoolean("notifyOnly", false)) {
-                    // 仅通知模式：不下载，只记录并发送新内容提醒。
+                    
                     ackJob(vsp, jobId, "", "done", "");
                     summary.notified++;
                     if (summary.previewTitles.size() < 5) summary.previewTitles.add(title);
@@ -774,7 +788,7 @@ final class Automation {
         }
     }
 
-    /** 把预演中保留的 job 入队（取消勾选的不会出现）；返回 added / jobs 结果。 */
+                                                    
     static JSONObject enqueueJobs(Context context, JSONArray jobs) throws Exception {
         Context app = appContext(context);
         PyObject vsp = ensureEngine(app);
@@ -793,7 +807,7 @@ final class Automation {
         return out;
     }
 
-    /** 重试某条历史记录里失败的 job；返回 added / requeued / remainingFailed。 */
+                                                              
     static JSONObject retryFailedHistory(Context context, String runId) throws Exception {
         Context app = appContext(context);
         PyObject vsp = ensureEngine(app);
@@ -808,7 +822,7 @@ final class Automation {
         return out;
     }
 
-    // ---- 运行历史 / 预演 / 清理 ----------------------------------------------------
+    
 
     static JSONArray listHistory(Context context, int limit) throws Exception {
         PyObject vsp = ensureEngine(context);
@@ -828,7 +842,7 @@ final class Automation {
         return "true".equalsIgnoreCase(res) || "1".equals(res);
     }
 
-    // ---- Alarm 调度 --------------------------------------------------------------
+    
 
     private static PendingIntent alarmPendingIntent(Context app) {
         Intent intent = new Intent(app, AutomationReceiver.class);
@@ -837,10 +851,10 @@ final class Automation {
         return PendingIntent.getBroadcast(app, ALARM_REQUEST_CODE, intent, flags);
     }
 
-    /**
-     * 根据 enabled 订阅的 nextRunAt、pending 定时任务的 runAt 以及待处理 job 重算下一次唤醒。
-     * 没有到期项时取消闹钟；到点后 Receiver 会重新跑一遍收集并再次调用本方法。
-     */
+     
+                                                                      
+                                                
+     
     static void scheduleNextAlarm(Context context) throws Exception {
         final Context app = appContext(context);
         if (app == null || !EngineRuntime.isReady()) return;

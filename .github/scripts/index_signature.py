@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """Pure-stdlib ECDSA P-256 signing for update indexes.
 
 The workflows run on stock Python runners without third-party packages, so this
@@ -86,7 +86,7 @@ def has_signature(index: dict[str, Any]) -> bool:
     return isinstance(sig, dict) and sig.get("alg") == ALG and isinstance(sig.get("value"), str)
 
 
-# --------------------------- elliptic curve math ---------------------------
+
 
 def _inv(x: int, mod: int) -> int:
     return pow(x % mod, -1, mod)
@@ -129,7 +129,7 @@ def _bytes32(value: int) -> bytes:
     return value.to_bytes(32, "big")
 
 
-# --------------------------- DER / PEM handling -----------------------------
+
 
 def _der_len(length: int) -> bytes:
     if length < 0x80:
@@ -285,7 +285,7 @@ def generate_private_scalar() -> int:
             return d
 
 
-# --------------------------- ECDSA sign / verify ----------------------------
+
 
 def _rfc6979_nonce(d: int, digest: bytes) -> int:
     x = _bytes32(d)
@@ -364,7 +364,7 @@ def verify_index(index: dict[str, Any], public_key_spki_base64: str) -> bool:
     value = index["signature"]["value"].strip()
     try:
         der = base64.b64decode(value, validate=True)
-        # Import SPKI only to validate the encoding shape; extract the point directly.
+
         spki = base64.b64decode(public_key_spki_base64, validate=True)
         tag, content, end = _der_read(spki, 0)
         if tag != 0x30 or end != len(spki):

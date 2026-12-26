@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 已连接设备页：预览区始终保留；远程控制按钮居中，文件列表在下方内联展示 -->
+ 
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
@@ -17,7 +17,7 @@
         android:paddingTop="6dp"
         android:paddingBottom="12dp">
 
-        <!-- 返回 + 设备名/在线状态 + 更多（附近设备 / 断开连接） -->
+         
         <LinearLayout
             android:id="@+id/lan_device_header"
             android:layout_width="match_parent"
@@ -74,7 +74,7 @@
                     android:layout_marginTop="2dp" />
             </LinearLayout>
 
-            <!-- 发送文件 / 发送文本收进更多菜单，顶栏只保留一个入口。 -->
+             
             <ImageButton
                 android:id="@+id/lan_device_more"
                 android:layout_width="48dp"
@@ -87,7 +87,7 @@
                 android:contentDescription="更多" />
         </LinearLayout>
 
-        <!-- 设备预览 / 远控画面：整块卡片本身就是 16:9，和画面框同尺寸 -->
+         
         <com.vsp.app.SixteenNineFrameLayout
             android:id="@+id/lan_device_stage"
             android:layout_width="match_parent"
@@ -101,7 +101,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <!-- 主操作放进设备屏幕内部，由 MainActivity 按屏幕矩形精确居中。 -->
+             
             <Button
                 android:id="@+id/lan_btn_control"
                 android:layout_width="wrap_content"
@@ -121,7 +121,7 @@
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
-            <!-- 远控面板：画面铺满，控件放在自动隐藏的浮层里 -->
+             
             <com.vsp.app.SixteenNineFrameLayout
                 android:id="@+id/lan_control_panel"
                 android:layout_width="match_parent"
@@ -132,7 +132,7 @@
                 android:visibility="gone"
                 tools:visibility="visible">
 
-                <!-- 硬件 H.264 解码层：位于透明手势层下方，按原始比例居中裁出黑边 -->
+                 
                 <FrameLayout
                     android:id="@+id/lan_video_host"
                     android:layout_width="match_parent"
@@ -166,7 +166,7 @@
                     android:textColor="#B8FFFFFF"
                     android:textSize="11sp" />
 
-                <!-- 浮层整组淡入淡出；隐藏后不拦截画面触摸。按钮只显示图标。 -->
+                 
                 <FrameLayout
                     android:id="@+id/lan_control_overlay"
                     android:layout_width="match_parent"
@@ -174,7 +174,7 @@
                     android:clickable="false"
                     android:focusable="false">
 
-                    <!-- 帧率放到右上角；退出远控不再用红色 X，按返回键结束 -->
+                     
                     <TextView
                         android:id="@+id/lan_stream_fps"
                         android:layout_width="wrap_content"
@@ -192,7 +192,7 @@
                         android:textSize="10sp"
                         android:textStyle="bold" />
 
-                    <!-- 左下角只保留画质、帧率两个小胶囊 -->
+                     
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -234,7 +234,7 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- 远控快捷操作（切换显示屏 / 截图 / 键盘 / 声音）统一收进一个菜单。 -->
+                     
                     <ImageButton
                         android:id="@+id/lan_controls_more"
                         android:layout_width="42dp"
@@ -262,7 +262,7 @@
 
                 </FrameLayout>
 
-                <!-- 常驻手柄：放在浮层外面，浮层自动隐藏后仍可点它唤出。 -->
+                 
                 <ImageButton
                     android:id="@+id/lan_controls_handle"
                     android:layout_width="44dp"
@@ -278,7 +278,7 @@
             </com.vsp.app.SixteenNineFrameLayout>
         </com.vsp.app.SixteenNineFrameLayout>
 
-        <!-- 远程键盘：中文 / emoji 走 Unicode 注入到电脑当前焦点，回车 / 退格单独发 -->
+         
         <LinearLayout
             android:id="@+id/lan_text_bar"
             android:layout_width="match_parent"
@@ -353,7 +353,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 文件浏览：与预览区上下分栏，不再覆盖预览 -->
+         
         <ScrollView
             android:id="@+id/lan_file_scroll"
             android:layout_width="match_parent"
@@ -404,7 +404,7 @@
                     android:orientation="vertical"
                     android:layout_marginTop="4dp" />
 
-                <!-- 空目录：在文件卡片剩余空间里居中，不要贴着标题左上角 -->
+                 
                 <LinearLayout
                     android:id="@+id/lan_file_empty"
                     android:layout_width="match_parent"
@@ -435,7 +435,7 @@
 
     </LinearLayout>
 
-    <!-- 横屏全屏层：放在设备页内，避免被列表页盖住 -->
+     
     <FrameLayout
         android:id="@+id/lan_fullscreen_host"
         android:layout_width="match_parent"
@@ -468,7 +468,7 @@
             android:clickable="false"
             android:focusable="false">
 
-            <!-- 帧率放到右上角；退出远控不再用红色 X，按返回键结束 -->
+             
             <TextView
                 android:id="@+id/lan_stream_fps_full"
                 android:layout_width="wrap_content"
@@ -486,7 +486,7 @@
                 android:textSize="10sp"
                 android:textStyle="bold" />
 
-            <!-- 全屏也只要画质和帧率两个小胶囊，其余操作都在画面内 -->
+             
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -528,7 +528,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 全屏快捷操作同样收进一个菜单。 -->
+             
             <ImageButton
                 android:id="@+id/lan_controls_more_full"
                 android:layout_width="42dp"
@@ -556,7 +556,7 @@
 
         </FrameLayout>
 
-        <!-- 全屏远程键盘：浮在画面底部，不随控件自动隐藏一起消失 -->
+         
         <LinearLayout
             android:id="@+id/lan_text_bar_full"
             android:layout_width="match_parent"
@@ -635,7 +635,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 全屏常驻手柄：同样放在浮层外，控件自动隐藏后仍可唤出。 -->
+         
         <ImageButton
             android:id="@+id/lan_controls_handle_full"
             android:layout_width="44dp"
@@ -649,4 +649,37 @@
             android:scaleType="centerInside"
             android:src="@drawable/ic_tune" />
     </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/lan_device_transfer_card"
+        android:layout_width="240dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="96dp"
+        android:background="@drawable/lan_transfer_card"
+        android:elevation="8dp"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/lan_device_transfer_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="正在传输"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp" />
+
+        <ProgressBar
+            android:id="@+id/lan_device_transfer_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:progressTint="#F5C518"
+            android:progressBackgroundTint="#33FFFFFF" />
+    </LinearLayout>
 </FrameLayout>

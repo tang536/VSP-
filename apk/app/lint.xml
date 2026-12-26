@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <lint>
-    <!-- 这个项目是内部工具：界面文案、图标、无障碍描述以中文为主，
-         以下检查项属于风格/本地化建议，不影响功能，统一降级为提示以外不再报错。 -->
+     
+
     <issue id="HardcodedText" severity="ignore" />
     <issue id="SetTextI18n" severity="ignore" />
     <issue id="ContentDescription" severity="ignore" />
@@ -29,16 +29,16 @@
     <issue id="DefaultLocale" severity="ignore" />
     <issue id="IntentReset" severity="ignore" />
 
-    <!-- 无障碍/安装权限/存储的 Play 政策提示属于 IDE 检查，不是 lint issue；
-         已在代码与 AndroidManifest.xml 中就地标注并写明理由。 -->
+     
+
     <issue id="InlinedApi" severity="ignore" />
     <issue id="ForegroundServiceType" severity="ignore" />
-    <!-- AGP 9.x 新增检查：返回手势/后台线程读取 View 尺寸属于历史兼容设计，暂不迁移。 -->
+     
     <issue id="GestureBackNavigation" severity="ignore" />
     <issue id="ThreadConstraint" severity="ignore" />
     <issue id="AndroidGradlePluginVersion" severity="ignore" />
 
-    <!-- Media3 的媒体源/数据源 API 标记了 UnstableApi；项目启用它们，按官方要求全局 opt-in。 -->
+     
     <issue id="UnsafeOptInUsageError">
         <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
     </issue>

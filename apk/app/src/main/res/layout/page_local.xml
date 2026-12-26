@@ -6,6 +6,7 @@
     android:tag="bg">
 
     <FrameLayout
+        android:id="@+id/local_header"
         android:layout_width="match_parent"
         android:layout_height="54dp">
         <ImageButton
@@ -56,7 +57,7 @@
             android:contentDescription="更多" />
     </FrameLayout>
 
-    <!-- 搜索 + 类型筛选：几百个文件时靠它定位 -->
+     
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -183,6 +184,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="扫描手机里的视频、音频和图片"
+                android:visibility="gone"
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp"
@@ -196,7 +198,7 @@
                 android:paddingStart="22dp"
                 android:paddingEnd="22dp"
                 android:gravity="center"
-                android:text="扫描媒体"
+                android:text="扫描"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
                 android:textSize="13sp"

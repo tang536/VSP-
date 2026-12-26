@@ -190,15 +190,15 @@ const API = ''
 const GH_RELEASES = 'https://github.com/tang536/VSP-/releases'
 const GITEE_RELEASES = 'https://gitee.com/tang-rongqiang/VSP/releases'
 
-// 判断是否为直链媒体（可走 Range 代理秒开），HLS 走流式管道
+
 function isDirectMedia(u: string): boolean {
   return !!u && !/\.m3u8(\?|$)/i.test(u) && !/^https?:\/\/[^/]+\/api\/proxy/i.test(u)
 }
 
-/**
- * 速度统一格式化。vsp 引擎上报的是字节/秒的浮点数（3399260.49），
- * 直接拼到界面上就是那串裸数字，这里换算成 3.2 MB/s 这类可读写法。
- */
+ 
+                                          
+                                        
+ 
 function fmtSpeed(v: string | number | null | undefined): string {
   const n = typeof v === 'number' ? v : Number(String(v ?? '').trim())
   if (!v || !isFinite(n) || n <= 0) return typeof v === 'string' && v.trim() && !isFinite(Number(v)) ? v.trim() : ''
@@ -212,12 +212,12 @@ function fmtSpeed(v: string | number | null | undefined): string {
   return `${val.toFixed(val < 10 && i > 0 ? 1 : 0)} ${units[i]}`
 }
 
-/**
- * 先读文本再解析 JSON。
- * 以前直接 r.json()，服务端返回空响应体（引擎被杀、服务重启、请求被截断）时
- * 浏览器会抛「Unexpected end of JSON input」，界面上就是「JSON 意外结束」。
- * 这里把空响应和非 JSON 都翻译成用户能看懂、能据此操作的提示。
- */
+ 
+                
+                                            
+                                                        
+                                    
+ 
 async function readJson(r: Response): Promise<any> {
   const text = await r.text()
   if (!text.trim()) {
@@ -259,7 +259,7 @@ const BARE_URL_RE = new RegExp(
   'gi',
 )
 
-/** 从任意文本里提取链接（支持分享文案、换行、txt/url/m3u 列表），自动去重与清理尾部标点。 */
+                                                    
 function extractUrls(text: string): string[] {
   const src = (text || '').trim()
   if (!src) return []
@@ -442,7 +442,7 @@ function splitAssDialogue(body: string, textIndex: number): string[] {
   return [...fields.slice(0, textIndex), fields.slice(textIndex).join(',')]
 }
 
-/** 与 Android SubtitleUtil 一致：解析 SRT / VTT / ASS / SSA 为时间轴，延迟与样式由叠加层处理。 */
+                                                                       
 function parseSubtitleCues(text: string, ext: string): PreviewSubtitleCue[] {
   let source = (text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   const e = (ext || '').toLowerCase()
@@ -535,7 +535,7 @@ function previewSleepLabel(remainingMs: number, stopAfterCurrent: boolean, deadl
   return '未设置定时'
 }
 
-/** 解析手动输入的片段时间：支持纯秒数或 mm:ss / hh:mm:ss，空字符串返回 null。 */
+                                                   
 function parseClipTimeInput(value: string): number | null {
   const raw = (value || '').trim().replace('，', '.').replace(',', '.')
   if (!raw) return null
@@ -625,7 +625,7 @@ function App() {
   const [syncError, setSyncError] = useState('')
   const [page, setPage] = useState<'home' | 'me'>('home')
   const [saveDir, setSaveDir] = useState('')
-  // 本次解析的原始链接，以及合集/频道选条目面板
+  
   const [parsedUrl, setParsedUrl] = useState('')
   const [playlistItems, setPlaylistItems] = useState<PlaylistItem[] | null>(null)
   const playlistItemsRef = useRef<PlaylistItem[] | null>(null)
@@ -640,14 +640,14 @@ function App() {
   const [playlistQuery, setPlaylistQuery] = useState('')
   const [playlistSort, setPlaylistSort] = useState<'default' | 'title' | 'duration-desc' | 'duration-asc'>('default')
   const [playlistOnlyNew, setPlaylistOnlyNew] = useState(false)
-  // 下载完成后处理（归档 / 转音频 / 封面 / NFO / M3U / 清理临时文件）
+  
   const [postArchiveDir, setPostArchiveDir] = useState('')
   const [postConvertAudio, setPostConvertAudio] = useState(false)
   const [postExtractCover, setPostExtractCover] = useState(false)
   const [postWriteNfo, setPostWriteNfo] = useState(false)
   const [postWriteM3u, setPostWriteM3u] = useState(false)
   const [postCleanupTemp, setPostCleanupTemp] = useState(false)
-  // 预览实时弹幕（B 站）：事件列表、显示透明度 / 滚动速度 / 屏蔽词
+  
   const [danmakuEnabled, setDanmakuEnabled] = useState(false)
   const [danmakuLoading, setDanmakuLoading] = useState(false)
   const [danmakuError, setDanmakuError] = useState('')
@@ -669,17 +669,17 @@ function App() {
   const danmakuKeyRef = useRef('')
   const resumePendingRef = useRef(0)
   const progressSavedRef = useRef(0)
-  // 在线字幕语言列表 / 勾选 / 自动保存设置
+  
   const [subtitleItems, setSubtitleItems] = useState<SubtitleOption[] | null>(null)
   const [subtitleChecked, setSubtitleChecked] = useState<boolean[]>([])
   const [subtitleLoading, setSubtitleLoading] = useState(false)
   const [subtitleDownloading, setSubtitleDownloading] = useState(false)
   const [autoSubtitles, setAutoSubtitles] = useState(true)
-  // 片段裁剪 / 按章节拆分下载
+  
   const [clipStart, setClipStart] = useState('')
   const [clipEnd, setClipEnd] = useState('')
   const [splitChapters, setSplitChapters] = useState(false)
-  // AI 字幕 / 翻译 / 摘要：配置与预览结果
+  
   const [aiConfig, setAiConfig] = useState<AiConfigState>({
     configured: false,
     hasKey: false,
@@ -701,7 +701,7 @@ function App() {
   const [previewAiBilingual, setPreviewAiBilingual] = useState(true)
   const [previewAiSummary, setPreviewAiSummary] = useState<PreviewAiSummary | null>(null)
   const [previewSubtitleSourceSrt, setPreviewSubtitleSourceSrt] = useState('')
-  // 跨端同步的安全设置：命名模板 / 解析缓存 / 字幕样式 / 播放队列
+  
   const [nameTemplate, setNameTemplate] = useState('{title} [{quality}]')
   const [parseTtlSeconds, setParseTtlSeconds] = useState(600)
   const [subtitleDelayMs, setSubtitleDelayMs] = useState(0)
@@ -710,7 +710,7 @@ function App() {
   const [subtitleBg, setSubtitleBg] = useState(true)
   const [subtitleBottomPct, setSubtitleBottomPct] = useState(46)
   const [queueMode, setQueueMode] = useState(0)
-  // 批量链接 / 一键入队 / 批量粘贴 / 拖拽导入 / PWA 离线与安装
+  
   const [batchLinks, setBatchLinks] = useState<string[]>([])
   const [batchChecked, setBatchChecked] = useState<boolean[]>([])
   const [quickQueueing, setQuickQueueing] = useState(false)
@@ -731,7 +731,7 @@ function App() {
       return false
     }
   })
-  // 每一行格式对应的下载任务，点「下载」立刻能看到进度，不用切到「我的」
+  
   const [rowTasks, setRowTasks] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [historyQuery, setHistoryQuery] = useState('')
@@ -758,7 +758,7 @@ function App() {
 
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'
-    try { localStorage.setItem('vsp.lang', lang) } catch { /* ignore */ }
+    try { localStorage.setItem('vsp.lang', lang) } catch {          }
   }, [lang])
 
   useEffect(() => {
@@ -830,8 +830,8 @@ function App() {
     refreshAiConfig()
   }, [])
 
-  // 浏览器扩展 / 书签小工具打开：?url=... 或 ?text=... 自动填入并解析一次，
-  // 随后清掉地址栏参数，避免刷新页面时重复解析。
+  
+  
   useEffect(() => {
     if (inboundHandled.current) return
     inboundHandled.current = true
@@ -845,10 +845,10 @@ function App() {
     const rest = params.toString()
     try {
       window.history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash)
-    } catch { /* 忽略受限环境下的历史记录改写 */ }
+    } catch {                  }
     let link = ''
     if (/^https?:\/\//i.test(rawUrl)) {
-      try { link = new URL(rawUrl).toString() } catch { /* 交给下方通用提取 */ }
+      try { link = new URL(rawUrl).toString() } catch {            }
     }
     if (!link) link = extractUrls(rawText || rawUrl)[0] || ''
     if (!link) {
@@ -859,8 +859,8 @@ function App() {
     setPage('home')
     parseTarget(link)
   }, [])
-  // 首次渲染时旧 localStorage 主题先别闪：由服务端配置为准，失败时保持本地主题。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  
+  
 
   const applySyncStatus = (data: any) => {
     if (!data || typeof data !== 'object') return
@@ -897,7 +897,7 @@ function App() {
     return () => clearInterval(t)
   }, [])
 
-  // SSE 实时推送任务快照与订阅摘要；断线自动重连，轮询仍保留作兜底。
+  
   useEffect(() => {
     if (typeof EventSource === 'undefined') return
     let source: EventSource | null = null
@@ -915,17 +915,17 @@ function App() {
         try {
           const list = JSON.parse((ev as MessageEvent).data)
           if (Array.isArray(list)) setTasks(list as Task[])
-        } catch { /* ignore */ }
+        } catch {          }
       })
       source.addEventListener('subscriptions', ev => {
         try {
           const detail = JSON.parse((ev as MessageEvent).data)
           window.dispatchEvent(new CustomEvent('vsp:subscriptions', { detail }))
-        } catch { /* ignore */ }
+        } catch {          }
       })
       source.onerror = () => {
         setLiveConnected(false)
-        try { source?.close() } catch { /* ignore */ }
+        try { source?.close() } catch {          }
         source = null
         if (!closed) retryTimer = window.setTimeout(connect, 5000)
       }
@@ -934,13 +934,13 @@ function App() {
     return () => {
       closed = true
       if (retryTimer) window.clearTimeout(retryTimer)
-      try { source?.close() } catch { /* ignore */ }
+      try { source?.close() } catch {          }
     }
   }, [])
 
   function onChangeLang(next: 'zh' | 'en') {
     setLang(next)
-    try { localStorage.setItem('vsp.lang', next) } catch { /* ignore */ }
+    try { localStorage.setItem('vsp.lang', next) } catch {          }
   }
 
 
@@ -949,10 +949,10 @@ function App() {
       refreshSyncStatus()
       refreshAiConfig()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
   }, [page])
 
-  // 离线 / 在线状态与 PWA 安装提示
+  
   useEffect(() => {
     const goOnline = () => {
       setOnline(true)
@@ -1023,7 +1023,7 @@ function App() {
       try {
         data = await readJson(r)
       } catch {
-        // 空响应/被截断：多半是那一刻引擎没吐出结果或服务刚重启，自动重发一次
+        
         r = await ask()
         data = await readJson(r)
       }
@@ -1055,7 +1055,7 @@ function App() {
     parseTarget(entry.url)
   }
 
-  // ---------------- 批量链接 / 批量粘贴 / 拖拽导入 / 一键入队 ----------------
+  
 
   function addBatchLinks(links: string[]): number {
     if (!links.length) return 0
@@ -1196,7 +1196,7 @@ function App() {
       setToast(added > 0 ? `识别到 ${found.length} 条链接，已加入批量列表` : '这些链接已在批量列表中')
       return
     }
-    // 单条链接但剪贴板里夹着分享文案：只保留链接本身
+    
     if (text.trim() !== found[0]) {
       e.preventDefault()
       setUrl(found[0])
@@ -1757,7 +1757,7 @@ function App() {
         const idx = items.findIndex(it => it.pageUrl === lastUrl)
         if (idx >= 0) startIndex = idx
       }
-    } catch { /* ignore */ }
+    } catch {          }
     openPreviewSession(items, startIndex)
   }
 
@@ -1837,7 +1837,7 @@ function App() {
     return media
   }
 
-  /** 先试解析结果里的直链；失败再用 vsp.parse 重新解析并合并音轨；仍失败时回退到流式管道。 */
+                                                     
   async function resolvePreviewMedia(item: PreviewQueueItem, forceFallback: boolean): Promise<ResolvedPreviewMedia> {
     if (item.sourceKind === 'images') {
       if (!item.hintUrl) throw new Error('图片地址为空')
@@ -2007,7 +2007,7 @@ function App() {
     void loadPreviewSubtitle(s.id, s.index, s.subtitleLang || '', s.subtitleLabel || '在线字幕')
   }
 
-  // ---------------- 预览页 AI 字幕 / 翻译 / 摘要 ----------------
+  
 
   async function callAiOperation(payload: Record<string, any>): Promise<any> {
     const r = await fetch(`${API}/api/ai/operation`, {
@@ -2196,7 +2196,7 @@ function App() {
       }
       const targetKey = playlistTarget || parsedUrl || url || ''
       if (targetKey) localStorage.setItem(`vsp:coll:${targetKey}`, item.pageUrl)
-    } catch { /* ignore */ }
+    } catch {          }
   }
 
   function clearDanmakuState(clearEvents = false) {
@@ -2282,8 +2282,8 @@ function App() {
     savePreviewProgressNow()
     resumePendingRef.current = 0
     clearDanmakuState(true)
-    try { mediaRef.current?.pause() } catch { /* ignore */ }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { mediaRef.current?.pause() } catch {          }
+    try { slaveAudioRef.current?.pause() } catch {          }
     if (!keepSub) previewSubtitleSeq.current++
     if (!keepSub) {
       setPreviewSubtitleSourceSrt('')
@@ -2341,7 +2341,7 @@ function App() {
         try {
           const saved = Number(localStorage.getItem(`vsp:resume:${nextItem.pageUrl}`) || 0)
           if (saved > 5) resumePendingRef.current = saved
-        } catch { /* ignore */ }
+        } catch {          }
       }
       if (shouldAutoSubtitle && !keepSub) {
         const pref = preferredSubtitleIndex(nextItem.subtitles)
@@ -2370,8 +2370,8 @@ function App() {
     progressSavedRef.current = 0
     setDanmakuCount(0)
     setDanmakuError('')
-    try { mediaRef.current?.pause() } catch { /* ignore */ }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { mediaRef.current?.pause() } catch {          }
+    try { slaveAudioRef.current?.pause() } catch {          }
     const id = ++previewSessionSeq.current
     const safeIndex = Math.min(items.length - 1, Math.max(0, startIndex))
     const first = items[safeIndex]
@@ -2417,8 +2417,8 @@ function App() {
     danmakuKeyRef.current = ''
     danmakuEventsRef.current = []
     danmakuLastTimeRef.current = 0
-    try { mediaRef.current?.pause() } catch { /* ignore */ }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { mediaRef.current?.pause() } catch {          }
+    try { slaveAudioRef.current?.pause() } catch {          }
     mediaRef.current = null
     slaveAudioRef.current = null
     commitPreview(null)
@@ -2459,8 +2459,8 @@ function App() {
     savePreviewProgressNow()
     resumePendingRef.current = 0
     clearDanmakuState(true)
-    try { mediaRef.current?.pause() } catch { /* ignore */ }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { mediaRef.current?.pause() } catch {          }
+    try { slaveAudioRef.current?.pause() } catch {          }
     const nextItem: PreviewQueueItem = { ...item, audioFormatId: formatId }
     const items = s.items.map((it, i) => (i === s.index ? nextItem : it))
     commitPreview({ ...s, items, loading: true, error: '', notice: '', url: '', audioUrl: '' })
@@ -2500,7 +2500,7 @@ function App() {
       media.currentTime = Math.min(max, Math.max(0, time))
       syncSlaveAudio(true)
       syncSubtitleText()
-    } catch { /* ignore */ }
+    } catch {          }
   }
 
   function seekPreviewBy(seconds: number) {
@@ -2515,9 +2515,9 @@ function App() {
       try {
         media.pause()
         media.currentTime = 0
-      } catch { /* ignore */ }
+      } catch {          }
     }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch {          }
     const s = previewRef.current
     if (s) commitPreview({ ...s, notice: '已停止播放' })
   }
@@ -2535,23 +2535,23 @@ function App() {
       audio.playbackRate = media.playbackRate
       if (!media.paused && audio.paused) void audio.play().catch(() => {})
       else if (media.paused && !audio.paused) audio.pause()
-    } catch { /* ignore */ }
+    } catch {          }
   }
 
   function handlePreviewPlay(e: SyntheticEvent<HTMLMediaElement>) {
     if (e.currentTarget !== mediaRef.current || previewRef.current?.loading) return
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try { navigator.mediaSession.playbackState = 'playing' } catch { /* ignore */ }
+      try { navigator.mediaSession.playbackState = 'playing' } catch {          }
     }
     syncSlaveAudio()
   }
 
   function handlePreviewPause(e: SyntheticEvent<HTMLMediaElement>) {
     if (e.currentTarget !== mediaRef.current) return
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch {          }
     savePreviewProgressNow()
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try { navigator.mediaSession.playbackState = previewRef.current?.loading ? 'none' : 'paused' } catch { /* ignore */ }
+      try { navigator.mediaSession.playbackState = previewRef.current?.loading ? 'none' : 'paused' } catch {          }
     }
   }
 
@@ -2586,7 +2586,7 @@ function App() {
           media.currentTime = pending
           const s = previewRef.current
           if (s) commitPreview({ ...s, notice: `已从上次位置 ${fmtDuration(Math.floor(pending))} 继续播放` })
-        } catch { /* ignore */ }
+        } catch {          }
       }
     }
     danmakuLastTimeRef.current = media.currentTime
@@ -2617,9 +2617,9 @@ function App() {
     const s = previewRef.current
     if (!s || s.loading) return
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try { navigator.mediaSession.playbackState = 'none' } catch { /* ignore */ }
+      try { navigator.mediaSession.playbackState = 'none' } catch {          }
     }
-    try { slaveAudioRef.current?.pause() } catch { /* ignore */ }
+    try { slaveAudioRef.current?.pause() } catch {          }
     savePreviewProgressNow(true)
     setActiveDanmaku([])
     if (s.stopAfterCurrent) {
@@ -3239,7 +3239,7 @@ function App() {
     queueModeRef.current = queueMode
   }, [queueMode])
 
-  // 实时弹幕：开启后按当前视频地址读取事件列表，切歌或失败时清理。
+  
   useEffect(() => {
     if (!previewOpen || !preview || !previewCurrentItem || !danmakuEnabled) return
     if (preview.mediaFormat !== 'video') return
@@ -3291,18 +3291,18 @@ function App() {
       .finally(() => {
         if (danmakuKeyRef.current === key) setDanmakuLoading(false)
       })
-    // 依赖当前条目地址与开关即可；preview / previewCurrentItem 由它们与索引推导
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
+    
   }, [previewOpen, danmakuEnabled, danmakuReload, preview?.index, preview?.mediaFormat, previewCurrentItem?.pageUrl, previewCurrentItem?.source])
 
   useEffect(() => {
     subtitleDelayRef.current = subtitleDelayMs
     syncSubtitleText()
-    // syncSubtitleText 只读 ref 里的当前会话与播放器进度，不需要随其重建
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
+    
   }, [subtitleDelayMs])
 
-  // 睡眠定时：到点暂停当前播放；关闭预览时随 sleepDeadline=0 自动清理。
+  
   useEffect(() => {
     const deadline = previewRef.current?.sleepDeadline || 0
     if (!deadline) {
@@ -3312,7 +3312,7 @@ function App() {
     const tick = () => {
       const left = deadline - Date.now()
       if (left <= 0) {
-        try { mediaRef.current?.pause() } catch { /* ignore */ }
+        try { mediaRef.current?.pause() } catch {          }
         const s = previewRef.current
         if (s && s.sleepDeadline === deadline) {
           commitPreview({ ...s, sleepDeadline: 0, notice: '定时结束，已暂停播放' })
@@ -3325,17 +3325,17 @@ function App() {
     tick()
     const timer = window.setInterval(tick, 500)
     return () => window.clearInterval(timer)
-    // preview?.sleepDeadline 变化时重新设置计时器
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
+    
   }, [preview?.sleepDeadline])
 
-  // 系统媒体控制（锁屏 / 耳机 / 浏览器媒体键）与桌面端按键行为对齐。
+  
   useEffect(() => {
     if (!previewOpen) return
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
     const ms = navigator.mediaSession
     const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
-      try { ms.setActionHandler(action, handler) } catch { /* ignore unsupported action */ }
+      try { ms.setActionHandler(action, handler) } catch {                             }
     }
     setHandler('play', () => mediaActionsRef.current.play())
     setHandler('pause', () => mediaActionsRef.current.pause())
@@ -3356,17 +3356,17 @@ function App() {
       try {
         ms.metadata = null
         ms.playbackState = 'none'
-      } catch { /* ignore */ }
+      } catch {          }
     }
-    // 仅在打开/关闭预览时注册，处理函数通过 ref 读取最新队列与播放器状态
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
+    
   }, [previewOpen])
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
     const ms = navigator.mediaSession
     if (!previewCurrentItem) {
-      try { ms.metadata = null } catch { /* ignore */ }
+      try { ms.metadata = null } catch {          }
       return
     }
     const title = previewCurrentItem.title || result?.title || 'VSP 解析'
@@ -3381,9 +3381,9 @@ function App() {
         album: previewCurrentItem.pageTitle || 'VSP 解析',
         artwork: cover ? [{ src: cover, sizes: '512x512', type: 'image/jpeg' }] : [],
       })
-    } catch { /* ignore */ }
-    // 依赖当前条目身份与展示信息，避免字幕文本刷新时重复写入 metadata
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    } catch {          }
+    
+    
   }, [
     preview?.index,
     previewCurrentItem?.title,
@@ -3403,8 +3403,8 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-    // 打开期间用 Esc 关闭预览；closePreview 只通过 ref/状态更新，无需重建监听
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
+    
   }, [previewOpen])
 
   useEffect(() => {
@@ -3414,7 +3414,7 @@ function App() {
         if (media) void media.play().catch(() => {})
       },
       pause: () => {
-        try { mediaRef.current?.pause() } catch { /* ignore */ }
+        try { mediaRef.current?.pause() } catch {          }
       },
       stop: () => stopPreviewPlayback(),
       next: () => stepPreview(1),
@@ -4960,7 +4960,7 @@ function App() {
                           onChange={e => {
                             const v = Number(e.target.value)
                             setDanmakuOpacity(v)
-                            try { localStorage.setItem('vsp.danmakuOpacity', String(v)) } catch { /* ignore */ }
+                            try { localStorage.setItem('vsp.danmakuOpacity', String(v)) } catch {          }
                           }}
                           aria-label="弹幕透明度"
                         />
@@ -4975,7 +4975,7 @@ function App() {
                           onChange={e => {
                             const v = Number(e.target.value)
                             setDanmakuSpeed(v)
-                            try { localStorage.setItem('vsp.danmakuSpeed', String(v)) } catch { /* ignore */ }
+                            try { localStorage.setItem('vsp.danmakuSpeed', String(v)) } catch {          }
                           }}
                           aria-label="弹幕滚动速度"
                         />
@@ -4990,7 +4990,7 @@ function App() {
                           onChange={e => {
                             const v = e.target.value
                             setDanmakuBlock(v)
-                            try { localStorage.setItem('vsp.danmakuBlock', v) } catch { /* ignore */ }
+                            try { localStorage.setItem('vsp.danmakuBlock', v) } catch {          }
                           }}
                           aria-label="弹幕屏蔽词"
                         />

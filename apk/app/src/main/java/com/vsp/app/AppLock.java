@@ -19,12 +19,12 @@ import java.util.Locale;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-/**
- * 应用锁 / 隐私空间密码与生物识别封装。
- *
- * 密码只保存加盐 PBKDF2 摘要（API 26+ 用 HmacSHA256，旧系统回退 HmacSHA1），
- * 不保存明文；旧版本遗留的无盐隐私 PIN 摘要只用于一次性校验并自动迁移。
- */
+ 
+                       
+  
+                                                          
+                                        
+ 
 final class AppLock {
     private static final String PREF = "vsp_prefs";
     private static final String KEY_PASSWORD = "app_lock_hash";
@@ -116,7 +116,7 @@ final class AppLock {
         }
     }
 
-    // ---- 应用锁 ----
+    
 
     static boolean hasPassword(Context ctx) {
         String stored = prefs(ctx).getString(KEY_PASSWORD, "");
@@ -138,9 +138,9 @@ final class AppLock {
         return verifyStored(prefs(ctx).getString(KEY_PASSWORD, ""), password);
     }
 
-    // ---- 自动锁定 / 切屏锁定 ------------------------------------------------
+    
 
-    /** 退到后台后自动上锁的延迟秒数：0=立即，支持 30 或 60。 */
+                                      
     static int lockTimeoutSeconds(Context ctx) {
         int v = prefs(ctx).getInt(KEY_LOCK_TIMEOUT, 0);
         return (v == 30 || v == 60) ? v : 0;
@@ -177,10 +177,10 @@ final class AppLock {
         prefs(ctx).edit().remove(KEY_BACKGROUND_AT).apply();
     }
 
-    /**
-     * 纯逻辑：根据退后台时间与延迟判断回到前台时是否应上锁。
-     * timeoutSec=0 表示立即；没有后台记录则不在 resume 时额外锁定（冷启动由初始化锁定）。
-     */
+     
+                                  
+                                                           
+     
     static boolean shouldLockOnResume(long backgroundAtMs, int timeoutSec, long nowMs) {
         if (backgroundAtMs <= 0L) return false;
         if (timeoutSec <= 0) return true;
@@ -197,7 +197,7 @@ final class AppLock {
                 + (isLockOnScreenOff(ctx) ? " · 熄屏立即锁定" : "");
     }
 
-    // ---- 隐私空间独立验证 ----------------------------------------------------
+    
 
     static boolean isPrivacyAppLockAllowed(Context ctx) {
         return hasPassword(ctx) && prefs(ctx).getBoolean(KEY_PRIVACY_APP_LOCK, true);
@@ -227,7 +227,7 @@ final class AppLock {
                 return bm != null && bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
             }
             if (Build.VERSION.SDK_INT >= 28) {
-                // API 28 只有系统 FingerprintManager（已在后续 SDK 移除公开类），反射查询是否可用。
+                
                 @SuppressLint("WrongConstant")
                 Object fm = ctx.getSystemService("fingerprint");
                 if (fm == null) return false;
@@ -243,7 +243,7 @@ final class AppLock {
         }
     }
 
-    // ---- 隐私空间 PIN ----
+    
 
     static boolean hasPrivacyPin(SharedPreferences prefs) {
         String stored = prefs == null ? "" : prefs.getString(PRIVACY_KEY, "");
@@ -258,9 +258,9 @@ final class AppLock {
         prefs.edit().remove(PRIVACY_KEY).apply();
     }
 
-    /**
-     * 校验隐私空间 PIN；旧版本无盐摘要校验通过后自动升级为加盐 PBKDF2。
-     */
+     
+                                             
+     
     static boolean verifyPrivacyPin(SharedPreferences prefs, String pin) {
         if (prefs == null || pin == null) return false;
         String stored = prefs.getString(PRIVACY_KEY, "");
@@ -268,7 +268,7 @@ final class AppLock {
         if (stored.startsWith(PREFIX + "$")) {
             return verifyStored(stored, pin);
         }
-        // 兼容旧版本：sha256("vsp-privacy:" + pin)
+        
         String legacy = sha256Hex("vsp-privacy:" + pin);
         if (legacy.isEmpty() || !MessageDigest.isEqual(
                 legacy.getBytes(StandardCharsets.UTF_8),
@@ -282,7 +282,7 @@ final class AppLock {
         return true;
     }
 
-    // ---- 失败次数限流：防暴力尝试，重启后仍生效 ----
+    
 
     private static String throttleKey(String name) {
         return name;
@@ -315,12 +315,12 @@ final class AppLock {
         throttlePrefs(ctx).edit().remove(name + "_fail").remove(name + "_until").apply();
     }
 
-    // ---- 系统生物识别 ----
+    
 
-    /**
-     * 调起系统指纹 / 面部验证。优先使用 API 28+ BiometricPrompt（同一套系统 UI 支持指纹与面部），
-     * API 24-27 回退到 FingerprintManager。取消按钮直接关闭弹窗，页面始终保留密码输入框兜底。
-     */
+     
+                                                                    
+                                                                 
+     
     static CancellationSignal authenticate(Activity activity, String title, String subtitle,
                                            String negative, final AuthCallback callback) {
         final CancellationSignal signal = new CancellationSignal();
@@ -331,14 +331,14 @@ final class AppLock {
                 BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
                         .setTitle(title == null ? "验证身份" : title);
                 if (Build.VERSION.SDK_INT >= 29) builder.setConfirmationRequired(false);
-                // Android 10+ 的 BiometricPrompt 默认只允许强生物识别，面部（weak）会被排除；
-                // 应用锁只需要验证本机用户，显式允许 BIOMETRIC_WEAK，指纹和面部才能都出现在系统弹窗里。
+                
+                
                 if (Build.VERSION.SDK_INT >= 30) {
                     builder.setAllowedAuthenticators(
                             BiometricManager.Authenticators.BIOMETRIC_WEAK);
                 }
-                // API 29+ 使用带监听器的 setNegativeButton，API 28 只有 setNegativeButtonText；
-                // 高版本 SDK 已移除旧方法签名，这里按运行时反射选择，兼容各系统版本。
+                
+                
                 try {
                     Method withListener = builder.getClass().getMethod("setNegativeButton",
                             CharSequence.class, java.util.concurrent.Executor.class,
@@ -377,7 +377,7 @@ final class AppLock {
                             public void onAuthenticationError(int errorCode, CharSequence errString) {
                                 if (finished[0]) return;
                                 finished[0] = true;
-                                // 5=取消 10=用户取消 13=点击负向按钮
+                                
                                 if (errorCode == 5 || errorCode == 10 || errorCode == 13) {
                                     callback.onFailed("已取消生物识别，请输入应用密码");
                                 } else {
@@ -388,13 +388,13 @@ final class AppLock {
 
                             @Override
                             public void onAuthenticationFailed() {
-                                // 单次识别未匹配，系统弹窗仍可重试；只提示，不关闭弹窗
+                                
                                 callback.onRetry("未识别，请重试或使用密码解锁");
                             }
                         });
                 return signal;
             }
-            // API 24-27 没有系统 BiometricPrompt；解锁页始终可用密码，低版本引导使用密码。
+            
             callback.onError("当前系统版本不支持指纹 / 面部解锁，请输入应用密码");
             return signal;
         } catch (Throwable t) {

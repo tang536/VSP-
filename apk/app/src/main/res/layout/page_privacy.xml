@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐私空间：文件保存在应用私有目录，不出现在相册、下载文件或本机媒体列表 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -47,7 +47,7 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
-        <!-- 密码 / 全选 / 导入统一收进右上角更多菜单 -->
+         
         <ImageButton
             android:id="@+id/privacy_more"
             android:layout_width="48dp"
@@ -61,7 +61,7 @@
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="隐私空间更多操作" />
 
-        <!-- 旧入口保留隐藏占位，逻辑仍兼容 -->
+         
         <TextView
             android:id="@+id/privacy_password"
             android:layout_width="0dp"

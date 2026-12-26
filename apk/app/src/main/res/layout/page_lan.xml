@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 互传与远控：顶级标签页。连接开关收进「设置」，此处只看设备与传输状态 -->
+ 
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
@@ -26,7 +26,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" />
 
-            <!-- 两个开关都关时：只留一个入口按钮，放在空白区域正中间 -->
+             
             <FrameLayout
                 android:id="@+id/lan_off_hint"
                 android:layout_width="match_parent"
@@ -50,7 +50,7 @@
                     android:textStyle="bold" />
             </FrameLayout>
 
-            <!-- 附近设备：任一开关开启后展示 -->
+             
             <LinearLayout
                 android:id="@+id/lan_discovery"
                 android:layout_width="match_parent"
@@ -74,6 +74,17 @@
                         android:tag="text"
                         android:textSize="14sp"
                         android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/lan_history_btn"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:src="@drawable/ic_history"
+                        android:tag="icon"
+                        android:scaleType="fitCenter"
+                        android:padding="10dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="传输记录" />
 
                     <ImageButton
                         android:id="@+id/btn_lan_refresh"
@@ -113,7 +124,7 @@
                     android:visibility="gone"
                     android:layout_marginTop="8dp" />
 
-                <!-- 互传进度：发送方实时百分比，接收方也有明确反馈 -->
+                 
                 <ProgressBar
                     android:id="@+id/lan_transfer_progress"
                     style="?android:attr/progressBarStyleHorizontal"
@@ -182,7 +193,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- 刷新/首次进入时的加载动画：悬浮在页面中间，不占布局高度 -->
+     
     <ProgressBar
         android:id="@+id/lan_loading"
         android:layout_width="36dp"

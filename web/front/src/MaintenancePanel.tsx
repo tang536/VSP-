@@ -166,7 +166,7 @@ export default function MaintenancePanel({
     void refreshStats()
     void refreshTrash()
     void loadRules()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    
   }, [])
 
   async function onRestoreTrash(entry: TrashEntry) {

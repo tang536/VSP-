@@ -1,10 +1,10 @@
 using System;
 using Microsoft.AspNetCore.Http;
 
-/// <summary>
-/// Web 后端安全辅助：安全响应头、同源校验与鉴权失败限速。
-/// 全部为进程内轻量实现，不引入额外依赖，便于在 CI 中直接集成测试。
-/// </summary>
+
+
+
+
 static class WebSecurity
 {
     public const string ContentSecurityPolicy =
@@ -34,14 +34,14 @@ static class WebSecurity
             && !HttpMethods.IsHead(context.Request.Method)
             && !HttpMethods.IsOptions(context.Request.Method))
             return true;
-        // 打开下载目录虽然是 GET，但也会触发本机外壳动作，同样要求同源。
+        
         return context.Request.Path.StartsWithSegments("/api/open-folder");
     }
 
-    /// <summary>
-    /// 对 /api 请求做同源校验，阻止跨站页面利用本机回环服务发起 CSRF / DNS 重绑定读取。
-    /// 非浏览器客户端（没有 Origin / Sec-Fetch-Site 头）仍可访问，并继续受令牌鉴权保护。
-    /// </summary>
+    
+    
+    
+    
     public static bool IsSameOriginApiRequest(HttpContext context)
     {
         var origin = context.Request.Headers.Origin.ToString().Trim();
@@ -62,8 +62,8 @@ static class WebSecurity
             && !site.Equals("none", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // 若携带 Fetch Metadata，至少要有同源或用户直接导航的标记之一；
-        // 旧浏览器都没有时依靠 Origin 校验或无凭据访问。
+        
+        
         return true;
     }
 
@@ -76,10 +76,10 @@ static class WebSecurity
     }
 }
 
-/// <summary>
-/// 访问令牌失败限速：同一来源 5 分钟内失败 10 次后锁定 5 分钟，成功一次即清零。
-/// 只记录失败计数，不保存任何令牌内容。
-/// </summary>
+
+
+
+
 sealed class AuthFailureLimiter
 {
     public const int MaxFailures = 10;

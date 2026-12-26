@@ -8,21 +8,21 @@ import android.view.Surface;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/**
- * 远控 H.264 硬件解码器：MediaCodec 直接把画面渲染到 TextureView 的 Surface。
- * 网络线程按访问单元喂入 Annex-B 数据，配置包或关键帧里的 SPS/PPS 用于建立解码器；
- * 失去显示层或解码失败后重置解码器并从下一个关键帧重新同步。
- *
- * 所有公开方法线程安全；Listener 回调在持有内部锁的调用线程（网络线程）触发，
- * 监听方只能投递到主线程或更新自己的线程安全计数，不能同步回调本类方法。
- */
+ 
+                                                            
+                                                    
+                                
+  
+                                             
+                                      
+ 
 final class LanH264Player {
 
     interface Listener {
-        /** 解码并提交渲染到 Surface 后回调（网络线程）。bytes 为当前访问单元长度。 */
+                                                      
         void onFrame(int width, int height, int bytes);
 
-        /** 解码器上报的输出尺寸变化（网络线程）。 */
+                              
         void onFormatChanged(int width, int height);
     }
 
@@ -66,7 +66,7 @@ final class LanH264Player {
         return decodedFrame;
     }
 
-    /** 配置包（flags 含 2）里的 Annex-B SPS/PPS。 */
+                                        
     boolean setConfig(byte[] data, int length) {
         if (data == null || length <= 0) return false;
         byte[][] cfg = extractSpsPps(data, Math.min(length, data.length));
@@ -79,7 +79,7 @@ final class LanH264Player {
         return true;
     }
 
-    /** 切换输出 Surface；解码器已经在跑时直接 setOutputSurface，失败则等下一个关键帧重建。 */
+                                                             
     void setSurface(Surface s) {
         if (s == null) return;
         synchronized (lock) {
@@ -98,7 +98,7 @@ final class LanH264Player {
         }
     }
 
-    /** Surface 即将销毁：如果解码器还在往它输出就拆掉，等新 Surface + 关键帧再重建。 */
+                                                       
     void clearSurface(Surface s) {
         if (s == null) return;
         synchronized (lock) {
@@ -109,15 +109,15 @@ final class LanH264Player {
         }
     }
 
-    /**
-     * 喂入一个访问单元。返回 false 表示解码器不可用/已释放；调用方应回退 MJPEG。
-     * 还没拿到 SPS/PPS 或可用 Surface、或正在等关键帧时直接返回 true 并丢弃该包。
-     */
+     
+                                                   
+                                                        
+     
     boolean feed(byte[] data, int length, boolean keyframe) {
         if (data == null || length <= 0) return true;
         synchronized (lock) {
             if (released) return false;
-            // 即使还在等关键帧，也要把已解码的输出缓冲取走，否则输出缓冲耗尽后解码器会卡住。
+            
             if (codec != null && !drainOutputLocked()) return false;
             if (keyframe && (sps == null || pps == null)) {
                 byte[][] cfg = extractSpsPps(data, Math.min(length, data.length));
@@ -142,7 +142,7 @@ final class LanH264Player {
                 int inputLength = Math.min(length, data.length);
                 byte[] inputData = data;
                 if (keyframe && !hasNal(data, inputLength, 7)) {
-                    // 少量旧编码器只把 SPS/PPS 放在配置包；关键帧前补一份，部分机型只认自带参数集的关键帧。
+                    
                     byte[] merged = new byte[sps.length + pps.length + inputLength];
                     System.arraycopy(sps, 0, merged, 0, sps.length);
                     System.arraycopy(pps, 0, merged, sps.length, pps.length);
@@ -157,7 +157,7 @@ final class LanH264Player {
                     inIndex = codec.dequeueInputBuffer(8_000);
                 }
                 if (inIndex < 0) {
-                    // 没有可用输入缓冲：丢掉这一帧后必须从下一个关键帧重新同步。
+                    
                     needKeyframe = true;
                     return true;
                 }

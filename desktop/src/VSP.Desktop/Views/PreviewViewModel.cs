@@ -17,7 +17,7 @@ public sealed record PreviewRequest(string Title, string Url, bool IsImage,
     bool IsAudio = false, string CoverUrl = "", string ResumeKey = "", string AudioUrl = "",
     string PageUrl = "", string LocalPath = "", IReadOnlyList<ChapterInfo>? Chapters = null);
 
-/// <summary>队列条目：直链条目直接返回请求；合集条目在轮到它时才解析。</summary>
+
 public sealed class PreviewQueueItem : INotifyPropertyChanged
 {
     private bool _isCurrent;
@@ -114,9 +114,9 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? CloseRequested;
     public event Action? SubtitleRequested;
-    /// <summary>切换条目前：View 必须先摘掉 VideoView 并调用 ReleasePlayer。</summary>
+    
     public event Action? SourceChanging;
-    /// <summary>新条目已就绪：View 重新创建 Media / MediaPlayer。</summary>
+    
     public event Action? SourceChanged;
 
     public string Title => _request.Title;
@@ -250,12 +250,12 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     public string SubtitleStyleText =>
         $"字号 {SubtitleFontScalePct}% · {(SubtitleStroke ? "描边" : "无描边")} · {(SubtitleBg ? "背景" : "无背景")} · 底部 {SubtitleBottomPct}%";
 
-    /// <summary>截图保存目录，由 View 在挂载时注入（LibVLC 的 --snapshot-path）。</summary>
+    
     public string SnapshotDirectory { get; set; } = "";
     public string SnapshotMessage { get => _snapshotMessage; private set { if (Set(ref _snapshotMessage, value)) Raise(nameof(HasSnapshotMessage)); } }
     public bool HasSnapshotMessage => !string.IsNullOrEmpty(SnapshotMessage);
 
-    // ---------------- 片段导出 / 章节拆分 ----------------
+    
     public string ClipStartInput
     {
         get => _clipStartInput;
@@ -309,7 +309,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         }
     }
 
-    // ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+    
     public bool CanUseAi => !IsImage;
     public bool AiBusy
     {
@@ -349,12 +349,12 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public string Error { get => _error; private set { if (Set(ref _error, value)) { Raise(nameof(ShowMediaError)); Raise(nameof(ShowBarError)); } } }
     public bool HasError => !string.IsNullOrEmpty(Error);
-    // 图片/音频的错误用画面顶部的独立浮层，控制栏该隐藏时仍然隐藏；
-    // 视频画面是原生子窗口，浮层会被盖住，所以错误仍放在下方控制条里。
+    
+    
     public bool ShowMediaError => HasError && !IsVideo;
     public bool ShowBarError => HasError && IsVideo;
     public bool IsLoading { get => _isLoading; private set => Set(ref _isLoading, value); }
-    /// <summary>图片预览：本地文件或网络下载都统一转成 Bitmap，XAML 可直接绑定。</summary>
+    
     public Bitmap? ImageBitmap
     {
         get => _imageBitmap;
@@ -420,18 +420,18 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public bool IsFullScreen { get => _isFullScreen; private set { if (Set(ref _isFullScreen, value)) { Raise(nameof(FullScreenText)); Raise(nameof(ShowVideoControls)); Raise(nameof(ShowHeader)); } } }
     public string FullScreenText => IsFullScreen ? "退出全屏" : "全屏";
-    // 视频控制条在画面下方单独一行（原生视频窗口无法被 Avalonia 控件覆盖）；
-    // 音频控制条叠在画面底部，并支持 3 秒自动隐藏。
+    
+    
     public bool ShowVideoControls => IsVideo;
     public bool ShowHeader => !IsFullScreen;
     public void SetFullScreen(bool value) => IsFullScreen = value;
 
-    /// <summary>音频控制条是否可见（也决定是否可点击）。</summary>
+    
     public bool AreControlsVisible { get => _areControlsVisible; private set => Set(ref _areControlsVisible, value); }
-    /// <summary>用于 Opacity 过渡的数值：1 显示 / 0 淡出。</summary>
+    
     public double ControlsOpacity { get => _controlsOpacity; private set => Set(ref _controlsOpacity, value); }
 
-    /// <summary>当前播放倍速；点击“倍速”按钮循环切换。</summary>
+    
     public double PlaybackRate
     {
         get => _playbackRate;
@@ -443,16 +443,16 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
     public string RateText => $"倍速 {PlaybackRate:0.0#}x";
 
-    /// <summary>鼠标在媒体区或控制条上活动：显示控制条并重新开始 3 秒倒计时。</summary>
+    
     public void NotifyPointerActivity()
     {
         if (!IsAudio || AreControlsVisible || _controlsPressed) return;
-        // 控制条已经显示时不再重置计时器：系统偶尔重复投递 PointerMoved，
-        // 若每次都续 3 秒就永远不会隐藏，这正是用户看到「鼠标不动也不消失」的原因。
+        
+        
         ShowControls();
     }
 
-    /// <summary>按住控制条（拖动进度/音量）期间不自动隐藏，松开后重新计时。</summary>
+    
     public void SetControlsPressed(bool pressed)
     {
         _controlsPressed = pressed;
@@ -468,7 +468,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>窗口重新激活时把控制条叫出来；失焦后照常由计时器隐藏。</summary>
+    
     public void NotifyWindowActiveChanged(bool active)
     {
         if (active) ShowControls();
@@ -491,18 +491,18 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
     {
         if (!IsAudio || _controlsPressed) return;
 
-        // 3 秒内没有鼠标操作就隐藏；即使光标停在控制条上也一样，
-        // 避免鼠标恰好停在底部导致控制条永远不消失。
+        
+        
         _hideControlsTimer.Stop();
         AreControlsVisible = false;
         ControlsOpacity = 0;
     }
 
-    // 手机端播放器：当前时间 / 总时长分列进度条两侧
+    
     public string ElapsedText { get => _elapsedText; private set => Set(ref _elapsedText, value); }
     public string DurationText { get => _durationText; private set => Set(ref _durationText, value); }
 
-    // 音量浮层：默认收起，点音量图标才在图标上方展开（与手机端一致）
+    
     public bool IsVolumePopupOpen { get => _volumePopupOpen; private set => Set(ref _volumePopupOpen, value); }
     public string VolumeText => $"{Math.Round(Volume)}%";
 
@@ -601,7 +601,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
 
         _hideControlsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _hideControlsTimer.Tick += (_, _) => HideControlsIfIdle();
-        // 音频打开后控制条先显示，3 秒内没有鼠标活动就自动隐藏。
+        
         if (request.IsAudio) _hideControlsTimer.Start();
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -625,12 +625,12 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
             player.Volume = (int)Math.Round(_volume);
             if (Math.Abs(_playbackRate - 1.0) > 0.001) player.SetRate((float)_playbackRate);
             ApplySpuDelay();
-            // 字幕样式变更会重建 Media：把已经选好的字幕重新挂到新播放器上。
+            
             if (!string.IsNullOrEmpty(_subtitlePath))
                 player.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(_subtitlePath)).AbsoluteUri, true);
         }
         catch { }
-        // LibVLC 的事件来自原生线程，必须回到 UI 线程再改绑定属性。
+        
         player.Playing += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             if (!ReferenceEquals(_player, player)) return;
@@ -689,7 +689,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         });
     }
 
-    /// <summary>上次看到一半时自动续播；开头 5 秒和结尾 5 秒内不折腾。</summary>
+    
     private void ApplyResume()
     {
         if (_store is null || string.IsNullOrEmpty(ResumeKey) || _player is null) return;
@@ -723,7 +723,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         catch { }
     }
 
-    /// <summary>LibVLC 的媒体选项：字幕字号、描边、背景、底部距离。</summary>
+    
     public string[] BuildMediaOptions()
     {
         if (IsImage) return [];
@@ -784,7 +784,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         await SwitchToAsync(previous);
     }
 
-    /// <summary>切换队列条目：先解析新地址（失败时保持当前播放），再让 View 重建播放器。</summary>
+    
     private async Task SwitchToAsync(int index)
     {
         if (_switching || _disposed || _queue.Count == 0) return;
@@ -807,7 +807,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
             }
             if (_disposed) return;
 
-            // 旧进度必须写在旧条目的 key 上，所以先通知 View 释放播放器，再换请求。
+            
             SourceChanging?.Invoke();
             _sourceGeneration++;
             _request = request;
@@ -919,7 +919,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         try { _player?.SetSpuDelay(_subtitleDelayMs * 1000L); } catch { }
     }
 
-    /// <summary>字号 / 描边 / 背景 / 底部位置是 Media 选项，只能重建 Media；保留进度和暂停状态。</summary>
+    
     private void ReloadForSubtitleStyle()
     {
         if (_disposed || IsImage || _player is null) return;
@@ -937,7 +937,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         SourceChanged?.Invoke();
     }
 
-    /// <summary>View 在 SourceChanging 中调用：保存旧进度并释放旧播放器。</summary>
+    
     public void ReleasePlayer()
     {
         if (_player is null && _media is null) return;
@@ -949,7 +949,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         _media = null;
     }
 
-    /// <summary>同名字幕自动加载：下载目录里常见 video.mp4 + video.srt 的组合。</summary>
+    
     private void TryAutoSubtitle()
     {
         if (_autoSubtitleTried || _player is null || IsImage) return;
@@ -1053,7 +1053,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         if (string.IsNullOrWhiteSpace(url)) return null;
         try
         {
-            // 本地文件直接读路径，不能交给 HttpClient：file:// 不是它支持的 scheme。
+            
             if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath))
             {
                 await using var file = File.OpenRead(uri.LocalPath);
@@ -1076,8 +1076,8 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            // 封面只是装饰，下载失败就回退到占位图标，不要弹错误，
-            // 更不要因为封面失败影响音频控制条的自动隐藏；已切换条目时也不要污染新条目状态。
+            
+            
             if (prefix != "cover-" && !_disposed && generation == _sourceGeneration)
                 Error = "图片加载失败：" + ex.Message;
             return null;
@@ -1126,10 +1126,10 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         NotifyPointerActivity();
     }
 
-    /// <summary>滚轮 / 上下键调整音量。</summary>
+    
     public void ChangeVolume(double delta) => Volume += delta;
 
-    /// <summary>用 LibVLC 快照当前视频帧；目录由 LibVLC 启动参数指定。</summary>
+    
     private void TakeSnapshot()
     {
         if (_player is null || IsImage)
@@ -1186,7 +1186,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         return h > 0 ? $"{h:00}-{m:00}-{s:00}" : $"{m:00}-{s:00}";
     }
 
-    /// <summary>用 LibVLC 的 sout 把任意起止区间封装成 mp4（不重编码）。</summary>
+    
     private async Task<bool> RenderClipWithVlcAsync(double? start, double? end, string outPath)
     {
         if (_libvlc is null) return false;
@@ -1224,7 +1224,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>本地文件走引擎裁剪/拆分（ffmpeg 无损或 Android 媒体工具回退）；在线媒体走 LibVLC。</summary>
+    
     private async Task ExportClipAsync()
     {
         if (IsImage) { FlashNotice("图片不支持片段裁剪"); return; }
@@ -1377,7 +1377,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         }
     }
 
-    // ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+    
 
     private static string JsonString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -1610,7 +1610,7 @@ public sealed class PreviewViewModel : INotifyPropertyChanged
         ReleasePlayer();
         _imageBitmap?.Dispose();
         _coverBitmap?.Dispose();
-        // LibVLC 是进程内共享的，这里不能释放，否则下一个预览会失败。
+        
         _libvlc = null;
     }
 

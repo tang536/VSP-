@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 
-// ---------------- 订阅 / 定时下载 ----------------
+
 
 class SubscriptionEntry
 {
@@ -568,7 +568,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        // 后台每 30 秒检查一次到期的订阅与定时下载；HTTP 请求仍可手动触发立即检查。
+        
         _timer = new Timer(_ => SafeProcess(), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(30));
         return Task.CompletedTask;
     }
@@ -589,7 +589,7 @@ sealed class SubscriptionService : IHostedService, IDisposable
 
     private void SafeProcess()
     {
-        // 上一轮还没结束就跳过本轮，避免慢网络下定时器回调堆积。
+        
         if (Interlocked.Exchange(ref _processing, 1) == 1) return;
         _ = Task.Run(async () =>
         {

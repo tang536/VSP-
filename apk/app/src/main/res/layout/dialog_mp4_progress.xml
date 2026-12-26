@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 全屏 MP4 转换覆盖层：圆环进度 → 同页 mp4 完成图标 / 批量删除原文件勾选 / 确认 -->
+ 
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/mp4_overlay_root"
     android:layout_width="match_parent"

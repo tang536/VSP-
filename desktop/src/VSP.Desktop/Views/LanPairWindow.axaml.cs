@@ -25,8 +25,8 @@ public partial class LanPairWindow : Window
         Closing += (_, _) =>
         {
             owner.RequestClosePairDialog -= OnClose;
-            // 用户用右上角 X 关掉申请窗时视为拒绝：否则底层申请会一直挂着，
-            // 手机重试只会收到 wait，表现为"连接申请发送失败"。
+            
+            
             if (_decided || owner.IncomingPair is null) return;
             _decided = true;
             owner.LanRejectPairCommand.Execute(null);

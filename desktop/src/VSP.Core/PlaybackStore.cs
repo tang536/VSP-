@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
-/// <summary>一条“最近播放”记录。Key 通常是本地文件的完整路径。</summary>
+
 public sealed class PlaybackEntry
 {
     public string Key { get; set; } = "";
@@ -13,10 +13,10 @@ public sealed class PlaybackEntry
     public DateTime LastPlayed { get; set; }
 }
 
-/// <summary>
-/// 播放进度 + 最近播放的轻量持久化，放在 %APPDATA%\VSP解析\playback.json。
-/// 播放器每 5 秒落一次盘，避免频繁写文件；退出时再补一次。
-/// </summary>
+
+
+
+
 public sealed class PlaybackStore
 {
     private sealed class PlaybackDto
@@ -53,7 +53,7 @@ public sealed class PlaybackStore
         {
             lock (_gate)
             {
-                // 文件被移动/删除后不再出现在最近播放里。
+                
                 return _data.Recent
                     .Where(r => !string.IsNullOrEmpty(r.Key))
                     .OrderByDescending(r => r.LastPlayed)
@@ -73,7 +73,7 @@ public sealed class PlaybackStore
     public void SavePosition(string key, long positionMs, long durationMs)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
-        // 开头几秒和结尾几秒不记，避免下次一打开就快进到片尾。
+        
         var usable = durationMs > 0 && positionMs > 5000 && positionMs < durationMs - 5000;
         lock (_gate)
         {
@@ -135,7 +135,7 @@ public sealed class PlaybackStore
         return meta;
     }
 
-    /// <summary>导出可跨端合并的播放进度（含标题 / 时长 / 更新时间）。</summary>
+    
     public List<SyncProgressItem> GetSyncProgress()
     {
         lock (_gate)
@@ -161,7 +161,7 @@ public sealed class PlaybackStore
         }
     }
 
-    /// <summary>应用跨端合并后的进度集合（整表替换，确保两端收敛）。</summary>
+    
     public void ApplySyncProgress(IEnumerable<SyncProgressItem>? items)
     {
         var merged = SyncRules.MergeProgress(items, null);
@@ -218,7 +218,7 @@ public sealed class PlaybackStore
         }
     }
 
-    /// <summary>文件重命名后同步播放进度和最近播放记录，避免“看过但忘了”的条目消失。</summary>
+    
     public void RenameKey(string oldKey, string newKey)
     {
         if (string.IsNullOrWhiteSpace(oldKey) || string.IsNullOrWhiteSpace(newKey)) return;

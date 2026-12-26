@@ -4,7 +4,7 @@ Usage:
     python desktop/packaging/make_installer.py
 
 Requires the self-contained publish output at desktop/publish/win-x64 and the
-WiX 5 tool installed at desktop/tools/wix.exe (see README in this folder).
+WiX 5 tool installed at desktop/tools/wix.exe.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ WIX = DESKTOP / "tools" / "wix.exe"
 OUT = DESKTOP / "dist"
 WXS = HERE / "VSPDesktop.wxs"
 
-# 版本号单一来源：仓库根目录 version.json
+
 VERSIONS = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
 DESKTOP_VERSION = VERSIONS["desktop"]["version"]
 VERSION = DESKTOP_VERSION + ".0"
@@ -37,9 +37,9 @@ ET.register_namespace("ui", UI_NS)
 EXCLUDED_SUFFIXES = (".pdb",)
 EXCLUDED_PARTS = ("\\__pycache__", "\\.git")
 
-# LibVLC ships every optional module. The desktop app only plays local/HTTP
-# media and exports a clip (std -> file -> mp4), so the protocols and outputs
-# below are never exposed. Keeping them out saves ~34 MB before cab compression.
+
+
+
 EXCLUDED_FILES = {
     "\\libvlc\\win-x64\\libvlc.lib",
     "\\libvlc\\win-x64\\libvlccore.lib",
@@ -148,9 +148,9 @@ def build_wxs(files: list[Path]) -> None:
         "Manufacturer": "全能工具箱", "Version": VERSION,
         "UpgradeCode": UPGRADE_CODE, "ProductCode": "*", "Scope": "perMachine",
     })
-    # 版本升级时自动卸载同 UpgradeCode 的旧版，避免 1.0.0 / 1.0.1 两个入口并存。
-    # AllowSameVersionUpgrades：同版本号重新打包（版本号没来得及 +1）时也能覆盖安装，
-    # 避免"已安装 1.1.7，新 1.1.7 装不上"的死循环。
+
+
+
     ET.SubElement(package, q("MajorUpgrade"), {
         "Schedule": "afterInstallValidate",
         "AllowSameVersionUpgrades": "yes",
@@ -161,10 +161,10 @@ def build_wxs(files: list[Path]) -> None:
         "Id": "AppIcon", "SourceFile": str(HERE / "app.ico"),
     })
     ET.SubElement(package, q("Property"), {"Id": "ARPPRODUCTICON", "Value": "AppIcon"})
-    # 之前用 WixUI_InstallDir：欢迎页 / 目录选择 / 确认 / 进度四五个窗口层层弹，
-    # 在 125% 缩放的机器上窗口会跑到屏幕外，只剩任务栏能看到。
-    # 改成 Minimal：只有一个居中的精简向导窗口；许可页换成自己的短文本，
-    # 避免 WiX 自带的英文 Lorem ipsum 占位内容。
+
+
+
+
     ET.SubElement(package, f"{{{UI_NS}}}WixUI", {"Id": "WixUI_Minimal"})
     ET.SubElement(package, q("WixVariable"), {
         "Id": "WixUILicenseRtf", "Value": str(HERE / "license.rtf"),
@@ -186,9 +186,9 @@ def build_wxs(files: list[Path]) -> None:
     install = ET.SubElement(programs, q("Directory"), {"Id": "INSTALLFOLDER", "Name": "VSP解析"})
     component_ids = add_tree(install, files)
 
-    # 安装目录里保留一份 app.ico，并把它写进卸载项的 DisplayIcon。
-    # 只设置 ARPPRODUCTICON 时，Windows 11 的“已安装的应用”可能仍显示默认图标；
-    # DisplayIcon 指向真实存在的 ico 文件，设置页和旧版控制面板都能取到。
+
+
+
     icon_comp = ET.SubElement(install, q("Component"), {
         "Id": "AppIconFile", "Guid": guid_for("app-icon-file"),
     })
@@ -202,7 +202,7 @@ def build_wxs(files: list[Path]) -> None:
         "Value": "[INSTALLFOLDER]app.ico,0",
     })
 
-    # 右键菜单 / 文件关联：HKCU 不需要管理员权限，命令行转交由 Program.ConsumeHandoff 处理。
+
     assoc = ET.SubElement(install, q("Component"), {
         "Id": "FileAssoc", "Guid": guid_for("file-assoc"),
     })
@@ -226,7 +226,7 @@ def build_wxs(files: list[Path]) -> None:
             "Type": "string", "Value": "VSP.Media",
         })
 
-    # vsp:// 协议 + 右键「用 VSP 解析」：浏览器扩展 / 书签小工具可把当前页直接交给桌面端。
+
     protocol_comp = ET.SubElement(install, q("Component"), {
         "Id": "ProtocolAndMenu", "Guid": guid_for("protocol-and-menu"),
     })
@@ -299,9 +299,8 @@ def sha256_of(path: Path) -> str:
 
 def write_latest_json(msi: Path) -> None:
     """让更新索引始终与本次打包的 MSI 一致，避免手改版本/哈希漏项。"""
-    # 版本说明跟着安装包一起发布，客户端「检查更新」弹窗直接读 notes 字段。
-    notes_file = HERE / "release_notes.txt"
-    notes = notes_file.read_text(encoding="utf-8").strip() if notes_file.exists() else ""
+
+    notes = ""
     data = {
         "platform": "desktop",
         "version": DESKTOP_VERSION,

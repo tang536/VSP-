@@ -16,13 +16,13 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * 配置备份加密与脱敏。
- *
- * 导出前递归剔除 Cookie / 代理 / 令牌 / 密码 / API Key 等敏感字段，再用用户密码通过
- * PBKDF2-HMAC-SHA256 派生密钥、AES-256-GCM 加密为自描述 JSON 信封。导入时兼容旧版
- * 明文快照；新格式必须输入正确密码才能还原。
- */
+ 
+             
+  
+                                                         
+                                                             
+                        
+ 
 final class ConfigBackup {
     static final String FORMAT = "vsp-config-encrypted";
     static final int VERSION = 1;
@@ -53,7 +53,7 @@ final class ConfigBackup {
         return false;
     }
 
-    /** 递归脱敏：删除敏感字段，保留配置快照里的其余数据。 */
+                                
     static JSONObject sanitize(JSONObject source) {
         if (source == null) return new JSONObject();
         try {
@@ -108,7 +108,7 @@ final class ConfigBackup {
         return value;
     }
 
-    /** 导出前清理并加密；返回可直接写入文件的 JSON 文本。 */
+                                   
     static String encryptSnapshot(JSONObject snapshot, String password) throws Exception {
         if (password == null || password.isEmpty()) throw new Exception("备份密码不能为空");
         String plain = sanitize(snapshot).toString();

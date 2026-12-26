@@ -16,19 +16,19 @@ using System.Text.Json.Serialization;
 
 namespace VSP.Core;
 
-/// <summary>局域网上发现的一台设备（手机或电脑）。</summary>
+
 public sealed class LanDevice : INotifyPropertyChanged
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = "pc"; // pc | android
+    public string Kind { get; set; } = "pc"; 
     public string Ip { get; set; } = "";
     public int Port { get; set; }
     public DateTime LastSeen { get; set; }
     public bool IsAndroid => string.Equals(Kind, "android", StringComparison.OrdinalIgnoreCase);
 
     private bool _isConnected;
-    /// <summary>当前是否已与本设备建立连接（两端状态通过 UDP hello 同步）。</summary>
+    
     public bool IsConnected
     {
         get => _isConnected;
@@ -42,12 +42,12 @@ public sealed class LanFileEntry
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";
     [JsonPropertyName("path")]
-    public string Path { get; set; } = "";   // base64 相对路径
+    public string Path { get; set; } = "";   
     [JsonPropertyName("dir")]
     public bool IsDir { get; set; }
     [JsonPropertyName("size")]
     public long Size { get; set; }
-    /// <summary>本机文件路径；仅“收到的文件”列表使用，不参与网络序列化。</summary>
+    
     [JsonIgnore]
     public string LocalPath { get; set; } = "";
     [JsonIgnore]
@@ -58,7 +58,7 @@ public sealed class LanFileEntry
         : $"{Size / 1024.0 / 1024.0:0.0} MB";
 }
 
-/// <summary>收到的连接申请（待对方同意）。</summary>
+
 public sealed class LanPairRequest
 {
     public string Id { get; set; } = "";
@@ -69,7 +69,7 @@ public sealed class LanPairRequest
     public DateTime Time { get; set; } = DateTime.Now;
 }
 
-/// <summary>收到的远程控制申请。RequestId 由主控端生成，用于回传审批结果。</summary>
+
 public sealed class LanControlRequest
 {
     public string RequestId { get; set; } = "";
@@ -81,13 +81,13 @@ public sealed class LanControlRequest
     public DateTime Time { get; set; } = DateTime.Now;
 }
 
-/// <summary>主控端发起远控后的返回值：Cid 用于轮询，Result 为 ok / wait / busy。</summary>
+
 public sealed record LanControlStart(string Cid, string Result);
 
-/// <summary>手机端发来的下载入队请求：桌面端解析链接后加入下载队列。</summary>
+
 public sealed record LanEnqueueRequest(string Url, string Title);
 
-/// <summary>被控端屏幕流的实时性能快照，用于判断卡在采集、编码、发送还是主控端。</summary>
+
 public sealed record LanScreenStats(
     double CaptureFps,
     double EncodeFps,
@@ -97,21 +97,21 @@ public sealed record LanScreenStats(
     int Clients,
     int TargetFps);
 
-/// <summary>
-/// 局域网直连服务：UDP 广播发现 + 内嵌 HTTP 服务（文件互传、屏幕查看、输入注入）。
-/// 两端协议完全一致，全部走局域网 IP，不经公网服务器、不消耗移动流量。
-/// 只接受私网地址，且所有请求必须带配对令牌 TOKEN。
-///
-/// HTTP 服务用裸 TcpListener 手写解析（而非 HttpListener）：Windows 上 HttpListener
-/// 绑定非 localhost 前缀需要管理员执行 netsh urlacl，普通权限会抛 E_ACCESSDENIED，
-/// 导致服务静默启动失败、手机发现电脑后却连不上。TcpListener 绑定 Any:端口无此限制，
-/// 且与手机端 ServerSocket 的协议完全对称。
-/// </summary>
+
+
+
+
+
+
+
+
+
+
 public sealed class LanService : IDisposable
 {
     public const int UdpPort = 45320;
     public const int HttpPort = 45321;
-    /// <summary>屏幕采集的目标帧率：有主控端拉流时按 120fps 采集，只有旧版 /screen 轮询时降到 25fps。</summary>
+    
     private const int PollCaptureFps = 25;
     public const string Token = "TBOX2026";
 
@@ -127,34 +127,34 @@ public sealed class LanService : IDisposable
     private readonly ConcurrentDictionary<string, bool> _controlAnswers = new();
     private string? _activeControlCid;
     private string? _activeControllerId;
-    // 授权/推流存活时间：手机进程被杀或断网时，_activeControlCid 会留在内存里。
-    // 只用设备 Id 判断“已授权”会把下一次全新申请直接回 ok，手机就会在电脑端没弹窗时
-    // 跳进黑屏控制页。这里要求授权后短时间内真的开过流，或刚授权还在等首帧。
+    
+    
+    
     private long _controlAuthorizedTicks;
     private long _lastScreenStreamTicks;
-    // 对端 hello 里声明"连着我"的最后时间；用于 /unpair 丢失时兜底检测断开。
+    
     private long _peerClaimsMeAt;
-    // 配对后为每台设备生成会话密钥，后续请求用 HMAC-SHA256 签名，不再只靠明文静态令牌。
+    
     private readonly ConcurrentDictionary<string, string> _sessionKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _seenNonces = new(StringComparer.OrdinalIgnoreCase);
-    // 配对答复与来源 IP 绑定：会话密钥只交给发起方，同网段其他设备拿设备 Id
-    // 轮询 /pair-result 也骗不走密钥。
+    
+    
     private readonly ConcurrentDictionary<string, string> _pairAnswerIps = new(StringComparer.OrdinalIgnoreCase);
-    // 配对申请限速：防止局域网里有人反复刷确认弹窗。
+    
     private readonly ConcurrentDictionary<string, (int Count, long Start)> _pairRate = new(StringComparer.OrdinalIgnoreCase);
-    // 互传 / 远控开关必须由服务端真正生效，不能只在 UI 上隐藏入口。
+    
     private volatile bool _transferEnabled = true;
     private volatile bool _remoteEnabled = true;
     private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(8) };
-    // 子网 TCP 探测要扫 254 个地址，必须用毫秒级超时，不能套普通请求的 8 秒。
-    // 局域网地址绝不能走系统代理，否则公司/校园网的代理会把探测全部吞掉。
+    
+    
     private static readonly HttpClient ProbeClient = new(new SocketsHttpHandler
     {
         UseProxy = false,
         ConnectTimeout = TimeSpan.FromMilliseconds(700),
     })
     { Timeout = TimeSpan.FromMilliseconds(1200) };
-    // 流式取帧要一直挂着连接，不能套用普通请求的 8 秒超时。
+    
     private readonly HttpClient _streamClient = new(new SocketsHttpHandler
     {
         ConnectTimeout = TimeSpan.FromSeconds(8),
@@ -174,8 +174,8 @@ public sealed class LanService : IDisposable
     private int _screenFps = 120;
     private int _screenMonitorIndex;
     private volatile bool _screenCaptureRestart;
-    // 被控端性能探针：采集/编码/发送分开计数，主控端只有“显示帧率”，
-    // 这组数据才能在电脑被控时直接指出瓶颈在 PC 还是手机/网络。
+    
+    
     private long _statCapture;
     private long _statEncode;
     private long _statSend;
@@ -187,12 +187,12 @@ public sealed class LanService : IDisposable
     private double _sendFps;
     private int _bytesPerSecond;
     private volatile bool _dxgiCaptureActive;
-    // 采集线程发布新帧时唤醒所有推流连接，替代 15ms 级别的轮询等待。
+    
     private readonly object _frameSignalLock = new();
     private TaskCompletionSource _frameSignal = CreateFrameSignal();
 
-    // GDI 兜底截屏的复用缓冲：每帧 new Bitmap + Graphics + JPEG 编码器会把
-    // 15fps 的机器再拖慢一截；固定屏幕尺寸下复用同一组对象。
+    
+    
     private Bitmap? _gdiScaled;
     private Graphics? _gdiScaledGraphics;
     private MemoryStream? _gdiJpegBuffer;
@@ -223,9 +223,9 @@ public sealed class LanService : IDisposable
     private string Sign(string peerId, string method, string path, string canonical, byte[] body,
                         string? keyOverride = null)
     {
-        // 配对阶段双方还没有会话密钥，必须用静态令牌签名，否则握手会死锁。
+        
         var key = keyOverride ?? (_sessionKeys.TryGetValue(peerId, out var k) ? k : Token);
-        // 必须与 Java 端 sha256Hex() 同为小写，否则 HMAC 签名跨平台永远不匹配。
+        
         var bodyHash = Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
         var data = $"{method}\n{path}\n{canonical}\n{bodyHash}";
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
@@ -234,8 +234,8 @@ public sealed class LanService : IDisposable
 
     private bool Verify(IReadOnlyDictionary<string, string> qs, string method, string path, byte[] body)
     {
-        // 所有接口都必须带 v2 签名；曾经这里对旧客户端直接放行，等于同网段
-        // 任何人只要不带 v=2 就能读文件 / 窥屏。宁可要求两端同时升级。
+        
+        
         if (!qs.TryGetValue("v", out var v) || v != "2") return false;
         if (!qs.TryGetValue("s", out var sig) || string.IsNullOrEmpty(sig)) return false;
         if (!qs.TryGetValue("n", out var nonce) || string.IsNullOrEmpty(nonce)) return false;
@@ -246,8 +246,8 @@ public sealed class LanService : IDisposable
         if (!_seenNonces.TryAdd(nonce, now)) return false;
 
         var peer = qs.GetValueOrDefault("id") ?? "";
-        // 静态令牌只用于配对握手和发现探测；文件、剪贴板、远控等业务接口
-        // 必须使用配对后生成的会话密钥，否则同网段任何人拿公开令牌就能访问。
+        
+        
         var bootstrap = path is "/hello" or "/pair" or "/pair-result";
         var hasSession = _sessionKeys.TryGetValue(peer, out var sessionKey);
         if (!bootstrap && !hasSession) return false;
@@ -257,7 +257,7 @@ public sealed class LanService : IDisposable
         if (CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(sig.ToLowerInvariant())))
             return true;
-        // 配对握手在会话密钥生成前后都可能重试，兼容静态令牌签名。
+        
         if (bootstrap && hasSession)
         {
             var fallback = Sign(peer, method, path, canonical, body, Token);
@@ -274,7 +274,7 @@ public sealed class LanService : IDisposable
         query["id"] = DeviceId;
         query["n"] = Guid.NewGuid().ToString("N");
         query["v"] = "2";
-        // 配对握手用静态令牌；其余接口（包括 /unpair）必须用会话密钥。
+        
         var bootstrap = path is "/pair" or "/pair-result";
         query["s"] = Sign(dev.Id, method, path, CanonicalQuery(query), body ?? [],
             bootstrap ? Token : null);
@@ -284,9 +284,9 @@ public sealed class LanService : IDisposable
 
     public string LocalIp { get; private set; } = "127.0.0.1";
     public string ShareRoot => _shareRoot;
-    /// <summary>是否允许互传文件（服务端强制，不只是 UI 开关）。</summary>
+    
     public bool TransferEnabled { get => _transferEnabled; set => _transferEnabled = value; }
-    /// <summary>是否允许远程控制（服务端强制，不只是 UI 开关）。</summary>
+    
     public bool RemoteEnabled
     {
         get => _remoteEnabled;
@@ -296,32 +296,32 @@ public sealed class LanService : IDisposable
             if (!value) ClearControlState();
         }
     }
-    /// <summary>本机在局域网里的设备 Id（诊断/回环测试用）。</summary>
+    
     public string SelfId => _deviceId;
-    /// <summary>发现/HTTP 服务启动失败时非空，UI 必须显示出来，不能静默失败。</summary>
+    
     public string? ServiceError { get; private set; }
     public IReadOnlyList<LanDevice> Devices => _devices.Values
         .OrderBy(d => d.IsAndroid).ThenBy(d => d.Name).ToList();
     public event Action? DevicesChanged;
-    /// <summary>收到文件分片：name, received, total。</summary>
+    
     public event Action<string, long, long>? FileIncoming;
-    /// <summary>整个文件接收完成：name, total。</summary>
+    
     public event Action<string, long>? FileReceived;
-    /// <summary>收到对方发来的文本 / 剪贴板内容。</summary>
+    
     public event Action<string>? TextReceived;
     public event Action<LanEnqueueRequest>? EnqueueRequested;
-    /// <summary>收到一台设备发起的连接申请，UI 应弹窗让用户选择同意/拒绝。</summary>
+    
     public event Action<LanPairRequest>? PairRequested;
-    /// <summary>收到远程控制申请，UI 必须弹窗让用户选择，不能默认允许。</summary>
+    
     public event Action<LanControlRequest>? ControlRequested;
-    /// <summary>连接状态变化（建立、断开、对方断开）。两端状态通过 hello 广播同步。</summary>
+    
     public event Action? ConnectionChanged;
-    /// <summary>已连接对端请求 /sync：传入对端快照，返回本地合并后的快照；返回 null 表示未开启或失败。</summary>
+    
     public Func<SyncSnapshot, SyncSnapshot?>? SyncMerge { get; set; }
 
-    /// <summary>当前已连接的对端 Id，未连接时为 null。</summary>
+    
     public string? ConnectedPeerId { get { lock (_connLock) return _connectedPeerId; } }
-    /// <summary>当前已连接的对端设备，未连接时为 null。</summary>
+    
     public LanDevice? ConnectedPeer { get { lock (_connLock) return _connectedPeer; } }
     public bool IsConnectedTo(string id) => !string.IsNullOrEmpty(id) && id == ConnectedPeerId;
 
@@ -339,18 +339,18 @@ public sealed class LanService : IDisposable
         StartHttp();
     }
 
-    // ---------------- 设备发现 ----------------
+    
 
     private void StartDiscovery(CancellationToken ct)
     {
         try
         {
             _udp = new UdpClient { EnableBroadcast = true };
-            // 不启用 ReuseAddress：旧实例仍占用端口时新实例必须明确失败，
-            // 否则两个进程静默共用端口，手机连到的可能是旧进程，表现为“互相发现不了/传文件没反应”。
+            
+            
             _udp.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
 
-            // hello 携带 c=当前已连接对端的 id，另一端据此实时同步"已连接"状态。
+            
             byte[] HelloBytes() => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             {
                 id = _deviceId, n = _deviceName, t = "pc", p = HttpPort, k = Token,
@@ -371,19 +371,19 @@ public sealed class LanService : IDisposable
                         try { await _udp!.SendAsync(helloBytes, new IPEndPoint(t, UdpPort), ct); }
                         catch { }
                     }
-                    // 跨网段/AP 隔离时广播到不了对方；对已发现设备补一条定向 hello，
-                    // 让两端都能互相发现（单向发现的主要修复）。
+                    
+                    
                     foreach (var dev in _devices.Values.ToArray())
                     {
                         if (!IPAddress.TryParse(dev.Ip, out var ip)) continue;
                         try { await _udp!.SendAsync(helloBytes, new IPEndPoint(ip, UdpPort), ct); }
                         catch { }
                     }
-                    // 广播被路由器/防火墙丢弃时的兜底：没发现设备就每 12 秒对本机 /24 单播一轮。
+                    
                     if (++round % 6 == 0 && _devices.IsEmpty) await SweepSubnetAsync(helloBytes, ct);
-                    // Windows 防火墙常常只拦入站 UDP：电脑发得出 hello，却收不到手机的广播。
-                    // 手机永远发现电脑、电脑看不到手机就是这种单向。这里改为主动 TCP 探测：
-                    // 直接请求对方 HTTP 端口的 /hello，把手机「拉」进设备列表。
+                    
+                    
+                    
                     if ((round == 1 || round % 6 == 0) && !_devices.Values.Any(d => d.IsAndroid))
                         KickPhoneProbe(ct);
                     try { await Task.Delay(2000, ct); } catch { break; }
@@ -408,7 +408,7 @@ public sealed class LanService : IDisposable
                         var name = root.TryGetProperty("n", out var n) ? n.GetString() ?? "设备" : "设备";
                         var kind = root.TryGetProperty("t", out var t) ? t.GetString() ?? "pc" : "pc";
                         var port = root.TryGetProperty("p", out var p) ? p.GetInt32() : HttpPort;
-                        // 复用同一个 LanDevice 实例：UI 列表按引用缓存，替换对象会让"已连接"标记刷新不到。
+                        
                         LanDevice dev;
                         if (_devices.TryGetValue(id, out var existing))
                         {
@@ -425,8 +425,8 @@ public sealed class LanService : IDisposable
                             };
                             _devices[id] = dev;
                         }
-                        // 对方 hello 里说它连着我 → 两端状态对称；同时记下心跳时间，
-                        // 之后连续多个 hello 都不再声明连接时才判定对方已断开。
+                        
+                        
                         if (peerConnectedTo == _deviceId)
                         {
                             Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
@@ -440,7 +440,7 @@ public sealed class LanService : IDisposable
                 }
             }, ct);
 
-            // 超时剔除
+            
             _ = Task.Run(async () =>
             {
                 while (!ct.IsCancellationRequested)
@@ -453,11 +453,11 @@ public sealed class LanService : IDisposable
                         if (dead.Count > 0)
                         {
                             foreach (var id in dead) _devices.TryRemove(id, out _);
-                            // 已连接设备不因"没收到 hello"直接剔除：手机锁屏/休眠很常见。
+                            
                             DevicesChanged?.Invoke();
                         }
-                        // /unpair 丢包兜底：连续约 30 秒没看到对端声明"连着我"，视为对方已断开。
-                        // 远控满速推流时会用视频帧刷新心跳，只有真的没画面、没 hello 才走到这里。
+                        
+                        
                         if (ConnectedPeerId is not null)
                         {
                             var last = Interlocked.Read(ref _peerClaimsMeAt);
@@ -478,7 +478,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>各私网网卡的子网定向广播地址 + 全局广播兜底。</summary>
+    
     private static List<IPAddress> BroadcastAddresses()
     {
         var list = new List<IPAddress>();
@@ -510,7 +510,7 @@ public sealed class LanService : IDisposable
         return list;
     }
 
-    /// <summary>广播不可达时的兜底：对本机 /24 的每个地址发单播 hello。</summary>
+    
     private async Task SweepSubnetAsync(byte[] hello, CancellationToken ct)
     {
         if (!IPAddress.TryParse(LocalIp, out var local) || !IsPrivate(local)) return;
@@ -525,10 +525,10 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>
-    /// 后台跑一轮 TCP 探测，绝不阻塞 2 秒一次的 hello 广播；
-    /// 上一轮没结束时直接跳过，避免 12 秒一轮叠成多轮并发。
-    /// </summary>
+    
+    
+    
+    
     private void KickPhoneProbe(CancellationToken ct)
     {
         if (Interlocked.CompareExchange(ref _probeBusy, 1, 0) != 0) return;
@@ -540,11 +540,11 @@ public sealed class LanService : IDisposable
         }, ct);
     }
 
-    /// <summary>
-    /// 主动扫描本机所在的所有私网 /24，逐个请求 45321/hello?full=1。
-    /// 入站 UDP 被防火墙拦掉时，这条出站 TCP 仍然通，能拿到对方的设备 Id / 名称。
-    /// 只扫 LocalIp 不够：机器常同时挂着 VPN / 虚拟网卡，第一个地址未必是手机所在网段。
-    /// </summary>
+    
+    
+    
+    
+    
     private async Task ProbePhonesHttpAsync(CancellationToken ct)
     {
         var prefixes = new HashSet<string>(StringComparer.Ordinal);
@@ -592,7 +592,7 @@ public sealed class LanService : IDisposable
 
     private async Task ProbeOneAsync(string ip, CancellationToken ct)
     {
-        // 探测时还不知道对方 Id，签名只依赖静态令牌，因此用空 Id 也验证得过。
+        
         var stub = new LanDevice { Id = "", Ip = ip, Port = HttpPort };
         var q = new Dictionary<string, string> { ["full"] = "1", ["probe"] = "1" };
         var url = SignedUrl(stub, "/hello", q);
@@ -623,7 +623,7 @@ public sealed class LanService : IDisposable
         DevicesChanged?.Invoke();
     }
 
-    // ---------------- HTTP 服务（被控 / 被传） ----------------
+    
 
     private void StartHttp()
     {
@@ -655,9 +655,9 @@ public sealed class LanService : IDisposable
         {
             client.ReceiveTimeout = 20000;
             client.SendTimeout = 20000;
-            // 远控输入是大量小包，Nagle 算法会把几十毫秒的延迟叠成肉眼可见的迟滞。
+            
             client.NoDelay = true;
-            // 1080p 流单帧可到 250KB，扩大发送缓冲，避免高帧率时被窗口卡顿。
+            
             try { client.SendBufferSize = 1024 * 1024; } catch { }
             var stream = client.GetStream();
 
@@ -734,7 +734,7 @@ public sealed class LanService : IDisposable
                     break;
                 case "/sync":
                     {
-                        // 只有已配对连接的设备能同步；快照本身已由会话密钥签名保护。
+                        
                         if (!IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                         { Respond(stream, 403, "not connected"); break; }
                         var merge = SyncMerge;
@@ -757,14 +757,14 @@ public sealed class LanService : IDisposable
                         break;
                     }
                 case "/screens":
-                    // 主控端用这个列表做多显示器切换；单屏时只返回一项。
+                    
                     if (!_remoteEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                     { Respond(stream, 403, "remote disabled"); break; }
                     await RespondJsonAsync(stream, DxgiScreenCapture.EnumerateOutputs());
                     break;
                 case "/files":
                     {
-                        // 返回 null 表示目录读取失败；空列表只代表目录确实为空。
+                        
                         if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                         { Respond(stream, 403, "transfer disabled"); break; }
                         var files = ListFiles(qs.GetValueOrDefault("dir"));
@@ -786,15 +786,15 @@ public sealed class LanService : IDisposable
                                qs.GetValueOrDefault("last") == "1");
                     break;
                 case "/screen":
-                    // 只有当前被授权的主控端才能取帧，防止配对后任意设备直接窥屏。
+                    
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeScreenAsync(stream, qs.GetValueOrDefault("q"));
                     break;
                 case "/screen-stream":
-                    // 长连接持续推帧：每帧 4 字节大端长度 + JPEG。
-                    // 轮询一帧要一次完整 HTTP 往返，延迟被固定间隔和慢启动放大；
-                    // 流式连接只在授权期间保持一次握手。
+                    
+                    
+                    
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeScreenStreamAsync(stream, qs.GetValueOrDefault("id") ?? "",
@@ -807,7 +807,7 @@ public sealed class LanService : IDisposable
                         qs.GetValueOrDefault("q"), qs.GetValueOrDefault("fps"));
                     break;
                 case "/audio-stream":
-                    // 系统声音与屏幕流共用一次远控授权；音频单独开关 / 静音在主控端完成。
+                    
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     await ServeAudioStreamAsync(stream, qs.GetValueOrDefault("id") ?? "");
@@ -818,14 +818,14 @@ public sealed class LanService : IDisposable
                     await ReceiveInputAsync(stream, body);
                     break;
                 case "/text-focus":
-                    // 手机端轮询当前焦点是否是输入框，用来决定何时自动弹出输入法。
+                    
                     if (!_remoteEnabled || !IsControlActiveFor(qs.GetValueOrDefault("id")))
                     { Respond(stream, 403, "control not allowed"); break; }
                     Respond(stream, 200, IsTextInputFocused() ? "1" : "0");
                     break;
                 case "/clip":
                     {
-                        // 文本 / 剪贴板互传：只接受已连接设备，最多 200 KB。
+                        
                         if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                         { Respond(stream, 403, "not connected"); break; }
                         var text = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 200_000));
@@ -835,7 +835,7 @@ public sealed class LanService : IDisposable
                     }
                 case "/enqueue":
                     {
-                        // 手机端把解析页链接发来入队：只接受已连接设备，JSON 最大 16 KB。
+                        
                         if (!_transferEnabled || !IsConnectedTo(qs.GetValueOrDefault("id") ?? ""))
                         { Respond(stream, 403, "not connected"); break; }
                         if (body.Length == 0 || body.Length > 16_384)
@@ -863,15 +863,15 @@ public sealed class LanService : IDisposable
                     }
                 case "/pair":
                     {
-                        // 对方请求连接：记录申请并通知 UI 弹窗。IP 以 TCP 对端为准，
-                        // 手机自报的 0.0.0.0 / 空值 / VPN 地址不能再让申请被 400 拒绝。
+                        
+                        
                         var remote = client.Client.RemoteEndPoint as IPEndPoint;
                         var remoteIp = remote is { Address.AddressFamily: AddressFamily.InterNetwork }
                             ? remote.Address.ToString() : "";
                         var reportedIp = qs.GetValueOrDefault("ip") ?? "";
                         var ip = IsLanAddress(remoteIp) ? remoteIp : reportedIp;
                         if (!IsLanAddress(ip)) ip = remoteIp;
-                        // 连配对申请都刷屏的设备直接限速，不让弹窗无限出现。
+                        
                         if (!PairRateAllowed(remoteIp))
                         {
                             Respond(stream, 429, "too many requests");
@@ -899,7 +899,7 @@ public sealed class LanService : IDisposable
 
                         if (IsConnectedTo(req.Id)) { Respond(stream, 200, "ok"); break; }
 
-                        // 过期的申请/答复不能永久堵住后续连接：旧弹窗用户没点就放它重新来。
+                        
                         if (_pairRequests.TryGetValue(req.Id, out var pending)
                             && DateTime.Now - pending.Time > TimeSpan.FromSeconds(30))
                         {
@@ -917,7 +917,7 @@ public sealed class LanService : IDisposable
 
                         if (_pairRequests.ContainsKey(req.Id) || _pairAnswers.ContainsKey(req.Id))
                         {
-                            // wait 表示申请已收到并在等待本机确认，发起方应继续轮询而不是报发送失败。
+                            
                             Respond(stream, 200, "wait");
                         }
                         else
@@ -925,7 +925,7 @@ public sealed class LanService : IDisposable
                             _pairRequests[req.Id] = req;
                             _pairAnswers.TryRemove(req.Id, out _);
                             _pairAnswerTimes.TryRemove(req.Id, out _);
-                            // 记住实际 TCP 来源，轮询结果时只把会话密钥交给这个地址。
+                            
                             _pairAnswerIps[req.Id] = remoteIp;
                             try { PairRequested?.Invoke(req); } catch { }
                             Respond(stream, 200, "ok");
@@ -934,11 +934,11 @@ public sealed class LanService : IDisposable
                     }
                 case "/pair-result":
                     {
-                        // 发起方轮询：已连接/我是否同意/拒绝它的申请。
+                        
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
-                        // 会话密钥只交给真正发起配对的那台设备；同网段其他人即使
-                        // 知道设备 Id，也不能靠轮询这个接口把密钥骗走。
+                        
+                        
                         if (_pairAnswerIps.TryGetValue(rid, out var answerIp)
                             && !string.IsNullOrEmpty(answerIp) && answerIp != remoteIp)
                         {
@@ -947,7 +947,7 @@ public sealed class LanService : IDisposable
                         }
                         var answer = IsConnectedTo(rid) ? "ok"
                             : _pairAnswers.TryGetValue(rid, out var a) ? (a ? "ok" : "no") : "wait";
-                        // 同意配对时把本次会话密钥交给发起方，之后的请求用 HMAC 签名。
+                        
                         if (answer == "ok" && _sessionKeys.TryGetValue(rid, out var sessionKey))
                             answer += ":" + sessionKey;
                         Respond(stream, 200, answer);
@@ -962,11 +962,11 @@ public sealed class LanService : IDisposable
                     }
                 case "/unpair":
                     {
-                        // 对端主动断开：同步清除本机连接状态。
+                        
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         if (!IsConnectedTo(rid))
                         { Respond(stream, 403, "not connected"); break; }
-                        // 明确解除配对：会话密钥一并作废，避免旧密钥继续可用。
+                        
                         ClearConnected(revoke: true);
                         Respond(stream, 200, "ok");
                         break;
@@ -980,22 +980,22 @@ public sealed class LanService : IDisposable
                         { Respond(stream, 200, "no"); break; }
                         if (!IsConnectedTo(rid))
                         {
-                            // 会话密钥还在说明之前配对过：借这次申请把两端状态重新同步回来。
+                            
                             if (!_devices.TryGetValue(rid, out var known) || !_sessionKeys.ContainsKey(rid))
                             { Respond(stream, 403, "not connected"); break; }
                             SetConnected(known);
                         }
                         if (IsControlActiveFor(rid) && IsControlSessionLive())
                         {
-                            // 同一台设备确实还在拉流：重复申请视为已授权，允许它按新 cid 继续轮询。
+                            
                             Respond(stream, 200, "ok");
                         }
                         else
                         {
-                            // 上次会话只留下 _activeControlCid、却没有任何推流：这是断网/杀进程
-                            // 留下的假授权，必须先清掉，否则本次申请不会弹窗，手机直接进黑屏页。
+                            
+                            
                             if (IsControlActiveFor(rid)) ClearControlState();
-                            // 另一台设备留下的假会话也不能永久占着 busy。
+                            
                             if (_activeControllerId is not null && !IsControlSessionLive())
                                 ClearControlState();
                             if (_activeControllerId is not null || !_controlRequests.IsEmpty)
@@ -1021,7 +1021,7 @@ public sealed class LanService : IDisposable
                                 _controlRequests[cid] = req;
                                 _controlAnswers.TryRemove(cid, out _);
                                 try { ControlRequested?.Invoke(req); } catch { }
-                                // 先回 wait：用户同意前不能给主控端发 ok，否则对方会误以为已经授权。
+                                
                                 Respond(stream, 200, "wait");
                             }
                         }
@@ -1111,7 +1111,7 @@ public sealed class LanService : IDisposable
         return result;
     }
 
-    /// <summary>读取共享目录；null 表示路径非法或读取失败，空列表表示目录确实为空。</summary>
+    
     private List<LanFileEntry>? ListFiles(string? dirB64)
     {
         var result = new List<LanFileEntry>();
@@ -1198,7 +1198,7 @@ public sealed class LanService : IDisposable
             var received = fs.Length;
             Respond(stream, 200, "ok");
             try { FileIncoming?.Invoke(name, received, total); } catch { }
-            // last 由新版发送方在最后一片带上；老版本没有时按“首片且不足一个分片”兜底。
+            
             if (last || (!last && offset == 0 && body.Length < 4 * 1024 * 1024))
                 try { FileReceived?.Invoke(name, total > 0 ? total : received); } catch { }
         }
@@ -1214,7 +1214,7 @@ public sealed class LanService : IDisposable
             var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
             TryGetScreenFrame(out var frame, out var stamp);
             var age = Stopwatch.GetTimestamp() - stamp;
-            // 缓存超过 2 秒就现场补一帧，避免老客户端拿到很久以前的画面。
+            
             if (frame is null || age > Stopwatch.Frequency * 2)
                 frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
             if (frame is null) { Respond(stream, 503, "no screen"); return; }
@@ -1223,9 +1223,9 @@ public sealed class LanService : IDisposable
         catch { }
     }
 
-    /// <summary>
-    /// 画质按实际分辨率档位：480p / 720p / 1080p / 2K；旧客户端的 low/medium/high 继续兼容。
-    /// </summary>
+    
+    
+    
     private static (int MaxWidth, long JpegQuality) ScreenProfile(string? quality) => quality switch
     {
         "480p" or "low" => (854, 72),
@@ -1246,11 +1246,11 @@ public sealed class LanService : IDisposable
 
     private void ApplyScreenQuality(string? quality)
     {
-        // 缺省 q 视为旧版主控端：回到 720p 的兼容规格。
+        
         string normalized = NormalizeQuality(quality);
         if (string.Equals(Volatile.Read(ref _screenQuality), normalized, StringComparison.Ordinal)) return;
         Volatile.Write(ref _screenQuality, normalized);
-        // 丢掉旧档位编码的缓存帧，避免切换后还先闪一帧低画质。
+        
         lock (_screenPublishLock)
         {
             _screenFrame = null;
@@ -1271,7 +1271,7 @@ public sealed class LanService : IDisposable
         Volatile.Write(ref _screenFps, normalized);
     }
 
-    /// <summary>主控端切换显示器：重建 DXGI 采集器，保持远控会话不中断。</summary>
+    
     private void ApplyScreenMonitor(int index)
     {
         index = Math.Clamp(index, 0, 15);
@@ -1284,17 +1284,17 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>
-    /// 被控端屏幕采集循环：优先用 DXGI 从 GPU 取帧，按主控端选择的帧率采集；DXGI 不可用时退回 GDI。
-    /// 所有取帧请求共享最新一帧，避免每个 /screen 请求都重新截屏 + 编码。
-    /// </summary>
+    
+    
+    
+    
     private void EnsureScreenCapture()
     {
         lock (_screenCaptureLock)
         {
-            // H.264 连接自己持有 DXGI 采集，此时不要再起 MJPEG 采集循环抢屏幕复制。
-            // 客户端计数也必须在同一把锁内复查：否则刚好有新 H.264 连接进来时，
-            // 这里可能补起一个 MJPEG 循环和它抢屏幕复制。
+            
+            
+            
             if (Volatile.Read(ref _screenH264Clients) > 0) return;
             if (_screenCaptureCts is not null) return;
             var cts = new CancellationTokenSource();
@@ -1303,7 +1303,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>取当前被控端屏幕流统计；没有主控端时各项会自然降到 0。</summary>
+    
     public LanScreenStats GetScreenStats()
     {
         RefreshScreenStats();
@@ -1320,7 +1320,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>按约 1 秒窗口把累计计数换算成 fps，避免 UI 每帧做除法。</summary>
+    
     private void RefreshScreenStats()
     {
         var now = Stopwatch.GetTimestamp();
@@ -1336,7 +1336,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-#pragma warning disable CA1416 // 远控采集只在 Windows 桌面端启用
+#pragma warning disable CA1416 
     private async Task ScreenCaptureLoopAsync(CancellationTokenSource cts)
     {
         var ct = cts.Token;
@@ -1349,12 +1349,12 @@ public sealed class LanService : IDisposable
             {
                 var loopStarted = Stopwatch.GetTimestamp();
                 var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
-                // 有主控端在拉流时按主控端选的帧率采集；只有旧版 /screen 轮询时降到 25fps。
+                
                 var targetFps = Volatile.Read(ref _screenStreamClients) > 0
                     ? Volatile.Read(ref _screenFps)
                     : PollCaptureFps;
 
-                // DXGI 初始化失败（老显卡/远程会话）时每 30 秒再试一次，期间用 GDI 兜底。
+                
                 if (dxgi is null && Stopwatch.GetTimestamp() - lastDxgiAttempt > Stopwatch.Frequency * 30)
                 {
                     lastDxgiAttempt = Stopwatch.GetTimestamp();
@@ -1363,8 +1363,8 @@ public sealed class LanService : IDisposable
 
                 if (dxgi is not null && dxgi.IsAvailable)
                 {
-                    // 采集、缩放、JPEG 编码拆成流水线：3 个编码线程并行，
-                    // 1080p 单帧编码从 11ms 的串行瓶颈变成可跑满 120fps 的吞吐。
+                    
+                    
                     ResetScreenFrameSequence();
                     _dxgiCaptureActive = true;
                     try
@@ -1380,14 +1380,14 @@ public sealed class LanService : IDisposable
                     finally { _dxgiCaptureActive = false; }
 
                     if (ct.IsCancellationRequested || _activeControlCid is null) break;
-                    // 分辨率变化或 DXGI 失效：销毁旧采集器，30 秒后再试，期间走 GDI。
+                    
                     dxgi.Dispose();
                     dxgi = null;
                     lastDxgiAttempt = Stopwatch.GetTimestamp();
                     continue;
                 }
 
-                // GDI 兜底：单帧约 30~80ms，不加延迟也会自然限速。
+                
                 var frame = CaptureScreenJpeg(profile.MaxWidth, profile.JpegQuality);
                 if (frame is not null)
                 {
@@ -1414,15 +1414,15 @@ public sealed class LanService : IDisposable
                 if (ReferenceEquals(_screenCaptureCts, cts)) _screenCaptureCts = null;
             }
             cts.Dispose();
-            // 上一轮刚退出时如果新的远控会话已经建立，这里要把采集循环接上，
-            // 否则新主控端会一直等不到帧。
+            
+            
             if (restart) EnsureScreenCapture();
         }
     }
 #pragma warning restore CA1416
 
-    /// <summary>GDI 兜底截屏：按主控端档位限制宽度与 JPEG 质量。</summary>
-#pragma warning disable CA1416 // 桌面端只发布 Windows x64，System.Drawing 的屏幕捕获在目标平台可用
+    
+#pragma warning disable CA1416 
     private byte[]? CaptureScreenJpeg(int maxWidth, long jpegQuality)
     {
         try
@@ -1444,9 +1444,9 @@ public sealed class LanService : IDisposable
                 _gdiScaledHeight = outH;
             }
 
-            // GDI+ 的 CopyFromScreen 会先把整屏 1920x1080 拷进一张全尺寸 Bitmap，再缩小；
-            // 在只有 GDI 兜底的老显卡/远程桌面上这一来一回就要 30~50ms，正好把帧率锁在 15fps。
-            // 这里直接用 StretchBlt 从屏幕 DC 缩放到目标 Bitmap，一步完成，省掉全尺寸中间图。
+            
+            
+            
             var srcDc = GetDC(IntPtr.Zero);
             if (srcDc == IntPtr.Zero) return null;
             try
@@ -1489,11 +1489,11 @@ public sealed class LanService : IDisposable
     }
 #pragma warning restore CA1416
 
-    /// <summary>持续推送最新帧；画面没变化时每秒重发一次，客户端可据此判断连接仍然有效。</summary>
-    /// <summary>
-    /// 远程系统声音：4 字节大端长度 + 一个 Opus 包（20ms / 48kHz / 立体声）。
-    /// 音频和屏幕独立连接，视频断开或质量切换不会影响正在播放的声音。
-    /// </summary>
+    
+    
+    
+    
+    
     private async Task ServeAudioStreamAsync(NetworkStream stream, string controllerId)
     {
         using var capture = new AudioOpusCapture();
@@ -1548,8 +1548,8 @@ public sealed class LanService : IDisposable
             await stream.WriteAsync(head.AsMemory());
             await stream.FlushAsync();
 
-            // 长度头和 JPEG 合并成一次写：两次 WriteAsync 会生成“小包 + 大包”，
-            // 在 Wi-Fi 上容易被 Nagle/延迟 ACK 拖出 20~40ms 的周期性停顿。
+            
+            
             var packet = new byte[256 * 1024];
             long lastStamp = 0;
             var lastSendAt = 0L;
@@ -1559,7 +1559,7 @@ public sealed class LanService : IDisposable
                 var now = Stopwatch.GetTimestamp();
                 if (frame is not null && (stamp != lastStamp || now - lastSendAt > Stopwatch.Frequency))
                 {
-                    // 视频帧本身就是最强的心跳：满速 Wi-Fi 丢几个 UDP hello 也不会误判断开。
+                    
                     if (controllerId == ConnectedPeerId)
                         Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
                     var needed = 4 + frame.Length;
@@ -1575,7 +1575,7 @@ public sealed class LanService : IDisposable
                 }
                 else
                 {
-                    // 等采集线程发布新帧；最长 250ms 回来检查会话是否已结束。
+                    
                     await WaitForNextScreenFrameAsync(lastStamp);
                 }
             }
@@ -1587,11 +1587,11 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>
-    /// H.264 屏幕流：与安卓端 /screen-h264 相同的包格式（4 字节大端长度 + 1 字节标志 + Annex-B 访问单元）。
-    /// 标志位 1=关键帧、2=SPS/PPS 配置包；关键帧前已由编码器补好 SPS/PPS，配置包先发一次帮助主控端立刻初始化解码器。
-    /// </summary>
-#pragma warning disable CA1416 // 远程采集只在 Windows 桌面端运行
+    
+    
+    
+    
+#pragma warning disable CA1416 
     private async Task ServeScreenH264Async(NetworkStream stream, string controllerId,
         string? quality, string? fps)
     {
@@ -1604,7 +1604,7 @@ public sealed class LanService : IDisposable
             ApplyScreenQuality(quality);
             ApplyScreenFps(int.TryParse(fps, out var requestedFps) ? requestedFps : null);
 
-            // 同一时刻只允许一个 H.264 采集/编码器，避免旧连接还没断开时新连接抢 DXGI。
+            
             if (!await _screenH264Gate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false))
             {
                 Respond(stream, 503, "h264 busy");
@@ -1612,9 +1612,9 @@ public sealed class LanService : IDisposable
             }
             gateHeld = true;
 
-            // 每个拿到闸门的连接都确认一遍 MJPEG 循环已退出并释放 DXGI 屏幕复制。
-            // 等待闸门的第二个连接可能在它拿到闸门时 MJPEG 循环还在收尾，不能因为
-            // “不是第一个连接”就跳过暂停，否则会和 H.264 采集同时抢屏幕复制。
+            
+            
+            
             lock (_screenCaptureLock)
             {
                 try { _screenCaptureCts?.Cancel(); } catch { }
@@ -1627,7 +1627,7 @@ public sealed class LanService : IDisposable
                 await Task.Delay(10).ConfigureAwait(false);
             }
 
-            // 等待期间可能有别的连接改了这些参数，以当前值为准并固定在本连接生命周期内。
+            
             ApplyScreenQuality(quality);
             ApplyScreenFps(int.TryParse(fps, out var requestedFps2) ? requestedFps2 : null);
             var monitor = Volatile.Read(ref _screenMonitorIndex);
@@ -1697,7 +1697,7 @@ public sealed class LanService : IDisposable
                 {
                     if (!capture.UsesDxgi)
                     {
-                        // GDI 兜底没有阻塞取帧，主动按帧间隔让出线程，避免空转占满 CPU。
+                        
                         try { await Task.Delay(intervalMs).ConfigureAwait(false); }
                         catch { break; }
                     }
@@ -1751,7 +1751,7 @@ public sealed class LanService : IDisposable
 
                 if (!captured)
                 {
-                    // 静态画面每秒补一帧后短暂让出，避免和下一次采集探测空转。
+                    
                     try { await Task.Delay(Math.Min(15, intervalMs)).ConfigureAwait(false); }
                     catch { break; }
                 }
@@ -1776,8 +1776,8 @@ public sealed class LanService : IDisposable
                         if (Volatile.Read(ref _screenH264Clients) == 0 && _screenCaptureCts is null)
                             _screenCaptureRestart = false;
                     }
-                    // EnsureScreenCapture 会在同一把锁内复查 H.264 客户端计数：
-                    // 若此时刚好有新连接进来，让新连接自己暂停/持有采集，不在这里补起 MJPEG 循环。
+                    
+                    
                     EnsureScreenCapture();
                 }
             }
@@ -1824,10 +1824,10 @@ public sealed class LanService : IDisposable
     }
 #pragma warning restore CA1416
 
-    /// <summary>
-    /// 取当前帧和时间戳。采集线程先写帧再写时间戳，这里前后各读一次时间戳，
-    /// 只有两次一致才返回，避免把“新时间戳 + 旧帧”当成新帧而让画面卡到下一次保活。
-    /// </summary>
+    
+    
+    
+    
     private bool TryGetScreenFrame(out byte[]? frame, out long stamp)
     {
         for (var i = 0; i < 4; i++)
@@ -1846,15 +1846,15 @@ public sealed class LanService : IDisposable
         return frame is not null;
     }
 
-    /// <summary>采集线程当前应该使用的画质/帧率；编码线程每帧读一次，切换档位即时生效。</summary>
+    
     private ScreenStreamProfile CurrentScreenStreamProfile()
     {
         var profile = ScreenProfile(Volatile.Read(ref _screenQuality));
         var targetFps = Volatile.Read(ref _screenStreamClients) > 0
             ? Volatile.Read(ref _screenFps)
             : PollCaptureFps;
-        // 高帧率下同时收紧分辨率与 JPEG 量化：1080p120 的 MJPEG 带宽和软件编码都
-        // 超出稳定范围，720p 档才能长期跑满；60fps 及以下继续用原来的清晰度。
+        
+        
         var maxWidth = targetFps >= 90 ? Math.Min(profile.MaxWidth, 1280) : profile.MaxWidth;
         long quality = targetFps switch
         {
@@ -1865,7 +1865,7 @@ public sealed class LanService : IDisposable
         return new ScreenStreamProfile(maxWidth, quality, targetFps);
     }
 
-    /// <summary>新建流水线时序号从 1 开始；清掉旧序号，否则新帧会被当成过期帧丢掉。</summary>
+    
     private void ResetScreenFrameSequence()
     {
         lock (_screenPublishLock)
@@ -1876,7 +1876,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>GDI 兜底路径：序号自增，和 DXGI 流水线共用同一套发布逻辑。</summary>
+    
     private void PublishScreenFrame(byte[] frame)
     {
         long sequence;
@@ -1889,7 +1889,7 @@ public sealed class LanService : IDisposable
         SignalScreenFrame();
     }
 
-    /// <summary>采集线程发布新帧：只接受比已发布序号更新的帧，避免多编码线程乱序回退画面。</summary>
+    
     private void PublishScreenFrame(byte[] frame, long sequence)
     {
         lock (_screenPublishLock)
@@ -1913,7 +1913,7 @@ public sealed class LanService : IDisposable
         signal.TrySetResult();
     }
 
-    /// <summary>等采集线程发布比 lastStamp 更新的帧；250ms 超时让调用方复查会话状态和保活。</summary>
+    
     private async Task WaitForNextScreenFrameAsync(long lastStamp)
     {
         Task wait;
@@ -1922,7 +1922,7 @@ public sealed class LanService : IDisposable
             if (TryGetScreenFrame(out _, out var current) && current != lastStamp) return;
             wait = _frameSignal.Task;
         }
-        // 取信号和复查之间可能刚好来了新帧，这里补一次判断，避免白等 250ms。
+        
         if (TryGetScreenFrame(out _, out var again) && again != lastStamp) return;
         try { await wait.WaitAsync(TimeSpan.FromMilliseconds(250)); }
         catch (TimeoutException) { }
@@ -1941,7 +1941,7 @@ public sealed class LanService : IDisposable
             {
                 case "move":
                 {
-                    // 手机端手指移动时高频发送，鼠标指针实时跟手，不需要等抬手。
+                    
                     var x = (int)(root.GetProperty("x").GetDouble() * sw);
                     var y = (int)(root.GetProperty("y").GetDouble() * sh);
                     SetCursorPos(x, y);
@@ -2020,7 +2020,7 @@ public sealed class LanService : IDisposable
                     var comboVk = VirtualKeyFor(key);
                     if (comboVk != 0)
                     {
-                        // 组合键：依次按下修饰键 → 主键 → 反向释放，避免 Ctrl 卡在对方系统里。
+                        
                         foreach (var mod in mods) keybd_event(mod, 0, 0, UIntPtr.Zero);
                         keybd_event(comboVk, 0, 0, UIntPtr.Zero);
                         keybd_event(comboVk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
@@ -2043,7 +2043,7 @@ public sealed class LanService : IDisposable
                 }
                 case "text":
                 {
-                    // 手机输入法把整段文字发过来，用 Unicode 注入，中文/emoji 都能落进当前焦点输入框。
+                    
                     SendUnicodeText(root.GetProperty("t").GetString() ?? "");
                     break;
                 }
@@ -2059,7 +2059,7 @@ public sealed class LanService : IDisposable
         catch (Exception ex) { Respond(stream, 500, ex.Message); }
     }
 
-    // ---------------- 客户端（主控 / 传文件） ----------------
+    
 
     public async Task<string?> HelloAsync(LanDevice dev)
     {
@@ -2067,7 +2067,7 @@ public sealed class LanService : IDisposable
         catch { return null; }
     }
 
-    /// <summary>向已连接对端发起同步：发送本地快照并返回对方合并后的快照；失败返回 null。</summary>
+    
     public async Task<SyncSnapshot?> SyncAsync(LanDevice dev, SyncSnapshot snapshot, CancellationToken ct = default)
     {
         try
@@ -2084,7 +2084,7 @@ public sealed class LanService : IDisposable
         catch { return null; }
     }
 
-    /// <summary>读取对端目录；返回 null 表示请求失败，空列表表示目录确实为空。</summary>
+    
     public async Task<List<LanFileEntry>?> ListRemoteAsync(LanDevice dev, string? dirB64 = null)
     {
         try
@@ -2133,7 +2133,7 @@ public sealed class LanService : IDisposable
         {
             var name = EncodePath(Path.GetFileName(localPath));
             const int chunk = 4 * 1024 * 1024;
-            // 空文件没有分片可读，远端永远不会收到 /ul；补发一次空分片让对端落盘。
+            
             if (new FileInfo(localPath).Length == 0)
             {
                 var emptyQuery = new Dictionary<string, string>
@@ -2180,10 +2180,10 @@ public sealed class LanService : IDisposable
     private bool IsControlActiveFor(string? id) =>
         !string.IsNullOrEmpty(id) && _activeControlCid is not null && id == _activeControllerId;
 
-    /// <summary>
-    /// 当前远控是否真的还活着。授权后 5 秒内算“等首帧”；之后必须有客户端正在读
-    /// /screen-stream 且最近 3 秒内发出过帧，否则视为断网/杀进程留下的假会话。
-    /// </summary>
+    
+    
+    
+    
     private bool IsControlSessionLive()
     {
         if (_activeControlCid is null) return false;
@@ -2206,7 +2206,7 @@ public sealed class LanService : IDisposable
         _controlAnswers.Clear();
     }
 
-    /// <summary>UI 审批收到的远控申请；允许后本机立即成为被控端。</summary>
+    
     public bool DecideControl(string requestId, bool accept)
     {
         if (!_controlRequests.TryRemove(requestId, out var req)) return false;
@@ -2230,10 +2230,10 @@ public sealed class LanService : IDisposable
         catch { return null; }
     }
 
-    /// <summary>
-    /// 主控端持续读取对方推送的屏幕帧。返回 true 表示流式接口可用（至少收到过一帧），
-    /// false 表示对方是旧版、只能退回 /screen 轮询。取消令牌用于停止远控。
-    /// </summary>
+    
+    
+    
+    
     public async Task<bool> StreamScreenAsync(LanDevice dev, Func<byte[], int, Task> onFrame, string? quality,
         int fps, CancellationToken ct)
     {
@@ -2248,8 +2248,8 @@ public sealed class LanService : IDisposable
             if (!response.IsSuccessStatusCode) return false;
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             var lenBuf = new byte[4];
-            // 读超时用一只每 2 秒检查的看门狗，而不是每次 ReadExact 都新建 CTS + 定时器：
-            // 120fps 下每帧读两次，旧写法每秒会制造两百多个 CTS，GC 压力很大。
+            
+            
             using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var watchdog = new StreamWatchdog(readCts);
             while (!ct.IsCancellationRequested)
@@ -2258,8 +2258,8 @@ public sealed class LanService : IDisposable
                 watchdog.Beat();
                 var len = BinaryPrimitives.ReadInt32BigEndian(lenBuf);
                 if (len <= 0 || len > 8 * 1024 * 1024) break;
-                // 120fps 下每帧都 new byte[] 会直接进 LOH（>85KB），每秒十几 MB 触发 GC 停顿；
-                // 从共享池租用，解码完由 UI 层归还。
+                
+                
                 var frame = System.Buffers.ArrayPool<byte>.Shared.Rent(len);
                 var handedOff = false;
                 try
@@ -2267,7 +2267,7 @@ public sealed class LanService : IDisposable
                     if (!await ReadExactAsync(stream, frame, len, readCts.Token)) break;
                     watchdog.Beat();
                     gotFrame = true;
-                    // 有画面在持续到达就说明对方在线，刷新心跳，避免 UDP hello 丢包导致中途断开。
+                    
                     if (IsConnectedTo(dev.Id))
                         Interlocked.Exchange(ref _peerClaimsMeAt, DateTime.UtcNow.Ticks);
                     handedOff = true;
@@ -2284,11 +2284,11 @@ public sealed class LanService : IDisposable
         return gotFrame;
     }
 
-    /// <summary>
-    /// 主控端读取被控端硬件编码的 H.264 长连接。包格式：4 字节大端长度 + 1 字节标志 + Annex-B 数据。
-    /// Supported=true 表示对方接受该接口；GotFrame=true 表示至少收到过一个访问单元。
-    /// 接口不存在（旧版被控端）时 Supported=false，调用方直接退回 MJPEG。
-    /// </summary>
+    
+    
+    
+    
+    
     public async Task<(bool Supported, bool GotFrame)> StreamScreenH264Async(LanDevice dev,
         Func<byte[], int, bool, Task> onAccessUnit, string? quality, int fps, CancellationToken ct)
     {
@@ -2321,7 +2321,7 @@ public sealed class LanService : IDisposable
                 {
                     if (!await ReadExactAsync(stream, packet, len, readCts.Token)) break;
                     watchdog.Beat();
-                    // 配置包也要交给解码器提前建好 MFT；只有真正的访问单元才算「收到画面」。
+                    
                     if ((flags & 2) == 0)
                     {
                         gotFrame = true;
@@ -2332,7 +2332,7 @@ public sealed class LanService : IDisposable
                 }
                 finally
                 {
-                    // 回调只在本轮内有效；上方会复制进解码队列，不能把池化缓冲带出作用域。
+                    
                     System.Buffers.ArrayPool<byte>.Shared.Return(packet);
                 }
             }
@@ -2342,7 +2342,7 @@ public sealed class LanService : IDisposable
         return (supported, gotFrame);
     }
 
-    /// <summary>连接级读超时：持续有数据就刷新，10 秒没有任何字节才取消。</summary>
+    
     private sealed class StreamWatchdog : IDisposable
     {
         private readonly CancellationTokenSource _cts;
@@ -2398,7 +2398,7 @@ public sealed class LanService : IDisposable
         catch { return false; }
     }
 
-    /// <summary>把一段文本发给已连接设备，对方会直接写入系统剪贴板。</summary>
+    
     public async Task<bool> SendTextAsync(LanDevice dev, string text)
     {
         try
@@ -2415,7 +2415,7 @@ public sealed class LanService : IDisposable
         catch { return false; }
     }
 
-    /// <summary>对方当前焦点是否在输入框（用于电脑端自动定位文字输入）。</summary>
+    
     public async Task<bool> GetTextFocusAsync(LanDevice dev)
     {
         try
@@ -2426,9 +2426,9 @@ public sealed class LanService : IDisposable
         catch { return false; }
     }
 
-    // ---------------- 远程控制申请 ----------------
+    
 
-    /// <summary>向对方发起远控申请；对方弹窗同意并完成授权后才返回 ok。</summary>
+    
     public async Task<LanControlStart?> RequestControlAsync(LanDevice dev)
     {
         try
@@ -2446,7 +2446,7 @@ public sealed class LanService : IDisposable
         catch { return null; }
     }
 
-    /// <summary>轮询对方是否已允许远控：wait / ok / no / busy。</summary>
+    
     public async Task<string> PollControlAsync(LanDevice dev, string cid)
     {
         try
@@ -2458,16 +2458,16 @@ public sealed class LanService : IDisposable
         catch { return "wait"; }
     }
 
-    /// <summary>主控端停止远控：通知被控端关闭屏幕共享。</summary>
+    
     public async Task StopControlAsync(LanDevice dev, string cid)
     {
         try { await _client.GetStringAsync(SignedUrl(dev, "/control-stop", new() { ["cid"] = cid })); }
         catch { }
     }
 
-    // ---------------- 连接握手 ----------------
+    
 
-    /// <summary>向对方发起连接申请，携带本机信息；对方 UI 会弹窗确认。</summary>
+    
     public async Task<bool> RequestPairAsync(LanDevice dev)
     {
         try
@@ -2482,8 +2482,8 @@ public sealed class LanService : IDisposable
             {
                 var r = (await _client.GetStringAsync(url)).Trim();
                 if (r.StartsWith("ok:", StringComparison.Ordinal)) _sessionKeys[dev.Id] = r[3..].Trim();
-                // wait = 申请已送达、对方还在等用户点确认；交给后面的 /pair-result 轮询，
-                // 不能当成发送失败，否则第二次请求又会被对方当成重复申请继续 wait。
+                
+                
                 if (r is "ok" or "wait" || r.StartsWith("ok:", StringComparison.Ordinal)) return true;
                 await Task.Delay(500);
             }
@@ -2500,7 +2500,7 @@ public sealed class LanService : IDisposable
             SetConnected(dev);
     }
 
-    /// <summary>轮询对方是否已同意我的申请：wait / ok[:sessionKey] / no。</summary>
+    
     public async Task<string> PollPairAsync(LanDevice dev)
     {
         try
@@ -2513,7 +2513,7 @@ public sealed class LanService : IDisposable
         catch { return "wait"; }
     }
 
-    /// <summary>本地审批对方发来的连接申请。同意后本机立即进入已连接状态。</summary>
+    
     public void DecidePair(string reqId, bool accept)
     {
         if (!_pairRequests.TryGetValue(reqId, out var req)) return;
@@ -2545,7 +2545,7 @@ public sealed class LanService : IDisposable
         }
     }
 
-    /// <summary>断开连接：清除本机状态并通知对端同步清除。</summary>
+    
     public void Disconnect()
     {
         LanDevice? dev;
@@ -2557,15 +2557,15 @@ public sealed class LanService : IDisposable
             if (dev is null && _connectedPeerId is not null)
                 _devices.TryGetValue(_connectedPeerId, out dev);
         }
-        // 先清连接状态但保留会话密钥，后面的 /unpair 还需要它来签名；
-        // 通知发送完再吊销，避免“本机已断开、对端还连着”的残留授权。
+        
+        
         ClearConnected();
         var target = dev;
         _ = Task.Run(async () =>
         {
             if (target is not null)
             {
-                // 重试几次，避免单个 UDP/TCP 丢包让对端一直留在"已连接"。
+                
                 for (var i = 0; i < 3; i++)
                 {
                     try { await _client.GetStringAsync(SignedUrl(target, "/unpair")); break; }
@@ -2596,19 +2596,19 @@ public sealed class LanService : IDisposable
             _connectedPeer = null;
         }
         Interlocked.Exchange(ref _peerClaimsMeAt, 0);
-        // 待领取的配对答复必须清掉：否则断开后 60 秒内轮询 /pair-result
-        // 还能拿到旧的 ok，出现“已断开却自动连回”的假连接。
+        
+        
         if (oldPeerId is not null)
         {
             _pairAnswers.TryRemove(oldPeerId, out _);
             _pairAnswerTimes.TryRemove(oldPeerId, out _);
             _pairAnswerIps.TryRemove(oldPeerId, out _);
             _pairRequests.TryRemove(oldPeerId, out _);
-            // 明确解除配对时连会话密钥一起作废；心跳超时保留密钥，
-            // 允许同一台已配对设备用 /control-request 重新同步状态。
+            
+            
             if (revoke) _sessionKeys.TryRemove(oldPeerId, out _);
         }
-        // 断开时立即撤销远控授权，避免旧主控端在重连前继续取帧。
+        
         ClearControlState();
         SyncDeviceFlags();
         if (changed) { try { ConnectionChanged?.Invoke(); } catch { } }
@@ -2633,7 +2633,7 @@ public sealed class LanService : IDisposable
         if (peer is not null) peer.IsConnected = true;
     }
 
-    // 模拟器/同机回环测试默认关闭；需要时用环境变量显式打开，发布版仍只收私网地址。
+    
     private static bool AllowLoopback =>
         string.Equals(Environment.GetEnvironmentVariable("VSP_LAN_ALLOW_LOOPBACK"), "1", StringComparison.Ordinal);
 
@@ -2643,7 +2643,7 @@ public sealed class LanService : IDisposable
         return IsPrivate(ip) || (AllowLoopback && IPAddress.IsLoopback(ip));
     }
 
-    /// <summary>同一来源 10 秒内最多 6 次配对申请，避免弹窗被刷屏。</summary>
+    
     private bool PairRateAllowed(string ip)
     {
         if (string.IsNullOrEmpty(ip)) return false;
@@ -2654,7 +2654,7 @@ public sealed class LanService : IDisposable
         return entry.Count <= 6;
     }
 
-    // ---------------- 工具 ----------------
+    
 
     private static bool IsPrivate(IPAddress ip)
     {
@@ -2666,17 +2666,17 @@ public sealed class LanService : IDisposable
         return false;
     }
 
-    /// <summary>
-    /// 选取与对端同网段的本机地址。电脑常同时有 Wi-Fi、VPN、虚拟网卡，
-    /// 直接取第一个私网地址可能把 10.x VPN 报给 192.168.x 手机，配对能成但远控/回执连不回来。
-    /// </summary>
+    
+    
+    
+    
     private string GetLocalIpForPeer(string peerIp)
     {
         var candidates = GetLocalPrivateIps();
         if (System.Net.IPAddress.TryParse(peerIp, out var peer) &&
             peer.AddressFamily == AddressFamily.InterNetwork)
         {
-            // 模拟器/同机回环测试：对端就在本机，直接报 127.0.0.1。
+            
             if (System.Net.IPAddress.IsLoopback(peer)) return "127.0.0.1";
             var p = peer.GetAddressBytes();
             foreach (var text in candidates)
@@ -2684,7 +2684,7 @@ public sealed class LanService : IDisposable
                 if (!System.Net.IPAddress.TryParse(text, out var local) ||
                     local.AddressFamily != AddressFamily.InterNetwork) continue;
                 var l = local.GetAddressBytes();
-                // 局域网绝大多数是 /24；同前三段才认为手机能回连。
+                
                 if (l[0] == p[0] && l[1] == p[1] && l[2] == p[2]) return text;
             }
         }
@@ -2800,7 +2800,7 @@ public sealed class LanService : IDisposable
         public RECT rcCaret;
     }
 
-    /// <summary>前台窗口是否有光标（输入框获得焦点），用于手机端自动弹输入法。</summary>
+    
     private static bool IsTextInputFocused()
     {
         try
@@ -2842,7 +2842,7 @@ public sealed class LanService : IDisposable
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_UNICODE = 0x0004;
 
-    /// <summary>逐字符发送 Unicode 键盘输入，避免中文只能靠剪贴板粘贴。</summary>
+    
     private static void SendUnicodeText(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -2917,7 +2917,7 @@ public sealed class LanService : IDisposable
         try { _udp?.Close(); } catch { }
         try { _tcp?.Stop(); } catch { }
         try { _screenCaptureCts?.Cancel(); } catch { }
-#pragma warning disable CA1416 // GDI 缓冲只在 Windows 桌面端创建
+#pragma warning disable CA1416 
         _gdiScaledGraphics?.Dispose();
         _gdiScaled?.Dispose();
         _gdiJpegParams?.Dispose();

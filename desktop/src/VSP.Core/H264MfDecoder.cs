@@ -3,11 +3,11 @@ using Vortice.MediaFoundation;
 
 namespace VSP.Core;
 
-/// <summary>
-/// Windows Media Foundation 的 H.264 低延迟解码器。
-/// 只接收 Annex-B 访问单元，并且要求关键帧里自带 SPS/PPS（Android 端会补在 IDR 前）；
-/// 这是实测微软解码器唯一稳定出帧的输入方式。解码输出 NV12，再转换成 BGRA 交给界面。
-/// </summary>
+
+
+
+
+
 public sealed class H264MfDecoder : IDisposable
 {
     private const int NeedMoreInput = unchecked((int)0xC00D6D72);
@@ -43,17 +43,17 @@ public sealed class H264MfDecoder : IDisposable
     public long OutputCount { get; private set; }
     public long ConvertCount { get; private set; }
 
-    /// <summary>
-    /// 解一个访问单元。wantsFrame 返回 false 时仍会解码（维持参考帧），但跳过 NV12→BGRA 转换。
-    /// 返回 false 表示解码器无法建立或输出异常，调用方应等待下一个关键帧重建。
-    /// </summary>
+    
+    
+    
+    
     public bool Decode(byte[] accessUnit, int length, bool keyframe, Func<bool>? wantsFrame,
         Action<byte[], int, int, int>? onFrame)
     {
         if (_disposed || length <= 0) return false;
         if (_transform is null)
         {
-            // 配置包（SPS/PPS）也可以提前把解码器建好；真正喂数据仍然从关键帧开始。
+            
             if (!TryStart(accessUnit, length)) return true;
             if (!HasVcl(accessUnit, length)) return true;
         }
@@ -249,16 +249,16 @@ public sealed class H264MfDecoder : IDisposable
                 ownedBuffer?.Dispose();
                 owned?.Dispose();
             }
-            // 继续取下一帧，直到 NEED_MORE_INPUT；这样不会把旧帧留在解码器里。
+            
         }
         return true;
     }
 
-    /// <summary>
-    /// 调用方提供样本时，解码器不会为返回的 pSample 增加引用；Vortice 的封送器却会把它
-    /// 包成「拥有引用」的对象。直接 Dispose 会造成双重 Release（内存暴涨后原生 abort），
-    /// 所以这里只摘掉借来的包装指针，真正的样本由调用方释放。
-    /// </summary>
+    
+    
+    
+    
+    
     private static void ReleaseOutput(ref OutputDataBuffer output, bool providesSamples)
     {
         var sample = output.Sample;
@@ -325,7 +325,7 @@ public sealed class H264MfDecoder : IDisposable
             var yBase = (IntPtr)yPlane;
             var uvBase = (IntPtr)uvPlane;
             var dstBase = (IntPtr)dst;
-            // 1080p 单线程转换一帧要 20ms 以上，根本跑不满 60fps；按行并行后 8 核约 2~4ms。
+            
             Parallel.For(0, height, y =>
             {
                 var yRow = (byte*)yBase + y * stride;

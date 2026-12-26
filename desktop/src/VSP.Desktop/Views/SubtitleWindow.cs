@@ -8,7 +8,7 @@ namespace VSP.Desktop.Views;
 
 public sealed record SubtitlePick(List<string> Langs, bool AutoSubtitles);
 
-/// <summary>在线字幕语言选择：可勾选多种语言，并可设置下载视频时自动保存首选字幕。</summary>
+
 public sealed class SubtitleWindow : Window
 {
     private readonly List<(string Code, CheckBox Box)> _rows = new();

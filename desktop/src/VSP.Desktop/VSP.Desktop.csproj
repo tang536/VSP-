@@ -8,7 +8,7 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationIcon>..\..\packaging\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- The installer targets Windows x64 only; shipping three VLC runtimes triples the size. -->
+     
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
     <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
   </PropertyGroup>
@@ -28,7 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 与 Android / Web 端同源的解析引擎，随桌面端一起发布 -->
+     
     <None Include="..\..\..\apk\app\src\main\python\vsp.py" Link="python\vsp.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\apk\app\src\main\python\abogus.py" Link="python\abogus.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\apk\app\src\main\python\sm3.py" Link="python\sm3.py" CopyToOutputDirectory="PreserveNewest" />

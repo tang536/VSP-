@@ -24,14 +24,14 @@ APK_VSP_DIR = os.path.abspath(
     os.path.join(HERE, "..", "..", "..", "apk", "app", "src", "main", "python")
 )
 
-# 优先用仓库里 apk 工程的那一份（保证和 app 同一源码，不会各改各的）；
-# 找不到时才用同目录里的本地副本（发布/拷贝场景）。
+
+
 if os.path.isfile(os.path.join(APK_VSP_DIR, "vsp.py")):
     sys.path.insert(0, APK_VSP_DIR)
 else:
     sys.path.insert(0, HERE)
 
-import vsp  # noqa: E402
+import vsp
 
 
 def init_state(legacy_dir=""):
@@ -40,7 +40,7 @@ def init_state(legacy_dir=""):
         state_dir = os.environ.get("VSP_STATE_DIR") or vsp.default_state_dir()
         vsp.set_state_dir(state_dir)
         if legacy_dir:
-            # 老版本把任务/控制文件写在下载目录里，迁移到新的状态目录
+
             vsp.migrate_state_from(legacy_dir)
     except Exception:
         pass
@@ -100,7 +100,7 @@ def cmd_parse(url, ttl=600, proxy="", cookie_file=""):
         sys.stderr.write(str(e) + "\n")
         sys.stderr.flush()
         return 3
-    # vsp.parse 已经是 JSON 字符串
+
     sys.stdout.write(data)
     sys.stdout.flush()
     return 0
@@ -151,9 +151,9 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
                 last_bytes = downloaded
                 last_bytes_at = time.time()
             speed = me.get("speed") or ""
-            # 源站限流时会一直退避重试，但 vsp 内部为了不被看门狗误杀会持续 _touch，
-            # 速度字段于是停在最后一次的旧值——界面上就是「速度还在跳、进度不动」。
-            # 这里按「数据多久没涨」自己判，超过 20 秒就不再显示旧速度。
+
+
+
             if speed and time.time() - last_bytes_at > 3:
                 speed = "等待源站重试…"
             output_files = me.get("outputFiles") or []
@@ -180,10 +180,10 @@ def cmd_download(page_url, format_id, title, out_dir, limit_kbps=0,
             if me.get("status") in ("done", "error"):
                 return 0 if me.get("status") == "done" else 2
         else:
-            # 任务已被引擎自行清理
+
             emit({"status": "error", "progress": 0, "error": "任务已结束"})
             return 2
-        # 进度只在变化时输出；这里限一下最长运行时间，避免僵尸进程
+
         if time.time() - started > 6 * 3600:
             emit({"status": "error", "progress": last_state[1] if last_state else 0,
                   "error": "下载超过 6 小时，已终止"})
@@ -231,7 +231,7 @@ def cmd_record(page_url, title, out_dir, proxy="", cookie_file=""):
             })
         if me.get("status") in ("done", "error"):
             return 0 if me.get("status") == "done" else 2
-        # 直播可能开很久，但进程不能永远不退；12 小时足够，避免忘记停止。
+
         if time.time() - started > 12 * 3600:
             vsp.cancel_task(tid)
             emit({"taskId": str(tid), "status": "error", "progress": 0,
@@ -401,7 +401,7 @@ def cmd_subtitle_body(url, title, lang, name_template="", quality="", uploader="
 
 def cmd_control(action, out_dir, value=None):
     """暂停/继续/取消/限速：写控制文件，由正在下载的子进程轮询生效。"""
-    # 引擎统一从状态目录读取控制文件，控制命令也必须写到同一位置
+
     init_state(out_dir)
     path = vsp._control_file() or os.path.join(vsp._internal_dir(), "vsp_control.json")
     target_dir = os.path.dirname(path)

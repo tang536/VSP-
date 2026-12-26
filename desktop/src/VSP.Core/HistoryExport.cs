@@ -2,7 +2,7 @@ using System.Text;
 
 namespace VSP.Core;
 
-/// <summary>把解析历史导出成 Excel 可直接打开的 CSV（不含 BOM，写入端决定编码）。</summary>
+
 public static class HistoryExport
 {
     public static string ToCsv(IEnumerable<HistoryEntry> entries)

@@ -293,7 +293,7 @@ partial class WebStore
     }
 }
 
-/// <summary>极简 5 段 cron 解析（分 时 日 月 周），支持通配/列表/范围/步长。</summary>
+
 static class CronSchedule
 {
     private sealed class Field
@@ -434,7 +434,7 @@ static class CronSchedule
             error = $"无法识别时区：{tzId}";
             return false;
         }
-        // 从下一分钟整点开始找，最多向前查 366 天。
+        
         var startUtc = DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0, afterUnixMs));
         var candidate = new DateTimeOffset(startUtc.Year, startUtc.Month, startUtc.Day,
             startUtc.Hour, startUtc.Minute, 0, TimeSpan.Zero).AddMinutes(1);
@@ -509,7 +509,7 @@ static class NotificationSender
             }
             else if (kind == "telegram")
             {
-                // 支持 https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>
+                
                 if (!Uri.TryCreate(url, UriKind.Absolute, out var tgUri)) return (false, "Telegram 地址无效");
                 var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(tgUri.Query);
                 var chatId = query.TryGetValue("chat_id", out var chatValues) ? chatValues.ToString() : "";
@@ -548,7 +548,7 @@ static class NotificationSender
         }
         catch (Exception ex)
         {
-            // 只返回异常类型，避免把含密钥的 URL 或请求头写进日志/界面。
+            
             return (false, ex.GetType().Name);
         }
     }

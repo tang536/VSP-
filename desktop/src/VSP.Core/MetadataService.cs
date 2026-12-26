@@ -5,21 +5,21 @@ namespace VSP.Core;
 
 public sealed record DuplicateGroup(string Hash, long Size, IReadOnlyList<string> Paths);
 
-/// <summary>
-/// 下载完成后的归类、元数据侧车文件与重复文件扫描。
-/// 不依赖 ffmpeg：元信息写同名 .json 文件，封面仍可单独下载为 .jpg。
-/// </summary>
+
+
+
+
 public sealed class MetadataService
 {
     private readonly SettingsService _settings;
 
     public MetadataService(SettingsService settings) => _settings = settings;
 
-    /// <summary>下载完成后把文件按来源 / 月份归类，并写入 sidecar 元数据。</summary>
+    
     public async Task PostProcessAsync(DownloadTaskInfo task)
     {
         if (!_settings.ClassifyAfterDownload) return;
-        // 章节拆分目录与片段裁剪结果保持用户选择的输出位置，不参与自动归档。
+        
         if (task.IsDirectoryOutput || task.IsClipOrSplit) return;
 
         var current = Path.Combine(task.SaveDir, task.Filename);
@@ -48,7 +48,7 @@ public sealed class MetadataService
         }
         catch
         {
-            // 归类失败不影响下载完成状态；文件仍在下载目录里。
+            
         }
     }
 
@@ -71,7 +71,7 @@ public sealed class MetadataService
         catch { }
     }
 
-    /// <summary>按大小预筛 + SHA-256 精确比对，找出重复文件。</summary>
+    
     public async Task<IReadOnlyList<DuplicateGroup>> ScanDuplicatesAsync(string dir)
     {
         return await Task.Run<IReadOnlyList<DuplicateGroup>>(() =>

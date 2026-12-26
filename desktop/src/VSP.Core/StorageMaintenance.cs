@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace VSP.Core;
 
-/// <summary>回收站条目。删除的下载文件/重复文件先移入这里，可恢复或永久删除。</summary>
+
 public sealed class TrashEntry
 {
     public string Id { get; init; } = "";
@@ -16,7 +16,7 @@ public sealed class TrashEntry
     public long DeletedAt { get; init; }
 }
 
-/// <summary>文件回收站：按条目子目录保存文件与 meta.json，支持列出、恢复、永久删除与清空。</summary>
+
 public sealed class TrashService
 {
     private sealed class TrashMeta
@@ -254,7 +254,7 @@ public sealed record StorageStats(
     IReadOnlyList<StorageStatRow> Folders, IReadOnlyList<StorageStatRow> Extensions,
     int TrashCount, long TrashBytes);
 
-/// <summary>桌面端空间统计、重复文件清理与 M3U 播放列表导入导出。</summary>
+
 public static class StorageMaintenance
 {
     private static readonly HashSet<string> MediaExts = new(StringComparer.OrdinalIgnoreCase)

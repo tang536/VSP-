@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
-// ---- 与 vsp.py 自动化状态一一对应的轻量模型 ---------------------------------
+
 
 public sealed class AutomationSubscription
 {
@@ -119,16 +119,16 @@ public sealed class ScheduleEdit
     public string Title { get; set; } = "";
     public string Kind { get; set; } = "video";
     public string SaveDir { get; set; } = "";
-    /// <summary>单次任务：毫秒时间戳；cron 任务忽略。</summary>
+    
     public long RunAt { get; set; }
     public string Cron { get; set; } = "";
     public string Timezone { get; set; } = "Asia/Shanghai";
 }
 
-/// <summary>
-/// 桌面端订阅 / 定时下载宿主。引擎状态由 vsp.py 持久化；这里负责定时 poll、
-/// 把到期的 job 放进 DownloadManager、任务结束后 ack，以及给 UI 提供 CRUD。
-/// </summary>
+
+
+
+
 public sealed class AutomationService : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
@@ -166,7 +166,7 @@ public sealed class AutomationService : IDisposable
                                             Timeout.Infinite, Timeout.Infinite);
     }
 
-    /// <summary>缓存刷新、job 入队/ack 后触发；后台线程调用，订阅方自行切回 UI 线程。</summary>
+    
     public event Action? Changed;
 
     public IReadOnlyList<AutomationSubscription> Subscriptions
@@ -197,7 +197,7 @@ public sealed class AutomationService : IDisposable
     public string LastMessage { get; private set; } = "";
     public string LastError { get; private set; } = "";
 
-    /// <summary>启动后台轮询（立即执行一次，之后每 30 秒）。</summary>
+    
     public void Start()
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
@@ -205,10 +205,10 @@ public sealed class AutomationService : IDisposable
         try { _timer.Change(0, 30_000); } catch { }
     }
 
-    /// <summary>请求尽快执行一轮检查；已有检查在执行时自动跳过。</summary>
+    
     public void RequestCheck() => _ = PollSafeAsync("", false);
 
-    /// <summary>主动从引擎重载缓存状态（打开管理窗口 / 手动刷新时使用）。</summary>
+    
     public async Task ReloadAsync(CancellationToken ct = default)
     {
         if (!_engine.IsReady || Volatile.Read(ref _disposed) != 0) return;
@@ -217,7 +217,7 @@ public sealed class AutomationService : IDisposable
         Changed?.Invoke();
     }
 
-    // ---- 查询 -----------------------------------------------------------------
+    
 
     public async Task<IReadOnlyList<AutomationSubscription>> GetSubscriptionsAsync(
         CancellationToken ct = default)
@@ -240,7 +240,7 @@ public sealed class AutomationService : IDisposable
         return DeserializeList<AutomationJob>(json);
     }
 
-    // ---- 订阅 CRUD ------------------------------------------------------------
+    
 
     public async Task<AutomationSubscription> UpsertSubscriptionAsync(SubscriptionEdit edit,
                                                                       CancellationToken ct = default)
@@ -272,10 +272,10 @@ public sealed class AutomationService : IDisposable
         return saved;
     }
 
-    /// <summary>
-    /// 保存订阅表单。引擎按 URL 去重更新；若编辑时改成了另一个链接，先新增/更新新链接，
-    /// 成功后再删掉旧条目，失败时旧订阅不受影响。
-    /// </summary>
+    
+    
+    
+    
     public async Task<AutomationSubscription> SaveSubscriptionAsync(string? editingId, string? originalUrl,
                                                                     SubscriptionEdit edit,
                                                                     CancellationToken ct = default)
@@ -301,7 +301,7 @@ public sealed class AutomationService : IDisposable
         return removed;
     }
 
-    /// <summary>忽略间隔和 nextRunAt，立即检查一次指定订阅（仍遵守 seenUrls 去重）。</summary>
+    
     public async Task<AutomationActionResult> RunSubscriptionNowAsync(string id,
                                                                        CancellationToken ct = default)
     {
@@ -337,7 +337,7 @@ public sealed class AutomationService : IDisposable
         }
     }
 
-    // ---- 定时 CRUD ------------------------------------------------------------
+    
 
     public async Task<AutomationSchedule> AddScheduleAsync(ScheduleEdit edit,
                                                             CancellationToken ct = default)
@@ -368,7 +368,7 @@ public sealed class AutomationService : IDisposable
         await RefreshStateAsync(ct).ConfigureAwait(false);
         _refreshedOnce = true;
         Changed?.Invoke();
-        // 过去时间 / 即将到期的任务立刻入队；远期任务这一轮只是空检查。
+        
         RequestCheck();
         return saved;
     }
@@ -383,7 +383,7 @@ public sealed class AutomationService : IDisposable
         return removed;
     }
 
-    // ---- cron 预览 ------------------------------------------------------------
+    
 
     public async Task<AutomationCronResult> CronNextAsync(string expression, string timezone,
                                                            long afterMs = 0,
@@ -403,7 +403,7 @@ public sealed class AutomationService : IDisposable
                ?? new AutomationCronResult { Error = "引擎没有返回 cron 结果" };
     }
 
-    // ---- 立即检查 -------------------------------------------------------------
+    
 
     public async Task<AutomationActionResult> CheckNowAsync(CancellationToken ct = default)
     {
@@ -423,7 +423,7 @@ public sealed class AutomationService : IDisposable
         }
     }
 
-    // ---- 轮询 / 入队 / ack -----------------------------------------------------
+    
 
     private async Task<AutomationPollResult?> PollSafeAsync(string forceSubId, bool throwOnError,
                                                              CancellationToken ct = default)
@@ -468,8 +468,8 @@ public sealed class AutomationService : IDisposable
             int pendingBefore;
             lock (_stateLock) pendingBefore = _pendingJobs;
             EnqueueJobs(result.Jobs);
-            // 首次启动、本轮实际处理了到期项、或引擎里的待办数量有外部变化时才重读列表；
-            // 其余空轮询（每 30 秒一次）只有一个短命 CLI 进程，不额外刷 3 个进程。
+            
+            
             if (!_refreshedOnce || result.Results.Count > 0 || result.Jobs.Count != pendingBefore)
             {
                 await RefreshStateAsync(ct).ConfigureAwait(false);
@@ -486,7 +486,7 @@ public sealed class AutomationService : IDisposable
         }
     }
 
-    /// <summary>把桌面队列里尚未结束的任务传给引擎，避免订阅/定时重复入队。</summary>
+    
     private string BuildActiveJson()
     {
         var active = _downloads.SnapshotTasks()
@@ -542,7 +542,7 @@ public sealed class AutomationService : IDisposable
             }
             catch
             {
-                // 入队失败时不要 ack：下一轮 poll 会再次返回这个 job。
+                
                 continue;
             }
             lock (_jobLock) _jobTasks[job.JobId] = task.TaskId;
@@ -607,12 +607,12 @@ public sealed class AutomationService : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // 退出过程中未 ack 的 job 会留在引擎状态里，下次启动由队列中的
-            // AutomationJobId 或下一轮 poll 补发。
+            
+            
         }
         catch
         {
-            // 引擎暂时不可用：保留映射，任务终态事件 / 下一轮 poll 会再试。
+            
         }
         finally
         {
@@ -620,7 +620,7 @@ public sealed class AutomationService : IDisposable
         }
     }
 
-    // ---- 状态缓存 -------------------------------------------------------------
+    
 
     private async Task RefreshStateAsync(CancellationToken ct)
     {
@@ -638,7 +638,7 @@ public sealed class AutomationService : IDisposable
             var jobs = DeserializeList<AutomationJob>(jobsTask.Result);
             lock (_stateLock)
             {
-                // 较早发起的刷新可能晚于较新的结果返回，不能把新状态盖回去。
+                
                 if (seq < _refreshApplied) return;
                 _refreshApplied = seq;
                 _subscriptions = subs;

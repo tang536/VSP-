@@ -4,25 +4,25 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
-/// <summary>
-/// 桌面更新索引（desktop/dist/latest.json）的 ECDSA P-256 验签。
-/// 签名由发布工作流用仓库 Secret 中的私钥生成，客户端内置公钥校验；
-/// 老版本客户端会忽略多出来的 signature 字段，保持向后兼容。
-/// </summary>
+
+
+
+
+
 public static class UpdateIndexSignature
 {
-    /// <summary>与 .github/scripts/index_signature.py 对应的规范化 JSON 前缀。</summary>
+    
     public const string PayloadPrefix = "vsp-update-index-v1\n";
     public const string Algorithm = "ES256";
 
-    // 仅公钥；对应私钥只保存在发布环境 Secret / 本机忽略文件里，不随仓库分发。
+    
     public const string PinnedPublicKeySpkiBase64 =
         "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdcmIlvE+K9lLOhcCO8UD9jGflFhP2eV8CJl4KxNmZgyFMQ03ksRWxmk7CGs35RVFtfBHJpxTzvBZhY7d2eCsZQ==";
 
     public static bool HasSignature(JsonElement root) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty("signature", out _);
 
-    /// <summary>校验索引签名；publicKeySpkiBase64 为空时使用内置公钥。</summary>
+    
     public static bool Verify(JsonElement root, string? publicKeySpkiBase64 = null)
     {
         try
@@ -63,10 +63,10 @@ public static class UpdateIndexSignature
         return payload;
     }
 
-    /// <summary>
-    /// 与 index_signature.py 的 canonical_json 逐字节一致的紧凑 JSON 序列化：
-    /// 对象键按序数排序、无多余空白、中文等非 ASCII 字符保持原样、控制字符用 \u00xx。
-    /// </summary>
+    
+    
+    
+    
     public static string CanonicalJson(JsonElement root, bool skipTopLevelSignature = false)
     {
         var sb = new StringBuilder();

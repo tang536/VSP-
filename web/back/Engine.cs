@@ -18,9 +18,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
-// ---------------- App 引擎（vsp.py）桥接 ----------------
-// web 与 app 共用同一份解析 / 下载实现：站点提取器、HLS 分片下载（刷新播放列表、
-// 指数退避、分片缓存）都只有一套代码，不会出现「App 能下、网页卡死」的分叉。
+
+
+
 
 class PythonLocator
 {
@@ -166,10 +166,10 @@ class VspBridge
         psi.ArgumentList.Add("playlist");
         psi.ArgumentList.Add(url);
         psi.ArgumentList.Add(Math.Clamp(limit, 1, 500).ToString());
-        psi.ArgumentList.Add(proxy ?? ""); // 代理
-        psi.ArgumentList.Add(cookieFile ?? ""); // cookie 文件
-        psi.ArgumentList.Add(Math.Max(0, offset).ToString()); // 绝对偏移
-        psi.ArgumentList.Add(cursor ?? ""); // 不透明续页游标
+        psi.ArgumentList.Add(proxy ?? ""); 
+        psi.ArgumentList.Add(cookieFile ?? ""); 
+        psi.ArgumentList.Add(Math.Max(0, offset).ToString()); 
+        psi.ArgumentList.Add(cursor ?? ""); 
 
         using var proc = new Process { StartInfo = psi };
         proc.Start();
@@ -261,8 +261,8 @@ class VspBridge
         psi.ArgumentList.Add(ScriptPath);
         psi.ArgumentList.Add("subtitles-list");
         psi.ArgumentList.Add(url);
-        psi.ArgumentList.Add(proxy ?? ""); // 代理
-        psi.ArgumentList.Add(cookieFile ?? ""); // cookie 文件
+        psi.ArgumentList.Add(proxy ?? ""); 
+        psi.ArgumentList.Add(cookieFile ?? ""); 
 
         using var proc = new Process { StartInfo = psi };
         proc.Start();
@@ -474,13 +474,13 @@ class VspBridge
             psi.ArgumentList.Add(formatId);
             psi.ArgumentList.Add(title);
             psi.ArgumentList.Add(dir);
-            psi.ArgumentList.Add(Math.Clamp(task.SpeedLimitKbps, 0, 1_000_000).ToString()); // 单任务限速（KB/s）
-            psi.ArgumentList.Add(task.NameTemplate ?? ""); // 命名模板
+            psi.ArgumentList.Add(Math.Clamp(task.SpeedLimitKbps, 0, 1_000_000).ToString()); 
+            psi.ArgumentList.Add(task.NameTemplate ?? ""); 
             psi.ArgumentList.Add(task.MediaId ?? "");
             psi.ArgumentList.Add(task.Uploader ?? "");
             psi.ArgumentList.Add(task.Source ?? "");
-            psi.ArgumentList.Add(proxy ?? ""); // 代理
-            psi.ArgumentList.Add(cookieFile ?? ""); // cookie 文件
+            psi.ArgumentList.Add(proxy ?? ""); 
+            psi.ArgumentList.Add(cookieFile ?? ""); 
             psi.ArgumentList.Add(task.StartSec.HasValue
                 ? task.StartSec.Value.ToString("0.###", CultureInfo.InvariantCulture) : "");
             psi.ArgumentList.Add(task.EndSec.HasValue
@@ -679,11 +679,11 @@ class EngineEvent
     public bool HasPostNotes { get; set; }
 }
 
-// ---------------- yt-dlp 调用 ----------------
+
 class YtDlpRunner
 {
-    // 不能再直接写 "python"：PATH 里的解释器不一定装了 yt_dlp。
-    // PythonLocator 会探到一个真正带 yt_dlp 的解释器，vsp 引擎也共用它。
+    
+    
     private static string PythonExe => PythonLocator.Exe;
     private readonly WebStore _store;
 

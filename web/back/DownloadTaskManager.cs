@@ -17,7 +17,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
-// ---------------- 下载任务与持久化队列 ----------------
+
 class DownloadTask
 {
     public string TaskId { get; set; } = Guid.NewGuid().ToString("N")[..12];
@@ -48,7 +48,7 @@ class DownloadTask
     public double? EndSec { get; set; }
     public bool SplitChapters { get; set; }
     public List<ChapterReq> Chapters { get; set; } = new();
-    // 下载完成后处理（归档 / 转音频 / 封面 / NFO / M3U）的结果
+    
     public string FinalPath { get; set; } = "";
     public string AudioPath { get; set; } = "";
     public string CoverPath { get; set; } = "";
@@ -58,7 +58,7 @@ class DownloadTask
     public string OutputKind { get; set; } = "file";
     public List<string> OutputFiles { get; set; } = new();
 
-    // 运行时字段（不随队列落盘）
+    
     public Process? Proc { get; set; }
     public CancellationTokenSource Cts { get; set; } = new();
     public string PauseSentFor { get; set; } = "";
@@ -280,7 +280,7 @@ class DownloadTaskManager
             var capacity = Math.Max(1, _store.MaxConcurrentDownloads);
             while (_active < capacity && _pending.Count > 0)
             {
-                // 队列顺序内按优先级取最高（同优先级保持入队/拖动顺序）。
+                
                 var bestIndex = -1;
                 DownloadTask? best = null;
                 for (var i = 0; i < _pending.Count; i++)
@@ -326,7 +326,7 @@ class DownloadTaskManager
 
     public void Reschedule() => Pump();
 
-    /// <summary>同一链接 + 同一格式是否已在排队/下载/暂停中，用于合集批量入队去重。</summary>
+    
     public bool HasActiveUrl(string url, string formatId)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
@@ -866,7 +866,7 @@ class DownloadTaskManager
                 {
                     if (File.Exists(fp) || Directory.Exists(fp))
                     {
-                        // 删除任务时优先移入回收站，误删可恢复；未配置回收站时才直接删除。
+                        
                         if (_trash is not null && _trash.MoveToTrash(fp, task.Title)) continue;
                         if (Directory.Exists(fp)) Directory.Delete(fp, true);
                         else if (File.Exists(fp)) File.Delete(fp);
@@ -898,7 +898,7 @@ class DownloadTaskManager
         var primary = task.ResolveOutputPath();
         if (!string.IsNullOrWhiteSpace(primary))
         {
-            // 拆分目录整目录处理，不再单独删目录里的文件。
+            
             if (isDirOutput && Directory.Exists(primary))
             {
                 Add(primary);
@@ -932,7 +932,7 @@ class DownloadTaskManager
                 catch { }
             }
         }
-        // 同一个拆分目录里的其他文件也一并清理（避免只认主路径时留下目录残片）。
+        
         return paths;
     }
 

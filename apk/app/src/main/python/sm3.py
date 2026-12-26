@@ -20,7 +20,7 @@ from operator import xor
 
 _MASK = 0xFFFFFFFF
 
-#: SM3 initial vector.
+
 IV: tuple[int, ...] = (
     0x7380166F,
     0x4914B2B9,
@@ -59,10 +59,10 @@ def _expand(block: bytes) -> tuple[list[int], list[int]]:
     for j in range(16, 68):
         w3, w13 = w[j - 3], w[j - 13]
         x = w[j - 16] ^ w[j - 9] ^ (((w3 << 15) | (w3 >> 17)) & mask)
-        # P1(x) = x ^ rotl(x, 15) ^ rotl(x, 23); the final mask drops overflow bits.
+
         p1 = x ^ (x << 15) ^ (x >> 17) ^ (x << 23) ^ (x >> 9)
         w[j] = (p1 ^ (w13 << 7) ^ (w13 >> 25) ^ w[j - 6]) & mask
-    # W'[j] = W[j] ^ W[j+4]; both words are already 32-bit.
+
     return w, list(map(xor, w[:64], w[4:]))
 
 

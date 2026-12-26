@@ -5,7 +5,7 @@ using Avalonia.Media;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>确认弹窗：删除文件等不可撤销操作先让用户看一眼具体内容。</summary>
+
 public sealed class ConfirmWindow : Window
 {
     public ConfirmWindow(string title, string message, string okLabel, bool danger = false)

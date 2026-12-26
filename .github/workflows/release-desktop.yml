@@ -150,8 +150,8 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # make_installer.py rewrote the tracked index in place; the prepared copy
-          # is already in RUNNER_TEMP, so restore the tag version before switching.
+
+
           git restore desktop/dist/latest.json
           git fetch origin main
           git checkout -B main origin/main

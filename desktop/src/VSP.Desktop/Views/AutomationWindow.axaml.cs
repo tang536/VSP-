@@ -9,7 +9,7 @@ using VSP.Core;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>订阅列表一行（不可变快照，列表刷新时整体重建）。</summary>
+
 public sealed class SubscriptionRow
 {
     public string Id { get; init; } = "";
@@ -40,7 +40,7 @@ public sealed class SubscriptionRow
     public bool HasFilter => !string.IsNullOrWhiteSpace(FilterText);
 }
 
-/// <summary>定时任务列表一行。</summary>
+
 public sealed class ScheduleRow
 {
     public string Id { get; init; } = "";
@@ -76,7 +76,7 @@ public partial class AutomationWindow : Window
 
     public bool HadChanges { get; private set; }
 
-    // XAML 运行时加载器要求公共无参构造；实际使用走带 AutomationService 的构造函数。
+    
     public AutomationWindow()
     {
         _automation = null!;
@@ -157,7 +157,7 @@ public partial class AutomationWindow : Window
         return subs + "||" + schedules;
     }
 
-    // ---- 渲染 -----------------------------------------------------------------
+    
 
     private void RenderAll()
     {
@@ -343,7 +343,7 @@ public partial class AutomationWindow : Window
         }
     }
 
-    // ---- 页签 / 选择按钮 --------------------------------------------------------
+    
 
     private void ShowTab(bool subscriptions)
     {
@@ -399,7 +399,7 @@ public partial class AutomationWindow : Window
         else control.Classes.Remove(name);
     }
 
-    // ---- 订阅操作 ---------------------------------------------------------------
+    
 
     private void ResetSubForm()
     {
@@ -598,7 +598,7 @@ public partial class AutomationWindow : Window
     private static bool IsDue(SubscriptionRow row) =>
         row.NextRunAt > 0 && row.NextRunAt <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    // ---- 定时操作 ---------------------------------------------------------------
+    
 
     private async void BrowseSchedDir_Click(object? sender, RoutedEventArgs e)
     {
@@ -738,7 +738,7 @@ public partial class AutomationWindow : Window
 
     private void Close_Click(object? sender, RoutedEventArgs e) => Close();
 
-    // ---- 通用辅助 ---------------------------------------------------------------
+    
 
     private async Task RunBusyAsync(Func<Task> action, Action<string>? onError = null)
     {

@@ -9,10 +9,10 @@ using Avalonia.Platform;
 
 namespace VSP.Desktop;
 
-/// <summary>
-/// 桌面端应用图标：琥珀黄 / 樱花粉 / 石墨黑 / 自定义上传。
-/// 一处生成 ICO，四处同步——标题栏与弹窗、任务栏、托盘、快捷方式（并尽量改写 exe 资源）。
-/// </summary>
+
+
+
+
 public static class IconTheme
 {
     private static readonly int[] Sizes = [16, 24, 32, 48, 64, 128, 256];
@@ -26,7 +26,7 @@ public static class IconTheme
 
     public static string IcoPath { get; private set; } = "";
 
-    /// <summary>256px 位图，直接给窗口和托盘用（比再解码 ICO 稳）。</summary>
+    
     public static WindowIcon? CurrentIcon { get; private set; }
 
     public static string Normalize(string theme) =>
@@ -34,11 +34,11 @@ public static class IconTheme
 
     private static readonly SemaphoreSlim HeavyGate = new(1, 1);
 
-    /// <summary>
-    /// 按设置换图标。绘制与窗口/托盘更新留在 UI 线程（耗时只有几毫秒），
-    /// 写 ICO、改快捷方式、重写 exe 资源这些几十毫秒到几秒的活全部丢后台，
-    /// 避免切换图标时界面卡住。
-    /// </summary>
+    
+    
+    
+    
+    
     public static void Build(string theme, string? customSource)
     {
         var dir = Path.Combine(
@@ -70,7 +70,7 @@ public static class IconTheme
         CurrentIcon = biggest is null ? CurrentIcon : new WindowIcon(biggest);
         IcoPath = target;
 
-        // 先让窗口、任务栏、托盘立刻换上，用户马上能看到反馈。
+        
         ApplyToWindows();
         App.RefreshTrayIcon(CurrentIcon);
 
@@ -102,7 +102,7 @@ public static class IconTheme
         }
     }
 
-    // ---------- 绘制 ----------
+    
 
     private static RenderTargetBitmap DrawTheme(string theme, int size)
     {
@@ -115,7 +115,7 @@ public static class IconTheme
         ctx.DrawRectangle(new SolidColorBrush(Color.Parse(bgHex)), null,
             new RoundedRect(new Rect(0, 0, size, size), radius));
 
-        // 手绘 V：128 网格坐标，按尺寸缩放，避免字体在不同机器上跑形。
+        
         var pts = new (double X, double Y)[]
         {
             (26, 26), (55, 26), (64, 72), (73, 26), (102, 26), (80, 104), (48, 104),
@@ -142,7 +142,7 @@ public static class IconTheme
         return rtb;
     }
 
-    /// <summary>ICO 容器：表头 + 目录项 + 各尺寸 PNG 数据（Vista 起支持 PNG 压缩项）。</summary>
+    
     private static byte[] BuildIco(List<(int Size, byte[] Png)> images)
     {
         using var ms = new MemoryStream();
@@ -168,7 +168,7 @@ public static class IconTheme
         return ms.ToArray();
     }
 
-    // ---------- 快捷方式 ----------
+    
 
     private static void UpdateShortcuts(string icoPath)
     {
@@ -204,25 +204,25 @@ public static class IconTheme
                             shortcut, [$"{icoPath},0"]);
                         shortcut.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
                     }
-                    catch { /* 单个快捷方式权限不足时跳过 */ }
+                    catch {                 }
                 }
             }
         }
         catch { }
     }
 
-    // ---------- exe 资源改写（下次启动生效） ----------
+    
 
     public static string PendingExePath => Path.Combine(AppContext.BaseDirectory, "VSP.Desktop.reicon.exe");
     private static string BakedExePath => Path.Combine(AppContext.BaseDirectory, "VSP.Desktop.prev.exe");
 
-    /// <summary>启动时调用：清掉上一轮换图标留下的备份。</summary>
+    
     public static void CleanupAfterSwap()
     {
         try { if (File.Exists(BakedExePath)) File.Delete(BakedExePath); } catch { }
     }
 
-    /// <summary>退出前调用：把已改写资源的 exe 换上来，运行中的 exe 允许改名。</summary>
+    
     public static void SwapOnExit()
     {
         try
@@ -255,8 +255,8 @@ public static class IconTheme
 
             var ids = GetGroupIconIds(exe);
             if (ids.Count == 0) ids.Add(32512);
-            // 资源按语言分桶：必须写到原包已有的语言上，否则会多出一份重复图标，
-            // Explorer 取到哪份取决于区域设置。
+            
+            
             var lang = GetGroupIconLanguage(exe, ids[0]);
 
             var handle = BeginUpdateResourceW(tmp, false);
@@ -321,7 +321,7 @@ public static class IconTheme
             var dim = 0;
             try
             {
-                // PNG 项：从 IHDR 读宽高（偏移 16/20）。
+                
                 if (data.Length > 24 && data[0] == 0x89 && data[1] == 0x50)
                 {
                     dim = (data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19];
@@ -363,7 +363,7 @@ public static class IconTheme
 
     private delegate bool EnumResLangProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, ushort lang, IntPtr lParam);
 
-    /// <summary>取原 exe 里图标组第一个语言 ID，换图标时沿用，避免出现重复语言版本。</summary>
+    
     private static ushort GetGroupIconLanguage(string exe, int id)
     {
         var module = LoadLibraryExW(exe, IntPtr.Zero, 0x00000002 | 0x00000020);

@@ -13,16 +13,16 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 
-/**
- * 远控 H.264 硬件编码器（MediaCodec Surface 输入）。
- *
- * 编码器直接接收 VirtualDisplay 的画面，输出按访问单元（AU）排队给 /screen-h264 长连接。
- * 队列满时只丢弃非关键帧并请求同步帧，绝不丢弃 P 帧后继续发送，避免主控端解码花屏。
- */
+ 
+                                         
+  
+                                                              
+                                             
+ 
 final class LanH264Encoder {
 
     private static final String TAG = "LanH264Encoder";
-    /** 编码器输出的一帧 Annex-B 数据（关键帧前已补 SPS/PPS）。 */
+                                           
     static final class Frame {
         final byte[] data;
         final int length;
@@ -49,12 +49,12 @@ final class LanH264Encoder {
     private final Object lock = new Object();
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();
     private volatile byte[] config;
-    /** 配置就绪前先到的关键帧：拿到 SPS/PPS 后再补进去，避免首帧不可解码。 */
+                                             
     private Frame pendingKeyframe;
     private boolean released;
     private Thread drainThread;
 
-    /** 1 秒统计窗口：socket 实际阻塞时间和积压深度决定码率升降。 */
+                                        
     private long windowStart;
     private long windowWriteNanos;
     private int windowFrames;
@@ -76,12 +76,12 @@ final class LanH264Encoder {
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
-        // 静态画面时每秒补一帧，主控端看门狗和「画面没有变化」都不会误判断流。
+        
         format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L);
         try {
             format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
         } catch (Throwable ignored) {
-            // 个别编码器不认这个提示键，忽略即可。
+            
         }
         try {
             format.setInteger(MediaFormat.KEY_PROFILE,
@@ -117,7 +117,7 @@ final class LanH264Encoder {
 
     int height() { return height; }
 
-    /** 等待编码器给出 SPS/PPS；主控端必须拿到它才能建立解码器。 */
+                                       
     byte[] awaitConfig(long timeoutMs) {
         long deadline = SystemClock.uptimeMillis() + Math.max(100, timeoutMs);
         synchronized (lock) {
@@ -156,10 +156,10 @@ final class LanH264Encoder {
         synchronized (lock) { return droppedFrames; }
     }
 
-    /**
-     * 由网络线程每帧调用：阻塞得越久说明下行带宽不够，降低码率并请求同步帧。
-     * 连续 3 秒发送顺畅才缓慢升码率，避免在临界点来回抖动。
-     */
+     
+                                          
+                                   
+     
     void noteWrite(int bytes, long writeNanos) {
         int nextBitrate = 0;
         boolean needSync = false;
@@ -226,7 +226,7 @@ final class LanH264Encoder {
                         if (configFrame) {
                             setConfig(data);
                         } else if (keyframe && config == null) {
-                            // 有些编码器先出关键帧、后出 csd；先压住，等 SPS/PPS 到了再发。
+                            
                             synchronized (lock) { if (!released) pendingKeyframe = new Frame(data, data.length, true, info.presentationTimeUs); }
                         } else {
                             if (keyframe) data = prependConfig(data);
@@ -294,7 +294,7 @@ final class LanH264Encoder {
                 lock.notifyAll();
             }
         }
-        // 队列满后必须让编码器尽快给出关键帧，解码端才能从丢帧中恢复。
+        
         if (overflow) requestSyncFrame();
     }
 
@@ -330,8 +330,8 @@ final class LanH264Encoder {
             t = drainThread;
             drainThread = null;
         }
-        // 先让取帧线程退出，再停编码器；否则 stop() 和 dequeueOutputBuffer()
-        // 并发访问 MediaCodec，部分机型会直接抛 IllegalStateException 或崩溃。
+        
+        
         if (t != null && t != Thread.currentThread()) {
             t.interrupt();
             try { t.join(1_000); } catch (InterruptedException e) {
@@ -359,7 +359,7 @@ final class LanH264Encoder {
         if (n < 4) return;
         byte[] data = new byte[n];
         copy.get(data);
-        // csd 有时带 4 字节起始码，有时只有裸 NAL；统一补成 Annex-B。
+        
         if (data[0] == 0 && data[1] == 0 && (data[2] == 1
                 || (data[2] == 0 && data[3] == 1))) {
             out.write(data, 0, data.length);

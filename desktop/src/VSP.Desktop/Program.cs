@@ -9,11 +9,11 @@ namespace VSP.Desktop;
 
 internal static class Program
 {
-    // 单实例：同一登录会话只允许一个主程序。再次双击快捷方式时，
-    // 第二个进程只负责把已有窗口叫到前台，然后立刻退出。
+    
+    
     private const string MutexName = @"Local\VSP.Desktop.SingleInstance";
     private const string ShowEventName = @"Local\VSP.Desktop.ShowWindow";
-    // 单实例命令行转交文件：第二个进程把 URL / 文件路径写进去，主实例激活时读取。
+    
     private static readonly string HandoffPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析", "incoming.txt");
 
@@ -48,13 +48,13 @@ internal static class Program
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(HandoffPath)!);
-            // 以 -- 开头的开关不转交，只转 URL 和本地文件路径。
+            
             File.WriteAllLines(HandoffPath, args.Where(a => !a.StartsWith("--")).ToArray());
         }
-        catch { /* 转交失败最多是这次拖拽/右键没生效，不影响主程序 */ }
+        catch {                            }
     }
 
-    /// <summary>主实例读取并清空转交参数，避免下次激活重复处理。</summary>
+    
     public static string[] ConsumeHandoff()
     {
         try
@@ -67,11 +67,11 @@ internal static class Program
         catch { return []; }
     }
 
-    /// <summary>第二个进程：通知正在运行的实例显示窗口。</summary>
+    
     [SupportedOSPlatform("windows")]
     private static void SignalExistingInstance()
     {
-        // 首个实例创建互斥体后才会创建事件，这里稍等它一下。
+        
         for (var i = 0; i < 20; i++)
         {
             try
@@ -85,7 +85,7 @@ internal static class Program
             }
             catch
             {
-                // 权限或竞态问题：忽略，下次重试。
+                
             }
             Thread.Sleep(100);
         }
@@ -117,12 +117,12 @@ internal static class Program
 
         if (App.IsTrayHidden)
         {
-            // 窗口收在托盘里：先恢复出来，否则单实例激活只会挂一个永远不会触发的 Opened 回调。
+            
             App.RestoreFromTray(window);
         }
         else if (!window.IsVisible)
         {
-            // 还在放启动动画：等主窗口显示出来再激活。
+            
             window.Opened += OnMainWindowOpened;
             return;
         }
@@ -152,7 +152,7 @@ internal static class Program
 
         window.Show();
         window.Activate();
-        // Activate() 在 Windows 上有时只闪任务栏；短暂切换 Topmost 可稳定提到最前。
+        
         window.Topmost = true;
         window.Topmost = false;
         window.Focus();

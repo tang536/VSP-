@@ -15,19 +15,19 @@ import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
 
-/**
- * 屏幕共享授权期间的占位前台服务。
- *
- * Android 的系统屏幕共享选择界面是独立的系统 Activity，打开后本应用会退到后台。
- * 如果此时还没有前台服务，部分厂商的省电策略会直接把进程清理掉，用户选完共享内容
- * 回来时应用已经消失（看起来像闪退）。这里在拉起系统界面之前先起一个 dataSync
- * 前台服务把进程维持在可见优先级，真正的 LanScreenService 启动后会把它停掉。
- */
+ 
+                   
+  
+                                                  
+                                          
+                                             
+                                                 
+ 
 public final class LanPrepareService extends Service {
 
     private static final String CHANNEL_ID = "vsp_lan_screen";
     private static final int NOTI_ID = 0x5A16;
-    /** 用户一直不选时自动收尾，避免通知栏留下永久占位。 */
+                               
     private static final long TIMEOUT_MS = 5 * 60 * 1000L;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -70,7 +70,7 @@ public final class LanPrepareService extends Service {
                 }
             }
             if (!started) {
-                // 系统拒绝 dataSync 前台服务时，回退为普通前台服务；仍失败则停止服务。
+                
                 startForeground(NOTI_ID, n);
             }
             main.removeCallbacks(timeout);

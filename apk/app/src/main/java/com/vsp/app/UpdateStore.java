@@ -8,12 +8,12 @@ import androidx.annotation.NonNull;
 import java.io.File;
 import java.util.List;
 
-/**
- * 更新下载的持久化状态。
- * 下载过程中进程被系统回收、用户退出应用或息屏后服务重启时，内存里的静态变量都会丢失；
- * 把地址 / 版本 / 已下载字节 / 状态写进 SharedPreferences，重新打开更新弹窗或服务被
- * START_STICKY 拉起时就能接着原来的 .part 文件继续下载，而不是从头再来。
- */
+ 
+              
+                                             
+                                                         
+                                                
+ 
 final class UpdateStore {
 
     static final String PREF = "vsp_update_download";
@@ -25,7 +25,7 @@ final class UpdateStore {
 
     private static final String K_STATE = "state";
     private static final String K_URL = "url";
-    /** 多个下载源，用换行拼接；为空时回退到 K_URL（兼容旧版本） */
+                                      
     private static final String K_URLS = "urls";
     private static final String K_VERSION = "version";
     private static final String K_SIZE = "size";
@@ -43,12 +43,12 @@ final class UpdateStore {
                 .getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
 
-    /** 带多下载源的开始：urls 为 null/空时等价于单 url。首元素同时写进 K_URL 便于兼容旧逻辑。 */
+                                                             
     static void begin(Context ctx, String url, java.util.List<String> urls, String version, long size) {
         begin(ctx, url, urls, version, size, "");
     }
 
-    /** 带预期 SHA-256 的开始（旧调用方的 5 参重载保持兼容，sha 为空时不校验）。 */
+                                                   
     static void begin(Context ctx, String url, java.util.List<String> urls, String version,
                       long size, String sha256) {
         String first = url == null ? "" : url;
@@ -147,7 +147,7 @@ final class UpdateStore {
         return prefs(ctx).getString(K_URL, "");
     }
 
-    /** 读取全部下载源；旧数据没有 K_URLS 时回退到单个 K_URL。返回列表至少有一个元素。 */
+                                                     
     static java.util.List<String> urls(Context ctx) {
         java.util.List<String> out = new java.util.ArrayList<>();
         String joined = prefs(ctx).getString(K_URLS, "");
@@ -183,14 +183,14 @@ final class UpdateStore {
         return prefs(ctx).getString(K_ERROR, "");
     }
 
-    /** 有可继续的下载（正在下载，或上一次因网络问题中断但 .part 还在） */
+                                          
     static boolean hasResumable(Context ctx) {
         String st = state(ctx);
         if (!STATE_DOWNLOADING.equals(st) && !STATE_FAILED.equals(st)) return false;
         return !url(ctx).isEmpty() && !version(ctx).isEmpty();
     }
 
-    /** 已下载完成且安装包仍然存在 */
+                    
     static boolean hasCompleted(Context ctx) {
         if (!STATE_DONE.equals(state(ctx))) return false;
         String p = path(ctx);

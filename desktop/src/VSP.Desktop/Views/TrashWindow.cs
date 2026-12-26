@@ -6,7 +6,7 @@ using VSP.Core;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>回收站窗口：列出已删除文件，可恢复到原路径、永久删除或清空。</summary>
+
 public sealed class TrashWindow : Window
 {
     private readonly TrashService _trash;

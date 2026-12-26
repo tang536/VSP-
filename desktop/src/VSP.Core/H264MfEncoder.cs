@@ -3,12 +3,12 @@ using Vortice.MediaFoundation;
 
 namespace VSP.Core;
 
-/// <summary>
-/// Windows Media Foundation 的 H.264 低延迟编码器。
-/// 输入 NV12 原始帧，输出 Annex-B 访问单元（关键帧前自动补 SPS/PPS）。
-/// 通过 MF_LOW_LATENCY 属性关闭编码器内部的 B 帧/前瞻排队，输入一帧立刻出一帧，
-/// 适合桌面端被控时按 60~120fps 推送屏幕画面。
-/// </summary>
+
+
+
+
+
+
 public sealed class H264MfEncoder : IDisposable
 {
     private const int NeedMoreInput = unchecked((int)0xC00D6D72);
@@ -32,12 +32,12 @@ public sealed class H264MfEncoder : IDisposable
     public int Bitrate { get; }
     public int InputSize => Width * Height * 3 / 2;
 
-    /// <summary>Annex-B 格式的 SPS+PPS；编码器尚未给出时为 null。</summary>
+    
     public byte[]? Config => _config;
 
     public H264MfEncoder(int width, int height, int fps, int bitrate)
     {
-        // NV12 的宽高必须为偶数；编码器也要求最小尺寸，过小尺寸这里直接夹到 16。
+        
         Width = Math.Max(16, (Math.Max(16, width) + 1) & ~1);
         Height = Math.Max(16, (Math.Max(16, height) + 1) & ~1);
         _fps = Math.Clamp(fps, 1, 240);
@@ -97,8 +97,8 @@ public sealed class H264MfEncoder : IDisposable
                         try
                         {
                             MfTransformLowLatency.Enable(candidate);
-                            // 对微软编码器必须先用输出类型选 NV12/H264 组合，再设输入类型；
-                            // 顺序反过来会报 MF_E_TRANSFORM_TYPE_NOT_SET (0xC00D6D60)。
+                            
+                            
                             candidate.SetOutputType(0, output, 0);
                             candidate.SetInputType(0, input, 0);
                             transform = candidate;
@@ -156,10 +156,10 @@ public sealed class H264MfEncoder : IDisposable
         catch { }
     }
 
-    /// <summary>
-    /// 送入一帧 NV12 并取出编码结果。回调收到的 <paramref name="data"/> 是编码器内部复用缓冲，
-    /// 只在回调期间有效，调用方必须同步消费（拷走或直接写网络）。
-    /// </summary>
+    
+    
+    
+    
     public bool Encode(byte[] nv12, Action<byte[], int, bool> onSample)
     {
         if (_disposed) return false;
@@ -287,8 +287,8 @@ public sealed class H264MfEncoder : IDisposable
             sample.Dispose();
             return;
         }
-        // 调用方自备输出样本时，ProcessOutput 返回的是同一个借用指针。
-        // 直接 Dispose 会让 Vortice 封装的包装对象多 Release 一次，这里只摘掉包装。
+        
+        
         sample.NativePointer = IntPtr.Zero;
         GC.SuppressFinalize(sample);
     }

@@ -6,9 +6,9 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 
-// ---------------- Cookie 管理 ----------------
-// 导入、统计、清除 Netscape cookies.txt / 浏览器 JSON 导出。
-// 只向 API 返回条目数、域名分布等统计；Cookie 值只写入数据目录下的 cookies.txt，永不回显或写日志。
+
+
+
 
 class CookieImportReq
 {
@@ -55,7 +55,7 @@ partial class WebStore
 
     private string CookieFilePath => Path.Combine(_dir, "cookies.txt");
 
-    /// <summary>已导入的 Cookie 文件路径；没有可用文件时返回空串。</summary>
+    
     public string CookieFileOrEmpty
     {
         get
@@ -89,7 +89,7 @@ partial class WebStore
         }
         catch
         {
-            // 损坏或不可读时按空统计返回，不输出任何 Cookie 内容。
+            
         }
         return stats;
     }

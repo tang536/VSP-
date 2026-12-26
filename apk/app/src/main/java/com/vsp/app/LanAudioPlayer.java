@@ -12,14 +12,14 @@ import android.util.Log;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 
-/**
- * 远程桌面声音：读取 Opus 包 → MediaCodec 解码 → AudioTrack 播放。
- * 独立于视频连接和本机媒体播放器，静音只影响这条远程音频。
- */
+ 
+                                                    
+                               
+ 
 final class LanAudioPlayer {
     private static final String TAG = "LanAudio";
-    private static final int MAX_QUEUE = 12;   // 240ms 上限，超过就丢最旧的包
-    private static final int TARGET_QUEUE = 3; // 先攒 60ms，抵抗 Wi-Fi 抖动
+    private static final int MAX_QUEUE = 12;   
+    private static final int TARGET_QUEUE = 3; 
 
     private final LanCore.AudioStream stream;
     private final Object lock = new Object();
@@ -45,7 +45,7 @@ final class LanAudioPlayer {
         final int rate = stream.sampleRate();
         final int channels = stream.channels();
         if (rate <= 0 || channels <= 0) return false;
-        // MediaCodec 的 Opus 解码器从 Android 10 (API 29) 起随系统提供；旧系统静默退回无声音远控。
+        
         if (Build.VERSION.SDK_INT < 29) return false;
         try {
             MediaFormat fmt = MediaFormat.createAudioFormat(
@@ -59,8 +59,8 @@ final class LanAudioPlayer {
                     ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
             int min = AudioTrack.getMinBufferSize(rate, channelMask,
                     AudioFormat.ENCODING_PCM_16BIT);
-            int bufferBytes = Math.max(min, rate / 50 * channels * 2 * 2); // 40ms 起步
-            // minSdk 24 已高于 AudioTrack.Builder 要求的 API 23，直接走新构造方式
+            int bufferBytes = Math.max(min, rate / 50 * channels * 2 * 2); 
+            
             track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -96,7 +96,7 @@ final class LanAudioPlayer {
                 byte[] packet = stream.readFrame();
                 if (packet == null) break;
                 synchronized (lock) {
-                    // TCP 不会乱序；积压说明本机解码/播放跟不上，直接丢掉最旧的包压延迟。
+                    
                     while (queue.size() >= MAX_QUEUE) queue.pollFirst();
                     queue.addLast(packet);
                     lock.notifyAll();
@@ -132,7 +132,7 @@ final class LanAudioPlayer {
                 packet = queue.pollFirst();
             }
             if (!decodeAndWrite(packet, info)) {
-                // 解码器暂时没有输入缓冲：把包放回队首，先排空输出再重试，避免直接丢音。
+                
                 synchronized (lock) {
                     if (queue.size() < MAX_QUEUE) queue.addFirst(packet);
                 }
@@ -142,7 +142,7 @@ final class LanAudioPlayer {
         }
     }
 
-    /** 返回 false 表示输入缓冲暂时不可用，调用方应先 drain 再继续。 */
+                                            
     private boolean decodeAndWrite(byte[] packet, MediaCodec.BufferInfo info) {
         MediaCodec c = codec;
         if (c == null || !running) return true;
@@ -187,7 +187,7 @@ final class LanAudioPlayer {
                     out.limit(info.offset + info.size);
                     byte[] pcm = new byte[info.size];
                     out.get(pcm);
-                    // 静音也照常写入：AudioTrack 的写阻塞是整条音频链的节拍器
+                    
                     if (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING)
                         t.write(pcm, 0, pcm.length);
                 }
@@ -252,17 +252,17 @@ final class LanAudioPlayer {
         }
     }
 
-    /** MediaCodec 的 Opus 解码器要求 csd-0 是 RFC 7845 的 OpusHead 标识头。 */
+                                                               
     private static byte[] opusHead(int channels, int sampleRate) {
         byte[] h = new byte[19];
         byte[] magic = {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd'};
         System.arraycopy(magic, 0, h, 0, magic.length);
-        h[8] = 1; // version
+        h[8] = 1; 
         h[9] = (byte) channels;
-        putLe16(h, 10, 312); // encoder lookahead，约 6.5ms
+        putLe16(h, 10, 312); 
         putLe32(h, 12, sampleRate);
-        putLe16(h, 16, 0); // output gain
-        h[18] = 0; // channel mapping family 0
+        putLe16(h, 16, 0); 
+        h[18] = 0; 
         return h;
     }
 

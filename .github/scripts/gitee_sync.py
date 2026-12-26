@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """Mirror selected files on Gitee's `main` branch with the copies on GitHub.
 
 Release workflows commit refreshed update indexes (`apk/dist/latest.json`,
@@ -33,7 +33,6 @@ DEFAULT_PATHS = (
     "version.json",
     "apk/dist/latest.json",
     "desktop/dist/latest.json",
-    "README.md",
 )
 
 
@@ -132,7 +131,7 @@ class GiteeContentsClient:
         method = "PUT" if sha else "POST"
         status, data = self._request(method, self._url(path), data=body, headers=headers)
         if sha and status in (404, 405):
-            # Some Gitee deployments only document POST for contents; retry once.
+
             status, data = self._request("POST", self._url(path), data=body, headers=headers)
         if status not in (200, 201) or not isinstance(data, dict):
             fail(f"writing {path} to Gitee failed (HTTP {status}): {redact(str(data)[:300], self.token)}")

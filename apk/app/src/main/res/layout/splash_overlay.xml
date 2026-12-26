@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 开场动画：只有冷启动那一次盖在最上层，图标占 C 位、名称在下，
-     完全仿系统 App（QQ / 微信）的启动观感，挂后台回来不会再出现。 -->
+ 
+
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/splash_root"
     android:layout_width="match_parent"
@@ -9,7 +9,7 @@
     android:clickable="true"
     android:focusable="true">
 
-    <!-- 全屏进场图片：完整等比居中展示，不裁切；空白区域由同色背景补齐 -->
+     
     <ImageView
         android:id="@+id/splash_full_image"
         android:layout_width="match_parent"
@@ -55,7 +55,7 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- 跳过：右上角小胶囊，带剩余秒数，点一下直接进主界面 -->
+     
     <TextView
         android:id="@+id/splash_skip"
         android:layout_width="wrap_content"

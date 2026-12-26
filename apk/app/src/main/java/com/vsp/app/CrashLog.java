@@ -16,10 +16,10 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/**
- * 轻量崩溃记录与脱敏日志：把未捕获异常、更新失败等写到应用私有 files/vsp_crash.log，
- * 上限约 200KB，超出后保留最近一半内容；所有写入都吞掉异常，绝不影响主流程。
- */
+ 
+                                                      
+                                           
+ 
 final class CrashLog {
     private static final String FILE_NAME = "vsp_crash.log";
     private static final long MAX_BYTES = 200L * 1024L;
@@ -84,7 +84,7 @@ final class CrashLog {
         appendCapped(context.getApplicationContext(), sb.toString());
     }
 
-    /** 记录非崩溃类事件（例如更新/下载失败），同样脱敏、限长，不影响调用方。 */
+                                          
     static void logEvent(Context context, String tag, String message) {
         if (context == null) return;
         try {
@@ -102,7 +102,7 @@ final class CrashLog {
             try {
                 byte[] add = text.getBytes(StandardCharsets.UTF_8);
                 if (add.length > MAX_BYTES) {
-                    // 单条超长（罕见）只保留尾部，避免一条记录把文件撑爆
+                    
                     byte[] trimmed = new byte[(int) KEEP_BYTES];
                     System.arraycopy(add, add.length - trimmed.length, trimmed, 0, trimmed.length);
                     add = trimmed;
@@ -114,7 +114,7 @@ final class CrashLog {
                     }
                     return;
                 }
-                // 超出上限：读取旧内容 + 新内容，保留末尾约 100KB（尽量从行首开始）
+                
                 byte[] old;
                 try (FileInputStream in = new FileInputStream(file)) {
                     ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -139,7 +139,7 @@ final class CrashLog {
                 if (fromAddLen > 0) {
                     System.arraycopy(add, fromAddStart, combined, copied, Math.min(fromAddLen, combined.length - copied));
                 }
-                // 让内容尽量从一行开头（保留的 CRASH 标记完整），方便读取最近一次崩溃
+                
                 int begin = 0;
                 for (int i = 0; i < combined.length && i < 2048; i++) {
                     if (combined[i] == '\n') {
@@ -158,7 +158,7 @@ final class CrashLog {
                 }
                 if (file.exists()) file.delete();
                 if (!tmp.renameTo(file)) {
-                    // 极端情况 rename 失败：直接覆盖原文件
+                    
                     try (FileOutputStream out = new FileOutputStream(file, false)) {
                         out.write(combined);
                     }

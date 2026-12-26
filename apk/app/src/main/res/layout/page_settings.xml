@@ -1,5 +1,5 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<!-- 设置：分组卡片展示外观、下载与解析、其他；配置备份入口已移除 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -88,8 +88,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -127,8 +126,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -180,8 +178,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -202,16 +199,6 @@
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />
-                        <TextView
-                            android:id="@+id/appearance_value"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="琥珀黄 · 图标 琥珀黄"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp"
-                            android:visibility="gone" />
                     </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
@@ -251,8 +238,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -294,8 +280,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -347,8 +332,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -369,17 +353,7 @@
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />
-                        <TextView
-                            android:id="@+id/download_settings_value"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="下载条件 · 解析缓存"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp"
-                            android:visibility="gone" />
-                    </LinearLayout>
+                                            </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -404,8 +378,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -426,17 +399,7 @@
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />
-                        <TextView
-                            android:id="@+id/network_value"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="直连 · 无 Cookie"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp"
-                            android:visibility="gone" />
-                    </LinearLayout>
+                                            </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -461,8 +424,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -483,17 +445,7 @@
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />
-                        <TextView
-                            android:id="@+id/ai_value"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="未配置"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp"
-                            android:visibility="gone" />
-                    </LinearLayout>
+                                            </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -531,8 +483,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -553,17 +504,7 @@
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />
-                        <TextView
-                            android:id="@+id/app_lock_value"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="未开启"
-                            android:textColor="#8b8b85"
-                            android:tag="dim"
-                            android:textSize="11sp"
-                            android:layout_marginTop="2dp"
-                            android:visibility="gone" />
-                    </LinearLayout>
+                                            </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -588,8 +529,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -627,8 +567,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"
@@ -669,8 +608,7 @@
                     android:gravity="center_vertical"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:clickable="true"
+                                        android:clickable="true"
                     android:focusable="true">
                     <ImageView
                         android:layout_width="22dp"

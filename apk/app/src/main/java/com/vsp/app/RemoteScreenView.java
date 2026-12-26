@@ -15,11 +15,11 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 
-/**
- * 远控画面：始终按远端屏幕的原始比例完整显示，不做拉伸或裁切。
- * 触摸坐标换算成远端屏幕的归一化坐标（0~1），与 /input 协议一致；
- * 指针由本机立即绘制，不等网络回包，所以移动时不会有“拖影”滞后。
- */
+ 
+                                 
+                                        
+                                   
+ 
 public final class RemoteScreenView extends View {
 
     public interface Listener {
@@ -29,19 +29,19 @@ public final class RemoteScreenView extends View {
 
         void onPointerUp(float x, float y, boolean moved);
 
-        /** 双指上下滑动时滚动对方窗口，dy>0 表示向上滚。 */
+                                    
         default void onScroll(float dy) { }
 
-        /** 长按约 550ms 触发右键，不移动光标。 */
+                                
         default void onRightClick(float x, float y) { }
 
-        /** 触控板模式下的轻点，直接合成一次左键点击。 */
+                                
         default void onTap(float x, float y) { }
 
-        /** 双指双击：1x/2x 快速缩放，不占用浮层按钮。 */
+                                   
         default void onZoomToggleRequest() { }
 
-        /** 画面缩放变化（捏合/按钮/同步），供外置纹理画面同步变换矩阵。 */
+                                          
         default void onZoomChanged() { }
     }
 
@@ -59,7 +59,7 @@ public final class RemoteScreenView extends View {
     private float downX, downY;
     private boolean moved;
     private int surfaceColor = Color.BLACK;
-    /** 外置 TextureView 硬件解码画面模式：本视图透明，不再绘制底色/位图，只负责手势坐标和指针。 */
+                                                          
     private boolean externalVideo;
     private int externalWidth, externalHeight;
 
@@ -69,14 +69,14 @@ public final class RemoteScreenView extends View {
     private float scrollLastY;
     private static final long LONG_PRESS_MS = 550;
 
-    /** 触控板模式：相对位移移动远端指针，轻点左键、长按右键、双指滚动。 */
+                                       
     private boolean touchpadMode;
     private boolean dragging;
     private float lastRawX, lastRawY;
     private long lastTapAt;
     private static final float TOUCHPAD_SLOP_DP = 6f;
 
-    /** 多指手势：双指双击缩放。 */
+                   
     private int maxPointers;
     private long multiStartAt;
     private float multiStartX, multiStartY;
@@ -85,7 +85,7 @@ public final class RemoteScreenView extends View {
     private boolean suppressNextUp;
     private static final float MULTI_SLOP_DP = 20f;
 
-    /** 画面缩放：双指捏合 1x~4x，双击在 1x/2x 间切换。 */
+                                     
     private float viewScale = 1f;
     private float zoomFocusX, zoomFocusY;
     private float scaleStart = 1f;
@@ -164,7 +164,7 @@ public final class RemoteScreenView extends View {
         notifyZoomChanged();
     }
 
-    /** 鼠标箭头按屏幕密度缩放，形状固定，避免每次绘制重新计算路径。 */
+                                     
     private void buildCursorPath() {
         float s = Math.max(12f, 17f * density) / 17f;
         cursorPath.reset();
@@ -178,7 +178,7 @@ public final class RemoteScreenView extends View {
         cursorPath.close();
     }
 
-    /** 长按不动才触发右键；开始拖动或第二根手指落下会取消。 */
+                                 
     private void scheduleLongPress() {
         longPressHandler.removeCallbacksAndMessages(null);
         longPressHandler.postDelayed(() -> {
@@ -215,13 +215,13 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
-    /** 画面四周的底色：竖屏内嵌跟设备页深色底板一致，全屏仍用纯黑。 */
+                                     
     public void setSurfaceColor(int color) {
         surfaceColor = color;
         invalidate();
     }
 
-    /** 切换到外置硬件解码画面：底色和位图都交给下层的 TextureView，本视图保持透明只画鼠标指针。 */
+                                                         
     public void setExternalVideo(boolean enabled) {
         if (externalVideo == enabled) {
             if (enabled) invalidate();
@@ -235,7 +235,7 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
-    /** 外置画面的原始视频尺寸（不是视图尺寸），用于按原始比例计算黑边和触摸归一化坐标。 */
+                                               
     public void setVideoSize(int width, int height) {
         externalWidth = Math.max(0, width);
         externalHeight = Math.max(0, height);
@@ -287,7 +287,7 @@ public final class RemoteScreenView extends View {
         float w = srcW * scale, h = srcH * scale;
         drawRect.set((vw - w) / 2f, (vh - h) / 2f, (vw + w) / 2f, (vh + h) / 2f);
         if (!externalVideo) {
-            // 1:1 显示时不启用双线性过滤：少一次采样，文字边缘也更锐利。
+            
             framePaint.setFilterBitmap(Math.abs(scale - 1f) > 0.001f);
         }
     }
@@ -318,7 +318,7 @@ public final class RemoteScreenView extends View {
 
         float cx = drawRect.left + cursorX * drawRect.width();
         float cy = drawRect.top + cursorY * drawRect.height();
-        // 让箭头整体留在画面内，靠近右/下边缘时指针头仍可见。
+        
         float maxX = Math.max(drawRect.left, drawRect.right - 13 * density);
         float maxY = Math.max(drawRect.top, drawRect.bottom - 21 * density);
         cx = Math.max(drawRect.left, Math.min(cx, maxX));
@@ -380,7 +380,7 @@ public final class RemoteScreenView extends View {
                     lastRawY = e.getY();
                     longPressX = cursorX;
                     longPressY = cursorY;
-                    // 双击后按住可以拖拽：第二下按下时立刻按住左键。
+                    
                     if (SystemClock.uptimeMillis() - lastTapAt < 320) {
                         dragging = true;
                         listener.onPointerDown(cursorX, cursorY);
@@ -405,7 +405,7 @@ public final class RemoteScreenView extends View {
                     multiMoved = false;
                 }
                 if (!scrolling) {
-                    // 第二根手指落下：先松开已经按下的左键，再进入双指滚动。
+                    
                     scrolling = true;
                     scrollLastY = averageY(e);
                     if (dragging) {
@@ -471,7 +471,7 @@ public final class RemoteScreenView extends View {
             case MotionEvent.ACTION_POINTER_UP:
                 long multiDuration = SystemClock.uptimeMillis() - multiStartAt;
                 if (maxPointers == 2 && !multiMoved && multiDuration < 320) {
-                    // 双指轻点不产生点击；320ms 内再来一次就是双指双击，切换 1x/2x。
+                    
                     suppressNextUp = true;
                     long now = SystemClock.uptimeMillis();
                     if (now - lastTwoFingerTapAt < 360) {

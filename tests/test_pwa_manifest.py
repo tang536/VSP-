@@ -26,12 +26,12 @@ class PwaManifestTests(unittest.TestCase):
         main_tsx = (ROOT / "web" / "front" / "src" / "main.tsx").read_text(encoding="utf-8")
         self.assertNotRegex(main_tsx, r"\blocalStorage\s*(?:\.|\[)")
         self.assertNotRegex(main_tsx, r"\bsessionStorage\s*(?:\.|\[)")
-        # 访问令牌只能来自不会进入服务器日志的 URL 片段，不再兼容 ?token=。
+
         self.assertIn("hash.startsWith('#token=')", main_tsx)
         self.assertNotRegex(main_tsx, r"(?:searchParams|params)\.get\(['\"]token['\"]\)")
         self.assertNotIn("params.delete('token')", main_tsx)
         app_tsx = (ROOT / "web" / "front" / "src" / "App.tsx").read_text(encoding="utf-8")
-        # 分享目标会传入 title/text/url，处理时一并清除地址栏参数
+
         for key in ("'url'", "'text'", "'title'"):
             self.assertIn(f"params.delete({key})", app_tsx)
         self.assertIn("params.get('title')", app_tsx)

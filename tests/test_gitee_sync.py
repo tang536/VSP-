@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github" / "scripts" / "gitee_sync.py"
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
-import gitee_sync  # noqa: E402
+import gitee_sync
 
 TOKEN = "gitee-sync-secret-token-789"
 
@@ -151,7 +151,7 @@ class GiteeSyncTests(unittest.TestCase):
     def test_default_whitelist_and_path_validation(self):
         self.assertEqual(
             list(gitee_sync.DEFAULT_PATHS),
-            ["version.json", "apk/dist/latest.json", "desktop/dist/latest.json", "README.md"],
+            ["version.json", "apk/dist/latest.json", "desktop/dist/latest.json"],
         )
         for rel in gitee_sync.DEFAULT_PATHS:
             self.assertTrue((ROOT / rel).is_file(), rel)

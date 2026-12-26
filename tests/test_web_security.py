@@ -207,7 +207,7 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(status, 200, raw[:300])
         self.assertEqual(self.json_body(raw).get("ok"), True)
 
-        # 非浏览器客户端不带 Origin / Sec-Fetch-Site，仍可访问（继续受令牌保护）。
+
         status, _, _ = self.request("POST", "/api/config", body={"maxConcurrentDownloads": 3}, token=TOKEN)
         self.assertEqual(status, 200)
 
@@ -416,7 +416,7 @@ class WebSecurityTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/feed/" + "0" * 48 + ".xml")
         self.assertEqual(status, 404)
 
-        # 分权限 API 令牌：只读不能写，write 可写；明文只在创建时返回一次。
+
         status, _, raw = self.request(
             "POST", "/api/api-tokens", body={"name": "reader", "scope": "read"}, token=TOKEN
         )
@@ -457,7 +457,7 @@ class WebSecurityTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/api/config", token=read_token)
         self.assertEqual(status, 401)
 
-        # cron 定时任务：校验表达式与时区，计算下一次执行时间。
+
         now_ms = int(time.time() * 1000)
         status, _, raw = self.request(
             "POST", "/api/schedules",

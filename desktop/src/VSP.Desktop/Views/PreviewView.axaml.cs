@@ -12,7 +12,7 @@ namespace VSP.Desktop.Views;
 
 public partial class PreviewView : UserControl
 {
-    // 视频快照统一存到「图片/VSP解析」，由 LibVLC 启动参数指定。
+    
     private static readonly string SnapshotDir = InitSnapshotDir();
 
     private static string InitSnapshotDir()
@@ -22,8 +22,8 @@ public partial class PreviewView : UserControl
         return dir;
     }
 
-    // 整个进程共用一个 LibVLC。每次预览都 new LibVLC() 在首次打开时要几百毫秒到一两秒，
-    // 放在 UI 线程上就是用户看到的“点预览卡住”。
+    
+    
     private static readonly Lazy<LibVLC> SharedVlc = new(() =>
         new LibVLC("--network-caching=1000", "--no-video-title-show", "--quiet",
             $"--snapshot-path={SnapshotDir}", "--snapshot-format=png",
@@ -109,7 +109,7 @@ public partial class PreviewView : UserControl
         e.Handled = true;
     }
 
-    /// <summary>滚轮调音量；向上增大、向下减小。</summary>
+    
     private void OnMediaPointerWheel(object? sender, PointerWheelEventArgs e)
     {
         if (DataContext is not PreviewViewModel vm) return;
@@ -117,7 +117,7 @@ public partial class PreviewView : UserControl
         e.Handled = true;
     }
 
-    /// <summary>双击画面切换全屏。</summary>
+    
     private void OnMediaDoubleTapped(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not PreviewViewModel vm) return;
@@ -125,29 +125,29 @@ public partial class PreviewView : UserControl
         e.Handled = true;
     }
 
-    /// <summary>鼠标在媒体区移动时唤醒音频控制条，并重新开始 3 秒自动隐藏计时。</summary>
+    
     private void OnMediaPointerMoved(object? sender, PointerEventArgs e)
     {
         NotifyIfMoved(e);
     }
 
-    /// <summary>控制条隐藏后，单击画面也能把它叫出来。</summary>
+    
     private void OnMediaPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         _lastPointerPos = e.GetPosition(this);
         if (DataContext is PreviewViewModel vm) vm.NotifyPointerActivity();
     }
 
-    /// <summary>鼠标在控制条上活动时重新计时；停在原处不动仍会隐藏。</summary>
+    
     private void OnAudioBarPointerMoved(object? sender, PointerEventArgs e)
     {
         NotifyIfMoved(e);
     }
 
-    /// <summary>
-    /// 只有鼠标真的移动了（>3px）才算操作；系统偶尔会在同一位置重复投递 PointerMoved，
-    /// 不去重会让 3 秒计时器被无限重置，控制条永远不消失。
-    /// </summary>
+    
+    
+    
+    
     private void NotifyIfMoved(PointerEventArgs e)
     {
         var pos = e.GetPosition(this);
@@ -157,7 +157,7 @@ public partial class PreviewView : UserControl
         if (DataContext is PreviewViewModel vm) vm.NotifyPointerActivity();
     }
 
-    /// <summary>按住进度条/音量条拖动期间不自动隐藏。</summary>
+    
     private void OnAudioBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         _lastPointerPos = e.GetPosition(this);
@@ -255,10 +255,10 @@ public partial class PreviewView : UserControl
         _ = InitializePlayerAsync(vm, _generation);
     }
 
-    /// <summary>
-    /// 在后台线程创建 LibVLC / MediaPlayer，主线程先把页面和控制条显示出来，
-    /// 播放器准备好后再挂到 VideoView 上，避免首次预览整窗卡住。
-    /// </summary>
+    
+    
+    
+    
     private async Task InitializePlayerAsync(PreviewViewModel vm, int generation)
     {
         var url = vm.Url;
@@ -279,7 +279,7 @@ public partial class PreviewView : UserControl
                 return (vlc, p, m);
             });
 
-            // 用户可能在加载过程中已经关掉预览或打开了另一个文件。
+            
             if (generation != _generation || !ReferenceEquals(DataContext, vm))
             {
                 media.Dispose();
@@ -288,7 +288,7 @@ public partial class PreviewView : UserControl
             }
 
             var view = this.FindControl<VideoView>("VideoView");
-            // 音频只播放声音，不需要 NativeControlHost 子窗口
+            
             if (view is not null && !isAudio) view.MediaPlayer = player;
             vm.Attach(libvlc, player, media);
             player.Play(media);

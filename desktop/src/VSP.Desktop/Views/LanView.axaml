@@ -6,10 +6,10 @@
              x:DataType="vm:MainViewModel"
              Background="{DynamicResource AppBackground}">
     <Grid x:Name="LanRoot" Margin="28,24" RowDefinitions="Auto,*">
-        <!-- 页头：列表页与设备页各一套；全屏远控时整行收起 -->
+         
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,16"
               IsVisible="{Binding !IsLanFullScreen}">
-            <!-- 列表页页头 -->
+             
             <StackPanel Orientation="Horizontal" Spacing="10"
                         IsVisible="{Binding !LanDevicePageVisible}">
                 <StackPanel>
@@ -19,7 +19,7 @@
                 </StackPanel>
             </StackPanel>
 
-            <!-- 设备页页头：返回箭头 + 设备名/状态，和手机端一致 -->
+             
             <StackPanel Orientation="Horizontal" Spacing="10"
                         IsVisible="{Binding LanDevicePageVisible}">
                 <Button Classes="icon" Width="32" Height="32" Padding="0"
@@ -44,7 +44,7 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
                         VerticalAlignment="Top">
-                <!-- 开关都关时只保留列表页中间那个「打开连接设置」入口 -->
+                 
                 <Button Classes="ghost small" Command="{Binding LanSettingsCommand}"
                         IsVisible="{Binding LanAnyEnabled}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -65,9 +65,9 @@
             </StackPanel>
         </Grid>
 
-        <!-- 列表与设备页二选一：连接成功自动跳到设备页，返回/断开回到列表 -->
+         
         <Grid x:Name="LanContentGrid" Grid.Row="1">
-            <!-- 附近设备列表页 -->
+             
             <Border x:Name="DeviceListCard" Classes="card" Padding="22"
                     IsVisible="{Binding !LanDevicePageVisible}">
                 <Grid RowDefinitions="Auto,*">
@@ -90,7 +90,7 @@
                     </Grid>
 
                     <Grid Grid.Row="1">
-                        <!-- 任一开关开启后才展示发现列表 -->
+                         
                         <Grid RowDefinitions="Auto,*" IsVisible="{Binding LanAnyEnabled}">
                             <ProgressBar Grid.Row="0" Height="3" Margin="0,0,0,8"
                                          IsIndeterminate="True"
@@ -120,7 +120,7 @@
                                                                IsVisible="{Binding IsConnected}" />
                                                 </StackPanel>
                                             </StackPanel>
-                                            <!-- 只有真正配对成功的设备才亮绿点，发现≠已连接 -->
+                                             
                                             <Ellipse Grid.Column="2" Width="6" Height="6" VerticalAlignment="Center"
                                                      Fill="{DynamicResource Ok}" IsVisible="{Binding IsConnected}" />
                                             <Ellipse Grid.Column="2" Width="6" Height="6" VerticalAlignment="Center"
@@ -132,7 +132,7 @@
                             </ListBox>
                         </Grid>
 
-                        <!-- 两个开关都关：只保留一个入口，点开连接设置 -->
+                         
                         <StackPanel IsVisible="{Binding !LanAnyEnabled}"
                                     Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="互传与远控未开启" Classes="h2"
@@ -145,12 +145,12 @@
                 </Grid>
             </Border>
 
-            <!-- 独立设备页：进入即已连接，可直接远控或互传 -->
+             
             <Border x:Name="DeviceCard" Classes="card" Padding="18"
                     IsVisible="{Binding LanDevicePageVisible}">
                 <Grid RowDefinitions="*,Auto">
                     <Grid Grid.Row="0">
-                        <!-- 设备预览：进入本页即已连接，直接提供远程控制 -->
+                         
                         <Border x:Name="StageBorder" Classes="stage" IsVisible="{Binding !LanFilesVisible}">
                             <Grid>
                                 <views:DeviceGlyphView IsPhone="{Binding SelectedLanDevice.IsAndroid}"
@@ -163,7 +163,7 @@
                                             IsVisible="{Binding CanRemoteControl}" />
                                 </Panel>
 
-                                <!-- 远控画面：嵌入设备页取景框，保持页面上下文；控件浮层 5 秒无操作淡出 -->
+                                 
                                 <Grid IsVisible="{Binding IsRemoteControlling}">
                                     <Image x:Name="RemoteScreen"
                                            Source="{Binding LanScreenFrame}"
@@ -180,7 +180,7 @@
                                             </Transitions>
                                         </Grid.Transitions>
 
-                                        <!-- 左上角：保存截图（与手机端一致） -->
+                                         
                                         <StackPanel Orientation="Horizontal" Spacing="4"
                                                     HorizontalAlignment="Left" VerticalAlignment="Top"
                                                     Margin="10">
@@ -190,14 +190,14 @@
                                             </Button>
                                         </StackPanel>
 
-                                        <!-- 右上角：实时帧率 -->
+                                         
                                         <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12"
                                                 Background="#99000000" CornerRadius="5" Padding="8,4">
                                             <TextBlock Text="{Binding LanStreamFps, StringFormat={}{0} FPS}"
                                                        Foreground="#5EE7A8" FontSize="10.5" FontWeight="Bold" />
                                         </Border>
 
-                                        <!-- 左下角：画质 / 帧率两个小胶囊，点开单选 -->
+                                         
                                         <StackPanel Orientation="Horizontal" Spacing="5"
                                                     HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8">
                                             <Button Classes="remoteChip" Content="{Binding LanQualityLabel}"
@@ -238,7 +238,7 @@
                                             </Button>
                                         </StackPanel>
 
-                                        <!-- 右下角：全屏 / 退出全屏 -->
+                                         
                                         <Button x:Name="LanFullscreenButton" Classes="remoteOrb"
                                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="9"
                                                 Click="FullScreen_Click" ToolTip.Tip="全屏 / 退出全屏（双击画面）"
@@ -252,7 +252,7 @@
                                         </Button>
                                     </Grid>
 
-                                    <!-- 常驻手柄放在浮层外：控件展开时收起，浮层淡出后再露出 -->
+                                     
                                     <Button x:Name="OverlayHandle" Classes="remoteOrb" Width="26" Height="50"
                                             CornerRadius="13" Padding="0" Opacity="0.82"
                                             HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
@@ -264,7 +264,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- 文件浏览：在预览区内展开，不额外弹窗 -->
+                         
                         <Border Classes="stage" Background="{DynamicResource Surface}" Padding="12"
                                 IsVisible="{Binding LanFilesVisible}">
                             <Grid RowDefinitions="Auto,*">
@@ -322,7 +322,7 @@
                         </Border>
                     </Grid>
 
-                    <!-- 一行紧凑操作：连接后才允许发送文件 / 文本 / 查看文件 -->
+                     
                     <Grid x:Name="DeviceFooter" Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*"
                           Margin="0,10,0,0" IsVisible="{Binding !IsLanFullScreen}">
                         <Button Grid.Column="0" Classes="ghost small" Command="{Binding LanUploadCommand}"
@@ -381,7 +381,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- 断开确认：避免误触后直接失去连接 -->
+                     
                     <Border Grid.RowSpan="2" IsVisible="{Binding LanDisconnectConfirmVisible}"
                             Background="#99000000" CornerRadius="8">
                         <Border Classes="card" Padding="24" MaxWidth="380"
@@ -403,7 +403,7 @@
             </Border>
         </Grid>
 
-        <!-- 一次性结果提示：5 秒自动消失，不占页面状态栏 -->
+         
         <Border Grid.Row="0" Grid.RowSpan="2"
                 IsVisible="{Binding LanToastVisible}"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,26"

@@ -1,8 +1,8 @@
-/* VSP 解析 Web 应用外壳 Service Worker
- * - 导航请求：网络优先，离线回退到缓存的 index.html / offline.html
- * - 静态资源：缓存优先 + 后台刷新
- * - /api：一律走网络，不做离线缓存（下载进度、解析结果必须是实时的）
- */
+                               
+                                                 
+                     
+                                       
+ 
 const CACHE_VERSION = 'vsp-shell-v1';
 const CORE_ASSETS = [
   '/',
@@ -25,7 +25,7 @@ self.addEventListener('install', event => {
         cache.add(new Request(u, { cache: 'reload' })),
       ),
     );
-    // 首页和构建产物带哈希，安装时现取 HTML 并解析出 /assets/* 一起预缓存
+    
     try {
       const res = await fetch('/index.html', { cache: 'no-store' });
       if (res && res.ok) {
@@ -45,7 +45,7 @@ self.addEventListener('install', event => {
         );
       }
     } catch {
-      // 首次安装时若网络不可用，至少已缓存 offline.html，安装不失败
+      
     }
     await self.skipWaiting();
   })());

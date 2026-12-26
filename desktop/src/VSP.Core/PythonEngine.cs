@@ -9,17 +9,17 @@ public sealed record DownloadProgress(
     string Status, double Progress, string Speed, string Error, string Filename, long Total, long Downloaded,
     string TaskId = "", string OutputKind = "", IReadOnlyList<string>? OutputFiles = null, string PostNotes = "");
 
-/// <summary>
-/// Bridges to the same vsp.py engine used by the Android and Web builds.
-/// The installer ships a private CPython runtime, so users never need to install Python.
-/// </summary>
+
+
+
+
 public sealed class PythonEngine
 {
     private readonly string _root;
 
     public PythonEngine(string appBaseDirectory) => _root = appBaseDirectory;
 
-    /// <summary>引擎状态目录（解析缓存、AI 配置、队列等），与 Web 端目录布局一致。</summary>
+    
     public string StateDirectory { get; set; } = "";
 
     public string ScriptPath => Path.Combine(_root, "python", "vsp_cli.py");
@@ -40,10 +40,10 @@ public sealed class PythonEngine
 
     private bool? _systemPythonReady;
 
-    /// <summary>
-    /// 开发环境（dotnet run / Debug 输出）没有随包 Python 运行时，
-    /// 此时允许回退到系统 python；正式安装包始终带 runtime，不会走到这里。
-    /// </summary>
+    
+    
+    
+    
     private bool HasSystemPython()
     {
         if (_systemPythonReady is bool cached) return cached;
@@ -94,7 +94,7 @@ public sealed class PythonEngine
         return psi;
     }
 
-    /// <summary>同步执行 vsp_cli 并读取 JSON（同步定义导出/合并/应用使用）。</summary>
+    
     private string RunJsonCommandSync(string[] args, int timeoutSeconds, string? stdin = null)
     {
         var psi = CreatePsi();
@@ -178,43 +178,43 @@ public sealed class PythonEngine
         }
     }
 
-    /// <summary>读取播放列表 / 合集条目，不解析每个条目的清晰度；offset/cursor 用于加载更多。</summary>
+    
     public Task<string> PlaylistAsync(string url, CancellationToken ct, int limit = 200,
                                       string proxy = "", string cookieFile = "",
                                       int offset = 0, string cursor = "") =>
         RunJsonCommandAsync(["playlist", url, limit.ToString(), proxy, cookieFile,
                              Math.Max(0, offset).ToString(), cursor ?? ""], ct, 120);
 
-    /// <summary>读取 B 站视频实时弹幕事件（按时间排序，不落盘）。</summary>
+    
     public Task<string> DanmakuJsonAsync(string url, string proxy, string cookieFile, CancellationToken ct) =>
         RunJsonCommandAsync(["danmaku-json", url, proxy ?? "", cookieFile ?? ""], ct, 120);
 
-    /// <summary>下载完成后处理：归档 / 转音频 / 封面 / NFO / M3U / 清理临时文件。</summary>
+    
     public Task<string> PostprocessAsync(string payloadJson, CancellationToken ct = default) =>
         Task.Run(() => RunJsonCommandSync(["postprocess"], 1800, payloadJson ?? "{}"), ct);
 
-    /// <summary>下载 B 站弹幕并转成 ASS 字幕，返回落盘路径的 JSON。</summary>
+    
     public Task<string> DanmakuAsync(string url, string title, string dir, string nameTemplate,
                                      string quality, string uploader, string mediaId,
                                      string source, CancellationToken ct) =>
         RunJsonCommandAsync(["danmaku", url, title, dir, nameTemplate, quality,
                              uploader, mediaId, source], ct, 90);
 
-    /// <summary>下载在线字幕（B 站官方接口 / yt-dlp 字幕列表），返回落盘路径的 JSON。</summary>
+    
     public Task<string> SubtitlesAsync(string url, string title, string lang, string dir,
                                        string nameTemplate, string quality, string uploader,
                                        string mediaId, string source, CancellationToken ct) =>
         RunJsonCommandAsync(["subtitles", url, title, lang, dir, nameTemplate, quality,
                              uploader, mediaId, source], ct, 90);
 
-    /// <summary>把页面 / 合集条目解析成可直接播放的地址（含可选独立音轨）。</summary>
+    
     public Task<string> PreviewInfoAsync(string url, string formatId, string hintUrl,
                                          bool fallback, CancellationToken ct,
                                          string proxy = "", string cookieFile = "") =>
         RunJsonCommandAsync(["preview-info", url, formatId ?? "", hintUrl ?? "",
                              fallback ? "1" : "0", proxy, cookieFile], ct, 120);
 
-    /// <summary>下载在线字幕并回传正文，供预览层即时叠加（不落盘到下载目录）。</summary>
+    
     public Task<string> SubtitleBodyAsync(string url, string title, string lang,
                                           string nameTemplate, string quality, string uploader,
                                           string mediaId, string source, CancellationToken ct,
@@ -222,7 +222,7 @@ public sealed class PythonEngine
         RunJsonCommandAsync(["subtitle-body", url, title, lang, nameTemplate, quality,
                              uploader, mediaId, source, proxy, cookieFile], ct, 120);
 
-    // ---------------- 订阅 / 定时下载自动化（与 Web 端共用 vsp_cli.py） ----------------
+    
 
     private static string Base64Arg(string raw)
     {
@@ -254,7 +254,7 @@ public sealed class PythonEngine
     public Task<string> AckJobAsync(string payloadJson, CancellationToken ct = default) =>
         RunJsonCommandAsync(["job-ack", Base64Arg(payloadJson)], ct, 30);
 
-    /// <summary>检查到期的订阅/定时任务并返回 {"jobs":[...],"results":[...]}。</summary>
+    
     public Task<string> PollAutomationAsync(string activeJson, string defaultDir, string forceSubId,
                                             long nowMs, string proxy, string cookieFile,
                                             CancellationToken ct = default) =>
@@ -319,7 +319,7 @@ public sealed class PythonEngine
         }
     }
 
-    // ---------------- AI 字幕 / 翻译 / 摘要与本地片段导出（与 Web 共用 vsp_cli.py） ----------------
+    
 
     public Task<string> GetAiConfigAsync(CancellationToken ct = default) =>
         RunJsonCommandAsync(["ai-config"], ct, 30);
@@ -336,7 +336,7 @@ public sealed class PythonEngine
     public Task<string> ClipLocalAsync(string payloadJson, CancellationToken ct = default) =>
         RunJsonCommandAsync(["clip-local"], ct, 3600, payloadJson ?? "{}");
 
-    /// <summary>录制 HLS 直播：进程一直输出状态，直到用户停止或流结束。</summary>
+    
     public async Task RunRecordAsync(string pageUrl, string title, string dir,
                                      Action<DownloadProgress> report, CancellationToken ct,
                                      string proxy = "", string cookieFile = "")
@@ -470,7 +470,7 @@ public sealed class PythonEngine
         }
     }
 
-    /// <summary>读取当前站点规则链（内置 + 用户 vsp_rules.json）。</summary>
+    
     public async Task<string> DescribeRulesAsync(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -489,7 +489,7 @@ public sealed class PythonEngine
         catch { return "[]"; }
     }
 
-    /// <summary>通过控制文件指挥正在运行的下载进程：pause / resume / cancel / speed。</summary>
+    
     public async Task ControlAsync(string action, string value, string dir)
     {
         Directory.CreateDirectory(dir);
@@ -504,7 +504,7 @@ public sealed class PythonEngine
             proc.Start();
             await proc.WaitForExitAsync();
         }
-        catch { /* 控制命令失败只影响一次操作，不影响主下载进程 */ }
+        catch {                          }
     }
 
     private static void Kill(Process proc)

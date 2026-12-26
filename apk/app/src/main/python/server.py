@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/open-folder":
-            # 原来调用一个并不存在的 android.py 模块，静默失败；现在直接把目录交还给界面层
+
             self._send_json({"ok": True, "dir": get_download_dir()})
             return
 
@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(status)
                 self.send_header("Content-Type", r.headers.get("Content-Type", "application/octet-stream"))
                 cr = r.headers.get("Content-Range", "")
-                # 206 分段响应不能同时发完整 Content-Length，否则 <video> 无法拖动进度
+
                 if cr:
                     self.send_header("Content-Range", cr)
                 else:
@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             tmpdir = tempfile.mkdtemp()
             try:
                 if fmt == "thumb":
-                    # 封面不在 yt-dlp formats 里，走缩略图直链
+
                     try:
                         fpath = _download_thumb(url, title, tmpdir)
                     except Exception as e:
@@ -302,8 +302,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"detail": "缺少 url"}, 400)
             return
         try:
-            # 与 app 内走同一套解析：yt-dlp 失败时用 HTML 通用兜底，
-            # 避免「自定义播放器的站点一律解析不了」
+
+
             from vsp import parse as vsp_parse
             self._send_json(json.loads(vsp_parse(url)))
         except Exception as e:

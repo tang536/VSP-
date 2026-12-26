@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 观看层里的小胶囊（全屏播放按钮、音量浮层底板） -->
+ 
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <solid android:color="#B31A1A1A" />

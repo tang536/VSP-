@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apk" / "app" / "src" / "main" / "python"))
-import vsp  # noqa: E402
+import vsp
 
 SEC = "MS4wLjABAAAAEc8EKgWVEpEQoDRRp8_M53psgc-BoKqre-jICyt6aBA"
 
@@ -112,7 +112,7 @@ class PlaylistPageTests(unittest.TestCase):
             self.assertTrue(second["items"][0].get("liveReplay"))
             self.assertEqual(second["items"][0]["duration"], 9)
             self.assertTrue(second["hasMore"])
-            # 游标命中页内位置后继续到下一页补齐，不从头请求第一页
+
             self.assertEqual(calls, ["0", "111"])
 
             calls.clear()
@@ -124,7 +124,7 @@ class PlaylistPageTests(unittest.TestCase):
             self.assertTrue(third["hasMore"])
             calls_after_third = list(calls)
 
-            # offset 直接翻页：跳过前 2 条
+
             calls.clear()
             offset_page = vsp.playlist_page(url, limit=2, offset=2)
             self.assertEqual([it["url"].rsplit("/", 1)[-1] for it in offset_page["items"]],
@@ -132,7 +132,7 @@ class PlaylistPageTests(unittest.TestCase):
             self.assertEqual(offset_page["offset"], 2)
             self.assertTrue(calls_after_third)
 
-        # 每次分页调用都会带上频道元信息（真实实现内部有 10 分钟缓存）
+
         self.assertEqual(len(meta_calls), 4)
 
     def test_bilibili_space_playlist_page_paginates_and_reports_meta(self):
@@ -161,14 +161,14 @@ class PlaylistPageTests(unittest.TestCase):
                                          "time": staticmethod(time.time)})):
             first = vsp.playlist_page(url, limit=25)
             self.assertEqual(len(first["items"]), 25)
-            self.assertEqual(first["items"][0]["duration"], 1)  # 0:01
-            self.assertEqual(first["items"][1]["duration"], 2)  # 0:02 -> 2 秒
+            self.assertEqual(first["items"][0]["duration"], 1)
+            self.assertEqual(first["items"][1]["duration"], 2)
             self.assertTrue(first["hasMore"])
             self.assertEqual(first["channel"]["title"], "UP 主")
             self.assertEqual(first["channel"]["avatar"], "https://i0.hdslb.com/face.jpg")
             self.assertEqual(first["channel"]["total"], 45)
             self.assertEqual(page_calls, [1])
-            # 第二页：25..45 共 21 条，从第 25 条继续
+
             nxt = first["nextCursor"]
             page_calls.clear()
             second = vsp.playlist_page(url, limit=25, offset=25, cursor=nxt)
@@ -178,7 +178,7 @@ class PlaylistPageTests(unittest.TestCase):
             self.assertFalse(second["hasMore"])
             self.assertEqual(second["nextCursor"], "")
             self.assertEqual(page_calls, [1, 2])
-            # 直接用 offset 从第 31 条开始
+
             page_calls.clear()
             third = vsp.playlist_page(url, limit=10, offset=30)
             self.assertEqual(third["items"][0]["url"], "https://www.bilibili.com/video/BV0000000031")
@@ -411,7 +411,7 @@ class PostprocessTests(unittest.TestCase):
         self.assertTrue(os.path.exists(fresh))
         self.assertTrue(any("未找到 ffmpeg" in n for n in result["notes"]))
 
-        # 再写一次 M3U 不重复追加同一条目
+
         with patched(vsp, _ffmpeg_exe=lambda: ""):
             again = json.loads(vsp.postprocess_media(final, save_dir, {"writeM3u": True},
                                                      {"title": "标题 & <测试>", "duration": 65}))
@@ -555,7 +555,7 @@ class SubscriptionFilterTests(unittest.TestCase):
         self.assertEqual(updated["seenUrls"],
                          ["https://www.youtube.com/watch?v=inc1", "https://www.youtube.com/watch?v=inc2"])
 
-        # 强制再跑：已下载的前两条跳过，取接下来的 inc3（inc4 被关键词过滤）
+
         out2 = json.loads(vsp.collect_due_jobs(
             default_dir=self.download_dir, force_sub_id=sub["id"],
             now_ms=now + 1000, fetch_playlist=fake_fetch))
@@ -568,7 +568,7 @@ class SubscriptionFilterTests(unittest.TestCase):
         self.assertEqual(out2["results"][0]["status"], "ok")
         updated = json.loads(vsp.get_subscriptions())[0]
         self.assertEqual(len(updated["seenUrls"]), 3)
-        # 被过滤的条目不进入 seenUrls
+
         self.assertNotIn("https://www.youtube.com/shorts/abc", updated["seenUrls"])
         self.assertNotIn("https://www.youtube.com/watch?v=ad1", updated["seenUrls"])
 
@@ -757,7 +757,7 @@ class AiEnhancementTests(unittest.TestCase):
             with open(out2, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), first["srt"])
 
-            # 目标语言属于缓存选项，切换后应重新请求
+
             third = json.loads(vsp.ai_operation({
                 "action": "translate", "srt": srt, "targetLang": "ja",
                 "title": "翻译", "outputPath": out3,
@@ -766,7 +766,7 @@ class AiEnhancementTests(unittest.TestCase):
             self.assertFalse(third.get("cached", False))
             self.assertEqual(len(calls), 2)
 
-            # 更换模型也会生成新的缓存键
+
             cfg["chatModel"] = "chat-2"
             fourth = json.loads(vsp.ai_operation({
                 "action": "translate", "srt": srt, "targetLang": "en",
@@ -856,7 +856,7 @@ class AiEnhancementTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(out2))
             self.assertEqual(len(calls), 4)
 
-            # 语言选项变化导致缓存未命中
+
             third = json.loads(vsp.ai_operation({
                 "action": "summarize", "transcript": transcript,
                 "language": "en", "title": "English",
@@ -979,7 +979,7 @@ class AiEnhancementTests(unittest.TestCase):
             self.assertEqual(stats["entries"][0]["action"], "summarize")
             key = stats["entries"][0]["key"]
 
-            # 相同输入走缓存，不再请求模型
+
             second = json.loads(vsp.ai_operation({
                 "action": "summarize", "transcript": "字幕文本内容",
                 "language": "zh-CN", "title": "另一个标题",
@@ -989,7 +989,7 @@ class AiEnhancementTests(unittest.TestCase):
             self.assertTrue(second["cached"])
             self.assertEqual(len(calls), 1)
 
-            # forceRegenerate 跳过并覆盖缓存
+
             forced = json.loads(vsp.ai_operation({
                 "action": "summarize", "transcript": "字幕文本内容",
                 "language": "zh-CN", "title": "强制重新生成",
@@ -1055,7 +1055,7 @@ class AiEnhancementTests(unittest.TestCase):
             self.assertEqual(progress["percent"], 100)
             self.assertFalse(progress["active"])
 
-            # 双语顺序不同属于不同缓存键，输出顺序也随之变化
+
             original_first = json.loads(vsp.ai_operation({
                 "action": "translate", "srt": srt, "targetLang": "en",
                 "bilingual": True, "bilingualOrder": "original",
@@ -1109,7 +1109,7 @@ class AiEnhancementTests(unittest.TestCase):
             }))
             self.assertTrue(retry["ok"])
             self.assertEqual(retry["summary"], "完整摘要")
-            self.assertEqual(len(calls), 5)  # 仅补第 2 段 + 汇总
+            self.assertEqual(len(calls), 5)
             self.assertIn("这是第 2/3 段", calls[-2])
             self.assertIn("视频内容分析助手", calls[-1])
 

@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     private bool _ready;
     private WindowNotificationManager? _notifications;
 
-    // 自定义标题栏去掉了系统标题栏，左上角 V 图标改用手绘的原生弹出菜单补回这些命令。
+    
     private const uint MF_STRING = 0x00000000;
     private const uint MF_SEPARATOR = 0x00000800;
     private const uint MF_ENABLED = 0x00000000;
@@ -69,7 +69,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        // 与手机端共用同一个启动图标，不再使用自造的蓝色 V。
+        
         try
         {
             if (IconTheme.CurrentIcon is not null)
@@ -84,7 +84,7 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        // Screens 在构造阶段还未就绪，Opened 时再按工作区收缩。
+        
         Opened += (_, _) =>
         {
             FitToScreen();
@@ -158,7 +158,7 @@ public partial class MainWindow : Window
             {
                 var notification = new Notification("局域网互传", message, NotificationType.Success,
                     TimeSpan.FromSeconds(10));
-                // 收到的文件可直接点通知预览；其他通知没有本地路径，点击只关闭。
+                
                 if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
                 {
                     notification.OnClick = () =>
@@ -175,14 +175,14 @@ public partial class MainWindow : Window
                     };
                 }
                 _notifications?.Show(notification);
-                // 窗口收进托盘时应用内通知看不到，至少更新托盘提示说明刚收到文件。
+                
                 App.SetTrayHint(message);
             }
             catch { }
         });
     }
 
-    /// <summary>主窗口打开时整体淡入并轻微上浮，与手机端/启动画面的节奏一致。</summary>
+    
     private void PlayEntrance()
     {
         _ready = true;
@@ -194,7 +194,7 @@ public partial class MainWindow : Window
     {
         if (!_ready || _vm is null) return;
 
-        // 只有“新页面变为可见”时才播放进场动画；隐藏旧页面不需要。
+        
         Control? page = e.PropertyName switch
         {
             nameof(MainViewModel.IsHome) when _vm.IsHome => PageHome,
@@ -208,13 +208,13 @@ public partial class MainWindow : Window
         };
         if (page is null) return;
 
-        // 等 IsVisible 完成布局后再播放，避免动画被首帧吞掉。
+        
         Dispatcher.UIThread.Post(() => AnimatePage(page), DispatcherPriority.Loaded);
     }
 
     private static void AnimatePage(Control page)
     {
-        // 先把初始状态无动画地写入，再挂上过渡并切到最终状态。
+        
         page.Transitions = null;
         page.Opacity = 0;
         page.RenderTransform = TransformOperations.Parse("translateY(10px)");
@@ -239,7 +239,7 @@ public partial class MainWindow : Window
         }, DispatcherPriority.Render);
     }
 
-    /// <summary>顶栏空白处按住左键拖动窗口；双击切换最大化；右键打开系统菜单。</summary>
+    
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var props = e.GetCurrentPoint(this).Properties;
@@ -260,10 +260,10 @@ public partial class MainWindow : Window
 
     private void OnSystemMenuClick(object? sender, RoutedEventArgs e) => ShowSystemMenu();
 
-    /// <summary>
-    /// 用原生 Win32 弹出菜单补回系统标题栏的“还原/移动/大小/最小化/最大化/关闭”，
-    /// 这样自定义顶栏既不会重复标题，也不会丢窗口功能。
-    /// </summary>
+    
+    
+    
+    
     private void ShowSystemMenu()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -330,7 +330,7 @@ public partial class MainWindow : Window
     private void ToggleMaximize()
         => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
-    /// <summary>最大化后按钮图标从“方框”换成“两个叠放的方框”。</summary>
+    
     private void UpdateWindowChrome()
     {
         var maximized = WindowState == WindowState.Maximized;
@@ -338,10 +338,10 @@ public partial class MainWindow : Window
         RestoreGlyph.IsVisible = maximized;
     }
 
-    /// <summary>
-    /// 1200x780 是设计尺寸；在小屏或高缩放（如 1536x864 @125%）上必须收缩，
-    /// 否则窗口被系统压到工作区后，顶栏右侧会落到可见区域之外。
-    /// </summary>
+    
+    
+    
+    
     private void FitToScreen()
     {
         var screen = Screens.Primary;
@@ -356,7 +356,7 @@ public partial class MainWindow : Window
         MinWidth = Math.Min(MinWidth, Width);
         MinHeight = Math.Min(MinHeight, Height);
 
-        // 收缩后重新居中，避免窗口右下角伸出工作区。
+        
         var px = (int)Math.Round(Width * scale);
         var py = (int)Math.Round(Height * scale);
         Position = new PixelPoint(

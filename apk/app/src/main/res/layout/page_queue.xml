@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 下载队列：仅显示进行中的任务；已下载文件在「已下载」页 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -49,7 +49,7 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
-        <!-- 次要操作统一收进右上角更多菜单，顶栏只保留一个入口 -->
+         
         <TextView
             android:id="@+id/queue_settings"
             android:layout_width="0dp"
@@ -61,6 +61,19 @@
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/queue_search_btn"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="54dp"
+            android:src="@drawable/ic_search"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="搜索下载任务" />
 
         <ImageButton
             android:id="@+id/queue_more"
@@ -111,6 +124,69 @@
             android:textSize="13sp" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/queue_search_bar"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginTop="2dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#f1f1ee"
+        android:tag="input"
+        android:visibility="gone"
+        android:paddingEnd="4dp">
+
+        <EditText
+            android:id="@+id/queue_search_input"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:hint="搜索任务标题或链接"
+            android:inputType="text"
+            android:singleLine="true"
+            android:importantForAutofill="no"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:textColor="#1c1c1a"
+            android:textSize="13sp"
+            android:tag="input"
+            android:background="@null" />
+
+        <TextView
+            android:id="@+id/queue_search_clear"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="取消"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:clickable="true"
+            android:focusable="true" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/queue_failed_filter"
+        android:layout_width="wrap_content"
+        android:layout_height="32dp"
+        android:layout_gravity="end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:text="只看失败"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="12sp"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
 
     <FrameLayout
         android:id="@+id/player_slot"
@@ -142,7 +218,22 @@
                 android:gravity="center"
                 android:lineSpacingExtra="4dp"
                 android:paddingTop="48dp"
-                android:paddingBottom="48dp"
+                android:paddingBottom="14dp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/queue_empty_action"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_gravity="center"
+                android:layout_marginTop="2dp"
+                android:layout_marginBottom="34dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="去解析"
+                android:textColor="#ffffff"
+                android:tag="accent_bg"
+                android:textSize="13sp"
                 android:visibility="gone" />
 
             <TextView

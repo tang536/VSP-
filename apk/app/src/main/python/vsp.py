@@ -6,13 +6,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 import yt_dlp
 
-# HLS 的 AES-128 分片解密。
-# yt-dlp 自带的纯 Python 实现只有 ~65 KB/s：一个 1.5 MB 的分片要解密 20 多秒，
-# 手机上更慢，还没解完就被 60 秒看门狗判成「网络长时间无响应」，表现就是
-# 这类加密 HLS 一直下载失败。所以优先用系统 / Java 自带的高速实现：
-#   Android（Chaquopy）→ MediaUtil.aesCbcDecrypt（javax.crypto，通常有硬件加速）
-#   桌面 Python → OpenSSL libcrypto 的 EVP 接口（ctypes，CPython 自带）
-#   都没有时才退回 yt-dlp 的纯 Python 实现。
+
+
+
+
+
+
+
 try:
     from yt_dlp.aes import aes_cbc_decrypt_bytes as _slow_aes_cbc_decrypt_bytes, unpad_pkcs7
 except Exception:
@@ -99,7 +99,7 @@ def _make_libcrypto_decrypt():
         finally:
             lib.EVP_CIPHER_CTX_free(ctx)
 
-    # FIPS 197 附录 C.1 的 AES-128 向量（全零 IV 当 CBC 用）自检，避免加载到坏库
+
     try:
         sample = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
         got = _libcrypto_dec(sample, bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
@@ -126,7 +126,7 @@ def _jbytes_to_bytes(out):
 
 def _build_fast_aes():
     errors = []
-    # 1) 环境里装了 cryptography 就直接用
+
     try:
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -137,19 +137,19 @@ def _build_fast_aes():
         return _cryptography_dec
     except Exception as e:
         errors.append("cryptography: %s" % e)
-    # 2) Android：javax.crypto（Chaquopy 里可以直接调 Java 静态方法）
+
     try:
         from java import jclass
         media_util = jclass("com.vsp.app.MediaUtil")
 
         def _java_dec(data, key, iv):
-            # Chaquopy 的 jclass 对象直接按属性名调 Java 静态方法（没有 .callStatic）
+
             return _jbytes_to_bytes(media_util.aesCbcDecrypt(data, key, iv))
         _FAST_AES["backend"] = "java"
         return _java_dec
     except Exception as e:
         errors.append("java: %s" % e)
-    # 3) 桌面：libcrypto
+
     try:
         fn = _make_libcrypto_decrypt()
         if fn is not None:
@@ -182,8 +182,8 @@ def _fast_aes_decrypt(data, key, iv):
                 try:
                     fn = _build_fast_aes()
                     if fn is not None:
-                        # 构建期自检：用 FIPS-197 向量确认这条路径真的能解出正确结果，
-                        # 类型转换 / 异常 / 返回错位都在这里暴露，不要等下载时才发现。
+
+
                         sample = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
                         got = fn(sample, bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
                                  b"\x00" * 16)
@@ -213,10 +213,10 @@ def _fast_aes_decrypt(data, key, iv):
             pass
         return None
 
-# 关键：模块导入阶段绝不写磁盘。
-# Android 11+ 分区存储下 /sdcard/Download 不是应用可直接写入的路径，
-# 原来的 os.makedirs(DOWNLOAD_DIR) 在导入时就抛 PermissionError，
-# 导致 Chaquopy 初始化失败、App 一启动就报错。
+
+
+
+
 _private_dir = None
 _state_dir = None
 _download_dir = None
@@ -228,8 +228,8 @@ IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp')
 SKIP_EXTS = ('.json', '.part', '.ytdl', '.srt', '.vtt', '.ass', '.ssa', '.lrc',
              '.txt', '.description', '.nfo', '.tmp')
 
-# B 站/抖音/Douyin 这些站在移动端 UA 下会走精简接口，返回的 formats 直接是空数组，
-# 所以解析与下载统一用桌面 UA，再按站点补 Referer。
+
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 MOBILE_UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
@@ -240,9 +240,9 @@ HTML_HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
 }
 
-# 站点 -> Referer：这些站在校验 Referer 后才会返回 play_addr / 直链。
-# 直链通常落在 CDN 域名上（bilivideo / douyinvod / kwaicdn …），
-# 光靠主域名匹配不到，所以 CDN 域名也要单独列出来，否则下载会 403。
+
+
+
 _SITE_REFERERS = (
     ("bilibili.com", "https://www.bilibili.com/"),
     ("b23.tv", "https://www.bilibili.com/"),
@@ -299,7 +299,7 @@ def _headers_for(url, extra=None):
     headers = dict(HTML_HEADERS)
     ref = _referer_for(url)
     if ref:
-        # 只带 Referer：有些防盗链 CDN 见到 Origin 会直接 403
+
         headers["Referer"] = ref
     if extra:
         headers.update(extra)
@@ -319,11 +319,11 @@ def _play_headers(url):
     return headers
 
 
-# 下载限速（KB/s），0 表示不限。yt-dlp 与自实现 HTTP/HLS 下载都会用到。
+
 _speed_limit_kbps = [0]
 
-# 解析/下载网络选项：代理（http://host:port 或 socks5://host:port）和
-# Netscape 格式 cookies.txt。Android 用设置页写入，桌面用命令行参数写入。
+
+
 _net_proxy = [""]
 _net_cookie_file = [""]
 
@@ -332,8 +332,8 @@ def set_network_options(proxy="", cookie_file=""):
     """设置代理与 Cookie 文件。传空字符串表示关闭对应选项。"""
     _net_proxy[0] = (proxy or "").strip()
     _net_cookie_file[0] = (cookie_file or "").strip()
-    # 让自实现的 urllib 请求（短链解析、HTML 探测、直链下载）也走代理；
-    # yt-dlp 自己处理 proxy，不受影响。
+
+
     try:
         handlers = []
         if _net_proxy[0]:
@@ -594,7 +594,7 @@ def _ydl_opts(url, **over):
         'quiet': True, 'no_warnings': True, 'noplaylist': True, 'skip_download': True,
         'nocheckcertificate': True, 'noprogress': True, 'concurrent_fragment_downloads': 1,
         'socket_timeout': 25, 'retries': 2, 'extractor_retries': 1,
-        # Android 上默认缓存目录可能不可写，关掉它避免解析直接被 IO 异常带崩
+
         'cachedir': False,
         'http_headers': _play_headers(url),
     }
@@ -608,11 +608,11 @@ def _ydl_opts(url, **over):
     return opts
 
 
-# 短链（b23.tv / v.douyin.com / v.kuaishou.com）要先跟随跳转拿到真实地址
+
 _SHORT_HOSTS = ("b23.tv", "v.douyin.com", "jx.douyin.com", "v.kuaishou.com", "xhslink.com", "t.cn")
 
-# 分享文案形如「3.35 复制打开抖音... https://v.douyin.com/xxx/ 复制此链接...」。
-# 直接把整段文案当 URL 会连主机名都认不出来，先取出第一个链接。
+
+
 _URL_IN_TEXT_RE = re.compile(r'https?://[^\s<>"\'\u4e00-\u9fff]+', re.I)
 
 
@@ -623,7 +623,7 @@ def _first_url(text):
     m = _URL_IN_TEXT_RE.search(text)
     if not m:
         return text
-    # 中文分享文案常在链接后紧跟逗号 / 句号 / 右括号，这些不属于 URL。
+
     return m.group(0).replace("&amp;", "&").rstrip("，。！？、；：）》】”’.,;:!?)]}")
 
 
@@ -648,12 +648,12 @@ def _resolve_short(url):
     return url
 
 
-# 直链 formatId 前缀：Java 层只回传 format_id，用它把真实地址带过去，避免额外状态
+
 DIRECT_PREFIX = "url:"
-# 图片 formatId 前缀。图集里每张图都必须有独立的 formatId：
-# 以前统一叫 "thumb"，下载和预览只能拿到封面，点第几张都是第一张。
+
+
 IMG_PREFIX = "img:"
-# 仅下载音频：不带直链，worker 会用 yt-dlp 的 bestaudio 重新解析页面。
+
 AUDIO_PREFIX = "audio:"
 
 
@@ -876,7 +876,7 @@ def _template_fields(task):
         "title": field("title"),
         "id": field("id") or field("media_id"),
         "uploader": field("uploader"),
-        # 直链 / 图片的 formatId 是一整条 URL，不能直接塞进文件名
+
         "quality": field("quality") or ("" if "url:" in str(task.get("formatId") or "") else field("formatId")),
         "source": source,
         "site": source,
@@ -923,7 +923,7 @@ def _target_name(task, fpath):
         dirs = dirs[:3] + [_clean_segment("_".join(dirs[3:]), 60) or "folder"]
     rel = "/".join(dirs + [filename])
     if len(rel.encode("utf-8")) > 240:
-        # 路径过长时优先保留文件名，逐级缩短目录名
+
         filename = _clean_segment(filename, 100, ext) or ("download" + (ext or ".mp4"))
         while dirs and len(("/".join(dirs + [filename])).encode("utf-8")) > 220:
             dirs.pop(0)
@@ -962,12 +962,12 @@ def human_size(n):
     return f"{n:.1f} {units[i]}"
 
 
-# ---------------------------------------------------------------- 解析
-#
-# 有些站点（自定义 DPlayer / 文章页）yt-dlp 没有对应 extractor，
-# 直接抛 Unsupported URL。这里补一层通用兜底：抓 HTML，反转义后
-# 从 data-config、内联脚本、<video>/<source>、og:video、JSON-LD 里
-# 找 m3u8 / mp4 直链，并跟随一层 iframe（播放器常在 iframe 里）。
+
+
+
+
+
+
 
 _MEDIA_RE = re.compile(
     r'https?://[^\s"\'\\<>\u4e00-\u9fff]+?\.(?:m3u8|mp4|m4v|webm|flv|mov|mkv)'
@@ -1012,7 +1012,7 @@ def _scan_media(text, base=""):
             found.append(u)
     if base:
         for m in _REL_RE.finditer(t):
-            # 相对地址要带上查询串，签名参数丢了会 403
+
             u = urllib.parse.urljoin(base, m.group(1) + (m.group(2) or ""))
             if u not in found:
                 found.append(u)
@@ -1029,8 +1029,8 @@ def _direct_format(url, index):
     is_hls = ext == "m3u8"
     return {
         "formatId": DIRECT_PREFIX + url,
-        # 以前把 m3u8 写成 mp4，预览层据此当普通 mp4 交给 MediaPlayer，
-        # 播不了还查不出原因；保留真实容器，播放器才能按 HLS 处理。
+
+
         "ext": ext,
         "container": ext,
         "quality": "HLS 在线流" if is_hls else "页面直链 " + ext.upper(),
@@ -1204,8 +1204,8 @@ def _generic_parse(url):
         if m:
             thumb = _unescape(m.group(1)).strip()
             break
-    # 不少站点没给视频配封面，og:image 其实是全站通用的占位图（social-default.jpg
-    # 之类），拿到界面上只会显示一张误导人的默认图，不如留空。
+
+
     if thumb:
         low_thumb = thumb.lower()
         if any(k in low_thumb for k in ("social-default", "placeholder", "no-image",
@@ -1213,10 +1213,10 @@ def _generic_parse(url):
                                         "default-og", "share-default")):
             thumb = ""
 
-    # 优先按播放器配置逐段取，页面上有几个播放器就解析出几段。
+
     media = _player_config_urls(html, url)
-    # 很多站点把视频放在 og:video / twitter:player:stream 里，页面脚本再动态换源；
-    # 先把这些标准 meta 收进来，能覆盖一部分“HTML 里明明有视频却解析不到”的页面。
+
+
     for prop in ("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"):
         m = _OG_RE(prop).search(html)
         if not m:
@@ -1240,7 +1240,7 @@ def _generic_parse(url):
             if u.startswith("http") and u not in media:
                 media.append(u)
 
-        # 播放器常被塞进 iframe：跟随一层，把里面的直链也捞出来
+
         iframes = []
         for m in _IFRAME_RE.finditer(html):
             src = _unescape(m.group(1)).strip()
@@ -1262,7 +1262,7 @@ def _generic_parse(url):
                 if u not in media:
                     media.append(u)
 
-    # 过滤掉明显不是视频的（统计图、1px 占位），并按 host+path 去重
+
     cleaned = []
     seen_keys = set()
     for u in media:
@@ -1275,9 +1275,9 @@ def _generic_parse(url):
         seen_keys.add(key)
         cleaned.append(u)
 
-    # 以前写死 [:8]，页面挂 10 段视频永远只能出 8 段；这里只做安全上限。
+
     videos = [_direct_format(u, i) for i, u in enumerate(cleaned[:60])]
-    # 同一页多段视频：标题补序号，下载列表里能区分开。
+
     if len(videos) > 1:
         for i, v in enumerate(videos):
             v["quality"] = (v.get("quality") or "视频") + f" · 第{i + 1}段"
@@ -1297,26 +1297,26 @@ def _generic_parse(url):
     }
 
 
-# ---------------------------------------------------------------- 抖音
-#
-# 2026 年起分享页不再把 play_addr 塞进 window._ROUTER_DATA，页面上只剩作品 ID。
-# web 详情接口 /aweme/v1/web/aweme/detail/ 仍是完整数据源，但要同时带
-# a_bogus、x-secsdk-web-signature、uifid 和 ttwid。
-#
-# 这里不依赖浏览器：
-#   1. 用固定的一次性 __ac_nonce/__ac_signature 访问视频页，抖音会给游客下发
-#      UIFID_TEMP + ttwid（不是登录 Cookie）。
-#   2. 用纯 Python 的 a_bogus / SM3 / md5 签名请求详情接口，拿到 1080P 无水印地址。
-#   3. 身份缓存 2 小时；接口为空时自动重新领取一次，再失败才退回分享页解析。
-#
-# 签名算法来自 Apache-2.0 的 dtk 项目（abogus.py / sm3.py / websign.py）。
+
+
+
+
+
+
+
+
+
+
+
+
+
 _DY_ID_RE = re.compile(r'/(?:share/)?(?:video|note|slides|forward)/(\d{15,25})')
-# 浏览器里从主页 / 搜索 / 精选点开作品时，地址往往是 modal_id=... 或 vid=...，
-# 路径本身是主页或搜索页，不能只看路径。
+
+
 _DY_QUERY_ID_RE = re.compile(r'[?&](?:modal_id|vid|aweme_id)=(\d{15,25})(?:[&#]|$)')
 _DY_WEB_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-# 这组 AC 令牌只用于向 douyin.com 换一次游客 UIFID，不是账号登录凭证。
+
 _DY_AC_NONCE = "06b18e1da006fabe087e0"
 _DY_AC_SIGNATURE = "_02B4Z6wo00f01MQRZ2QAAIDASlwRUA3VZJzEMWPAAFoi13"
 _DY_STATE_NAME = "vsp_douyin.json"
@@ -1417,8 +1417,8 @@ def _douyin_imported_cookies():
 def _douyin_mint_identity(item_id):
     jar = {"__ac_nonce": _DY_AC_NONCE, "__ac_signature": _DY_AC_SIGNATURE}
     last = ""
-    # 首页一次就能同时下发 UIFID_TEMP 和 ttwid；先访问首页可避免视频页 404
-    # 时多等两次请求（首次解析能快十几秒），首页失败再回退到分享页。
+
+
     pages = (
         "https://www.douyin.com/",
         "https://www.douyin.com/video/%s" % item_id,
@@ -1636,7 +1636,7 @@ def _douyin_user_entries(sec_uid, limit):
                 try:
                     page = _douyin_user_posts_page(sec_uid, cursor, identity)
                 except Exception:
-                    # 翻页中途被限流/拒绝时保留前面已拿到的作品，不整轮重来。
+
                     if out:
                         break
                     raise
@@ -1926,7 +1926,7 @@ def _douyin_from_detail(detail, item_id, real):
             item["height"] = int(height)
         images.append(item)
 
-    # 图集 / slides 本身就是图片列表，不再额外插一张「封面」造成多一条。
+
     if cover and not images_raw:
         item = _image_format(cover, "封面", len(images))
         if cover_node.get("width"):
@@ -1982,7 +1982,7 @@ def _douyin_from_detail(detail, item_id, real):
                   main_rate, main.get("data_size") or 0)
 
     for br in video.get("bit_rate") or []:
-        # H.265 在部分安卓机型和桌面播放器上只有声音没有画面，优先给 H.264。
+
         if int(br.get("is_h265") or 0) == 1:
             continue
         addr = br.get("play_addr") or {}
@@ -2009,7 +2009,7 @@ def _douyin_from_detail(detail, item_id, real):
         fmt["vcodec"] = "h264"
         videos.append(fmt)
 
-    # 实况图的内嵌短视频保留各自尺寸与「实况 N」标签，不与主视频按高度去重。
+
     for entry in live_entries[:40]:
         fmt = _direct_format(entry["url"], len(videos))
         fmt["quality"] = entry["quality"]
@@ -2147,7 +2147,7 @@ def _douyin_from_page(item_id, real):
                         images_raw = image_post.get("images") or []
             image_urls, live_entries = _douyin_parse_images(images_raw)
             if not play and not image_urls and not live_entries:
-                # 页面里直接带的视频地址（部分分享页是平铺的）
+
                 for u in _scan_media(html):
                     if not isinstance(u, str) or _douyin_is_audio_url(u):
                         continue
@@ -2192,7 +2192,7 @@ def _douyin_from_page(item_id, real):
                 if height:
                     f["height"] = int(height)
                 imgs.append(f)
-            # 有图集/幻灯片时封面就是其中一张，不再额外插一条「封面」。
+
             if thumb and not imgs:
                 imgs.insert(0, _image_format(thumb, "封面"))
             if not thumb and imgs:
@@ -2234,7 +2234,7 @@ def _douyin_parse(url):
             if msg and msg not in errors:
                 errors.append(msg)
 
-    # 接口签名偶发被风控时，再用分享页里的旧数据兜底。
+
     try:
         return _douyin_from_page(item_id, real)
     except Exception as e:
@@ -2252,10 +2252,10 @@ def _host_is(url, *keys):
     return any(k in host for k in keys)
 
 
-# ---------------------------------------------------------------- B 站
-# yt-dlp 走的是 DASH，画面流和音轨是分开的两个文件：直接播画面流就只有画面没有声音。
-# B 站的 playurl 接口还有一个 fnval=1 的「合流」模式，直接给一个带音轨的 mp4/flv，
-# 这里优先用它，保证点开就有声音；只有合流拿不到时才退回 yt-dlp。
+
+
+
+
 
 _BILI_Q = {6: "240P", 16: "360P", 32: "480P", 64: "720P", 74: "720P60",
            80: "1080P", 112: "1080P+", 116: "1080P60", 120: "4K", 125: "HDR", 126: "杜比"}
@@ -2286,7 +2286,7 @@ def _bili_decompress(r):
             try:
                 raw = zlib.decompress(raw)
             except Exception:
-                # B 站部分节点返回的是不带 zlib 头的 raw deflate
+
                 raw = zlib.decompress(raw, -zlib.MAX_WBITS)
     except Exception:
         pass
@@ -2296,9 +2296,9 @@ def _bili_decompress(r):
 def _bili_api(path, **params):
     q = urllib.parse.urlencode(params)
     api = "https://api.bilibili.com" + path + ("?" + q if q else "")
-    # 风控/运营商拦截时会返回 HTML 或空包，只读一次就 json.loads 会直接抛
-    # 「Expecting value」这类原始错误给界面。这里换 UA 重试几次，
-    # 仍拿不到 JSON 就抛出可读的中文说明（App 端会原样展示）。
+
+
+
     uas = (
         UA,
         "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 "
@@ -2639,7 +2639,7 @@ def _bilibili_parse(url):
     bvid, aid = _bili_ids(url)
     real = url
     if not bvid and not aid:
-        # b23.tv 短链先跟随跳转
+
         real = _resolve_short(url) or url
         bvid, aid = _bili_ids(real)
     if not bvid and not aid:
@@ -2663,7 +2663,7 @@ def _bilibili_parse(url):
     page = pages[page_no - 1] or {}
     cid = page.get("cid") or pages[0].get("cid")
     duration = page.get("duration") or vd.get("duration") or 0
-    # 多 P 下载时每一条都用 ?p=N，标题也必须带上 P 号，否则队列里全是同名。
+
     part = (page.get("part") or "").strip()
     if len(pages) > 1 and page_no > 1:
         title = title + " P%d" % page_no + (" " + part if part else "")
@@ -2672,14 +2672,14 @@ def _bilibili_parse(url):
     if not cid:
         raise Exception("没取到视频 cid")
 
-    # fnval=1 = 合流（带音轨）；qn 尽量往高要，没登录会被自动降级
+
     play = _bili_api("/x/player/playurl", bvid=bvid, cid=cid,
                      qn=80, fnval=1, fnver=0, fourk=1)
     pd = play.get("data") or {}
     durl = pd.get("durl") or []
     qname = _BILI_Q.get(pd.get("quality") or 0, "视频")
-    # 未登录时 B 站通常只下发 720P；把「当前可取最高」说清楚，
-    # 避免一整列都写 720P 时被误认为解析逻辑写死了。
+
+
     if (pd.get("quality") or 0) < 80:
         qname += "（当前可取最高）"
     videos = []
@@ -2688,8 +2688,8 @@ def _bilibili_parse(url):
         if not u:
             continue
         f = _direct_format(u, i)
-        # 「含音轨」不用写进标题：右侧编码栏已经能看到 H.264/AAC，
-        # 标题只保留清晰度 + 分段信息，避免列表里出现「720P合...」这种截断。
+
+
         f["quality"] = qname
         if len(durl) > 1:
             f["quality"] += " · 分段 %d/%d" % (i + 1, len(durl))
@@ -2720,11 +2720,11 @@ def _bilibili_parse(url):
     }
 
 
-# ---------------------------------------------------------------- 站点规则注册表
-# 内置规则与用户规则共用一条链：站点专用 -> 用户规则 -> yt-dlp -> HTML 兜底。
+
+
 _SITE_RULES = []
 _parse_cache = {}
-_parse_ttl = [600]          # 解析结果 TTL（秒），直链过期时播放器另有自动重解析
+_parse_ttl = [600]
 
 
 def register_site(name, hosts, parser):
@@ -2798,7 +2798,7 @@ def _danmaku_ass(xml_text, max_items=20000):
             continue
         text = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2) or "")).strip()
         text = text.replace("\r", " ").replace("\n", " ")
-        # 花括号在 ASS 里是样式标签，用户弹幕里的 {} 必须转义。
+
         text = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
         if not text:
             continue
@@ -2903,7 +2903,7 @@ def bilibili_danmaku_json(url, max_items=5000):
     }, ensure_ascii=False)
 
 
-# ---------------------------------------------------------------- 下载后处理
+
 
 def _ffmpeg_exe():
     cand = str(os.environ.get("VSP_FFMPEG") or "").strip()
@@ -2955,7 +2955,7 @@ def _unique_dir_path(path):
     return "%s (%d)" % (path, index)
 
 
-# ---------------------------------------------------------------- 片段裁剪 / 章节拆分
+
 
 _android_context = [None]
 
@@ -3173,7 +3173,7 @@ def _android_media_duration_seconds(src):
         from java import jclass
         retriever = jclass("android.media.MediaMetadataRetriever")()
         retriever.setDataSource(src)
-        raw = retriever.extractMetadata(9)  # METADATA_KEY_DURATION
+        raw = retriever.extractMetadata(9)
         if raw is None:
             return 0.0
         ms = float(str(raw).strip())
@@ -3576,7 +3576,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
         if msg and msg not in result["notes"]:
             result["notes"].append(msg)
 
-    # 1) 自动归档：保留相对保存目录的模板子目录结构
+
     archive_dir = str(opts.get("archiveDir") or "").strip()
     if archive_dir:
         try:
@@ -3604,7 +3604,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
     audio_exts = (".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav", ".ogg", ".m4b", ".aiff")
     is_video = ext in VIDEO_AUDIO_EXTS and ext not in audio_exts
 
-    # 2) 转音频
+
     if opts.get("convertAudio"):
         if ext in audio_exts:
             result["audioPath"] = current
@@ -3632,7 +3632,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
                 else:
                     log_note("转音频失败：" + (err2 or err or "ffmpeg 执行失败")[:120])
 
-    # 3) 提取封面
+
     if opts.get("extractCover"):
         if not _ffmpeg_exe():
             log_note("未找到 ffmpeg，跳过提取封面")
@@ -3655,7 +3655,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
             else:
                 log_note("提取封面失败：" + (err or "没有可用封面")[:120])
 
-    # 4) NFO 元数据
+
     if opts.get("writeNfo"):
         nfo = os.path.splitext(current)[0] + ".nfo"
         meta = dict(info)
@@ -3669,7 +3669,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
         else:
             log_note("写入 NFO 失败")
 
-    # 5) M3U 播放列表
+
     if opts.get("writeM3u"):
         m3u_path = str(opts.get("m3uPath") or "").strip() or os.path.join(root_dir, "播放列表.m3u")
         written = _append_m3u_entry(m3u_path, current, title, info.get("duration") or 0)
@@ -3679,7 +3679,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
         else:
             log_note("写入 M3U 失败")
 
-    # 6) 清理超过 24 小时的临时分片/临时文件
+
     if opts.get("cleanupTemp"):
         try:
             age = float(opts.get("cleanupAgeHours") or 24)
@@ -3693,7 +3693,7 @@ def postprocess_media(path, save_dir="", options=None, meta=None):
     return json.dumps(result, ensure_ascii=False)
 
 
-# 下载完成后的自动后处理配置：由 App 设置页通过 set_postprocess_options 写入。
+
 _postprocess_options = {
     "archiveDir": "",
     "convertAudio": False,
@@ -3974,7 +3974,7 @@ def site_subtitles(url):
             items = _bili_subtitle_options(bvid, cid)
             if items:
                 return json.dumps({"items": items, "source": "bilibili"}, ensure_ascii=False)
-            # 官方接口未登录时可能拿不到字幕，再让 yt-dlp 兜底试一次。
+
             errors.append("B 站接口未返回可用字幕")
         except Exception as e:
             errors.append("B 站：" + str(e)[:100])
@@ -4254,7 +4254,7 @@ def _rule_extract_url(rule, url, html):
             candidates = list(_json_path_values(data, path))
         else:
             candidates = list(_iter_json_strings(data))
-            # 优先挑已经像媒体直链的值；否则再按 urlTemplate 尝试任意字符串
+
             for value in candidates:
                 found = _rule_value_url(rule, value, url)
                 if found and _MEDIA_RE.search(found):
@@ -4315,15 +4315,15 @@ def _looks_channel_url(url):
             return True
         return path.endswith(("/videos", "/shorts", "/streams", "/playlists", "/podcasts"))
     if host.endswith("douyin.com") or host.endswith("iesdouyin.com"):
-        # 用户主页上带 modal_id / vid 是从主页弹出的单个作品，按作品解析而不是列主页。
+
         return "/user/" in path and not _DY_QUERY_ID_RE.search(low)
     if "/channel/" in path or "/@" in path:
         return True
     return False
 
 
-# 缓存 host -> 是否有 yt-dlp 专用提取器：gen_extractor_classes() 遍历一次要几十毫秒，
-# 同一个站点的链接没必要每次都重算。
+
+
 _DEDICATED_EXTRACTOR_CACHE = {}
 
 
@@ -4352,7 +4352,7 @@ def _has_dedicated_extractor(url):
             except Exception:
                 continue
     except Exception:
-        return True  # 判断不了就按老顺序走 yt-dlp，不影响兼容性
+        return True
     if host:
         _DEDICATED_EXTRACTOR_CACHE[host] = hit
     return hit
@@ -4368,7 +4368,7 @@ def parse(url):
     if cached and time.time() - cached[0] < _parse_ttl[0]:
         return cached[1]
 
-    # 直接贴 m3u8：没有网页可解析，但播放器 / 直播录制都能直接用这条流。
+
     parsed_path = (urllib.parse.urlparse(url).path or "").lower()
     if parsed_path.endswith(".m3u8"):
         name = os.path.splitext(os.path.basename(parsed_path))[0] or "HLS 直播流"
@@ -4389,8 +4389,8 @@ def parse(url):
         return text
 
     def finish(text):
-        # 通用站点带 list= 的合集：单条解析只拿第一集，补一次扁平列表，
-        # 让界面知道这是合集而不是默默吞掉后面的条目。
+
+
         try:
             data = json.loads(text)
             if (max(int(data.get("playlistCount") or 0),
@@ -4416,8 +4416,8 @@ def parse(url):
             hint = ""
         if hint and hint != url and _looks_channel_url(hint):
             channel_url = hint
-    # 频道 / UP 主主页本身没有可下载的清晰度：先扁平列出条目，拿第一条做预览，
-    # 同时把总数带给界面，用户点「合集」时可以勾选任意条目。
+
+
     if _looks_channel_url(channel_url):
         try:
             items = playlist_entries(url, 200)
@@ -4487,8 +4487,8 @@ def parse(url):
             errors["x"] = str(e)
     generic_data = None
     if not _has_dedicated_extractor(real):
-        # 没有专用提取器的普通网页：先直接扫 HTML。yt-dlp 对这类站点的
-        # GenericIE 会先请求一次页面再报 Unsupported URL，白等十几秒还刷错误日志。
+
+
         try:
             generic_data = _generic_parse(real)
             if generic_data["videos"] or generic_data["images"]:
@@ -4508,8 +4508,8 @@ def parse(url):
                 _remember_formats(real, info)
                 data = normalize(info)
                 if playlist_count > 1:
-                    # 解析只取第一条做预览，但把合集规模带出去，
-                    # 界面据此显示「下载合集」而不是默默只下第一 P。
+
+
                     data["playlistCount"] = playlist_count
                     data["webpageUrl"] = real
                 if data["videos"] or data["audios"] or data["images"]:
@@ -4593,7 +4593,7 @@ def playlist_page(url, limit=200, offset=0, cursor="", include_channel=True):
             "nextCursor": next_cursor,
         }
 
-    # B 站 UP 主空间：WBI 接口分页列出投稿。
+
     if _host_is(real, "bilibili.com", "b23.tv"):
         mid = _bili_space_mid(real)
         if mid:
@@ -4631,7 +4631,7 @@ def playlist_page(url, limit=200, offset=0, cursor="", include_channel=True):
                     channel["total"] = int(meta.get("total") or 0)
             return finish(items, has_more, nxt, channel, abs_off)
 
-    # 抖音用户主页：签名接口分页列出作品。
+
     if _host_is(real, "douyin.com", "iesdouyin.com"):
         parsed = urllib.parse.urlparse(real)
         if re.search(r"/(?:share/)?user/[^/?#]+", parsed.path or "", re.I):
@@ -4669,7 +4669,7 @@ def playlist_page(url, limit=200, offset=0, cursor="", include_channel=True):
                 channel["avatar"] = str(meta.get("avatar") or "")
             return finish(items, has_more, nxt, channel, abs_off)
 
-    # B 站多 P 视频：yt-dlp 有时会当成单条视频，这里直接按 pages 展开。
+
     if _host_is(real, "bilibili.com", "b23.tv"):
         bvid, aid = _bili_ids(real)
         try:
@@ -4741,7 +4741,7 @@ def playlist_page(url, limit=200, offset=0, cursor="", include_channel=True):
                 continue
             sub = e.get("entries")
             if sub and depth < 2:
-                # 频道首页可能先返回 Tab / 合集列表，再嵌套真正的视频条目。
+
                 collect(sub, depth + 1)
                 continue
             u = entry_url(e)
@@ -4879,8 +4879,8 @@ def normalize(info):
         has_v = bool(vcodec and vcodec != "none")
         has_a = bool(acodec and acodec != "none")
         height = f.get("height") or 0
-        # 列表标题只放短清晰度标签：format_note 通常就是「720p / 1080p60」；
-        # 没有时用高度补，避免把 yt-dlp 的整段 format 描述塞进来后被省略号截断。
+
+
         quality = (f.get("format_note") or "").strip()
         if not quality and height:
             quality = "%dP" % height
@@ -4897,12 +4897,12 @@ def normalize(info):
             "fps": f.get("fps") or 0,
             "size": human_size(f.get("filesize") or f.get("filesize_approx")),
             "url": f.get("url", ""),
-            # yt-dlp 的 protocol 决定预览器该按 HLS / DASH / 普通文件来播
+
             "protocol": f.get("protocol", ""),
             "vcodec": vcodec if has_v else None,
             "acodec": acodec if has_a else None,
             "language": f.get("language") or "",
-            # 只有画面没有声音的流，下载后需要本地合并一条音轨
+
             "needsMerge": bool(has_v and not has_a),
         }
         if has_v:
@@ -4989,10 +4989,10 @@ def _download_thumb(url, title, tmpdir):
     return fpath
 
 
-# ---------------------------------------------------------------- 任务
 
-# 任务队列持久化：退出 App 后队列不能变空。快照落在应用私有目录，
-# 下载进度节流写入（最多 2 秒一次），关键节点立即写入。
+
+
+
 TASKS_FILE_NAME = "vsp_tasks.json"
 _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "error", "thumb", "total", "downloaded", "url", "formatId", "needsMerge",
@@ -5012,14 +5012,14 @@ cancel_flags = {}
 pause_flags = {}
 pause_conds = {}
 ydl_instances = {}
-# 网络卡死检测：下载线程每收到一块数据就 touch 一次；
-# 看门狗先清掉过期的速度，再在长时间无数据时把任务置为可重试的失败态。
+
+
 abort_flags = {}
 last_activity = {}
 _watchdog_started = [False]
-# 同时下载的任务数。图集一键保存会有几十张图片，如果全部一起连源站，
-# 既抢带宽又容易触发限流 / 封禁（桌面端默认也是 2 路）。
-# 多出来的任务在队列里显示「排队等待下载…」，取消 / 暂停照样有效。
+
+
+
 _DOWNLOAD_CONCURRENCY = 2
 _QUEUE_SETTINGS_NAME = "vsp_queue.json"
 _QUEUE_CONCURRENCY_MIN = 1
@@ -5035,12 +5035,12 @@ _QUEUE_DEFAULT_SETTINGS = {
 _queue_settings = dict(_QUEUE_DEFAULT_SETTINGS)
 _queue_settings_dir = [None]
 _queue_cond = threading.Condition()
-_queue_waiting = {}   # lease -> [seq, tid, shown_waiting]
-_queue_active = {}    # lease -> tid
+_queue_waiting = {}
+_queue_active = {}
 _queue_seq = [0]
-# 网络恢复后针对网络类失败任务自动重试的最大次数（每次网络恢复最多重试一轮）。
+
 _NETWORK_RETRY_MAX = 2
-# 网络抖动类失败在任务层自动重试（退避 2s / 6s）；取消、空间不足、解析失败不重试。
+
 _AUTO_RETRY_MAX = 2
 _AUTO_RETRY_DELAYS = (2.0, 6.0)
 
@@ -5379,7 +5379,7 @@ def flush_tasks():
 def restore_tasks():
     """启动时恢复队列；上次运行被中断的任务改成可原地重试的失败态。"""
     global task_counter
-    # 启动时顺手清理上次崩溃 / 断电留下的临时分片和过期 HLS 缓存。
+
     try:
         cleanup_temp_artifacts(24)
     except Exception:
@@ -5422,8 +5422,8 @@ def restore_tasks():
                     t[k] = ""
             t["taskId"] = tid_str
             t.pop("_worker", None)
-            # 旧版本把临时文件名写进队列，实际落盘名却套了命名模板；
-            # 启动时按同样的模板补一次，已下载记录不会全部显示「文件已移走」。
+
+
             try:
                 old_name = t.get("filename") or ""
                 if t.get("status") == "done" and old_name:
@@ -5731,7 +5731,7 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
         tasks[tid] = {"taskId": str(tid), "title": title, "status": "running",
                       "progress": 0, "speed": "", "filename": "", "error": "",
                       "total": 0, "downloaded": 0, "thumb": thumb or "",
-                      # 保存原始参数，失败后「重试」要按同样的清晰度重新拉取
+
                       "url": url, "formatId": format_id, "quality": quality,
                       "id": media_id or "", "uploader": uploader or "",
                       "source": source or "", "nameTemplate": name_template or "",
@@ -5748,7 +5748,7 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
                       "nextRetryAt": 0, "retryCount": 0, "retryMax": 0,
                       "retryWaiting": False, "validateMerge": False,
                       "validationStatus": "", "validationNote": "",
-                      # 旧线程收尾时用它判断自己是否已被新一轮重试取代
+
                       "_worker": worker_token}
         cancel_flags[tid] = False
         pause_flags[tid] = False
@@ -5758,27 +5758,27 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
     return str(tid)
 
 
-# ---------------------------------------------------------------- HLS 分片下载
-#
-# 这个站点的 m3u8 有两个坑：
-#   1. 播放列表里的分片地址带短签名，CDN 只缓存部分分片；缓存未命中的
-#      分片回源时会被直接重置（等约 5 秒后断连）。
-#   2. yt-dlp 原生 HLS 下载器只在开始时取一次播放列表，失败后不会重新
-#      拉取，于是一直卡在 2~3 MB，界面还保留最后一次速度。
-# 这里自己下分片：失败就刷新播放列表重新拿签名，指数退避重试；仍然
-# 失败则快速报错，交给队列的「重试」，不再假死。
+
+
+
+
+
+
+
+
+
 
 _HLS_ATTR_RE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
 _HLS_PACE = 0.0
 _HLS_MAX_ATTEMPTS = 5
-# 单路降级后连续失败多少个分片就放弃。已经下到过内容时给得宽一点，
-# 但绝不能无限重试；没有拿到任何字节时更快失败，避免队列假死。
+
+
 _HLS_MAX_SERIAL_FAILS = 12
 _HLS_MAX_SERIAL_FAILS_NO_DATA = 6
 _HLS_BACKOFF_MAX = 18
-# 并发分片数。这类源站大多只允许单条连接跑，开太多会被判成抓取、直接把
-# IP 拉黑（实测 8 路并发后整个域名对所有连接都拒绝），所以默认只开 2 路，
-# 一旦被拒就自动降级成单路，把已有的连接保住继续下。
+
+
+
 _HLS_WORKERS = 2
 
 
@@ -5824,7 +5824,7 @@ def _hls_read(url, tid, referer="", timeout=20, on_bytes=None, headers=None,
     if headers:
         req_headers.update(headers)
 
-    # 取出调用方给的 Range。后面的续传请求都基于这个逻辑区间计算。
+
     range_value = ""
     for k in list(req_headers.keys()):
         if k.lower() == "range":
@@ -5864,8 +5864,8 @@ def _hls_read(url, tid, referer="", timeout=20, on_bytes=None, headers=None,
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 status = getattr(r, "status", 200)
-                # 请求了 Range 但服务器回 200：它不支持断点续传。读出完整
-                # 资源后截取需要的区间，避免把整个文件当成分片内容。
+
+
                 if send_range and status != 206:
                     full = bytearray()
                     try:
@@ -5893,7 +5893,7 @@ def _hls_read(url, tid, referer="", timeout=20, on_bytes=None, headers=None,
                     report(len(sliced))
                     return sliced
 
-                # 206 必须真的从当前断点开始，否则会把重复数据拼进来
+
                 if send_range:
                     cr = r.headers.get("Content-Range") or ""
                     cm = re.match(r"bytes\s+(\d+)-", cr)
@@ -5915,11 +5915,11 @@ def _hls_read(url, tid, referer="", timeout=20, on_bytes=None, headers=None,
                     got += len(piece)
                     _touch(tid)
                     report(len(buf))
-                # Content-Length 对不上说明又被截断：不能当成功返回
+
                 if expect_total and len(buf) < expect_total:
                     raise http.client.IncompleteRead(
                         b"", expect_total - len(buf))
-                # byte-range 分片还必须凑够请求长度，否则解密会得到半截数据
+
                 if base_end is not None and len(buf) < base_end - base_start + 1:
                     raise http.client.IncompleteRead(
                         b"", base_end - base_start + 1 - len(buf))
@@ -5934,7 +5934,7 @@ def _hls_read(url, tid, referer="", timeout=20, on_bytes=None, headers=None,
         except Exception:
             if cancel_flags.get(tid) or abort_flags.get(tid):
                 raise
-        # 走到这里说明连接被掐断
+
         attempts += 1
         if got == 0:
             empty_streak += 1
@@ -5956,7 +5956,7 @@ def _hls_parse(text, base):
     if not lines:
         raise Exception("HLS 播放列表为空")
 
-    # 主播放列表：选码率最高的一路
+
     if any(l.startswith("#EXT-X-STREAM-INF") for l in lines):
         best = None
         for i, line in enumerate(lines):
@@ -6056,7 +6056,7 @@ def _hls_decrypt(data, seg, tid, referer=""):
         return data
     k = _hls_key(key, tid, referer)
     iv = key.get("iv") or struct.pack(">8xq", seg.get("seq") or 0)
-    # 解密（尤其是退回纯 Python 时）可能耗时，前后各摸一次看门狗，别被误判成网络假死
+
     _touch(tid)
     out = _fast_aes_decrypt(data, k, iv)
     if out is None:
@@ -6195,7 +6195,7 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                 total_from_range = 0
                 if done:
                     if status != 206 or validator_changed:
-                        # 不支持续传，或 If-Range 判定源文件已变化：只能整段重来
+
                         done = 0
                         mode = "wb"
                         total = clen
@@ -6272,8 +6272,8 @@ def _http_stream(url, dest, tid, headers=None, on_progress=None,
                 time.sleep(min(0.5 * attempts, 3))
 
 
-# 直链多连接下载：只对支持 Range 的大文件启用，遇到任何异常都退回单连接续传。
-# 8 MB 以下开多连接反而多花三次握手，收益不明显。
+
+
 _MULTI_MIN_BYTES = 8 * 1024 * 1024
 _MULTI_CONNECTIONS = 4
 
@@ -6452,7 +6452,7 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
     try:
         _ensure_free_space(dest, total)
     except Exception:
-        # 空间不足时直接抛出明确错误，避免退回单连接再下载一遍才开始报错。
+
         raise
     count = max(2, min(int(connections or _multi_connection_count(total)), 8))
     etag = str(probe.get("etag") or "")
@@ -6464,7 +6464,7 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
         and (etag or not lastmod or not stored.get("lastModified")
              or str(stored.get("lastModified")) == lastmod)
     if same_source:
-        # 续传沿用上次的分段数量和校验器，避免分片边界错位
+
         try:
             saved_count = int(stored.get("connections") or 0)
             if 2 <= saved_count <= 8:
@@ -6522,8 +6522,8 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
         with done_lock:
             done_total[0] += n
             done = done_total[0]
-        # 多连接时限速必须按「所有连接的总字节」算；每条连接各 pace 一次
-        # 会让实际速度变成上限的 N 倍。
+
+
         limit = _speed_limit_kbps[0]
         if limit:
             with pace_lock:
@@ -6635,7 +6635,7 @@ def _http_stream_multi(url, dest, tid, headers=None, on_progress=None,
 
     if stop.is_set() or errors:
         if fatal[0]:
-            # 源站文件变化 / 取消：清掉分段元数据，让单连接从 0 开始且不误用旧校验器
+
             if not abort_flags.get(tid) and not cancel_flags.get(tid):
                 for p in part_paths:
                     try:
@@ -6853,8 +6853,8 @@ def _looks_hls(fmt):
     return ".m3u8" in (fmt.get("url") or "").lower()
 
 
-# 最近一次解析出来的 streams：formatId -> {url, protocol}
-# 下载紧接着解析发生时直接用这份缓存，不用为了判断协议再跑一遍 yt-dlp。
+
+
 _format_cache = {}
 _format_cache_lock = threading.Lock()
 
@@ -6972,24 +6972,24 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
 
     lock = threading.Lock()
     state = {
-        "next": 0,             # 下一个待领取的分片下标
-        "serial": False,       # 是否已降级成单路
-        "serial_owner": 0,     # 降级后由哪条线程继续下（不能固定是 0 号）
-        "serial_fails": 0,     # 降级后连续失败次数
-        "committed": 0,        # 已经落盘的分片总字节
-        "inflight": {},        # 在拉的分片：index -> 已收到字节
-        "done": 0,             # 已完成分片数
-        "shown": 0,            # 只增不减的展示字节
+        "next": 0,
+        "serial": False,
+        "serial_owner": 0,
+        "serial_fails": 0,
+        "committed": 0,
+        "inflight": {},
+        "done": 0,
+        "shown": 0,
         "last_bytes": 0,
         "last_time": time.time(),
-        "last_data": time.time(),   # 最后一次真正收到新字节的时间
-        "last_commit": time.time(), # 最后一次完整落盘分片的时间
+        "last_data": time.time(),
+        "last_commit": time.time(),
         "speed": "",
         "last_pct": 0.0,
     }
-    # 上次失败前已经下完的分片：直接算数，不再重新请求。
-    # 写分片时先写 .tmp 再原子改名，所以这里只认完整文件；旧版本可能留下
-    # 写了一半的 .bin，带 byte-range 的段可以按声明长度识别出来并重下。
+
+
+
     try:
         for entry in os.listdir(segdir):
             if entry.endswith(".tmp"):
@@ -7022,14 +7022,14 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
     if state["done"] >= total:
         state["next"] = total
     else:
-        # 从第一个缺片开始补，已下过的跳过
+
         state["next"] = 0
     errors = []
     stop = threading.Event()
 
     def owner_me():
-        # 重试 / 取消后把 _worker 换成新 token；旧 HLS 线程发现自己不再是主人，
-        # 就不能再写任务状态、再写缓存，避免与新任务互相覆盖。
+
+
         if worker_token is None:
             return True
         t = tasks.get(tid)
@@ -7044,7 +7044,7 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
             if cur > state["shown"]:
                 state["shown"] = cur
                 state["last_data"] = now
-            # 每 0.5 秒最多写一次任务表；分片回调非常密集，不必每块都更新
+
             if not force and now - state["last_time"] < 0.5:
                 return
             shown = state["shown"]
@@ -7055,13 +7055,13 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                 spd = delta / elapsed
                 state["speed"] = (human_size(spd) + "/s") if spd > 1 else ""
             elif now - state["last_data"] >= 3.0:
-                # 连续几秒没有新字节：把旧速度清掉，不能让它一直挂在界面上
+
                 state["speed"] = ""
-            # 速度只代表「最近还在动」，超过 3 秒没数据就显示为空
+
             speed = state["speed"] if now - state["last_data"] < 3.0 else ""
             state["last_bytes"] = shown
             state["last_time"] = now
-            # 进度按已完成分片推进，只增不减
+
             pct = (done / float(total)) * end_pct if total else 0.0
             if pct > state["last_pct"]:
                 state["last_pct"] = pct
@@ -7120,8 +7120,8 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                 with lock:
                     state["inflight"][index] = 0
                 if is_throttle(e):
-                    # 源站已经在拒绝：多连接只会让它更狠，立刻降级成单路，
-                    # 失败也不在这里空转重试，交给上层降速后重来。
+
+
                     with lock:
                         state["serial"] = True
                     raise
@@ -7135,8 +7135,8 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
 
     def worker(slot):
         while not stop.is_set():
-            # 降级成单路：非 owner 重新领片前先退出。把检查放到领片前，
-            # 不写死“0 号”，因为撞限速的可能是 1 号，而 0 号可能已经分完分片。
+
+
             with lock:
                 if slot > 0 and state.get("serial") and state.get("serial_owner") != slot:
                     return
@@ -7144,7 +7144,7 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                 if index >= total:
                     return
                 state["next"] = index + 1
-            # 上次已经下完的这段直接跳过（缓存目录里就有）
+
             cached_path = os.path.join(segdir, "%06d.bin" % index)
             if os.path.exists(cached_path) and os.path.getsize(cached_path) > 0:
                 continue
@@ -7165,8 +7165,8 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                         fails = state["serial_fails"]
                         committed_now = state["committed"]
                         done_now = state["done"]
-                    # 不能无限重试：已经拿到过分片也要有上限，否则界面会一直
-                    # 停在同一个位置、旧速度不消失，用户只能强杀 App。
+
+
                     if ((committed_now == 0 and fails >= _HLS_MAX_SERIAL_FAILS_NO_DATA)
                             or fails >= _HLS_MAX_SERIAL_FAILS):
                         errors.append(
@@ -7175,8 +7175,8 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                             (fails, done_now, total, human_size(committed_now)))
                         stop.set()
                         return
-                    # 换一批分片签名再重试：auth_key 有效期只有几分钟，
-                    # 用旧链一直重试等于一直撞在过期签名上。
+
+
                     try:
                         with refresh_lock:
                             new_segs = refresh_segments()
@@ -7185,8 +7185,8 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                                 segments[:] = new_segs
                     except Exception:
                         pass
-                    # 退避但不再伪造 _touch：没有真实字节就应该让看门狗
-                    # 在 60 秒后结束任务，而不是一直显示旧速度。
+
+
                     wait_s = min(6 * max(1, fails), _HLS_BACKOFF_MAX)
                     for _ in range(wait_s):
                         if stop.is_set():
@@ -7274,7 +7274,7 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
                 _check_abort(tid)
                 report_value()
     except Exception:
-        # 看门狗 / 用户取消：先把线程叫停，别让它们继续往缓存目录里写
+
         stop.set()
         for t in threads:
             t.join(2.0)
@@ -7315,7 +7315,7 @@ def _hls_download(target_url, tmpdir, title, tid, referer="", end_pct=92,
         except Exception:
             pass
         raise Exception("下载已经取消")
-    # 组装完成：整片缓存都不再需要，删掉免得占着几百 MB
+
     shutil.rmtree(segdir, ignore_errors=True)
     if cache_dir:
         try:
@@ -7330,8 +7330,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
     with task_lock:
         _task_pre = dict(tasks.get(tid) or {})
     _clip_pre = _clip_options_from_task(_task_pre)
-    # 播放列表 / 合集条目没有预先解析清晰度，用 best 占位：
-    # 这里按页面结果挑第一条视频（没有就取音频），再走正常的下载 / 合并流程。
+
+
     if format_id in ("best", "auto"):
         try:
             data = json.loads(parse(url))
@@ -7378,7 +7378,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 pct = (done / total) if total else 0
                 value = base_from + pct * (base_to - base_from)
                 spd = d.get('speed') or 0
-                # human_size(0) 会返回 "-"；拼成 "-/s" 会被界面当成真实速度显示
+
                 speed_text = (human_size(spd) + "/s") if spd > 0 else ""
                 _set_task(tid, progress=value,
                           total=total, downloaded=done, speed=speed_text)
@@ -7387,9 +7387,9 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         return progress_hook
 
     def ydl_download(target, fmt, outtmpl, base_from, base_to):
-        # Referer 取「原页面」的站点，而不是直链所在的 CDN 域名：
-        # B 站 / 抖音只认自己站点主页，给成 CDN 域名反而 403。
-        # 直接复用 _ydl_opts，保证代理 / Cookie / 限速在下载时也生效。
+
+
+
         opts = _ydl_opts(url, noplaylist=True)
         opts.update({
             'skip_download': False,
@@ -7406,7 +7406,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         """直链（mp4/m4a）流式落盘：支持 Range 时先试多连接，失败再单连接续传。"""
         headers = _play_headers(url)
         total = [0]
-        last = [0.0, 0.0, ""]   # time, bytes, speed text
+        last = [0.0, 0.0, ""]
         progress_lock = threading.Lock()
 
         def on_progress(done, tot):
@@ -7429,7 +7429,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         if multi and (not os.path.exists(dest) or os.path.getsize(dest) == 0):
             if _http_stream_multi(target, dest, tid, headers, on_progress):
                 return dest
-            # 多连接失败：清掉界面上的半截进度，单连接从头/断点继续。
+
             total[0] = 0
             last[0], last[1], last[2] = 0.0, 0.0, ""
             on_progress(0, 0)
@@ -7439,8 +7439,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
     def do_download():
         lease = object()
         if not _take_download_slot(tid, lease):
-            # 排队期间被取消 / 删除：不会有下载主体再去跑 finally，
-            # 状态容器必须在这里回收，否则取消标记会一直留在字典里。
+
+
             with task_lock:
                 cur = tasks.get(tid)
                 if cur is None or cur.get("_worker") is worker_token:
@@ -7456,7 +7456,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
         tmpdir = tempfile.mkdtemp()
         try:
             if format_id.startswith(IMG_PREFIX):
-                # 图集的每一张都带着自己的地址，直接下这张，不再回查页面封面
+
                 img_url = format_id[len(IMG_PREFIX):].strip()
                 if not img_url.lower().startswith(("http://", "https://")):
                     raise Exception("图片地址无效")
@@ -7470,7 +7470,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 fpath = _download_thumb(url, title, tmpdir)
                 _set_task(tid, progress=90)
             elif audio_only:
-                # 只取音轨：视频站点走 yt-dlp 的 bestaudio，不下载画面。
+
                 outtmpl = os.path.join(tmpdir, "%(title)s.%(ext)s")
                 ydl_download(target_url, "bestaudio[ext=m4a]/bestaudio/best",
                              outtmpl, 0, 92)
@@ -7478,17 +7478,17 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 fpath = pick_media(files)
                 if fpath and os.path.splitext(fpath)[1].lower() not in (
                         ".m4a", ".mp3", ".aac", ".opus", ".flac", ".wav", ".ogg", ".webm"):
-                    # 选到的仍是带画面的文件：宁可报错，也不要骗用户「这是音频」。
+
                     fpath = None
                 if not fpath:
                     _set_task(tid, status="error", error="该链接没有可提取的音频轨")
                     return
             elif direct:
-                # 通用兜底拿到的直链：mp4 直接流式下载，m3u8 分片交给 yt-dlp
+
                 low = target_url.lower()
                 if ".m3u8" in low:
-                    # HLS 自己下：yt-dlp 的 HLS 下载器不会在分片签名过期 /
-                    # 回源被重置时刷新播放列表，正是这次卡在 2~3 MB 的原因。
+
+
                     fpath = _hls_download(target_url, tmpdir, title, tid,
                                           referer=url, end_pct=92,
                                           dest_dir=get_download_dir(),
@@ -7501,9 +7501,9 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     _set_task(tid, status="error", error="未找到媒体文件")
                     return
             else:
-                # 先确认这条流是不是 HLS：是的话必须自己下。
-                # 交给 yt-dlp 的 HLS 下载器只会取一次播放列表，签名一过期
-                # 就一直卡在 2~3 MB（这次这个站就是这么卡住的）。
+
+
+
                 fmt_meta = _resolve_format(target_url, format_id)
                 is_hls = bool(fmt_meta and _looks_hls(fmt_meta) and fmt_meta.get("url"))
                 if is_hls:
@@ -7522,7 +7522,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
 
                 if merge and not is_hls:
                     wait_if_paused()
-                    # 合并前先记录画面轨时长，供合并后时长校验使用
+
                     if fpath:
                         try:
                             pre_dur = float(_media_duration_seconds(fpath) or 0)
@@ -7531,7 +7531,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                                 _set_task(tid, expectedDuration=pre_dur)
                         except Exception:
                             pass
-                    # 单独补一条音轨，再用系统 muxer 合成带声音的 mp4
+
                     audio_dir = os.path.join(tmpdir, "audio")
                     os.makedirs(audio_dir, exist_ok=True)
                     try:
@@ -7554,10 +7554,10 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                     _set_task(tid, status="error", error="未找到媒体文件")
                     return
 
-            # 看门狗已判定网络假死：不再落盘，也不要把失败态改回完成
+
             if abort_flags.get(tid):
                 return
-            # 删除 / 取消后不再落盘，避免产生没有队列记录或用户不想要的文件
+
             if cancel_flags.get(tid) or not _task_alive(tid):
                 if cancel_flags.get(tid) and _task_alive(tid):
                     _set_task(tid, status="error", error="已取消", speed="")
@@ -7573,10 +7573,10 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 dest = "%s (%d)%s" % (stem, index, suffix)
             rel_final = os.path.relpath(dest, target_dir).replace(os.sep, "/")
             try:
-                # HLS 已经直接拼在下载目录里了，再复制一次等于白占一份空间
+
                 if os.path.abspath(fpath) != os.path.abspath(dest):
                     shutil.copy2(fpath, dest)
-                    # HLS 直接落在下载根目录的临时命名文件，复制到模板子目录后清掉
+
                     try:
                         src_abs = os.path.abspath(fpath)
                         base_abs = os.path.abspath(target_dir)
@@ -7588,8 +7588,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             except Exception as e:
                 _set_task(tid, status="error", error=f"保存失败: {e}")
                 return
-            # 复制大文件期间用户可能已经取消 / 看门狗判定超时：
-            # 不能再把状态改回 done，否则队列显示完成、下好的文件也删不掉。
+
+
             if abort_flags.get(tid) or cancel_flags.get(tid) or not _task_alive(tid):
                 try:
                     os.remove(dest)
@@ -7677,8 +7677,8 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                 })
             _save_tasks(True)
         except Exception as e:
-            # 看门狗已经写过更准确的「网络长时间无响应」时不要覆盖；
-            # 普通网络失败则把旧速度清掉，避免界面继续显示假速度。
+
+
             with task_lock:
                 t = tasks.get(tid)
                 if t is not None and t.get("status") == "error" \
@@ -7724,7 +7724,7 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
                         t["retryCount"] = tries
                         t["retryMax"] = _AUTO_RETRY_MAX
                 elif t is not None:
-                    # 已取消 / 看门狗已写错误：只清掉旧速度，不覆盖更准确的状态
+
                     t["speed"] = ""
                     t["nextRetryAt"] = 0
                     t["retryWaiting"] = False
@@ -7734,17 +7734,17 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             should_retry = False
             with task_lock:
                 t = tasks.get(tid)
-                # 当前这一轮仍是任务的主人，或任务已被删除：
-                # 都由此线程做最终清理。任务被删除时不能提前清取消标记，
-                # 否则下载线程下一次 wait_if_paused 看不到取消，会继续把整个文件下完。
+
+
+
                 cleanup = t is None or t.get("_worker") is worker_token
-                # 自动重试等待期间保留取消 / 暂停条件变量，交给定时重试线程收尾。
+
                 if cleanup and auto_retry_delay > 0 and t is not None \
                         and not cancel_flags.get(tid) and not abort_flags.get(tid):
                     cleanup = False
                     should_retry = True
-                # 判断和清理必须同锁完成：如果先解锁再 pop，用户恰好在这中间点「重试」，
-                # 新线程刚建好的 pause_conds 会被旧线程删掉，「继续」就再也唤不醒。
+
+
                 if cleanup:
                     ydl_instances.pop(tid, None)
                     pause_flags.pop(tid, None)
@@ -7935,8 +7935,8 @@ def cancel_task(task_id):
             recording = t.get("source") == "record"
             active = t.get("status") in ("running", "paused", "queued")
         if recording and active:
-            # 录制取消后还要把已录分片组装落盘；先别把状态打成「已取消」，
-            # 否则队列会闪一下失败再跳成已完成。
+
+
             _set_task(tid, speed="正在保存录制…")
         else:
             _set_task(tid, status="error", error="已取消", speed="")
@@ -7958,8 +7958,8 @@ def delete_task(task_id):
             task_copy = dict(t or {})
             status = (t or {}).get("status", "")
             err = (t or {}).get("error", "")
-            # 已完成 / 普通失败的任务没有下载线程会再来收尾，标记在这里清掉；
-            # running / paused / 已取消仍可能有线程在用，留给 finally 清理。
+
+
             settled = status == "done" or (status == "error" and err != "已取消")
             if settled:
                 cancel_flags.pop(tid, None)
@@ -7969,8 +7969,8 @@ def delete_task(task_id):
         _notify_queue()
         if fn or task_copy.get("outputFiles"):
             _remove_task_outputs(task_copy, get_download_dir())
-        # 仍可能活跃任务的取消标记 / 暂停条件留给下载线程收尾时清理：
-        # 这里提前 pop 会让正在下载的线程失去取消信号，继续白跑完整条链接。
+
+
     except Exception:
         pass
     return "ok"
@@ -7999,7 +7999,7 @@ def clear_finished():
                 status = t.get("status", "")
                 canceled = status == "error" and t.get("error") == "已取消"
                 if status == "done":
-                    # 已完成的任务没有线程再用状态容器，可以直接回收。
+
                     cancel_flags.pop(tid, None)
                     pause_flags.pop(tid, None)
                     pause_conds.pop(tid, None)
@@ -8008,8 +8008,8 @@ def clear_finished():
                     ydl_instances.pop(tid, None)
                     continue
                 if canceled:
-                    # 取消是异步的，下载线程可能还在收尾；取消标记必须留给
-                    # 它自己的 finally 清理，否则线程会以为没被取消继续下载。
+
+
                     continue
                 keep[tid] = t
             tasks.clear()
@@ -8029,11 +8029,11 @@ def get_tasks():
                 "status": t.get("status", "running"), "progress": t.get("progress", 0),
                 "speed": t.get("speed", ""), "filename": t.get("filename", ""),
                 "error": t.get("error", ""), "thumb": t.get("thumb", ""),
-                # 解析页的格式行要按「页面 URL + formatId」对应到具体下载任务，
-                # 才能把下载图标切成进度环 / 完成后的重新下载图标。
+
+
                 "url": t.get("url", ""), "formatId": t.get("formatId", ""),
-                # 列表要显示「已下载 / 总大小」，以前漏了这两个字段，
-                # 界面拿到的一直是 0，只能显示「连接中…」
+
+
                 "total": int(t.get("total") or 0),
                 "downloaded": int(t.get("downloaded") or 0),
                 "postNotes": t.get("postNotes", ""),
@@ -8045,7 +8045,7 @@ def get_tasks():
                 "priority": _normalize_priority(t.get("priority", 0)),
                 "outputKind": t.get("outputKind", "file"),
                 "outputFiles": t.get("outputFiles") or [],
-                # 失败分类 / 自动重试倒计时 / 合并校验：供队列界面显示与重试入口
+
                 "failureKind": t.get("failureKind", ""),
                 "failureTitle": t.get("failureTitle", ""),
                 "failureAction": t.get("failureAction", ""),
@@ -8217,7 +8217,7 @@ def get_preview_info(url, format_id, hint_url="", fallback=False, audio_format_i
             direct = format_id[len(DIRECT_PREFIX):].strip()
             if direct.lower().startswith(("http://", "https://")):
                 return _preview_payload(direct)
-            # 通用兜底的直链过期：重新解析页面，取第一条视频
+
             data = json.loads(parse(page))
             vids = data.get("videos") or []
             if not vids:
@@ -8276,16 +8276,16 @@ def get_preview_info(url, format_id, hint_url="", fallback=False, audio_format_i
         return _preview_payload("", error=str(e)[:200])
 
 
-# ---------------------------------------------------------------- 预览代理
-# 很多站点的直链会先 302 到 CDN，而 Android 的 MediaPlayer 跟随跳转时
-# 不保证把 Referer / UA 一起带过去，结果就是「下载能成、预览 403」。
-# 这里在 127.0.0.1 上起一个小转发服务：App 播本地地址，
-# 由 Python 带齐请求头去拉真实流，并把 Range 原样转发（进度条能拖）。
+
+
+
+
+
 
 _proxy_port = [0]
 _proxy_lock = threading.Lock()
-# 短 ID 表：CDN 直链常带一两千字符的签名参数，直接塞进 ?u= 会让播放器
-# （以及部分机型 native 的 URL 解析）拒绝连接，所以只给播放器一个 /v/<id>。
+
+
 _preview_store = {}
 _preview_store_lock = threading.Lock()
 _preview_seq = [0]
@@ -8293,7 +8293,7 @@ _PREVIEW_KEEP = 64
 
 
 class _PreviewProxy(BaseHTTPRequestHandler):
-    # 用 HTTP/1.0 语义：一个请求一个连接，读不到长度时靠关闭连接收尾
+
     def log_message(self, fmt, *args):
         pass
 
@@ -8397,7 +8397,7 @@ def preview_proxy_url(url, referer=""):
         _preview_seq[0] += 1
         pid = str(_preview_seq[0])
         _preview_store[pid] = ((url, referer or ""))
-        # 只留最近若干条，避免长会话里越攒越多
+
         if len(_preview_store) > _PREVIEW_KEEP:
             for k in sorted(_preview_store, key=lambda x: int(x))[:-_PREVIEW_KEEP]:
                 _preview_store.pop(k, None)
@@ -8466,11 +8466,11 @@ def format_has_audio(url, format_id):
     return True
 
 
-# ---------------------------------------------------------------- 沙箱浏览器辅助
-#
-# 内置浏览器用 shouldInterceptRequest 被动嗅探直链；页面加载完后再抓一次 HTML
-# 补漏（<video>/<source>/<a href> 里写死的直链）。这里只做「读字符串 + 正则」，
-# 不执行任何网页 JS，也不向网页暴露 Python/Java 对象，避免双向桥带来的攻击面。
+
+
+
+
+
 
 _BROWSER_MEDIA_RE = re.compile(
     r'https?://[^\s"\'\\<>\u4e00-\u9fff]+?\.(?:m3u8|mpd|mp4|m4v|webm|flv|mov|mkv|ts'
@@ -8508,11 +8508,11 @@ def scan_media_json(html, base=""):
     return json.dumps(found, ensure_ascii=False)
 
 
-# ---------------------------------------------------------------- 订阅 / 定时下载
-#
-# 多端共享的订阅刷新与定时下载引擎：状态只落在 _internal_dir() 里的一个 JSON 文件，
-# 到期检查返回待入队的下载 job，宿主（桌面 DownloadManager / Android DownloadService）
-# 负责真正入队并调用 ack_job 确认。Web 端 Subscriptions.cs / Automation.cs 是行为参考。
+
+
+
+
+
 
 _SUBSCRIPTION_MIN_INTERVAL = 15
 _SUBSCRIPTION_MAX_INTERVAL = 10080
@@ -8978,7 +8978,7 @@ def _save_automation_state(state):
             pass
 
 
-# ---- cron 与内置时区回退 ----------------------------------------------------
+
 
 class _CronField:
     __slots__ = ("values", "wildcard")
@@ -9070,14 +9070,14 @@ def _last_weekday_day(year, month, weekday_sun0):
 
 
 def _local_epoch(year, month, day, hour, minute, offset_minutes):
-    # 把指定偏移时区的本地时间换算成 Unix 秒
+
     return calendar.timegm((year, month, day, hour, minute, 0, 0, 0, 0)) - int(offset_minutes) * 60
 
 
 def _in_dst_rule(rule, std_offset, dst_offset, sec):
     utc_year = datetime.datetime.fromtimestamp(sec, datetime.timezone.utc).year
     if rule == "US":
-        # 3 月第二个周日 02:00 本地标准时间开始，11 月第一个周日 02:00 本地夏令时结束
+
         for y in (utc_year - 1, utc_year, utc_year + 1):
             start = _local_epoch(y, 3, _nth_weekday_day(y, 3, 0, 2), 2, 0, std_offset)
             end = _local_epoch(y, 11, _nth_weekday_day(y, 11, 0, 1), 2, 0, dst_offset)
@@ -9085,7 +9085,7 @@ def _in_dst_rule(rule, std_offset, dst_offset, sec):
                 return True
         return False
     if rule == "EU":
-        # 3 月最后一个周日 01:00 UTC 开始，10 月最后一个周日 01:00 UTC 结束
+
         for y in (utc_year - 1, utc_year, utc_year + 1):
             start = calendar.timegm((y, 3, _last_weekday_day(y, 3, 0), 1, 0, 0, 0, 0, 0))
             end = calendar.timegm((y, 10, _last_weekday_day(y, 10, 0), 1, 0, 0, 0, 0, 0))
@@ -9093,7 +9093,7 @@ def _in_dst_rule(rule, std_offset, dst_offset, sec):
                 return True
         return False
     if rule in ("AU", "NZ"):
-        # 南半球：10 月/9 月最后一个/第一个周日开始，次年 4 月第一个周日结束
+
         for y in (utc_year - 1, utc_year, utc_year + 1):
             if rule == "AU":
                 start = _local_epoch(y, 10, _nth_weekday_day(y, 10, 0, 1), 2, 0, std_offset)
@@ -9106,7 +9106,7 @@ def _in_dst_rule(rule, std_offset, dst_offset, sec):
     return False
 
 
-# (标准偏移分钟, 夏令时偏移分钟, 规则) ; 同时收录 IANA 名和 Windows 时区 ID
+
 _TZ_RULES = {
     "utc": (0, 0, None),
     "etc/utc": (0, 0, None),
@@ -9210,7 +9210,7 @@ class _TimeZoneSpec:
     def local_parts(self, sec):
         offset = self.offset_at(sec)
         dt = datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=sec + offset * 60)
-        dow = (dt.weekday() + 1) % 7  # 与 .NET DayOfWeek 一致：周日=0
+        dow = (dt.weekday() + 1) % 7
         return dt.year, dt.month, dt.day, dt.hour, dt.minute, dow
 
 
@@ -9218,7 +9218,7 @@ def _resolve_timezone(tz_id):
     name = str(tz_id or "").strip()
     if not name:
         return _TimeZoneSpec("UTC", 0)
-    # 系统 / Android 自带 IANA 时区库时优先用 zoneinfo（可精确处理夏令时）
+
     try:
         from zoneinfo import ZoneInfo
         zi = ZoneInfo(name)
@@ -9280,7 +9280,7 @@ def cron_next_json(expression, timezone="", after_ms=0):
                       ensure_ascii=False)
 
 
-# ---- 订阅 CRUD --------------------------------------------------------------
+
 
 def get_subscriptions():
     with _AutomationFileLock():
@@ -9399,7 +9399,7 @@ def restore_subscription(entry_json):
     return True
 
 
-# ---- 定时下载 CRUD ----------------------------------------------------------
+
 
 def get_schedules():
     with _AutomationFileLock():
@@ -9461,6 +9461,74 @@ def add_schedule(req):
             "error": "",
         })
         state["schedules"].append(entry)
+        _save_automation_state(state)
+        result = dict(entry)
+    return json.dumps(result, ensure_ascii=False)
+
+
+def update_schedule(req):
+    data = _coerce_dict(req)
+    sid = str(data.get("id") or "").strip()
+    if not sid:
+        raise Exception("缺少定时任务 ID")
+    url = str(data.get("url") or "").strip()
+    if not _is_http_url(url):
+        raise Exception("请输入有效的 http(s) 链接")
+    kind = _normalize_kind(data.get("kind"))
+    title = str(data.get("title") or "").strip()
+    if len(title) > 200:
+        title = title[:200]
+    save_dir = str(data.get("saveDir") or "").strip()
+    if len(save_dir) > 512:
+        raise Exception("保存目录过长")
+    cron = str(data.get("cron") or "").strip()
+    timezone = str(data.get("timezone") or "").strip()[:100]
+    now = _as_int(data.get("nowMs"), 0) or _now_ms()
+    if len(cron) > 200:
+        raise Exception("cron 表达式过长")
+    if cron:
+        if not timezone:
+            timezone = "Asia/Shanghai"
+        run_at, error = _cron_next(cron, timezone, now)
+        if error:
+            raise Exception(error)
+    else:
+        run_at = _as_int(data.get("runAt"), 0)
+        if run_at <= 0:
+            raise Exception("需要提供执行时间 runAt（毫秒时间戳）或 cron 表达式")
+        if run_at > now + 365 * 86400000:
+            raise Exception("定时时间不能超过一年")
+        run_at = max(run_at, now)
+    with _AutomationFileLock():
+        state = _load_automation_state()
+        index = next((i for i, s in enumerate(state["schedules"])
+                      if s.get("id") == sid), -1)
+        if index < 0:
+            raise Exception("定时任务不存在")
+        old = state["schedules"][index]
+        if old.get("status") in ("running", "queued"):
+            raise Exception("任务执行中，暂时不能编辑")
+        active = [s for s in state["schedules"]
+                  if s.get("status") in ("pending", "queued") and s.get("id") != sid]
+        if len(active) >= _SCHEDULE_MAX_PENDING:
+            raise Exception("待执行的定时任务过多（上限 200 条）")
+        entry = _normalize_schedule({
+            "id": sid,
+            "url": url,
+            "title": title,
+            "kind": kind,
+            "saveDir": save_dir,
+            "runAt": run_at,
+            "createdAt": _as_int(old.get("createdAt"), 0) or now,
+            "updatedAt": now,
+            "cron": cron,
+            "timezone": timezone,
+            "status": "pending",
+            "enabled": old.get("enabled", True),
+            "taskId": "",
+            "error": "",
+        })
+        state["schedules"][index] = entry
         _save_automation_state(state)
         result = dict(entry)
     return json.dumps(result, ensure_ascii=False)
@@ -9540,7 +9608,7 @@ def set_schedule_enabled(schedule_id, enabled, now_ms=0):
     return json.dumps(result, ensure_ascii=False)
 
 
-# ---- 到期收集 / 待办 job 队列 / 确认 ----------------------------------------
+
 
 def _parse_active_pairs(active):
     if active is None or active == "":
@@ -9921,7 +9989,7 @@ def collect_due_jobs(active_json="", default_dir="", force_sub_id="", now_ms=0,
                 continue
             if not force_sub_id:
                 fresh_next = _as_int(fresh.get("nextRunAt"), 0)
-                # 其它进程 / 线程已经处理过这一轮：跳过，避免重复入队
+
                 if fresh_next <= 0 or fresh_next > now or fresh_next != item["snapshotNextRunAt"]:
                     continue
             fresh["lastRunAt"] = now
@@ -10219,7 +10287,7 @@ def ack_job(job_id, task_id="", status="done", error=""):
     return json.dumps({"acked": True, "jobId": jid}, ensure_ascii=False)
 
 
-# ---- 跨设备同步：订阅 / 定时 / 自定义规则定义 --------------------------------
+
 
 _SYNC_RULE_MAX = 100
 _SYNC_SUB_MAX = _SUBSCRIPTION_MAX_COUNT
@@ -10626,7 +10694,7 @@ def _is_under(path, root):
         return False
 
 
-# ---------------------------------------------------------------- AI 字幕 / 翻译 / 摘要
+
 
 _AI_CONFIG_FILE = "vsp_ai.json"
 _AI_DEFAULT_CONFIG = {
@@ -10891,7 +10959,7 @@ def parse_subtitle_cues(text):
         lines = [ln.rstrip() for ln in block.strip("\n").split("\n") if ln.strip() != ""]
         if not lines:
             return None
-        # WebVTT 元数据块
+
         if lines[0].strip().upper().startswith(("NOTE", "STYLE", "REGION", "WEBVTT")):
             return None
         timing_index = -1
@@ -10924,7 +10992,7 @@ def parse_subtitle_cues(text):
         if cue:
             cues.append(cue)
     if not cues:
-        # 容错：时间轴之间没有空行
+
         lines = raw.split("\n")
         current = None
         for ln in lines:
@@ -10979,7 +11047,7 @@ def _text_to_cues(text, language=""):
         para = para.strip()
         if not para:
             continue
-        # 中文按句号/问号/叹号/分号切，英文按句末切；长句继续按长度切
+
         pieces = re.split(r"(?<=[。！？!?；;])\s*|(?<=[.!?])\s+", para)
         for piece in pieces:
             piece = piece.strip()
@@ -11041,7 +11109,7 @@ def _ai_download_remote_media(url, tmpdir):
         raise _AiError("缺少媒体地址")
     direct = url
     if not url.lower().split("?", 1)[0].endswith(tuple(VIDEO_AUDIO_EXTS)):
-        # 先让 yt-dlp 处理常见站点；不支持的站点再用 vsp.parse 取直链
+
         try:
             outtmpl = os.path.join(tmpdir, "source.%(ext)s")
             opts = _ydl_opts(url, noplaylist=True, skip_download=False,
@@ -11465,7 +11533,7 @@ def clear_ai_cache(entry_key=""):
         except Exception:
             pass
         if not target_key:
-            # 清缓存时一并清掉分段断点，避免残留半成品下次被误续传
+
             try:
                 base = _internal_dir()
                 for name in os.listdir(base):
@@ -11837,7 +11905,7 @@ def _ai_translate_operation(payload, tmpdir=None):
                     elif isinstance(item, str):
                         batch_map[offset + pos] = item.strip()
             if not batch_map:
-                # 兼容模型逐行返回：只取非空行
+
                 raw_lines = [ln.strip() for ln in _strip_code_fence(reply).splitlines()
                              if ln.strip()]
                 for pos, ln in enumerate(raw_lines[:len(missing)]):
@@ -11984,7 +12052,7 @@ def _ai_timestamp_href(seconds, source_url=""):
                 path = parsed.path or "/"
                 query = parsed.query
                 sep = "&" if query else "?"
-                # 片段链接在多数浏览器 / 播放器里可直接跳转到指定秒数
+
                 return "%s://%s%s%s%st=%ds" % (
                     parsed.scheme, parsed.netloc, path,
                     ("?" + query) if query else "", sep, sec)
@@ -12086,7 +12154,7 @@ def _ai_write_summary_files(payload, result, title, source_url="", clickable=Non
     if "txt" in formats:
         content = _ai_summary_text(result, title, source_url=source_url)
         txt_payload = dict(payload)
-        # outputPath 指向 md 时 TXT 必须另选文件名，避免互相覆盖
+
         txt_payload.pop("outputPath", None)
         path, name = _ai_save_artifact(txt_payload, content, ".ai.summary.txt",
                                        default_stem=default_stem)
@@ -12131,7 +12199,7 @@ def export_ai_summary(payload):
     if clickable is None:
         clickable = True
     payload["clickableChapters"] = _truthy(clickable)
-    # 导出默认目标：下载目录或 outputDir；未显式要求时不要把 md 写到 outputPath 之外
+
     if not payload.get("outputDir") and not payload.get("outputPath") \
             and not payload.get("saveDir"):
         try:
@@ -12287,7 +12355,7 @@ def _ai_summarize_operation(payload, tmpdir):
     if not text_source:
         text_source = _ai_read_subtitle_payload(payload, tmpdir)
     if not text_source:
-        # 没给字幕时自动转写媒体（需要配置转写模型）
+
         _ai_check_cancel(request_id)
         trans_result = _ai_transcribe_core(payload, tmpdir)
         text_source = trans_result["srt"]
@@ -12604,7 +12672,7 @@ def _ai_summarize_operation(payload, tmpdir):
 def _ai_test_operation(payload):
     cfg = _ai_read_config_raw()
     _ai_ready_or_raise(cfg)
-    # 轻量校验：发一条最短对话，确认地址、Key、模型都可用
+
     reply = _ai_chat(cfg, [
         {"role": "system", "content": "只回复 OK"},
         {"role": "user", "content": "ping"},

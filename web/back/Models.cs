@@ -17,7 +17,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
-// ---------------- 请求模型 ----------------
+
 record ParseReq(string Url);
 
 record PlaylistItemDto(string Url, string Title, string Source, int Duration = 0, bool LiveReplay = false);
@@ -145,7 +145,7 @@ class DownloadReq
     public string? NameTemplate { get; set; }
     public int? Priority { get; set; }
     public int? SpeedLimitKbps { get; set; }
-    // 任意片段裁剪 / 按章节拆分（二者互斥）
+    
     public double? StartSec { get; set; }
     public double? EndSec { get; set; }
     public bool? SplitChapters { get; set; }
@@ -215,7 +215,7 @@ class SyncRunReq
     public string? Host { get; set; }
 }
 
-// ---------------- 历史与设置 ----------------
+
 class HistoryEntry
 {
     public string Url { get; set; } = "";

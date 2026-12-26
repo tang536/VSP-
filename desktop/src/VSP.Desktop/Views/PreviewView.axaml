@@ -7,7 +7,7 @@
              x:DataType="vm:PreviewViewModel"
              Background="{DynamicResource AppBackground}">
     <Grid RowDefinitions="Auto,*,Auto">
-        <!-- 头部：返回 + 标题 -->
+         
         <Border Grid.Row="0" Height="48" Padding="16,0" Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1"
                 IsVisible="{Binding ShowHeader}">
@@ -24,15 +24,15 @@
             </Grid>
         </Border>
 
-        <!-- 媒体区：纯黑底。VideoView 是原生子窗口，Avalonia 控件叠不上去，
-             所以视频控制条放在下面单独一行；音频没有原生窗口，控制条直接叠在画面底部。 -->
+         
+
         <Grid Grid.Row="1" x:Name="MediaRoot" Background="#000000" ClipToBounds="True"
               PointerMoved="OnMediaPointerMoved" PointerPressed="OnMediaPointerPressed"
               PointerWheelChanged="OnMediaPointerWheel" DoubleTapped="OnMediaDoubleTapped">
             <Image Source="{Binding ImageBitmap}" Stretch="Uniform" IsVisible="{Binding IsImage}" />
             <vlc:VideoView x:Name="VideoView" IsVisible="{Binding IsVideo}" />
 
-            <!-- 音频舞台：柔和光晕 + 封面 + 标题 -->
+             
             <Grid IsVisible="{Binding IsAudio}" Margin="0,0,0,54">
                 <Border Width="460" Height="460" CornerRadius="230" Opacity="0.16"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -65,7 +65,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 音频控制条：叠在画面底部，鼠标无操作 3 秒自动淡出，移动鼠标立即出现 -->
+             
             <Border x:Name="AudioBar" VerticalAlignment="Bottom" IsVisible="{Binding IsAudio}"
                     Opacity="{Binding ControlsOpacity}" IsHitTestVisible="{Binding AreControlsVisible}"
                     PointerMoved="OnAudioBarPointerMoved"
@@ -87,7 +87,7 @@
                 <views:PlayerControls Margin="24,40,24,14" />
             </Border>
 
-            <!-- 图片和音频的错误浮层（视频原生画面会盖住浮层，错误仍显示在控制条里） -->
+             
             <Border Background="#E6202733" CornerRadius="8" Padding="12,8"
                     HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
                     IsVisible="{Binding ShowMediaError}" MaxWidth="600">
@@ -95,7 +95,7 @@
             </Border>
         </Grid>
 
-        <!-- 视频控制条：固定在画面下方一行，原生视频窗口不会遮住它 -->
+         
         <Border Grid.Row="2" IsVisible="{Binding ShowVideoControls}"
                 Background="#141414" BorderBrush="#22FFFFFF" BorderThickness="0,1,0,0"
                 Padding="16,4,16,8">

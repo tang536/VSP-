@@ -6,14 +6,14 @@ namespace VSP.Core;
 public sealed record UpdateInfo(string Version, string DownloadUrl, string PageUrl, string Notes, long Size,
     IReadOnlyList<string>? Mirrors = null, string? Sha256 = null);
 
-/// <summary>
-/// Desktop-only update lookup. This deliberately never reads the App's apk/dist/latest.json:
-/// App and Desktop have independent version lines, and an APK URL must never be offered to a
-/// Windows installer. Only entries with an explicit .msi artifact are accepted.
-/// </summary>
+
+
+
+
+
 public sealed class UpdateService
 {
-    /// <summary>当前桌面版本，来自仓库根目录 version.json（嵌入资源）。</summary>
+    
     public static string Version { get; } = LoadVersion();
 
     private static string LoadVersion()
@@ -47,9 +47,9 @@ public sealed class UpdateService
 
     public async Task<(UpdateInfo? Update, bool Reached)> CheckAsync(CancellationToken ct = default)
     {
-        // 优先级：两边的 Release 资产 > GitHub raw 索引 > Gitee raw 索引。
-        // Gitee 的 raw 对大文件要登录（返回 403 large file require login for access），
-        // 所以只在没有别的位置可取包时才落到它。
+        
+        
+        
         var sources = new (string Url, int Rank)[]
         {
             (GiteeApi, 0),
@@ -58,7 +58,7 @@ public sealed class UpdateService
             (GithubIndex, 3),
         };
 
-        // 四个源并发拉取：串行的话断网时要一个接一个等超时，最坏两分钟。
+        
         var tasks = sources.Select(async s =>
         {
             try
@@ -84,9 +84,9 @@ public sealed class UpdateService
                              .Select(c => c.Info)
                              .FirstOrDefault();
 
-        // 不再过滤掉「不比我新」的版本：调用方要拿它显示更新说明，
-        // 否则检查更新只会留下状态栏一行字，用户看不到这次改了什么。
-        // Reached=false 表示四个源全都连不上（离线 / 被墙），调用方要跟"已是最新"区分开。
+        
+        
+        
         return (best, reached > 0);
     }
 
@@ -101,8 +101,8 @@ public sealed class UpdateService
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            // 自家 raw 索引必须带有效签名（防止索引被篡改后把下载指向恶意安装包）；
-            // Release API 响应没有签名字段，保持原有行为；若响应带签名则同样必须校验通过。
+            
+            
             var isRawIndex = source == DesktopIndex || source == GithubIndex;
             if (UpdateIndexSignature.HasSignature(root))
             {
@@ -113,7 +113,7 @@ public sealed class UpdateService
                 return null;
             }
 
-            // 桌面版索引必须写 platform=desktop/windows；带 apk 字段而没有 msi 字段的一律是 App 更新。
+            
             var platform = Str(root, "platform");
             if (!string.IsNullOrWhiteSpace(platform) && platform is not ("desktop" or "windows" or "win")) return null;
             var apk = Str(root, "apk");
@@ -122,13 +122,13 @@ public sealed class UpdateService
 
             var tag = root.TryGetProperty("tag_name", out var t) && t.ValueKind == JsonValueKind.String
                 ? t.GetString() ?? "" : Str(root, "version");
-            // 桌面版用 desktop-v1.0.0 这种带前缀的标签，和 App 的 v1.1.x 完全分开。
+            
             tag = tag.Trim();
             if (tag.StartsWith("desktop-", StringComparison.OrdinalIgnoreCase)) tag = tag["desktop-".Length..];
             tag = tag.TrimStart('v', 'V');
             if (string.IsNullOrWhiteSpace(tag)) return null;
 
-            // App 的 APK release 没有任何 .msi 资产，走不到下面，天然被排除。
+            
             string download = "";
             var mirrors = new List<string>();
             var sha = NormalizeSha(Str(root, "sha256"));
@@ -142,12 +142,12 @@ public sealed class UpdateService
                         !string.IsNullOrWhiteSpace(url) && !mirrors.Contains(url, StringComparer.OrdinalIgnoreCase))
                     {
                         mirrors.Add(url);
-                        // GitHub Release 资产带 digest=sha256:...，可用于下载后校验。
+                        
                         if (sha is null) sha = NormalizeSha(Str(a, "digest"));
                     }
                 }
             }
-            // 索引里可显式列出镜像（不同 CDN / 不同平台 Release），全部纳入候选。
+            
             if (root.TryGetProperty("mirrors", out var mir) && mir.ValueKind == JsonValueKind.Array)
                 foreach (var m in mir.EnumerateArray())
                     if (m.ValueKind == JsonValueKind.String)
@@ -162,17 +162,17 @@ public sealed class UpdateService
 
             if (!download.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                // 相对文件名按「索引所在的 dist 目录」补全，GitHub / Gitee 两个源都能直接下。
+                
                 var prefix = source == GithubIndex ? GithubDist : GiteeDist;
                 download = prefix + download.TrimStart('/');
                 mirrors = mirrors.Select(m => m.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                     ? m : prefix + m.TrimStart('/')).ToList();
             }
 
-            // 桌面版发布页与 App 发布页分开。
+            
             var page = Str(root, "page");
             if (string.IsNullOrWhiteSpace(page)) page = GithubPage;
-            // 自家索引写 notes；GitHub / Gitee 的 Release API 里更新说明放在 body。
+            
             var notes = Str(root, "notes");
             if (string.IsNullOrWhiteSpace(notes)) notes = Str(root, "body");
             return new UpdateInfo(tag, download, page, notes, (long)Num(root, "size"), mirrors, sha);
@@ -218,14 +218,14 @@ public sealed class UpdateService
         if (info.Mirrors is not null) foreach (var m in info.Mirrors) Add(m);
         if (name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
         {
-            // GitHub / Gitee 桌面版 Release 同名资产 + 两个 raw 目录，全部作为候选源。
+            
             Add(GithubRelease + "desktop-v" + ver + "/" + name);
             Add(GiteeRelease + "desktop-v" + ver + "/" + name);
             Add(GithubDist + name);
             Add(GiteeDist + name);
         }
 
-        // 下载前并发测速：各源取前 256KB 计算速率，按快到慢排序。
+        
         status?.Report("正在测速，自动选择最快的下载源…");
         using var probeClient = new HttpClient(new HttpClientHandler
         {
@@ -281,7 +281,7 @@ public sealed class UpdateService
         throw last ?? new Exception("下载失败");
     }
 
-    /// <summary>取一小段数据测算该源速度；不支持 Range 的源读够即断开，不会下载整包。</summary>
+    
     private static async Task<double> ProbeSpeedAsync(HttpClient client, string url, CancellationToken ct)
     {
         const int limit = 262144;

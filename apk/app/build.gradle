@@ -5,12 +5,12 @@ plugins {
     id 'com.chaquo.python'
 }
 
-// 版本号单一来源：仓库根目录 version.json
+
 def versions = new JsonSlurper().parse(rootProject.file('../version.json'))
 def appVersion = versions.android.version as String
 def appVersionCode = versions.android.versionCode as int
 
-// 正式签名配置：从 app/keystore.properties 读取，证书丢失将无法发布升级包
+
 def keystoreProps = new Properties()
 def keystorePropsFile = file('keystore.properties')
 if (keystorePropsFile.exists()) {
@@ -27,6 +27,7 @@ android {
         targetSdk 37
         versionCode appVersionCode
         versionName appVersion
+        resourceConfigurations += ["zh", "en"]
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -51,15 +52,16 @@ android {
     buildTypes {
         release {
             signingConfig signingConfigs.release
-            // Chaquopy 通过字符串加载 Python 模块，保持不混淆
-            minifyEnabled false
-            shrinkResources false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
     packagingOptions {
-        // 原生库压缩存储：APK 下载体积约小 9 MB，安装时再解压。
-        // 发布走 GitHub / Gitee 直链下载，用户感知的主要是下载体积。
+        resources {
+            excludes += ["META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.version", "META-INF/DEPENDENCIES"]
+        }
         jniLibs {
             useLegacyPackaging true
         }
@@ -69,14 +71,14 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.12"
-        // 允许本机通过环境变量指定构建用的 Python；未设置时保持 Chaquopy 自动探测
+        
         def vspPy = System.getenv("VSP_BUILD_PYTHON")
         if (vspPy) buildPython(vspPy)
         pip {
             install "yt-dlp"
         }
-        // 不预编译 .pyc：Chaquopy 默认把 yt-dlp 和标准库各打一份字节码，
-        // 实测多占约 4 MB APK；首次导入时现编译即可。
+        
+        
         pyc {
             pip = false
             stdlib = false
@@ -86,10 +88,10 @@ chaquopy {
 
 dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
-    // 网络视频预览改用 ExoPlayer：
-    // 系统 MediaPlayer 对 HLS 相对分片、FLV/MKV、DASH 分离音轨支持很差，
-    // 表现就是「下载正常、部分视频预览不了」。Media3 原生支持 HLS / DASH /
-    // Progressive 容器，并可用 MergingMediaSource 把画面流和音轨合在一起播。
+    
+    
+    
+    
     implementation 'androidx.media3:media3-exoplayer:1.6.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
     implementation 'androidx.media3:media3-exoplayer-dash:1.6.1'

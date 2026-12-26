@@ -4,9 +4,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / ".github" / "scripts"))
-import index_signature as sig  # noqa: E402
+import index_signature as sig
 
-# 固定测试私钥（仅用于仓库内测试向量，与发布密钥无关）
+
 TEST_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 index = {
     "platform": "desktop",

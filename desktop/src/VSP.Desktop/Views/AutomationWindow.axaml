@@ -8,7 +8,7 @@
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}">
     <Grid Margin="24,20" RowDefinitions="Auto,Auto,*,Auto">
-        <!-- 标题与立即检查 -->
+         
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0" Spacing="3">
                 <TextBlock Text="订阅与定时下载" Classes="h1" />
@@ -17,7 +17,7 @@
                     VerticalAlignment="Center" Content="立即检查" Click="CheckNow_Click" />
         </Grid>
 
-        <!-- 页签 -->
+         
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="0,14,0,10">
             <Button x:Name="TabSubs" Classes="tab" Content="订阅更新" Click="TabSubs_Click" />
             <Button x:Name="TabSchedules" Classes="tab" Content="定时下载" Click="TabSchedules_Click" />
@@ -25,7 +25,7 @@
                        Margin="10,0,0,0" />
         </StackPanel>
 
-        <!-- 订阅页 -->
+         
         <ScrollViewer x:Name="SubsPanel" Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="12">
                 <Border Classes="card" Padding="16">
@@ -149,7 +149,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 定时页 -->
+         
         <ScrollViewer x:Name="SchedulesPanel" Grid.Row="2" HorizontalScrollBarVisibility="Disabled"
                       IsVisible="False">
             <StackPanel Spacing="12">
@@ -251,7 +251,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 底部状态 -->
+         
         <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
             <TextBlock x:Name="ResultText" Grid.Column="0" Classes="sub" VerticalAlignment="Center"
                        TextWrapping="Wrap" Margin="0,0,12,0"

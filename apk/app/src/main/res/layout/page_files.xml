@@ -48,12 +48,25 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
-        <!-- 旧入口保留隐藏占位，所有操作收进右上角更多菜单 -->
+         
         <TextView
             android:id="@+id/files_manage"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/files_search_btn"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="54dp"
+            android:src="@drawable/ic_search"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="搜索文件" />
 
         <ImageButton
             android:id="@+id/files_more"
@@ -104,6 +117,52 @@
             android:textSize="13sp" />
     </LinearLayout>
 
+
+    <LinearLayout
+        android:id="@+id/files_search_bar"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginTop="2dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#f1f1ee"
+        android:tag="input"
+        android:visibility="gone"
+        android:paddingStart="6dp"
+        android:paddingEnd="4dp">
+
+        <EditText
+            android:id="@+id/files_search_input"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:hint="搜索当前目录文件名"
+            android:inputType="text"
+            android:singleLine="true"
+            android:importantForAutofill="no"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:textColor="#1c1c1a"
+            android:tag="input"
+            android:textSize="13sp"
+            android:background="@null" />
+
+        <TextView
+            android:id="@+id/files_search_clear"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="取消"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="12sp"
+            android:clickable="true"
+            android:focusable="true" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -177,16 +236,54 @@
             android:paddingBottom="12dp"
             android:clipToPadding="false"
             android:scrollbars="none" />
-        <TextView
-            android:id="@+id/files_empty"
+        <LinearLayout
+            android:id="@+id/files_empty_box"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
-            android:text="还没有下载文件"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="13sp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/files_empty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="还没有下载文件"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/files_empty_parse"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginTop="14dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="去解析"
+                android:textColor="#ffffff"
+                android:tag="accent_bg"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/files_empty_folder"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="新建文件夹"
+                android:tag="soft_btn"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <ProgressBar
+            android:id="@+id/files_loading"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:indeterminate="true"
             android:visibility="gone" />
     </FrameLayout>
 

@@ -36,37 +36,37 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * 新版本下载服务。
+ 
+           
 
- * DownloadManager 的通知由系统绘制，只能显示百分比，既不能显示下载速度，
- * 也无法把「已下载 / 总大小」写进通知栏。这里自己做流式下载 + 前台服务通知，
- * 每 400ms 刷新一次：进度条 + 「已下载 / 总大小」+「速度」，并可点通知里的
- * 「取消下载」立刻中断。
+                                              
+                                           
+                                              
+              
 
- * 下载状态会写进 {@link UpdateStore}，.part 文件也保留：
- * - 切网 / 息屏 / 退到后台时连接断了，网络恢复后自动带 Range 续传；
- * - 进程被回收后 START_STICKY 重新拉起服务，继续下载；
- * - 关闭更新弹窗后再点更新，接回原来的下载而不是从 0 开始。
- */
+                                           
+                                           
+                                     
+                                  
+ 
 public class UpdateService extends Service {
 
     public static final String ACTION_START = "com.vsp.app.UPDATE_START";
     public static final String ACTION_RESUME = "com.vsp.app.UPDATE_RESUME";
     public static final String ACTION_CANCEL = "com.vsp.app.UPDATE_CANCEL";
     public static final String EXTRA_URL = "url";
-    /** 多个下载源（换行拼接），下载前并发测速选最快、失败自动切换 */
+                                    
     public static final String EXTRA_URLS = "urls";
     public static final String EXTRA_VERSION = "version";
     public static final String EXTRA_SIZE = "size";
     public static final String EXTRA_SHA256 = "sha256";
-    /** 安装包 SHA-256 不匹配时的统一提示 */
+                            
     public static final String SHA_MISMATCH_MSG = "安装包校验失败，可能下载被篡改或损坏，请重试";
 
-    /** 跳转最多跟这么多层：Gitee 的 releases/download 要跳两次才到 CDN */
+                                                     
     private static final int MAX_HOPS = 8;
 
-    /** 下载用的 UA：Gitee 的 CDN / GitHub 的 release-assets 对自造 UA 不太友好 */
+                                                                
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/122.0.0.0 Mobile Safari/537.36 VSPParse";
@@ -76,12 +76,12 @@ public class UpdateService extends Service {
 
     private static final int CONNECT_TIMEOUT = 20000;
     private static final int READ_TIMEOUT = 25000;
-    /** 网络正常但服务器一直失败时最多重试这么多次；断网等待不计数 */
+                                    
     private static final int MAX_RETRIES = 20;
 
-    // 供界面读取的实时状态（进程内单例，弹窗与通知共用同一份）
+    
     public static volatile boolean running = false;
-    public static volatile String state = UpdateStore.STATE_IDLE; // idle / downloading / done / failed
+    public static volatile String state = UpdateStore.STATE_IDLE; 
     public static volatile int percent = 0;
     public static volatile long downloaded = 0L;
     public static volatile long totalSize = 0L;
@@ -91,15 +91,15 @@ public class UpdateService extends Service {
     public static volatile String errorText = "";
 
     private static final AtomicBoolean cancelFlag = new AtomicBoolean(false);
-    /** 每次真正开始新一轮下载 / 取消时递增；旧线程看到序号变了就安静退出，避免抢写同一个 .part */
+                                                       
     private static final AtomicLong downloadGeneration = new AtomicLong(0L);
     private final Object downloadLock = new Object();
     private volatile Thread activeDownloadThread;
     private volatile long activeGeneration = -1L;
     private volatile HttpURLConnection conn;
-    /** 检查更新时报文里给出的安装包大小，CDN 不给 Content-Length 时用它兜底 */
+                                                   
     private static volatile long expectedSize = 0L;
-    /** 预期 SHA-256（小写 64 位 hex）；为空表示旧状态/来源未提供，跳过校验 */
+                                                 
     private static volatile String expectedSha256 = "";
 
     private volatile boolean destroyed = false;
@@ -112,7 +112,7 @@ public class UpdateService extends Service {
     private final Object conditionLock = new Object();
     private volatile String waitingNotify = "";
 
-    // ------------------------------------------------------------ 静态入口
+    
 
     public static void start(Context ctx, String url, String ver, long size) {
         start(ctx, url, ver, size, "");
@@ -124,12 +124,12 @@ public class UpdateService extends Service {
         start(ctx, one, ver, size, sha256);
     }
 
-    /** 多源下载入口：urls 里第一个作为主地址，其余作为测速/失败切换的候选镜像。 */
+                                              
     public static void start(Context ctx, java.util.List<String> urls, String ver, long size) {
         start(ctx, urls, ver, size, "");
     }
 
-    /** 带可选 SHA-256 的多源下载入口（sha256 为空时沿用已持久化的值，仍为空则跳过校验）。 */
+                                                        
     public static void start(Context ctx, java.util.List<String> urls, String ver, long size, String sha256) {
         if (ctx == null) return;
         cancelFlag.set(false);
@@ -151,7 +151,7 @@ public class UpdateService extends Service {
         boolean same = !UpdateStore.STATE_IDLE.equals(oldState)
                 && url != null && url.equals(oldUrl)
                 && ver != null && ver.equals(oldVer);
-        // 同一份下载正在跑时重复点「下载并安装」不再开新线程；其余情况都开启新序号
+        
         if (!(same && running)) downloadGeneration.incrementAndGet();
         if (!same) {
             UpdateStore.begin(ctx, url, sources, ver, size, sha);
@@ -194,7 +194,7 @@ public class UpdateService extends Service {
         }
     }
 
-    /** 断网 / 进程重启 / 关闭弹窗后继续上一次的下载。没有可续传的 .part 时返回 false。 */
+                                                        
     public static boolean resume(Context ctx) {
         if (ctx == null || !UpdateStore.hasResumable(ctx)) return false;
         if (running) return true;
@@ -236,7 +236,7 @@ public class UpdateService extends Service {
         }
     }
 
-    /** 进程被杀后由界面/服务重启时，把持久化状态搬回内存 */
+                                
     static void restoreFromStore(Context ctx) {
         state = UpdateStore.state(ctx);
         version = UpdateStore.version(ctx);
@@ -252,7 +252,7 @@ public class UpdateService extends Service {
                 ? (int) Math.min(100L, Math.max(0L, downloaded) * 100L / totalSize) : 0;
     }
 
-    /** stopForeground(boolean) 已弃用：API 33+ 用显式标志，低版本走旧接口。 */
+                                                         
     @SuppressWarnings("deprecation")
     private void stopFg(boolean removeNotification) {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -277,7 +277,7 @@ public class UpdateService extends Service {
         version = "";
     }
 
-    // ------------------------------------------------------------ 生命周期
+    
 
     @Override
     public void onCreate() {
@@ -314,7 +314,7 @@ public class UpdateService extends Service {
         String sha = normalizeSha(intent == null ? null : intent.getStringExtra(EXTRA_SHA256));
 
         if (url != null && !url.isEmpty()) {
-            // 显式 start：只在地址/版本变了时重置状态，重复点「下载」不会清空 .part
+            
             String oldUrl = UpdateStore.url(this);
             String oldVer = UpdateStore.version(this);
             String oldState = UpdateStore.state(this);
@@ -338,11 +338,11 @@ public class UpdateService extends Service {
             running = true;
             errorText = "";
         } else {
-            // START_STICKY / ACTION_RESUME：没有 extras，按持久化状态续传
+            
             cancelFlag.set(false);
             restoreFromStore(this);
             if (!UpdateStore.hasResumable(this)) {
-                // 用 startForegroundService 启动后必须调过 startForeground 才能停
+                
                 startForegroundCompat(buildNotification(percent,
                         sizeLine(downloaded, totalSize), "下载已结束", null, false));
                 cancelNotification();
@@ -355,12 +355,12 @@ public class UpdateService extends Service {
             errorText = "";
             url = UpdateStore.url(this);
             ver = UpdateStore.version(this);
-            // 续传时用持久化的完整源列表，保证测速/切换仍然可用；旧数据则只有单 url
+            
             sources = UpdateStore.urls(this);
             expectedSize = totalSize;
         }
-        // 点“继续下载”后必须清掉暂停前的 idle 计时；否则看门狗按上一次 idle
-        // 恢复后立刻判死。
+        
+        
         lastDataAt = System.currentTimeMillis();
 
         String initialLine = DownloadPolicy.isAllowed(this)
@@ -372,7 +372,7 @@ public class UpdateService extends Service {
         long gen = downloadGeneration.get();
         Thread alive = activeDownloadThread;
         if (alive != null && alive.isAlive() && activeGeneration == gen) {
-            // 同一轮下载已经在跑，只刷新通知
+            
             notifyProgress(buildNotification(percent,
                     sizeLine(downloaded, totalSize), "正在下载…", null, false));
         } else {
@@ -408,11 +408,11 @@ public class UpdateService extends Service {
         super.onDestroy();
     }
 
-    /**
-     * Android 15+ dataSync 前台服务达到系统时长上限时回调。
-     * 保留 .part 与持久化的下载状态，关闭连接后退出前台服务；用户再次点「继续下载」
-     * 会从断点续传，而不是把任务标记为失败或删除已下载分片。
-     */
+     
+                                            
+                                                 
+                                  
+     
     @Override
     public void onTimeout(int startId, int fgsType) {
         handleForegroundTimeout();
@@ -438,9 +438,9 @@ public class UpdateService extends Service {
         stopSelf();
     }
 
-    // ------------------------------------------------------------ 下载
+    
 
-    /** 单个源的重试次数上限；多源时每个源少试几次，尽快切到更快的镜像 */
+                                      
     private static final int PER_SOURCE_RETRIES = 3;
 
     private void download(java.util.List<String> sources, String ver, long gen) {
@@ -449,8 +449,8 @@ public class UpdateService extends Service {
         acquireWakeLock();
         lastDataAt = System.currentTimeMillis();
         try {
-            // 上一次其实已经下完、只差改名：先按预期 SHA-256 校验，通过才直接完成；
-            // 不匹配（被篡改 / 损坏 / 旧包）就删掉目标与残留 .part，重新下载。
+            
+            
             if (out.isFile()) {
                 boolean reusable = out.length() > 200L * 1024L
                         && (expectedSize <= 0
@@ -463,7 +463,7 @@ public class UpdateService extends Service {
                 deleteQuietly(part);
             }
 
-            // 用户开启了「仅 Wi-Fi / 仅充电 / 低电量暂停」时，先等条件满足再联网
+            
             waitForConditions(gen);
             if (cancelFlag.get() || destroyed || gen != downloadGeneration.get()) {
                 throw new InterruptedException("cancel");
@@ -471,7 +471,7 @@ public class UpdateService extends Service {
 
             long have = part.isFile() ? part.length() : 0L;
             if (totalSize > 0 && have > totalSize) {
-                // .part 比目标还大，肯定是坏的
+                
                 deleteQuietly(part);
                 have = 0L;
             }
@@ -479,8 +479,8 @@ public class UpdateService extends Service {
             if (totalSize <= 0) totalSize = expectedSize;
             if (totalSize > 0) percent = (int) Math.min(100L, have * 100L / totalSize);
 
-            // 下载前并发测速，按快到慢排序；测速失败的排最后，但依然保留尝试。
-            // 两个源是同一个 APK 的不同镜像，字节完全一致，切换后共用 .part 断点续传是安全的。
+            
+            
             java.util.List<String> ranked = rankSourcesBySpeed(sources, gen);
             if (gen != downloadGeneration.get() || cancelFlag.get() || destroyed) return;
 
@@ -495,7 +495,7 @@ public class UpdateService extends Service {
                 final String url = ranked.get(si);
                 final boolean isLast = (si == ranked.size() - 1);
                 if (si > 0) {
-                    // 换源后重新读 .part 长度（上一源可能刚下了一截）
+                    
                     long p = part.isFile() ? part.length() : 0L;
                     downloaded = p;
                     if (totalSize > 0) percent = (int) Math.min(100L, p * 100L / totalSize);
@@ -537,7 +537,7 @@ public class UpdateService extends Service {
                             fail(fe.getMessage());
                             return;
                         }
-                        // 该源链接失效/报错，立即切下一个镜像
+                        
                         speedText = friendly(url) + " 不可用，切换其它源…";
                         notifyProgress(buildNotification(percent,
                                 sizeLine(downloaded, totalSize), speedText, null, false));
@@ -555,10 +555,10 @@ public class UpdateService extends Service {
                         }
                         UpdateStore.progress(this, downloaded, totalSize);
 
-                        // 条件受限（如 Wi-Fi 断开）时继续等待，不记为失败
+                        
                         waitForConditions(gen);
 
-                        // 断网：不急着失败，前台服务一直等到网络恢复；此时切源也无用
+                        
                         if (isNetworkAvailable()) {
                             failures = 0;
                             speedText = "等待网络恢复…";
@@ -568,7 +568,7 @@ public class UpdateService extends Service {
                             continue;
                         }
 
-                        // 这一轮其实又往前下了一截，说明网络只是抖，重新计数
+                        
                         if (nowLength > lastFailureSize + 256L * 1024L) failures = 0;
                         lastFailureSize = nowLength;
                         failures++;
@@ -579,7 +579,7 @@ public class UpdateService extends Service {
                                 fail(msg);
                                 return;
                             }
-                            // 当前源反复失败，切下一个镜像
+                            
                             speedText = friendly(url) + " 连接不稳定，切换其它源…";
                             notifyProgress(buildNotification(percent,
                                     sizeLine(downloaded, totalSize), speedText, null, false));
@@ -602,15 +602,15 @@ public class UpdateService extends Service {
             }
             if (gen != downloadGeneration.get()) return;
             if (cancelFlag.get()) throw new InterruptedException("cancel");
-            // 所有源都没完成（正常路径里每个源都会 return 或 fail，这里只是兜底）
+            
             fail("所有下载源都不可用");
         } catch (InterruptedException ie) {
             closeQuietly();
             if (gen == downloadGeneration.get() && cancelFlag.get()) {
-                // 用户主动取消：删除 .part，状态归零
+                
                 cancelDownloadState(part);
             }
-            // destroyed（系统回收）时保留 .part 与 downloading 状态，等 START_STICKY 续传
+            
         } catch (Exception e) {
             closeQuietly();
             if (gen == downloadGeneration.get() && !destroyed) fail(shortMsg(e));
@@ -620,7 +620,7 @@ public class UpdateService extends Service {
         }
     }
 
-    /** 并发对每个源取开头一小段算速率，按快到慢返回；测速失败(-1)的排在最后。 */
+                                            
     private java.util.List<String> rankSourcesBySpeed(java.util.List<String> sources, long gen) {
         java.util.List<String> result = new java.util.ArrayList<>();
         if (sources == null || sources.isEmpty()) return result;
@@ -641,7 +641,7 @@ public class UpdateService extends Service {
             threads[i] = new Thread(() -> speeds[idx] = probeSpeed(u, gen), "vsp-probe-" + i);
             threads[i].start();
         }
-        // 最多等 12 秒，避免某个源慢速拖住整个下载
+        
         long deadline = System.currentTimeMillis() + 12000L;
         for (Thread t : threads) {
             long remain = deadline - System.currentTimeMillis();
@@ -666,7 +666,7 @@ public class UpdateService extends Service {
         order.sort((a, b) -> {
             long sa = speeds[a] >= 0 ? speeds[a] : -1L;
             long sb = speeds[b] >= 0 ? speeds[b] : -1L;
-            if (sa == sb) return a - b; // 同速保持原始顺序（首选地址在前）
+            if (sa == sb) return a - b; 
             return sa > sb ? -1 : 1;
         });
         for (int idx : order) result.add(sources.get(idx));
@@ -679,7 +679,7 @@ public class UpdateService extends Service {
         return result;
     }
 
-    /** 对一个源取开头 256KB 测速率，返回字节/秒；失败或数据太少返回 -1。 */
+                                             
     private long probeSpeed(String url, long gen) {
         final int limit = 262144;
         HttpURLConnection c = null;
@@ -739,7 +739,7 @@ public class UpdateService extends Service {
         return "备用源";
     }
 
-    /** 把换行拼接的地址还原成列表 */
+                    
     private static java.util.List<String> splitUrls(String raw) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (raw == null || raw.isEmpty()) return out;
@@ -749,10 +749,10 @@ public class UpdateService extends Service {
         return out;
     }
 
-    /**
-     * 尝试一轮下载。返回 true 表示已经完成并改名成功；
-     * 抛出的普通异常代表可续传的网络错误，FatalDownloadException 表示重试也没用。
-     */
+     
+                                  
+                                                        
+     
     private void downloadOnce(String url, File out, File part, long gen) throws Exception {
         if (!DownloadPolicy.isAllowed(this)) throw new WaitConditionException();
         long have = part.isFile() ? part.length() : 0L;
@@ -763,9 +763,9 @@ public class UpdateService extends Service {
             return;
         }
 
-        // Gitee：releases/download → attach_files/…/download → foruda.gitee.com 的 CDN，
-        // 两跳才拿得到 200；GitHub：releases/download → release-assets.githubusercontent.com，
-        // 也要一跳。
+        
+        
+        
         String cur = url;
         int code;
         conn = open(cur, have);
@@ -788,7 +788,7 @@ public class UpdateService extends Service {
         }
 
         if (code == 416) {
-            // Range 超出：服务器认为已经下完了，或者 .part 是坏的
+            
             long total = parseContentRangeTotal(conn.getHeaderField("Content-Range"));
             conn.disconnect();
             if (total > 0) totalSize = total;
@@ -811,8 +811,8 @@ public class UpdateService extends Service {
             throw new Exception("服务器返回 " + code);
         }
 
-        // 跳到 CDN 后拿到的可能是「链接已过期」的网页，按 HTML 直接判失败，
-        // 免得把一个几百 KB 的错误页当安装包存下来
+        
+        
         String ctype = conn.getContentType();
         if (ctype != null && ctype.toLowerCase(Locale.ROOT).contains("text/html")) {
             conn.disconnect();
@@ -826,7 +826,7 @@ public class UpdateService extends Service {
             start = parseContentRangeStart(cr);
             total = parseContentRangeTotal(cr);
             if (start >= 0 && start != have) {
-                // 服务器给的起点和本地 .part 对不上，只能从头来
+                
                 conn.disconnect();
                 deleteQuietly(part);
                 downloaded = 0L;
@@ -834,7 +834,7 @@ public class UpdateService extends Service {
                 throw new Exception("断点位置不一致，重新下载");
             }
         } else if (have > 0) {
-            // 服务器忽略了 Range，只能从头下载
+            
             deleteQuietly(part);
             have = 0L;
             downloaded = 0L;
@@ -844,13 +844,13 @@ public class UpdateService extends Service {
         long len = conn.getContentLengthLong();
         if (total <= 0) {
             if (code == 206) {
-                // Content-Length 是剩余字节数，加上本地已有部分才是总大小
+                
                 if (len > 0) total = have + len;
             } else if (len > 0) {
                 total = len;
             }
         }
-        // CDN 偶尔用 chunked 不给长度，退回检查更新时拿到的大小，进度条才有百分比
+        
         if (total <= 0 && expectedSize > 0) total = expectedSize;
         if (total > 0) totalSize = total;
         if (totalSize > 0) percent = (int) Math.min(100L, have * 100L / totalSize);
@@ -918,8 +918,8 @@ public class UpdateService extends Service {
         if (gen != downloadGeneration.get() || destroyed) {
             throw new InterruptedException("cancel");
         }
-        // 用户要求“完整数据”：连接提前结束（包括“CDN 恰好允许这一次却少几%”）也失败重试，
-        // 不能用 tolerant 留下不可识别的截断文件。
+        
+        
         if (totalSize > 0 && finalLen < totalSize) {
             UpdateStore.progress(this, finalLen, totalSize);
             throw new IOException("连接提前结束（" + human(finalLen) + " / " + human(totalSize) + "）");
@@ -948,8 +948,8 @@ public class UpdateService extends Service {
             len = out.length();
         }
 
-        // 下载完成后、标记 done / 通知安装之前校验 SHA-256。
-        // 不匹配：删除坏包与 .part，进入 failed 状态并通知，绝不提供安装入口。
+        
+        
         if (!expectedSha256.isEmpty()) {
             String actual = sha256File(out);
             if (!expectedSha256.equals(actual)) {
@@ -1018,7 +1018,7 @@ public class UpdateService extends Service {
         c.setInstanceFollowRedirects(false);
         c.setRequestProperty("User-Agent", UA);
         c.setRequestProperty("Accept", "*/*");
-        // 每跳都要 identity：跳到 CDN 那一步若被 gzip，Content-Length 与实际字节数不符
+        
         c.setRequestProperty("Accept-Encoding", "identity");
         if (resumeFrom > 0) c.setRequestProperty("Range", "bytes=" + resumeFrom + "-");
         return c;
@@ -1035,7 +1035,7 @@ public class UpdateService extends Service {
         return Math.max(64L * 1024L, Math.max(0L, size) / 50L);
     }
 
-    /** 小写 64 位十六进制 SHA-256；非法/空返回空串（表示不校验，兼容旧状态）。 */
+                                                 
     private static String normalizeSha(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
@@ -1049,7 +1049,7 @@ public class UpdateService extends Service {
         return s;
     }
 
-    /** 安装前再校验一次已下载文件的 SHA-256（配置了索引 sha256 时）；没有 sha 返回 true 兼容旧状态。 */
+                                                                   
     public static boolean verifyFileSha256(Context ctx, File file) {
         String expected = normalizeSha(UpdateStore.sha256(ctx));
         if (expected.isEmpty()) return true;
@@ -1065,7 +1065,7 @@ public class UpdateService extends Service {
         return expectedSha256.equals(actual);
     }
 
-    /** 流式计算文件 SHA-256（128KB 缓冲）；失败返回空串。 */
+                                       
     private static String sha256File(File file) {
         if (file == null || !file.isFile()) return "";
         InputStream in = null;
@@ -1093,7 +1093,7 @@ public class UpdateService extends Service {
         }
     }
 
-    /** 条件不满足时挂在 conditionLock 上等待；网络 / 电源广播会唤醒，最长 1.5s 自检一次防漏事件。 */
+                                                                
     private void waitForConditions(long gen) throws InterruptedException {
         while (!cancelFlag.get() && !destroyed && gen == downloadGeneration.get()) {
             if (DownloadPolicy.isAllowed(this)) {
@@ -1183,7 +1183,7 @@ public class UpdateService extends Service {
         return String.format(Locale.US, i == 0 ? "%.0f %s" : "%.1f %s", v, u[i]);
     }
 
-    // ------------------------------------------------------------ 网络 / 唤醒锁
+    
 
     private boolean isNetworkAvailable() {
         try {
@@ -1211,7 +1211,7 @@ public class UpdateService extends Service {
                         networkLock.notifyAll();
                     }
                     wakeConditionWaiters();
-                    // 切网后旧 socket 可能一直不返回数据，主动断开让循环带 Range 重连
+                    
                     if (System.currentTimeMillis() - lastDataAt > 6000L) closeQuietly();
                 }
 
@@ -1288,7 +1288,7 @@ public class UpdateService extends Service {
         networkCallback = null;
     }
 
-    /** 断网时一直等，网络恢复自动继续；取消下载会立刻返回 */
+                                
     private void waitForNetwork() {
         synchronized (networkLock) {
             while (!cancelFlag.get() && !destroyed && isNetworkAvailable()) {
@@ -1336,7 +1336,7 @@ public class UpdateService extends Service {
         wakeLock = null;
     }
 
-    // ------------------------------------------------------------ 通知
+    
 
     private void startForegroundCompat(Notification n) {
         try {
@@ -1346,7 +1346,7 @@ public class UpdateService extends Service {
                 startForeground(NOTI_ID, n);
             }
         } catch (Throwable t) {
-            // 个别 ROM 不认 dataSync 类型，退化成普通前台服务
+            
             try {
                 startForeground(NOTI_ID, n);
             } catch (Throwable ignored) {
@@ -1441,14 +1441,14 @@ public class UpdateService extends Service {
         return null;
     }
 
-    /** 重试也没用的错误（地址失效 / 4xx / 跳转异常），直接停在失败状态 */
+                                           
     private static class FatalDownloadException extends Exception {
         FatalDownloadException(String msg) {
             super(msg);
         }
     }
 
-    /** 下载条件（Wi-Fi / 充电 / 电量）暂时不满足：不失败，等条件恢复后续传 */
+                                              
     private static class WaitConditionException extends Exception {
         WaitConditionException() {
             super("wait-condition");

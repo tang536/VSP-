@@ -78,7 +78,7 @@ def prepare() -> None:
     with zipfile.ZipFile(archive) as zip_file:
         zip_file.extractall(RUNTIME)
 
-    # Embeddable CPython ignores site-packages unless import site is enabled.
+
     pth_files = list(RUNTIME.glob("python*._pth"))
     if len(pth_files) != 1:
         raise RuntimeError(f"expected one ._pth file, found {pth_files}")

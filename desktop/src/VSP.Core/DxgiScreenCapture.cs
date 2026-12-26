@@ -13,13 +13,13 @@ namespace VSP.Core;
 internal sealed record ScreenOutputInfo(
     int Index, string Name, int Width, int Height, int Left, int Top, bool Primary);
 
-/// <summary>
-/// 基于 DXGI Desktop Duplication 的屏幕采集。
-///
-/// 原来的 GDI CopyFromScreen 在部分机器上一次要 30~80ms，只够 12~20fps；
-/// DXGI 直接从 GPU 取帧，复制到 staging 纹理后读回内存通常只要 1~4ms，
-/// 剩下的时间留给缩放和 JPEG 编码，可以稳定跑满 60fps。
-/// </summary>
+
+
+
+
+
+
+
 [SupportedOSPlatform("windows")]
 internal sealed class DxgiScreenCapture : IDisposable
 {
@@ -45,7 +45,7 @@ internal sealed class DxgiScreenCapture : IDisposable
 
     public bool IsAvailable => !_failed && _duplication is not null;
 
-    /// <summary>当前输出分辨率；分辨率变化时采集方法会刷新它并让上层重建缓冲。</summary>
+    
     public bool GetScreenSize(out int width, out int height)
     {
         width = _screenW;
@@ -53,7 +53,7 @@ internal sealed class DxgiScreenCapture : IDisposable
         return width > 0 && height > 0;
     }
 
-    /// <summary>创建失败（显卡/驱动不支持）时返回 null，调用方退回 GDI 截屏。</summary>
+    
     public static DxgiScreenCapture? TryCreate(int outputIndex = 0)
     {
         var capture = new DxgiScreenCapture();
@@ -69,7 +69,7 @@ internal sealed class DxgiScreenCapture : IDisposable
         }
     }
 
-    /// <summary>枚举所有可复制的显示器，供主控端切换。</summary>
+    
     public static IReadOnlyList<ScreenOutputInfo> EnumerateOutputs()
     {
         var list = new List<ScreenOutputInfo>();
@@ -107,7 +107,7 @@ internal sealed class DxgiScreenCapture : IDisposable
         IDXGIAdapter1? chosenAdapter = null;
         IDXGIOutput? chosenOutput = null;
 
-        // 先数一遍输出数量，再把请求的序号映射到“适配器 + 输出”上。
+        
         var total = 0;
         for (uint a = 0; ; a++)
         {
@@ -177,10 +177,10 @@ internal sealed class DxgiScreenCapture : IDisposable
         _jpegBuffer = new MemoryStream(256 * 1024);
     }
 
-    /// <summary>
-    /// 采集一帧到调用方提供的 Bitmap，不编码。供多线程 JPEG 流水线使用：
-    /// 采集线程只负责 DXGI 取帧和内存拷贝，编码在线程池里并行完成。
-    /// </summary>
+    
+    
+    
+    
     public bool TryCaptureInto(Bitmap target, Graphics graphics, int maxFps)
     {
         lock (_gate)
@@ -212,7 +212,7 @@ internal sealed class DxgiScreenCapture : IDisposable
                     if (w <= 0 || h <= 0) return false;
                     if (w != target.Width || h != target.Height)
                     {
-                        // 分辨率变了：先刷新尺寸，让上层重建 FrameBuffer 后再回来。
+                        
                         _screenW = w;
                         _screenH = h;
                         _full?.Dispose();
@@ -244,7 +244,7 @@ internal sealed class DxgiScreenCapture : IDisposable
                     try
                     {
                         CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, target);
-                        // 鼠标指针只画一次；缩放由编码线程按目标宽度处理。
+                        
                         DrawCursor(graphics, 1.0);
                         return true;
                     }
@@ -270,10 +270,10 @@ internal sealed class DxgiScreenCapture : IDisposable
         }
     }
 
-    /// <summary>
-    /// 等待并抓取一帧。没有新画面时返回 null（不重复编码静止画面）。
-    /// 返回的字节是 JPEG，可直接推给主控端。jpegQuality 由主控端画质档位决定。
-    /// </summary>
+    
+    
+    
+    
     public byte[]? TryCaptureJpeg(int maxWidth, int maxFps, long jpegQuality)
     {
         lock (_gate)
@@ -296,8 +296,8 @@ internal sealed class DxgiScreenCapture : IDisposable
                     }
                     acquired = true;
 
-                    // 高刷屏（120/144/165Hz）上按目标帧率节流：保持 60fps 以上，
-                    // 又不会每 6ms 编码一次把 CPU 占满。低刷新率屏幕则每帧都编码。
+                    
+                    
                     var now = Stopwatch.GetTimestamp();
                     if (!AllowCapture(now, maxFps)) continue;
 
@@ -332,8 +332,8 @@ internal sealed class DxgiScreenCapture : IDisposable
                     var mapped = _context.Map(_staging!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
                     try
                     {
-                        // 映射内存通常是写合并/不可缓存，GDI+ 直接缩放会慢 5ms 以上；
-                        // 先整屏拷进普通 Bitmap，再从缓存内存缩放编码，整体更快。
+                        
+                        
                         CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, _full!);
                         var jpeg = EncodeJpeg(_full!, maxWidth);
                         return jpeg;
@@ -390,11 +390,11 @@ internal sealed class DxgiScreenCapture : IDisposable
         }
     }
 
-    /// <summary>
-    /// 按目标帧率决定这帧是否采集。关键点是使用“下一帧截止时间”而不是“距上一帧是否够久”：
-    /// 165Hz 屏跑 120fps 时，165/120 不是整数，按上一帧时间判断会稳定跳过一半的帧，
-    /// 实际只剩 82.5fps；按截止时间累积则会在 1 帧/2 帧之间交替，平均回到 120fps。
-    /// </summary>
+    
+    
+    
+    
+    
     private bool AllowCapture(long now, int maxFps)
     {
         maxFps = Math.Clamp(maxFps, 1, 240);
@@ -406,7 +406,7 @@ internal sealed class DxgiScreenCapture : IDisposable
         if (now < _nextFrameStamp) return false;
         var interval = (long)(Stopwatch.Frequency / (double)maxFps);
         _nextFrameStamp += interval;
-        // 静止画面恢复时截止时间已经落后很多，重新对齐到现在，避免补帧式突发。
+        
         if (_nextFrameStamp <= now) _nextFrameStamp = now + interval;
         return true;
     }
@@ -435,8 +435,8 @@ internal sealed class DxgiScreenCapture : IDisposable
             _scaled?.Dispose();
             _scaled = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
             _scaledGraphics = Graphics.FromImage(_scaled);
-            // 远控画面文字很多，最近邻会把笔画切碎；双线性缩放多花 1~2ms，
-            // 但 1920 宽下能明显保住小字和细线，是清晰度提升的关键。
+            
+            
             _scaledGraphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
             _scaledGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             _scaledGraphics.CompositingMode = CompositingMode.SourceCopy;
@@ -451,7 +451,7 @@ internal sealed class DxgiScreenCapture : IDisposable
         return _jpegBuffer.ToArray();
     }
 
-    /// <summary>DXGI 桌面复制不包含鼠标指针，这里按真实光标位置补画到缩放后的画面上。</summary>
+    
     private void DrawCursor(Graphics g, double scale)
     {
         try
@@ -460,7 +460,7 @@ internal sealed class DxgiScreenCapture : IDisposable
             if (!GetCursorInfo(ref ci) || (ci.flags & CURSOR_SHOWING) == 0) return;
             if (ci.hCursor == IntPtr.Zero) return;
 
-            // GetSystemMetrics 与 DXGI 输出尺寸在 DPI 感知进程里一致；不一致时按比例校正。
+            
             var sysW = GetSystemMetrics(0);
             var sysH = GetSystemMetrics(1);
             var cx = (ci.ptScreenPos.X - _outputLeft) * (sysW > 0 ? (double)_screenW / sysW : 1);

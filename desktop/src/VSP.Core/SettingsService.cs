@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace VSP.Core;
 
-/// <summary>一条解析历史。标题等信息在解析成功后补全，旧版本只有 URL。</summary>
+
 public sealed class HistoryEntry
 {
     public string Url { get; set; } = "";
@@ -13,7 +13,7 @@ public sealed class HistoryEntry
     public bool Favorite { get; set; }
 }
 
-/// <summary>Small JSON settings file, kept next to the other VSP data (%APPDATA%\VSP解析).</summary>
+
 public sealed class SettingsService
 {
     private sealed class SettingsDto
@@ -49,7 +49,7 @@ public sealed class SettingsService
         public bool ClipboardWatch { get; set; }
         public bool GlobalHotkey { get; set; } = true;
         public bool AutoSubtitles { get; set; } = true;
-        // 跨设备同步：只持久化本机开关与安全设置变更时间/哈希，不把本机路径等放进同步快照。
+        
         public bool SyncEnabled { get; set; } = true;
         public long SettingsUpdatedAt { get; set; }
         public string SettingsHash { get; set; } = "";
@@ -69,7 +69,7 @@ public sealed class SettingsService
         _data = Load();
         if (string.IsNullOrWhiteSpace(_data.DownloadDir))
             _data.DownloadDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "VSP解析");
-        // 旧版本 settings.json 里的明文代理（可能带账号密码）启动时迁移成 DPAPI 密文。
+        
         if (!string.IsNullOrWhiteSpace(_data.ProxyUrl) && !SecretProtector.IsProtected(_data.ProxyUrl))
         {
             var encrypted = SecretProtector.Protect(_data.ProxyUrl);
@@ -258,7 +258,7 @@ public sealed class SettingsService
         }
     }
 
-    /// <summary>解析/下载代理，例如 http://127.0.0.1:7890；空字符串表示直连。</summary>
+    
     public string ProxyUrl
     {
         get { lock (_gate) return SecretProtector.Unprotect(_data.ProxyUrl ?? ""); }
@@ -273,14 +273,14 @@ public sealed class SettingsService
         }
     }
 
-    /// <summary>Netscape 格式 cookies.txt 路径；用于需要登录的站点。</summary>
+    
     public string CookieFile
     {
         get { lock (_gate) return _data.CookieFile ?? ""; }
         set { lock (_gate) { _data.CookieFile = (value ?? "").Trim(); SaveLocked(); } }
     }
 
-    /// <summary>文件页排序：0 时间（新→旧）、1 名称、2 大小（大→小）。</summary>
+    
     public int LocalSort
     {
         get { lock (_gate) return Math.Clamp(_data.LocalSort, 0, 2); }
@@ -338,28 +338,28 @@ public sealed class SettingsService
         set { lock (_gate) { _data.AppIconCustomPath = value; SaveLocked(); } }
     }
 
-    /// <summary>开机自启：写 HKCU Run；托盘菜单可直接切换。</summary>
+    
     public bool LaunchAtStartup
     {
         get { lock (_gate) return _data.LaunchAtStartup; }
         set { lock (_gate) { _data.LaunchAtStartup = value; SaveLocked(); } }
     }
 
-    /// <summary>复制链接后自动填进解析框（只在真正像 URL 时触发）。</summary>
+    
     public bool ClipboardWatch
     {
         get { lock (_gate) return _data.ClipboardWatch; }
         set { lock (_gate) { _data.ClipboardWatch = value; SaveLocked(); } }
     }
 
-    /// <summary>全局热键 Ctrl+Alt+V：从托盘唤起主窗并定位到链接输入框。</summary>
+    
     public bool GlobalHotkey
     {
         get { lock (_gate) return _data.GlobalHotkey; }
         set { lock (_gate) { _data.GlobalHotkey = value; SaveLocked(); } }
     }
 
-    /// <summary>入队视频下载时自动保存站点首选字幕（与视频同名，播放时自动加载）。</summary>
+    
     public bool AutoSubtitles
     {
         get { lock (_gate) return _data.AutoSubtitles; }
@@ -375,17 +375,17 @@ public sealed class SettingsService
         }
     }
 
-    // ---------------- 跨设备同步 ----------------
+    
 
-    /// <summary>播放进度存储；由 AppServices 注入，参与同步快照。</summary>
+    
     public PlaybackStore? Playback { get; set; }
 
-    /// <summary>自动化定义导出 / 合并 / 应用桥（由 AppServices 注入 vsp_cli）。</summary>
+    
     public Func<string>? AutomationDefsExport { get; set; }
     public Func<string, string, string>? AutomationDefsMerge { get; set; }
     public Func<string, string>? AutomationDefsApply { get; set; }
 
-    /// <summary>本机是否参与局域网同步（只保存在本机，不进同步快照）。</summary>
+    
     public bool SyncEnabled
     {
         get { lock (_gate) return _data.SyncEnabled; }
@@ -407,7 +407,7 @@ public sealed class SettingsService
         get { lock (_gate) return _data.Recent.ToList(); }
     }
 
-    /// <summary>完整解析历史（最多 300 条，收藏项不会被自动淘汰）。</summary>
+    
     public IReadOnlyList<HistoryEntry> History
     {
         get { lock (_gate) return _data.History.ToList(); }
@@ -426,7 +426,7 @@ public sealed class SettingsService
             _data.Recent.Insert(0, url);
             if (_data.Recent.Count > 12) _data.Recent.RemoveRange(12, _data.Recent.Count - 12);
 
-            // 重新解析同一链接时只刷新时间和补全信息，保留用户手动收藏的状态。
+            
             var previous = _data.History.FirstOrDefault(h =>
                 string.Equals(h.Url, url, StringComparison.OrdinalIgnoreCase));
             var favorite = previous?.Favorite == true;
@@ -447,7 +447,7 @@ public sealed class SettingsService
 
     public void ClearRecent() { lock (_gate) { _data.Recent.Clear(); SaveLocked(); } }
 
-    /// <summary>清空历史（含收藏），同时清掉首页的最近解析。</summary>
+    
     public void ClearHistory()
     {
         lock (_gate)
@@ -492,7 +492,7 @@ public sealed class SettingsService
         }
     }
 
-    /// <summary>导出给局域网对端的安全快照（不含路径 / 代理 / Cookie / 图标 / 互传开关）。</summary>
+    
     public SyncSnapshot CreateSyncSnapshot()
     {
         lock (_gate)
@@ -582,13 +582,13 @@ public sealed class SettingsService
         }
     }
 
-    /// <summary>服务端合并：把对端快照与本地合并并落盘，返回合并后的快照。</summary>
+    
     public SyncSnapshot? MergeSyncSnapshot(SyncSnapshot? remote)
     {
         lock (_gate) return MergeSnapshotLocked(remote, true);
     }
 
-    /// <summary>客户端应用对端返回的合并结果：不重新改时间戳，直接采用合并后的状态。</summary>
+    
     public void ApplyMergedSyncSnapshot(SyncSnapshot merged)
     {
         lock (_gate)
@@ -600,14 +600,14 @@ public sealed class SettingsService
         }
     }
 
-    /// <summary>配置导出：与同步快照同格式，不含路径 / 代理 / Cookie 等本机敏感项。</summary>
+    
     public string ExportConfigJson()
     {
         var snapshot = CreateSyncSnapshot();
         return JsonSerializer.Serialize(snapshot, SyncRules.JsonOptions);
     }
 
-    /// <summary>配置导入：解析快照并与本地合并（不覆盖较新本机设置，保留本地自动化 id / 运行态）。</summary>
+    
     public SyncSnapshot ImportConfigJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) throw new ArgumentException("配置文件为空");
@@ -698,7 +698,7 @@ public sealed class SettingsService
 
     private string SafeHashLocked() => SyncRules.HashSettings(SafeSettingsLocked());
 
-    /// <summary>只有安全设置真的变化时才推进同步时间戳；应用远端设置时直接写字段、不调用此方法。</summary>
+    
     private void TouchSettingsLocked(string previousHash)
     {
         var hash = SafeHashLocked();
@@ -711,15 +711,15 @@ public sealed class SettingsService
     private void TrimHistory()
     {
         const int max = 300;
-        // 从最旧的开始淘汰，收藏项不受自动清理影响。
+        
         for (var i = _data.History.Count - 1; i >= 0 && _data.History.Count > max; i--)
             if (!_data.History[i].Favorite) _data.History.RemoveAt(i);
-        // 极端情况下（全部是收藏）仍设一个硬上限，避免设置文件无限增长。
+        
         if (_data.History.Count > 500)
             _data.History.RemoveRange(500, _data.History.Count - 500);
     }
 
-    /// <summary>旧版本只保存了最近 12 条 URL，升级后补成一条完整历史。</summary>
+    
     private void MigrateHistory()
     {
         lock (_gate)

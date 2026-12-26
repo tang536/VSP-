@@ -7,7 +7,7 @@ import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.View;
 
-/** 圆形确定进度环：全屏 MP4 转换页使用，颜色跟随应用主题。 */
+                                 
 public class Mp4ProgressRingView extends View {
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -16,13 +16,13 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 轻量字幕解析器。
- *
- * 播放器层不绑定 Media3 的 SubtitleConfiguration，而是把字幕解析成时间轴，
- * 由界面每 500ms 取一次当前文本叠在画面上。这样本地 VideoView 和网络 ExoPlayer
- * 都能显示字幕，也不用为了换字幕重建播放器。
- */
+ 
+           
+  
+                                                      
+                                                       
+                        
+ 
 public final class SubtitleUtil {
 
     public static final class Cue {
@@ -44,7 +44,7 @@ public final class SubtitleUtil {
     private SubtitleUtil() {
     }
 
-    /** 同名视频旁的字幕：视频.mp4 + 视频.srt / 视频.zh.srt。 */
+                                            
     public static String findSidecar(String mediaPath) {
         if (mediaPath == null || mediaPath.isEmpty()) return "";
         try {
@@ -55,7 +55,7 @@ public final class SubtitleUtil {
             int dot = name.lastIndexOf('.');
             String base = dot > 0 ? name.substring(0, dot) : name;
 
-            // 先找完全同名的，再接受「视频.zh.srt」这类语言后缀。
+            
             File[] files = dir.listFiles();
             if (files == null) return "";
             for (String ext : SUBTITLE_EXTS) {
@@ -76,10 +76,10 @@ public final class SubtitleUtil {
         return "";
     }
 
-    /**
-     * 按语言偏好选择同目录外挂字幕：同名无后缀优先，其次按 .zh / .en / .ja 等语言标记优先。
-     * preferLang 为空时保持旧行为（遇到第一个候选即返回）。
-     */
+     
+                                                          
+                                       
+     
     public static String findSidecar(String mediaPath, String preferLang) {
         if (mediaPath == null || mediaPath.isEmpty()) return "";
         try {
@@ -180,7 +180,7 @@ public final class SubtitleUtil {
         }
     }
 
-    /** 当前时间点应显示的字幕；空字符串表示这个时刻没有字幕。 */
+                                  
     public static String textAt(List<Cue> cues, long positionMs) {
         if (cues == null || cues.isEmpty()) return "";
         StringBuilder sb = null;
@@ -197,7 +197,7 @@ public final class SubtitleUtil {
     private static List<Cue> parse(byte[] data, String fileName) {
         if (data == null || data.length == 0) return Collections.emptyList();
         String text = new String(data, StandardCharsets.UTF_8);
-        // 国内字幕常见 GBK/GB18030：UTF-8 解出替换字符时再试一次。
+        
         if (text.indexOf('\uFFFD') >= 0) {
             try {
                 text = new String(data, Charset.forName("GB18030"));

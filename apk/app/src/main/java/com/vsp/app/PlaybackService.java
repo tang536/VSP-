@@ -20,13 +20,13 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
-/**
- * 后台音频 / 视频播放前台服务：锁屏与通知栏媒体控制、音频焦点、耳机 / 蓝牙按键。
- *
- * 播放器仍由 MainActivity 持有（ExoPlayer / MediaPlayer / VideoView）；本服务只作为
- * 系统媒体入口与焦点协调者，通过 {@link Controller} 把系统级按钮回到主线程执行。
- * 这样不引入 Media3 Session 依赖，也避免把播放状态复制两份导致不同步。
- */
+ 
+                                             
+  
+                                                                    
+                                                    
+                                             
+ 
 public class PlaybackService extends Service {
 
     public interface Controller {
@@ -73,7 +73,7 @@ public class PlaybackService extends Service {
 
     private static volatile PlaybackService instance;
     private static volatile Controller controller;
-    /** 是否有界面请求过媒体通知；用于在服务尚未 onCreate 时也能可靠收尾 */
+                                            
     private static volatile boolean requested;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -114,7 +114,7 @@ public class PlaybackService extends Service {
         if (controller == c) controller = null;
     }
 
-    /** 更新播放状态并确保前台服务存在；真正停止播放时请改用 {@link #stopPlayback}。 */
+                                                        
     public static void update(Context context, String title, String sub, boolean playing,
                               boolean canPrev, boolean canNext, long posMs, long durMs, float speed) {
         if (context == null) return;
@@ -141,11 +141,11 @@ public class PlaybackService extends Service {
                 app.startService(i);
             }
         } catch (Throwable ignored) {
-            // 系统限制后台启动前台服务时播放本身仍继续，只是通知栏不出现。
+            
         }
     }
 
-    /** 仅刷新进度 / 锁屏进度条，不重建通知，避免高频轮询造成通知闪烁。 */
+                                        
     public static void updateProgress(long posMs, long durMs) {
         final PlaybackService s = instance;
         if (s == null) return;
@@ -156,7 +156,7 @@ public class PlaybackService extends Service {
         });
     }
 
-    /** 停止播放：延迟 450ms 真正退出前台，让连续切歌复用同一个服务与通知。 */
+                                            
     public static void stopPlayback(Context context) {
         final boolean wasRequested = requested;
         requested = false;
@@ -174,8 +174,8 @@ public class PlaybackService extends Service {
             });
             return;
         }
-        // 服务可能刚被 startForegroundService 拉起、onCreate 还没跑完：
-        // 用一次显式 ACTION_STOP 把排队中的更新收尾，避免留下幽灵通知。
+        
+        
         if (wasRequested && context != null) {
             try {
                 Intent i = new Intent(context.getApplicationContext(), PlaybackService.class);
@@ -186,7 +186,7 @@ public class PlaybackService extends Service {
         }
     }
 
-    /** 睡眠定时到点：由 SleepTimerReceiver 在进程内调用；能拿到界面控制器就交给它处理。 */
+                                                         
     public static void handleSleepAlarm(Context context) {
         Controller c = controller;
         if (c != null) {
@@ -669,7 +669,7 @@ public class PlaybackService extends Service {
             foreground = true;
             return true;
         } catch (Throwable t) {
-            // 个别 ROM 未识别 mediaPlayback 类型时退回普通前台服务。
+            
             try {
                 startForeground(NOTI_ID, n);
                 foreground = true;

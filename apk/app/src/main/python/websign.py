@@ -52,12 +52,12 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from urllib.parse import quote
 
-#: String #39 of the VM's table. Per project; this one is douyin_web.
+
 SALT = "A96D855A08C0A9707F8BEF0D9A527E4E"
 
-#: Where the SDK looks for the visitor id, in this order, first non-empty wins.
-#: A Douyin mint yields ``UIFID_TEMP``; the others are the same value under the
-#: spellings the SDK also accepts.
+
+
+
 UIFID_COOKIE_NAMES: tuple[str, ...] = (
     "uifid",
     "uifid_temp",
@@ -67,7 +67,7 @@ UIFID_COOKIE_NAMES: tuple[str, ...] = (
     "UIFIDTEMP",
 )
 
-#: The cookie that IS `verifyFp` and `fp`, verbatim.
+
 VERIFY_FP_COOKIE = "s_v_web_id"
 
 SIGNATURE_PARAM = "x-secsdk-web-signature"
@@ -75,9 +75,9 @@ UIFID_PARAM = "uifid"
 TIMESTAMP_PARAM = "timestamp"
 VERIFY_FP_PARAMS: tuple[str, ...] = ("verifyFp", "fp")
 
-#: Sent alongside the query parameters. The platform accepts the request without
-#: them, but its own pages send them, and looking like its own pages is the
-#: point of the whole exercise.
+
+
+
 EXPIRE_HEADER = "x-secsdk-web-expire"
 
 

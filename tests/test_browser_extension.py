@@ -20,7 +20,7 @@ class BrowserExtensionSecurityTests(unittest.TestCase):
         m = self.manifest
         self.assertEqual(m.get("manifest_version"), 3)
         self.assertTrue({"contextMenus", "storage", "tabs"} <= set(m.get("permissions", [])))
-        # 不应申请读取全部站点或任意远程主机
+
         self.assertNotIn("<all_urls>", m.get("host_permissions", []))
         self.assertNotIn("http://*/*", m.get("host_permissions", []))
         self.assertNotIn("https://*/*", m.get("host_permissions", []))
@@ -32,7 +32,7 @@ class BrowserExtensionSecurityTests(unittest.TestCase):
     def test_token_never_stored_in_sync_storage(self):
         self.assertIn("chrome.storage.local", self.background)
         self.assertIn("chrome.storage.local", self.options_js)
-        # token 只能单独写 local，不能混在 sync.set 对象里
+
         for match in re.finditer(r"chrome\.storage\.sync\.set\s*\(\s*\{([^}]*)\}", self.options_js):
             self.assertNotIn("token", match.group(1))
         self.assertIn("chrome.storage.local.set({ token })", self.options_js)
@@ -42,7 +42,7 @@ class BrowserExtensionSecurityTests(unittest.TestCase):
         self.assertIn('target += "#token="', self.background)
         self.assertNotIn("?token=", self.background)
         self.assertNotIn("token=", self.background.split("#token=")[0])
-        # 桌面前端走 vsp:// 协议，不应夹带 token
+
         desktop_branch = self.background.split('settings.mode === "desktop"')[1].split("return;")[0]
         self.assertNotIn("token", desktop_branch)
 

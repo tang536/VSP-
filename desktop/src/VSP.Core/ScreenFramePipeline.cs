@@ -5,18 +5,18 @@ using System.Drawing.Imaging;
 
 namespace VSP.Core;
 
-/// <summary>主控端当前请求的画质/帧率，采集线程每帧读取一次，切换档位无需重连。</summary>
+
 internal readonly record struct ScreenStreamProfile(int MaxWidth, long JpegQuality, int TargetFps);
 
-/// <summary>
-/// 1080p 120fps 的采集/编码流水线。
-///
-/// 原实现把 DXGI 采集、缩放和 JPEG 编码串在同一个循环里，单帧编码约 11ms，
-/// 帧率会被锁在 80~90fps。这里改成：
-///   DXGI 采集线程 -> 3 个独立 JPEG 编码线程 -> 只发布最新序号
-/// 每个编码线程有自己的 Bitmap/Graphics/EncoderParameters，避免 GDI+ 的对象争用。
-/// 画面不缩放时直接编码原始帧，跳过 DrawImage 的整帧拷贝。
-/// </summary>
+
+
+
+
+
+
+
+
+
 internal sealed class ScreenFramePipeline : IDisposable
 {
     private readonly DxgiScreenCapture _capture;
@@ -50,8 +50,8 @@ internal sealed class ScreenFramePipeline : IDisposable
         _width = width;
         _height = height;
 
-        // 采集线程手里最多一帧，工作队列再放 N 帧；缓冲数比编码线程多一个，
-        // 这样 120fps 时采集线程不会因为等编码器而丢帧。
+        
+        
         _free = new BlockingCollection<FrameBuffer>(
             new ConcurrentQueue<FrameBuffer>(), _workerCount + 1);
         _work = new BlockingCollection<FrameBuffer>(
@@ -112,7 +112,7 @@ internal sealed class ScreenFramePipeline : IDisposable
             if (!captured)
             {
                 _free.TryAdd(buffer);
-                // 屏幕分辨率变化时采集器会返回 false；让上层重建缓冲和会话。
+                
                 if (!_capture.GetScreenSize(out var w, out var h) || w != _width || h != _height)
                     return;
                 continue;
@@ -123,7 +123,7 @@ internal sealed class ScreenFramePipeline : IDisposable
             buffer.SetQuality(profile.JpegQuality);
             try { _onCaptured?.Invoke(); } catch { }
 
-            // 队列满时丢掉最旧的一帧，永远保留最新画面；宁可掉帧也不堆积延迟。
+            
             if (!_work.TryAdd(buffer))
             {
                 if (_work.TryTake(out var stale)) _free.TryAdd(stale);
@@ -169,7 +169,7 @@ internal sealed class ScreenFramePipeline : IDisposable
         catch { }
     }
 
-    /// <summary>每个编码线程独占一套 GDI+ 对象，避免 Bitmap/Graphics 跨线程争用。</summary>
+    
     private sealed class FrameBuffer : IDisposable
     {
         public readonly Bitmap Full;

@@ -32,7 +32,7 @@ partial class WebStore
         public bool SubtitleBg { get; set; } = true;
         public int SubtitleBottomPct { get; set; } = 46;
         public int QueueMode { get; set; } = 0;
-        // 下载完成后处理（仅本机生效，归档目录属于本机路径，不参与跨设备同步）。
+        
         public string PostArchiveDir { get; set; } = "";
         public bool PostConvertAudio { get; set; }
         public bool PostExtractCover { get; set; }
@@ -42,14 +42,14 @@ partial class WebStore
         public List<SyncProgressItem> Progress { get; set; } = new();
         public string Theme { get; set; } = "dark";
         public string AccentTheme { get; set; } = "amber";
-        // 本机同步开关与安全设置变更时间/哈希（都不属于同步快照里的本机私有项）。
+        
         public bool SyncEnabled { get; set; } = true;
         public long SettingsUpdatedAt { get; set; }
         public string SettingsHash { get; set; } = "";
         public string ProxyUrl { get; set; } = "";
         public List<SubscriptionEntry> Subscriptions { get; set; } = new();
         public List<ScheduledDownloadEntry> ScheduledDownloads { get; set; } = new();
-        // 通知 / RSS / API 令牌等本机自动化配置，不参与跨设备同步。
+        
         public string NotifyKind { get; set; } = "off";
         public string NotifyUrl { get; set; } = "";
         public bool FeedEnabled { get; set; }
@@ -346,7 +346,7 @@ partial class WebStore
         }
     }
 
-    /// <summary>传给 vsp.py postprocess_media 的选项对象（键名与 Python 引擎一致）。</summary>
+    
     public Dictionary<string, object?> BuildPostprocessOptions()
     {
         lock (_gate)
@@ -393,7 +393,7 @@ partial class WebStore
         }
     }
 
-    /// <summary>本机是否参与跨设备同步（只存本机，不进入同步快照）。</summary>
+    
     public bool SyncEnabled
     {
         get { lock (_gate) return _data.SyncEnabled; }
@@ -510,7 +510,7 @@ partial class WebStore
         }
     }
 
-    // ---------------- 跨设备同步 ----------------
+    
 
     private SyncSettings SafeSettingsLocked() => SyncRules.NormalizeSettings(new SyncSettings
     {
@@ -529,7 +529,7 @@ partial class WebStore
 
     private string SafeHashLocked() => SyncRules.HashSettings(SafeSettingsLocked());
 
-    /// <summary>安全设置真的发生变化时才推进同步时间戳；应用同步结果时直接写字段。</summary>
+    
     private void TouchSettingsLocked(string previousHash)
     {
         var hash = SafeHashLocked();
@@ -560,7 +560,7 @@ partial class WebStore
         };
     }
 
-    /// <summary>Web 端订阅 / 定时以 WebStore 为准，规则暂无本机编辑入口，只随同步透传。</summary>
+    
     private void AttachAutomationDefinitionsLocked(SyncSnapshot snapshot)
     {
         snapshot.Subscriptions = SyncRules.MergeSubscriptions(
@@ -724,13 +724,13 @@ partial class WebStore
         return merged;
     }
 
-    /// <summary>对端通过 /sync 推送快照时（或本机主动同步前）合并并落盘；未开启返回 null。</summary>
+    
     public SyncSnapshot? MergeSyncSnapshot(SyncSnapshot? remote)
     {
         lock (_gate) return MergeSnapshotLocked(remote, true);
     }
 
-    /// <summary>应用对端返回的合并结果：不推进设置时间戳，直接采用合并后的状态。</summary>
+    
     public void ApplyMergedSyncSnapshot(SyncSnapshot? snapshot)
     {
         if (snapshot is null) return;
@@ -772,14 +772,14 @@ partial class WebStore
             ? SafeHashLocked() : merged.SettingsHash;
     }
 
-    /// <summary>配置导出：与同步快照同格式，只含安全设置 / 历史 / 进度 / 自动化定义，不含 Cookie / 代理 / 令牌 / 本机路径。</summary>
+    
     public string ExportConfigJson()
     {
         var snapshot = CreateSyncSnapshot();
         return JsonSerializer.Serialize(snapshot, SyncRules.JsonOptions);
     }
 
-    /// <summary>配置导入：解析快照并与本地合并（不覆盖较新本机设置，保留本地自动化 id / 运行态）。</summary>
+    
     public SyncSnapshot ImportConfigJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) throw new ArgumentException("配置文件为空");

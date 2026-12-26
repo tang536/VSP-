@@ -10,16 +10,16 @@ using NAudio.Wave.SampleProviders;
 
 namespace VSP.Core;
 
-/// <summary>
-/// 桌面端系统声音采集：WASAPI loopback（默认扬声器）→ 48kHz 立体声 →
-/// 20ms Opus 帧。主控端只拿到 Opus 包，不传输未压缩 PCM，局域网带宽约 96kbps。
-/// </summary>
+
+
+
+
 internal sealed class AudioOpusCapture : IDisposable
 {
     public const int SampleRate = 48000;
     public const int Channels = 2;
-    public const int FrameSamples = 960; // 20ms
-    private const int MaxQueuedFrames = 10; // 200ms，网络抖动超过这个就直接丢最旧的
+    public const int FrameSamples = 960; 
+    private const int MaxQueuedFrames = 10; 
 
     private readonly object _queueLock = new();
     private readonly Queue<byte[]> _frames = new();
@@ -37,7 +37,7 @@ internal sealed class AudioOpusCapture : IDisposable
 
     public string? Error => _error;
 
-    /// <summary>开始采集并编码；没有可用输出设备或编码器时返回 false 且不抛异常。</summary>
+    
     public bool Start()
     {
         lock (_captureLock)
@@ -65,7 +65,7 @@ internal sealed class AudioOpusCapture : IDisposable
                 };
                 _capture.RecordingStopped += (_, e) =>
                 {
-                    // 设备被拔掉/切换时不要让上层永远等不到数据
+                    
                     if (e.Exception is not null) _error ??= e.Exception.Message;
                     _running = false;
                     lock (_queueLock) Monitor.PulseAll(_queueLock);
@@ -147,8 +147,8 @@ internal sealed class AudioOpusCapture : IDisposable
                     continue;
                 }
 
-                // 不足一帧时补静音：WASAPI 在没有声音播放时可能整段不回调，
-                // 主控端仍需要稳定的 20ms 节拍来维持 jitter buffer。
+                
+                
                 if (pending < floats.Length)
                     Array.Clear(floats, pending, floats.Length - pending);
                 pending = 0;
@@ -183,7 +183,7 @@ internal sealed class AudioOpusCapture : IDisposable
         }
         catch
         {
-            // 采集/编码异常只结束音频，不影响视频远控
+            
         }
         finally
         {
@@ -192,10 +192,10 @@ internal sealed class AudioOpusCapture : IDisposable
         }
     }
 
-    /// <summary>
-    /// 取下一个 Opus 包；等待最多 timeoutMs。返回 null 表示超时或采集已停止。
-    /// 连接断开时调用方用 CancellationToken 结束等待。
-    /// </summary>
+    
+    
+    
+    
     public byte[]? ReadFrame(int timeoutMs, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);

@@ -15,7 +15,7 @@
         android:paddingTop="4dp"
         android:paddingBottom="16dp">
 
-        <!-- 解析入口 -->
+         
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -81,7 +81,7 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- 剪贴板里发现链接时提示，点一下填入输入框 -->
+         
         <TextView
             android:id="@+id/clipboard_hint"
             android:layout_width="match_parent"
@@ -98,7 +98,7 @@
             android:layout_marginTop="8dp"
             android:visibility="gone" />
 
-        <!-- 批量解析进度：解析按钮同时变成「取消」 -->
+         
         <TextView
             android:id="@+id/parse_batch_status"
             android:layout_width="match_parent"
@@ -122,13 +122,13 @@
             android:tag="error"
             android:layout_marginTop="10dp" />
 
-        <!-- 播放器：位于解析入口下方、解析结果上方，仅在预览时展开 -->
+         
         <FrameLayout
             android:id="@+id/player_slot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
 
-        <!-- 解析结果：左侧封面预览 + 右侧标题 / 作者 -->
+         
         <LinearLayout
             android:id="@+id/result_meta"
             android:layout_width="match_parent"
@@ -177,7 +177,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 推荐格式 + 分类切换 -->
+         
         <LinearLayout
             android:id="@+id/format_header"
             android:layout_width="match_parent"
@@ -243,7 +243,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 只在当前分类没有格式时显示 -->
+         
         <TextView
             android:id="@+id/format_hint"
             android:layout_width="match_parent"
@@ -265,7 +265,7 @@
             android:layout_marginTop="6dp"
             android:scrollbars="none" />
 
-        <!-- 图集专用：一次保存所有图片，不用逐张点下载 -->
+         
         <TextView
             android:id="@+id/save_all_images"
             android:layout_width="match_parent"
@@ -291,7 +291,7 @@
             android:paddingBottom="6dp"
             android:visibility="gone" />
 
-        <!-- 次要操作收进一个入口：有内容时才显示 -->
+         
         <TextView
             android:id="@+id/action_more"
             android:layout_width="wrap_content"

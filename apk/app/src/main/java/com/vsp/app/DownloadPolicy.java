@@ -13,10 +13,10 @@ import android.os.Build;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 下载网络 / 电量条件：仅在用户于「下载与解析设置」里开启对应开关时生效。
- * 默认全部关闭，不改变原有下载行为。读取失败时温和放行，避免因 ROM 差异把下载永久卡死。
- */
+ 
+                                        
+                                                
+ 
 final class DownloadPolicy {
     private static final String PREF = "vsp_prefs";
     static final String KEY_WIFI_ONLY = "download_wifi_only";
@@ -57,7 +57,7 @@ final class DownloadPolicy {
         return blockedReason(ctx) == null;
     }
 
-    /** 返回当前被哪条条件挡住（简短名称）；全部满足或未开启任何开关时返回 null。 */
+                                              
     static String blockedReason(Context ctx) {
         if (ctx == null) return null;
         boolean wifi = wifiOnly(ctx);
@@ -73,7 +73,7 @@ final class DownloadPolicy {
         return null;
     }
 
-    /** 通知栏 / 弹窗里的等待提示，如「等待 Wi-Fi / 充电后继续…」 */
+                                          
     static String waitMessage(Context ctx) {
         if (ctx == null) return "等待网络条件满足后继续…";
         boolean wifi = wifiOnly(ctx) && !isOnUnmeteredWifi(ctx);
@@ -94,7 +94,7 @@ final class DownloadPolicy {
         return sb.toString();
     }
 
-    /** 是否连着 Wi-Fi / 以太网；系统服务不可用或查询异常时返回 true（不拦截）。 */
+                                                  
     @SuppressWarnings("deprecation")
     static boolean isOnUnmeteredWifi(Context ctx) {
         if (ctx == null) return true;
@@ -150,11 +150,11 @@ final class DownloadPolicy {
                 return battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
             }
         }
-        // 无法判断时不拦截
+        
         return true;
     }
 
-    /** 0-100；无法读取时返回 100（视为电量充足，不拦截）。 */
+                                     
     static int batteryLevel(Context ctx) {
         if (ctx == null) return 100;
         try {

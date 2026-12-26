@@ -3,10 +3,10 @@ using System.Text;
 
 namespace VSP.Core;
 
-/// <summary>
-/// 本机敏感配置加密：Windows 上走 DPAPI（CurrentUser 范围，重装系统/换用户无法解密），
-/// 密文统一带 <c>dpapi:</c> 前缀。非 Windows 或加密失败时原样返回明文，绝不丢配置。
-/// </summary>
+
+
+
+
 public static class SecretProtector
 {
     private const string Prefix = "dpapi:";

@@ -8,10 +8,10 @@ import android.graphics.Typeface;
 import android.util.AttributeSet;
 import android.view.View;
 
-/**
- * 格式行里的小圆环进度：外圈显示百分比圆弧，中间直接写 0~100%。
- * 仅用于 38dp 的下载按钮，文字用 9sp，保证三位数也能放下。
- */
+ 
+                                     
+                                    
+ 
 public final class DownloadProgressView extends View {
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -58,7 +58,7 @@ public final class DownloadProgressView extends View {
         return progress;
     }
 
-    /** 暂停态：圆弧仍显示进度，中间换成播放三角，点一下继续。 */
+                                  
     public void setPaused(boolean value) {
         if (paused == value) return;
         paused = value;
@@ -82,7 +82,7 @@ public final class DownloadProgressView extends View {
         if (progress > 0) {
             canvas.drawArc(oval, -90f, 360f * progress / 100f, false, arcPaint);
         }
-        // 居中的文字基线要按字体度量校正，否则会偏下。
+        
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) / 2f;
         canvas.drawText(paused ? "▶" : progress + "%", cx, baseline, textPaint);

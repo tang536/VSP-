@@ -4,13 +4,13 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.widget.FrameLayout;
 
-/**
- * 16:9 远控画面容器。
- *
- * <p>竖屏内嵌远控时，画面区域不再铺满整页再上下留黑，而是像目标检测工作台的
- * 摄像头区域一样保持 16:9：宽度跟随设备页，高度按 9/16 计算并居中。
- * 这样画面本身没有黑边，红色 X 也可以彻底拿掉。</p>
- */
+ 
+               
+  
+                                         
+                                         
+                               
+ 
 public class SixteenNineFrameLayout extends FrameLayout {
 
     public SixteenNineFrameLayout(Context context) {

@@ -31,7 +31,7 @@ public sealed class FormatItemViewModel : IDisposable
     public bool HasAudioCodec => !string.IsNullOrWhiteSpace(AudioCodec);
     public string Bitrate => Format.Bitrate > 0 ? $"{Format.Bitrate / 1000}k" : "";
     public bool HasBitrate => !string.IsNullOrWhiteSpace(Bitrate);
-    /// <summary>推荐卡片上的单行规格：容器 · 视频编码 · 音频编码。</summary>
+    
     public string Summary => string.Join(" · ", new[] { Container, VideoCodec, AudioCodec }
         .Where(x => !string.IsNullOrWhiteSpace(x)));
     public string Size => string.IsNullOrWhiteSpace(Format.Size) || Format.Size == "-" ? "" : Format.Size;
@@ -147,7 +147,7 @@ public sealed class TaskItemViewModel : IDisposable
         MoveDownCommand = new RelayCommand(() => owner.MoveTask(task, +1));
     }
 
-    /// <summary>队列位置会随其他任务开始/结束变化，由主视图统一刷新。</summary>
+    
     public void RefreshQueueState()
     {
         foreach (var name in new[] { nameof(IsQueued), nameof(QueuePosition), nameof(QueuePositionText),
@@ -316,7 +316,7 @@ public sealed class MainViewModel : BindableBase
     private bool _splitChapters;
 
     public ObservableCollection<FormatItemViewModel> CurrentFormats { get; } = [];
-    /// <summary>当前分类里除推荐项之外的格式，只有展开时才显示。</summary>
+    
     public ObservableCollection<FormatItemViewModel> OtherFormats { get; } = [];
     public ObservableCollection<TaskItemViewModel> TaskItems { get; } = [];
     public ObservableCollection<LocalItemViewModel> LocalItems { get; } = [];
@@ -333,7 +333,7 @@ public sealed class MainViewModel : BindableBase
     public bool HasStatus => !string.IsNullOrEmpty(Status);
     public bool IsErrorStatus => Status.StartsWith("失败", StringComparison.Ordinal);
     public bool IsInfoStatus => HasStatus && !IsErrorStatus;
-    /// <summary>解析结果封面（Bitmap，XAML 可直接绑定 Image.Source）。</summary>
+    
     public Bitmap? CoverImage
     {
         get => _coverImage;
@@ -346,7 +346,7 @@ public sealed class MainViewModel : BindableBase
             old?.Dispose();
         }
     }
-    /// <summary>个人头像：与手机端一样支持更换和恢复默认，存到 %APPDATA%\VSP解析。</summary>
+    
     private Bitmap? _avatarImage;
     public Bitmap? AvatarImage
     {
@@ -386,12 +386,12 @@ public sealed class MainViewModel : BindableBase
     public string VideoTabLabel => $"视频 ({_result?.Videos.Count ?? 0})";
     public string AudioTabLabel => $"音频 ({_result?.Audios.Count ?? 0})";
     public string ImageTabLabel => $"图片 ({_result?.Images.Count ?? 0})";
-    /// <summary>图集有多张图时显示「保存全部图片」。</summary>
+    
     public bool CanSaveAllImages => IsImageTab && (_result?.Images.Count(i =>
         i.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ?? 0) > 1;
-    /// <summary>只有视频 / 音频页面才提供「仅音频」，纯图集没有音轨。</summary>
+    
     public bool CanDownloadAudio => _result is { } r && (r.Videos.Count > 0 || r.Audios.Count > 0);
-    /// <summary>合集 / 多 P 视频：提供「下载合集」。</summary>
+    
     public bool HasPlaylist => _result?.HasPlaylist == true;
     public bool CanFetchSubtitles => _result?.CanFetchSubtitles == true;
     public bool CanFetchDanmaku =>
@@ -400,11 +400,11 @@ public sealed class MainViewModel : BindableBase
         (_result?.IsLive == true || Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
     public bool HasParseActions =>
         CanDownloadAudio || HasPlaylist || CanFetchSubtitles || CanFetchDanmaku || CanRecordLive;
-    /// <summary>推荐下载用的 quality 标签；字幕 / 弹幕要跟视频任务的命名模板对上。</summary>
+    
     private string PrimaryQuality =>
         _result?.Videos.FirstOrDefault()?.Quality ?? _result?.Audios.FirstOrDefault()?.Quality ?? "";
 
-    // ---------------- 片段裁剪 / 章节拆分 ----------------
+    
     public string ClipStart
     {
         get => _clipStart;
@@ -488,7 +488,7 @@ public sealed class MainViewModel : BindableBase
     public string FormatCountText => $"共 {CurrentFormats.Count} 项";
 
     private FormatItemViewModel? _recommendedFormat;
-    /// <summary>首条格式作为推荐项单独展示，其余收进「查看全部」。</summary>
+    
     public FormatItemViewModel? RecommendedFormat
     {
         get => _recommendedFormat;
@@ -573,7 +573,7 @@ public sealed class MainViewModel : BindableBase
         set { _services.Settings.QueueMode = value; Raise(nameof(QueueMode)); }
     }
 
-    /// <summary>监听系统剪贴板：复制链接后自动填进输入框，不自动解析。</summary>
+    
     public bool ClipboardWatch
     {
         get => _services.Settings.ClipboardWatch;
@@ -586,7 +586,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>全局热键 Ctrl+Alt+V：唤起窗口并定位到链接输入框。</summary>
+    
     public bool GlobalHotkey
     {
         get => _services.Settings.GlobalHotkey;
@@ -630,8 +630,8 @@ public sealed class MainViewModel : BindableBase
     public bool IsPinkAccent => _services.Settings.AccentTheme == "pink";
     public bool IsAmberAccent => !IsPinkAccent;
 
-    // 应用图标：代码里生成 ICO，窗口 / 任务栏 / 托盘 / 快捷方式同步换，
-    // exe 资源要重写，退出后生效（受 Windows 文件占用限制）。
+    
+    
     public bool IsAmberIcon => _services.Settings.AppIconTheme == "amber";
     public bool IsPinkIcon => _services.Settings.AppIconTheme == "pink";
     public bool IsGraphiteIcon => _services.Settings.AppIconTheme == "graphite";
@@ -667,7 +667,7 @@ public sealed class MainViewModel : BindableBase
     public string AppVersion => $"v{UpdateService.Version}";
     public string UpdateStatus { get => _updateStatus; private set => Set(ref _updateStatus, value); }
     private string _updateStatus = "尚未检查更新";
-    // 下载中不再显示"下载更新"按钮，进度条本身已经说明状态。
+    
     public bool HasUpdate => _update is not null && !IsUpdating
         && UpdateService.Compare(_update.Version, UpdateService.Version) > 0;
     public bool IsUpdating
@@ -738,7 +738,7 @@ public sealed class MainViewModel : BindableBase
     {
         get
         {
-            // 已完成（已下载）文件在「已下载」页查看，队列摘要只统计仍在队列中的任务
+            
             var tasks = _services.Downloads.Tasks.Where(t => t.Status != "done").ToList();
             if (tasks.Count == 0) return "暂无任务";
             var running = tasks.Count(t => t.Status == "running");
@@ -756,7 +756,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>“我的”页订阅/定时入口右侧的摘要；由 AutomationService 的后台轮询更新。</summary>
+    
     public string AutomationSummary
     {
         get
@@ -774,7 +774,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    // 存储管理（对应 App 端存储页）
+    
     public string StorageDiskText { get => _storageDisk; private set => Set(ref _storageDisk, value); }
     private string _storageDisk = "";
     public string StoragePercentText { get => _storagePercent; private set => Set(ref _storagePercent, value); }
@@ -849,7 +849,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand ExportConfigCommand { get; }
     public ICommand ImportConfigCommand { get; }
 
-    // ---------------- 局域网互传与远控 ----------------
+    
     private LanService? _lan;
     public ObservableCollection<LanDevice> LanDevices { get; } = [];
     private readonly HashSet<string> _lanKnownDeviceIds = [];
@@ -861,12 +861,12 @@ public sealed class MainViewModel : BindableBase
         get => _selectedLan;
         set
         {
-            // 未连接设备不进入设备/远控页：和手机端一致，先在列表里发起连接申请，
-            // 对方同意、真正连上后再由 ConnectionChanged 自动进入设备页。
+            
+            
             if (value is not null && _lan?.IsConnectedTo(value.Id) != true)
             {
                 _ = LanConnectAsync(value);
-                // ListBox 的双向绑定会先选中该项；这里通知一次，把高亮退回原状态。
+                
                 Raise(nameof(SelectedLanDevice));
                 return;
             }
@@ -875,7 +875,7 @@ public sealed class MainViewModel : BindableBase
             LanFilesVisible = false;
             LanRemoteFiles.Clear();
             LanFilesMessage = "";
-            // 与手机端一致：未连接留在附近设备列表，连接成功才进入独立设备页。
+            
             LanDevicePageVisible = value is not null && _lan?.IsConnectedTo(value.Id) == true;
             if (LanDevicePageVisible) _ = RefreshLanFilesAsync();
             Raise(nameof(HasSelectedLanDevice));
@@ -888,11 +888,11 @@ public sealed class MainViewModel : BindableBase
     }
     private LanDevice? _selectedLan;
     public bool HasSelectedLanDevice => _selectedLan is not null;
-    /// <summary>当前选中的设备是否真的已连接；未连接时不能显示远控/传文件入口。</summary>
+    
     public bool IsSelectedLanConnected => _selectedLan?.IsConnected == true;
-    /// <summary>已连接的设备都可以远控：电脑走 PC 端 MJPEG，手机走硬件 H.264（失败自动退回 MJPEG）。</summary>
+    
     public bool CanRemoteControl => IsSelectedLanConnected;
-    /// <summary>设备页与附近设备列表是两页：连接成功自动进入设备页，返回/断开回到列表。</summary>
+    
     public bool LanDevicePageVisible
     {
         get => _lanDevicePageVisible;
@@ -910,13 +910,13 @@ public sealed class MainViewModel : BindableBase
     }
     private string _lanStatus = "正在发现附近设备…";
     public bool HasLanStatus => !string.IsNullOrEmpty(LanStatus);
-    /// <summary>一次性结果（未响应、被拒绝、断开等）用 5 秒浮层提示，不常驻页面。</summary>
+    
     public string LanToastText { get => _lanToastText; private set => Set(ref _lanToastText, value); }
     private string _lanToastText = "";
     public bool LanToastVisible { get => _lanToastVisible; private set => Set(ref _lanToastVisible, value); }
     private bool _lanToastVisible;
     private DispatcherTimer? _lanToastTimer;
-    /// <summary>本机被控时的采集/编码/发送实时值；用于区分 PC 瓶颈和主控端瓶颈。</summary>
+    
     public string LanHostStatsText { get => _lanHostStatsText; private set => Set(ref _lanHostStatsText, value); }
     private string _lanHostStatsText = "";
     public bool LanHostStatsVisible { get => _lanHostStatsVisible; private set => Set(ref _lanHostStatsVisible, value); }
@@ -924,7 +924,7 @@ public sealed class MainViewModel : BindableBase
     private DispatcherTimer? _lanStatsTimer;
     public string LanBreadcrumb => _lanDirStack.Count == 0 ? "共享目录" : "共享目录 / " + string.Join(" / ", _lanDirStack);
     private readonly Stack<string> _lanDirStack = new();
-    /// <summary>文件列表的空目录 / 读取失败提示，和「没有选中设备」区分开。</summary>
+    
     public string LanFilesMessage
     {
         get => _lanFilesMessage;
@@ -935,26 +935,26 @@ public sealed class MainViewModel : BindableBase
     }
     private string _lanFilesMessage = "";
     public bool HasLanFilesMessage => !string.IsNullOrEmpty(LanFilesMessage);
-    /// <summary>断开前先弹确认；确认后才真正通知对端。</summary>
+    
     public bool LanDisconnectConfirmVisible
     {
         get => _lanDisconnectConfirmVisible;
         private set => Set(ref _lanDisconnectConfirmVisible, value);
     }
     private bool _lanDisconnectConfirmVisible;
-    /// <summary>区分本机主动断开与对端断开，后者需要弹通知。</summary>
+    
     private bool _lanLocalDisconnect;
-    /// <summary>记住当前/最近一次连接的名字；用户切到设备列表后 SelectedLanDevice 会被清空。</summary>
+    
     private string? _lanConnectedName;
     public bool LanBusy { get => _lanBusy; private set => Set(ref _lanBusy, value); }
     private bool _lanBusy;
-    /// <summary>互传进度（0~1），由 LanView 显示为进度条。</summary>
+    
     public double LanTransferProgress { get => _lanTransferProgress; private set => Set(ref _lanTransferProgress, value); }
     private double _lanTransferProgress;
     public bool LanTransferring { get => _lanTransferring; private set => Set(ref _lanTransferring, value); }
     private bool _lanTransferring;
 
-    // 与手机端一致的两个手动开关 + 设备提醒，设置持久化在 SettingsService。
+    
     public bool LanTransferEnabled
     {
         get => _services.Settings.LanTransferEnabled;
@@ -985,7 +985,7 @@ public sealed class MainViewModel : BindableBase
         set { _services.Settings.LanNotifyAvailable = value; Raise(nameof(LanNotifyAvailable)); }
     }
 
-    /// <summary>是否参与跨设备同步（本机开关，不同步给对端）。</summary>
+    
     public bool LanSyncEnabled
     {
         get => _services.Settings.SyncEnabled;
@@ -1010,12 +1010,12 @@ public sealed class MainViewModel : BindableBase
     }
     private string _lanSyncStatus = "";
     public bool HasLanSyncStatus => !string.IsNullOrEmpty(LanSyncStatus);
-    /// <summary>网页端没有监听端口，只能由 Web 主动发起同步；PC/手机端不向它主动推送。</summary>
+    
     public bool CanLanSync => IsSelectedLanConnected && SelectedLanDevice is { } syncDev
         && !string.Equals(syncDev.Kind, "web", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>远控画质：low / medium / high；修改后当前拉流会立即用新档位重连。</summary>
-    /// <summary>远控画质：与手机端一致的 480p / 720p / 1080p / 2K 四档。</summary>
+    
+    
     public string LanQuality
     {
         get => _services.Settings.LanQuality;
@@ -1075,7 +1075,7 @@ public sealed class MainViewModel : BindableBase
         set { if (value) LanQuality = "2k"; }
     }
 
-    // 兼容旧界面/旧设置里遗留的三档属性。
+    
     public bool LanQualityLow
     {
         get => LanQuality == "480p";
@@ -1094,7 +1094,7 @@ public sealed class MainViewModel : BindableBase
         set { if (value) LanQuality = "1080p"; }
     }
 
-    /// <summary>远控浮层画质选择器索引：0 480p / 1 720p / 2 1080p / 3 2K。</summary>
+    
     public int LanQualityIndex
     {
         get => LanQuality switch { "480p" => 0, "720p" => 1, "2k" => 3, _ => 2 };
@@ -1105,7 +1105,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>请求被控端采集/编码的目标帧率。</summary>
+    
     public int LanFps
     {
         get => _services.Settings.LanFps;
@@ -1136,7 +1136,7 @@ public sealed class MainViewModel : BindableBase
     public bool LanFps90 { get => LanFps == 90; set { if (value) LanFps = 90; } }
     public bool LanFps120 { get => LanFps == 120; set { if (value) LanFps = 120; } }
 
-    /// <summary>画质/帧率切换后重连推流，让被控端立刻按新参数采集。</summary>
+    
     private void RestartLanStreamForProfileChange()
     {
         if (!IsRemoteControlling) return;
@@ -1144,26 +1144,26 @@ public sealed class MainViewModel : BindableBase
     }
 
     public bool LanAnyEnabled => LanTransferEnabled || LanRemoteEnabled;
-    /// <summary>发送文本弹层里的草稿。</summary>
+    
     public string LanTextDraft { get => _lanTextDraft; set => Set(ref _lanTextDraft, value ?? ""); }
     private string _lanTextDraft = "";
-    /// <summary>查看文件时让文件列表占满主区域，设备示意图/远控画面暂时隐藏。</summary>
+    
     public bool LanFilesVisible { get => _lanFilesVisible; set { if (Set(ref _lanFilesVisible, value)) { Raise(nameof(LanFileTitle)); Raise(nameof(LanFilesToggleText)); } } }
     private bool _lanFilesVisible;
     public string LanFileTitle => LanFilesVisible ? "收到的文件" : LanBreadcrumb;
     public string LanFilesToggleText => LanFilesVisible ? "收起文件" : "查看文件";
-    /// <summary>收到文件时的通知，MainWindow 用它弹应用内通知（即使停在别的页面也能看到）。</summary>
-    /// <summary>第二个参数是本地文件路径；非文件通知为 null，点击通知可直接预览。</summary>
+    
+    
     public Action<string, string?>? LanNotification;
-    /// <summary>远控画面：JPEG 在后台解码成 Bitmap，UI 线程只负责显示。</summary>
+    
     public Bitmap? LanScreenFrame { get => _lanScreenFrame; private set => Set(ref _lanScreenFrame, value); }
     private Bitmap? _lanScreenFrame;
-    /// <summary>远控实时帧率，控制面板上显示。</summary>
+    
     public int LanStreamFps { get => _lanStreamFps; private set => Set(ref _lanStreamFps, value); }
     private int _lanStreamFps;
     private long _lanFpsWindowStart;
     private int _lanFpsFrames;
-    // 网络线程只把最新一帧放进这个槽位，解码任务跟不上时自动丢旧帧。
+    
     private sealed class EncodedLanFrame(byte[] data, int length, bool pooled)
     {
         public byte[] Data { get; } = data;
@@ -1173,11 +1173,11 @@ public sealed class MainViewModel : BindableBase
 
     private EncodedLanFrame? _lanLatestFrame;
     private int _lanDecodeBusy;
-    // 解码线程只把「最新一张已解码位图」交给 UI 线程，UI 忙时覆盖旧图而不是排队。
+    
     private readonly object _lanFrameLock = new();
     private Bitmap? _lanPendingFrame;
     private bool _lanFrameUiScheduled;
-    // H.264 由独立线程按顺序解码，不能像 JPEG 那样任意丢帧；界面忙时只跳过像素转换。
+    
     private sealed class LanH264Unit(byte[] data, int length, bool keyframe)
     {
         public byte[] Data { get; } = data;
@@ -1195,7 +1195,7 @@ public sealed class MainViewModel : BindableBase
     private int _lanH264Generation;
     public bool IsRemoteControlling { get => _remoteCtl; private set { if (Set(ref _remoteCtl, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _remoteCtl;
-    /// <summary>正在等待对方同意远控申请（尚未开始拉画面）。</summary>
+    
     public bool LanControlPending { get => _lanControlPending; private set { if (Set(ref _lanControlPending, value)) Raise(nameof(LanControlToggleText)); } }
     private bool _lanControlPending;
     public string LanControlToggleText => IsRemoteControlling || LanControlPending ? "停止远控" : "远程控制";
@@ -1239,24 +1239,24 @@ public sealed class MainViewModel : BindableBase
     private CancellationTokenSource? _lanControlCts;
     private CancellationTokenSource? _lanStreamCts;
     private string? _lanControlCid;
-    /// <summary>收到的连接申请（弹窗显示）。</summary>
+    
     public LanPairRequest? IncomingPair { get => _incomingPair; private set => Set(ref _incomingPair, value); }
     private LanPairRequest? _incomingPair;
-    /// <summary>收到的远程控制申请（弹窗显示）。</summary>
+    
     public LanControlRequest? IncomingControl { get => _incomingControl; private set => Set(ref _incomingControl, value); }
     private LanControlRequest? _incomingControl;
-    /// <summary>是否正在等待对方同意我的连接申请。</summary>
+    
     public bool LanPairing { get => _lanPairing; private set => Set(ref _lanPairing, value); }
     private bool _lanPairing;
-    /// <summary>UI 事件：请求打开「附近设备」弹窗。</summary>
+    
     public event Action? RequestOpenLanDevices;
-    /// <summary>UI 事件：请求打开局域网设置窗口。</summary>
+    
     public event Action? RequestLanSettings;
-    /// <summary>UI 事件：收到连接申请，请求弹窗确认。</summary>
+    
     public event Action? RequestPairDialog;
-    /// <summary>UI 事件：收到远程控制申请，请求弹窗确认。</summary>
+    
     public event Action? RequestControlDialog;
-    /// <summary>UI 事件：远控申请审批完成后关闭弹窗。</summary>
+    
     public event Action? RequestCloseControlDialog;
 
     public bool IsHome => _page == 0;
@@ -1278,7 +1278,7 @@ public sealed class MainViewModel : BindableBase
     }
     private bool _isPlayerFullScreen;
 
-    /// <summary>远控画面全屏：与播放器全屏一样隐藏顶栏、侧边栏并让页面铺满窗口。</summary>
+    
     public bool IsLanFullScreen
     {
         get => _isLanFullScreen;
@@ -1354,7 +1354,7 @@ public sealed class MainViewModel : BindableBase
         ImportConfigCommand = new RelayCommand(() => _ = ImportConfigAsync());
         LoadAvatar();
 
-        // 局域网互传与远控
+        
         ShowLanCommand = new RelayCommand(() => { Go(6); RefreshLanDevices(); });
         SelectLanDeviceCommand = new RelayCommand(p => { if (p is LanDevice d) SelectedLanDevice = d; });
         LanOpenDirCommand = new RelayCommand(p => { if (p is LanFileEntry e && e.IsDir) { _lanDirStack.Push(DecodeLan(e.Path)!); _ = RefreshLanFilesAsync(); Raise(nameof(LanBreadcrumb)); } });
@@ -1393,7 +1393,7 @@ public sealed class MainViewModel : BindableBase
         LanShowDevicesCommand = new RelayCommand(ShowLanDevicesPage);
         LanBackCommand = new RelayCommand(() =>
         {
-            // 远控中先退出远控回到设备页；非远控时返回附近设备列表（保持连接）。
+            
             if (IsRemoteControlling || LanControlPending) { StopLanControl(); return; }
             ShowLanDevicesPage();
         });
@@ -1474,10 +1474,10 @@ public sealed class MainViewModel : BindableBase
             ? _services.Downloads.Tasks.FirstOrDefault(t => t.TaskId == id)
             : null;
 
-    /// <summary>
-    /// 从粘贴内容里取出第一个链接。抖音 / 小红书分享出来的是「文案 + 短链 + 复制提示」，
-    /// 整段丢给引擎必然失败，这里先把链接挑出来。
-    /// </summary>
+    
+    
+    
+    
     private static string ExtractUrl(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
@@ -1492,7 +1492,7 @@ public sealed class MainViewModel : BindableBase
         return text.Split(' ', '\r', '\n')[0];
     }
 
-    /// <summary>提取输入框里的全部 http(s) 链接（去重、保序）。</summary>
+    
     private static List<string> ExtractUrls(string raw)
     {
         var list = new List<string>();
@@ -1541,10 +1541,10 @@ public sealed class MainViewModel : BindableBase
         finally { IsBusy = false; }
     }
 
-    /// <summary>
-    /// 多链接批量解析：逐条解析后把最佳格式直接加入下载队列。
-    /// 图集链接会加入全部图片（跳过封面）；一次最多处理 12 条。
-    /// </summary>
+    
+    
+    
+    
     private async Task BatchParseAsync(List<string> urls)
     {
         if (IsBusy) return;
@@ -1632,8 +1632,8 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
         Raise(nameof(HasResultChapters)); Raise(nameof(ResultChapterSummary));
         Raise(nameof(ClipOptionsHint)); Raise(nameof(CanClipDownload));
-        // SelectedTab 首次解析时仍是默认值 0，setter 里的 Set 不会触发刷新，
-        // 必须显式重建列表，否则第一次解析看不到任何格式项。
+        
+        
         _selectedTab = result.Videos.Count > 0 ? 0 : result.Audios.Count > 0 ? 1 : 2;
         RefreshFormats();
         RaiseTabs();
@@ -1686,7 +1686,7 @@ public sealed class MainViewModel : BindableBase
     public bool Download(MediaFormat format)
     {
         var baseTitle = string.IsNullOrWhiteSpace(_result?.Title) ? format.FormatId : _result.Title;
-        // 图集每张图共用标题，把「图集 N」带上，下载目录里才不会互相覆盖。
+        
         if (format.IsImage && !string.IsNullOrWhiteSpace(format.Quality))
             baseTitle += " " + format.Quality;
         var title = MediaUtil.SafeFileName(baseTitle);
@@ -1717,7 +1717,7 @@ public sealed class MainViewModel : BindableBase
         return true;
     }
 
-    /// <summary>图集一键保存：跳过与封面重复的图，只下真正的图集图片。</summary>
+    
     public void DownloadAllImages()
     {
         if (_result is null) return;
@@ -1746,7 +1746,7 @@ public sealed class MainViewModel : BindableBase
             string.Equals(t.Url, url, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(t.FormatId, formatId, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>只下音轨：交给引擎的 audio: 前缀，不下载画面。</summary>
+    
     public void DownloadAudio()
     {
         if (_result is null) return;
@@ -1761,7 +1761,7 @@ public sealed class MainViewModel : BindableBase
         RebuildTasks();
     }
 
-    /// <summary>HLS 直播录制：加入队列后持续录制，取消时由引擎收尾保存已录内容。</summary>
+    
     public void DownloadRecord()
     {
         if (!CanRecordLive) return;
@@ -1778,7 +1778,7 @@ public sealed class MainViewModel : BindableBase
         RebuildTasks();
     }
 
-    /// <summary>合集 / 多 P：先列条目，确认后逐条加入现有下载队列。</summary>
+    
     private async Task DownloadPlaylistAsync()
     {
         if (_result is null) return;
@@ -1811,7 +1811,7 @@ public sealed class MainViewModel : BindableBase
         RebuildTasks();
     }
 
-    /// <summary>播放合集：条目按需解析，队列切到下一条时才调用解析引擎。</summary>
+    
     private async Task PlayPlaylistAsync()
     {
         if (_result is null) return;
@@ -1982,7 +1982,7 @@ public sealed class MainViewModel : BindableBase
         }
         catch
         {
-            // 自动字幕失败不影响视频下载本身
+            
         }
     }
 
@@ -2093,8 +2093,8 @@ public sealed class MainViewModel : BindableBase
         var fullPath = Path.GetFullPath(media.Path);
         var isImage = MediaUtil.IsImage(fullPath);
         var isAudio = !isImage && MediaUtil.IsAudio(fullPath);
-        // 本地音视频必须直接交给 LibVLC：PreviewProxy 只转发 http(s)，
-        // 把 file:// 注册进去会被 HttpClient 当成网络地址而播放失败。
+        
+        
         var url = new Uri(fullPath).AbsoluteUri;
         return new PreviewRequest(media.Name, url, isImage, isAudio, "", fullPath,
             "", "", fullPath);
@@ -2191,7 +2191,7 @@ public sealed class MainViewModel : BindableBase
         IsPlayerFullScreen = false;
     }
 
-    /// <summary>系统媒体键（播放/暂停、上一首、下一首、停止）转发到当前预览播放器。</summary>
+    
     internal void HandleMediaKey(int action)
     {
         if (Preview is not { } vm) return;
@@ -2222,7 +2222,7 @@ public sealed class MainViewModel : BindableBase
     {
         if (e.PropertyName == nameof(DownloadTaskInfo.Status))
         {
-            // 一个任务出队后，其余等待项的“第 N 位”和上移/下移可用性都要刷新。
+            
             foreach (var item in TaskItems) item.RefreshQueueState();
             Raise(nameof(HasNoTasks));
             Raise(nameof(TaskSummary));
@@ -2297,7 +2297,7 @@ public sealed class MainViewModel : BindableBase
         RebuildHistory();
     }
 
-    /// <summary>导出完整历史（不受当前搜索/收藏筛选影响）。</summary>
+    
     public async Task ExportHistoryAsync(string path)
     {
         var csv = HistoryExport.ToCsv(_services.Settings.History);
@@ -2311,7 +2311,7 @@ public sealed class MainViewModel : BindableBase
         HistoryItemPicked?.Invoke();
     }
 
-    /// <summary>系统整合入口：命令行 / 拖放 / 右键菜单传进来的 URL 或本地文件。</summary>
+    
     public void HandleCommandLine(string[] args)
     {
         foreach (var arg in args)
@@ -2319,7 +2319,7 @@ public sealed class MainViewModel : BindableBase
             var value = arg.Trim().Trim('"');
             if (string.IsNullOrWhiteSpace(value)) continue;
 
-            // 浏览器扩展 / 书签小工具 / 分享文案：vsp://parse?url=...&text=...
+            
             if (value.StartsWith("vsp://", StringComparison.OrdinalIgnoreCase))
             {
                 string targetUrl = "", sharedText = "";
@@ -2351,7 +2351,7 @@ public sealed class MainViewModel : BindableBase
                 return;
             }
 
-            // 任意文本（含空格 / 换行的分享文案）里带链接也能直接解析。
+            
             var textUrl = UrlExtractor.FirstHttpUrl(value);
             if (textUrl.Length > 0 && !File.Exists(value))
             {
@@ -2396,7 +2396,7 @@ public sealed class MainViewModel : BindableBase
     public void MoveTask(DownloadTaskInfo task, int delta)
     {
         if (!_services.Downloads.Move(task.TaskId, delta)) return;
-        // 按管理器里的真实顺序原地移动，避免点一次按钮就重建整个列表。
+        
         var desired = _services.Downloads.Tasks;
         for (var target = 0; target < desired.Count; target++)
         {
@@ -2456,7 +2456,7 @@ public sealed class MainViewModel : BindableBase
         catch (Exception ex) { Status = "打开失败：" + ex.Message; }
     }
 
-    /// <summary>打开局域网收到的文件；文件列表与通知共用。</summary>
+    
     private void OpenLanFile(LanFileEntry? entry)
     {
         if (entry is null || string.IsNullOrEmpty(entry.LocalPath) || !File.Exists(entry.LocalPath)) return;
@@ -2474,7 +2474,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>在资源管理器中定位收到的文件。</summary>
+    
     private void RevealLanFile(LanFileEntry? entry)
     {
         if (entry is null || string.IsNullOrEmpty(entry.LocalPath) || !File.Exists(entry.LocalPath)) return;
@@ -2710,7 +2710,7 @@ public sealed class MainViewModel : BindableBase
         foreach (var item in LocalItems) downloadBytes += item.Media.Length;
         var cacheBytes = _services.Storage.CacheBytes();
 
-        // 0 字节时显示 "0 B"，不要出现 "-" 这种占位符
+        
         static string Size(long bytes) => bytes <= 0 ? "0 B" : MediaUtil.FormatSize(bytes);
 
         StorageDiskText = disk.Total > 0
@@ -2787,7 +2787,7 @@ public sealed class MainViewModel : BindableBase
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(json);
-            // vsp_cli 输出的是 {"status":"ok","rules":[...]}，每条规则的域名在 hosts 数组里
+            
             var root = doc.RootElement;
             var list = root.ValueKind == System.Text.Json.JsonValueKind.Array
                 ? root
@@ -2959,7 +2959,7 @@ public sealed class MainViewModel : BindableBase
         return bytes + " B";
     }
 
-    /// <summary>统一的信息弹窗入口；没有主窗口时退回状态栏，至少不静默失败。</summary>
+    
     private void OpenInfo(string title, string body, string? actionLabel = null, Action? action = null)
     {
         var owner = (Application.Current?.ApplicationLifetime
@@ -2980,7 +2980,7 @@ public sealed class MainViewModel : BindableBase
             var (info, reached) = await _services.Updates.CheckAsync();
             _update = info;
             var hasNew = info is not null && UpdateService.Compare(info.Version, UpdateService.Version) > 0;
-            // 只显示桌面版本身的更新，App 的 APK 版本绝不参与比较。
+            
             UpdateStatus = !reached
                 ? "检查更新失败：连不上更新服务器，请检查网络后重试"
                 : info is null
@@ -2988,7 +2988,7 @@ public sealed class MainViewModel : BindableBase
                     : hasNew
                         ? $"发现新版本 v{info.Version}（{FormatSize(info.Size)}）"
                         : $"当前已是最新版本 {AppVersion}";
-            // 更新说明单独弹窗展示：只塞进状态栏一行，用户根本看不到更新了什么
+            
             if (reached && info is not null)
             {
                 var notes = string.IsNullOrWhiteSpace(info.Notes) ? "本次更新没有附带说明。" : info.Notes;
@@ -3021,8 +3021,8 @@ public sealed class MainViewModel : BindableBase
             UpdateStatus = "安装包已下载，正在启动安装程序…";
             try
             {
-                // 直接拉起安装向导，用户不用自己去 Downloads 里找文件。
-                // 安装程序会提示关闭正在运行的全能工具箱后继续。
+                
+                
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "msiexec.exe",
@@ -3040,7 +3040,7 @@ public sealed class MainViewModel : BindableBase
         finally { IsUpdating = false; }
     }
 
-    // ---------------- 头像 / 高级设置 ----------------
+    
 
     private void LoadAvatar()
     {
@@ -3083,7 +3083,7 @@ public sealed class MainViewModel : BindableBase
         Status = "已恢复默认头像";
     }
 
-    /// <summary>命名模板 / 解析缓存移到独立弹窗，避免主界面误触，也把占位符含义说清楚。</summary>
+    
     private async Task ShowDownloadSettingsAsync()
     {
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -3108,7 +3108,7 @@ public sealed class MainViewModel : BindableBase
         Status = "下载、字幕与播放设置已保存";
     }
 
-    /// <summary>AI 字幕 / 翻译 / 摘要设置：API Key 只显示脱敏结果，留空保存时保留旧 Key。</summary>
+    
     private async Task ShowAiSettingsAsync()
     {
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -3144,7 +3144,7 @@ public sealed class MainViewModel : BindableBase
         if (saved) Status = "AI 配置已保存";
     }
 
-    /// <summary>导出配置备份：与同步快照同格式，不含 Cookie / 代理 / 令牌等本机私有项。</summary>
+    
     private async Task ExportConfigAsync()
     {
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -3170,7 +3170,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>导入配置备份：按合并处理，不覆盖较新的本机设置，保留本机下载路径与任务运行态。</summary>
+    
     private async Task ImportConfigAsync()
     {
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -3201,7 +3201,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>订阅 / 定时下载管理：数据由 AutomationService 与 App/Web 共用的引擎维护。</summary>
+    
     private async Task ShowAutomationAsync()
     {
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -3220,7 +3220,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    // ---------------- 局域网互传与远控实现 ----------------
+    
 
     private void StartLan()
     {
@@ -3235,7 +3235,7 @@ public sealed class MainViewModel : BindableBase
             {
                 var merged = _services.Settings.MergeSyncSnapshot(remote);
                 if (merged is null) return null;
-                // 服务端合并成功后把主题 / 历史等刷新到 UI 线程；不阻塞 /sync 响应。
+                
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     if (Application.Current is null) return;
@@ -3251,16 +3251,16 @@ public sealed class MainViewModel : BindableBase
             _lan.ConnectionChanged += () => Dispatch(OnLanConnectionChanged);
             _lan.PairRequested += req => Dispatch(() =>
             {
-                // 已连接时不再弹申请窗（底层已去重，这里再兜一层）
+                
                 if (_lan.IsConnectedTo(req.Id)) return;
                 IncomingPair = req;
                 RequestPairDialog?.Invoke();
             });
             _lan.ControlRequested += req => Dispatch(() =>
             {
-                // 未连接或已连接其他设备时不允许远控，避免陌生设备弹窗骚扰。
+                
                 if (!_lan.IsConnectedTo(req.Id)) return;
-                // 同一时间只处理一个申请，后来的直接拒绝，避免覆盖正在显示的申请。
+                
                 if (IncomingControl is not null) { _lan.DecideControl(req.RequestId, false); return; }
                 IncomingControl = req;
                 RequestControlDialog?.Invoke();
@@ -3302,7 +3302,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>手机端发来的下载入队：解析链接后把最佳格式直接加入下载队列。</summary>
+    
     private async Task EnqueueFromLanAsync(string rawUrl, string titleHint)
     {
         var url = (rawUrl ?? "").Trim();
@@ -3356,7 +3356,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>每秒钟刷新一次被控端统计；只有真的有主控端拉流时才显示。</summary>
+    
     private void StartLanStatsTimer()
     {
         _lanStatsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -3380,7 +3380,7 @@ public sealed class MainViewModel : BindableBase
         LanHostStatsVisible = true;
     }
 
-    /// <summary>向选中设备发起连接申请，轮询对方是否同意，同意后两端同时进入已连接。</summary>
+    
     private async Task LanConnectAsync(LanDevice dev)
     {
         if (_lan is null) return;
@@ -3409,13 +3409,13 @@ public sealed class MainViewModel : BindableBase
                 LanPairing = false;
                 return;
             }
-            for (var i = 0; i < 120 && !cts.IsCancellationRequested; i++) // 最多等 40 秒
+            for (var i = 0; i < 120 && !cts.IsCancellationRequested; i++) 
             {
                 await Task.Delay(1000, cts.Token);
                 var result = await _lan.PollPairAsync(dev);
                 if (result == "ok" || _lan.IsConnectedTo(dev.Id))
                 {
-                    // 状态由 ConnectionChanged 事件统一更新，两端同步进入已连接
+                    
                     LanPairing = false;
                     RequestCloseLanDevices?.Invoke();
                     return;
@@ -3443,7 +3443,7 @@ public sealed class MainViewModel : BindableBase
         LanPairing = false;
     }
 
-    /// <summary>连接状态变化：两端同步刷新"已连接"界面与设备列表标记。</summary>
+    
     private void OnLanConnectionChanged()
     {
         var peer = _lan?.ConnectedPeer;
@@ -3458,7 +3458,7 @@ public sealed class MainViewModel : BindableBase
             _lanConnectedName = peer.Name;
             _lanLocalDisconnect = false;
             LanDisconnectConfirmVisible = false;
-            // 连接成功自动跳到独立设备页（与手机端一致），不再把列表和设备详情并排显示。
+            
             LanDevicePageVisible = true;
             LanStatus = "";
             RequestCloseLanDevices?.Invoke();
@@ -3470,7 +3470,7 @@ public sealed class MainViewModel : BindableBase
         }
         else
         {
-            // 对端主动断开时保留名字，断开提示才说得清是谁。
+            
             var droppedName = SelectedLanDevice?.Name ?? _lanConnectedName ?? "对方";
             var hadPeer = SelectedLanDevice is not null || _lanConnectedName is not null;
             _lanConnectedName = null;
@@ -3502,7 +3502,7 @@ public sealed class MainViewModel : BindableBase
         RefreshLanDevices();
     }
 
-    /// <summary>请求对端 /sync 并应用合并结果：手动同步显示 5 秒结果提示，自动同步只更新状态。</summary>
+    
     private async Task SyncLanAsync(LanDevice? dev, bool manual)
     {
         if (_lan is null) return;
@@ -3577,7 +3577,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>同步应用远端安全设置后，把主题 / 强调色 / 历史刷新到当前界面。</summary>
+    
     private void ApplySyncedSettingsUi()
     {
         App.ApplyTheme(_services.Settings.Theme);
@@ -3598,7 +3598,7 @@ public sealed class MainViewModel : BindableBase
         RebuildHistory();
     }
 
-    /// <summary>返回附近设备列表；连接保持，已连接设备仍显示绿点，再点可回到设备页。</summary>
+    
     private void ShowLanDevicesPage()
     {
         StopLanControl();
@@ -3607,7 +3607,7 @@ public sealed class MainViewModel : BindableBase
         LanDevicePageVisible = false;
     }
 
-    /// <summary>一次性结果用 5 秒浮层提示，不常驻页面。</summary>
+    
     private void ShowLanToast(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
@@ -3629,7 +3629,7 @@ public sealed class MainViewModel : BindableBase
         });
     }
 
-    /// <summary>失败/断开的结果交给浮层后，页面状态回到中性，不留下过期提示。</summary>
+    
     private void ResetLanStatus()
     {
         if (_lan?.ConnectedPeer is not null)
@@ -3640,16 +3640,16 @@ public sealed class MainViewModel : BindableBase
         LanStatus = LanDevices.Count == 0 ? "正在发现附近设备…" : "点设备发起连接";
     }
 
-    /// <summary>断开前弹确认，避免误触。</summary>
+    
     private void RequestDisconnectLan()
     {
         if (_lan?.ConnectedPeer is null && SelectedLanDevice is null) return;
-        // 「附近设备」是独立窗口，先关掉它，主窗口里的确认浮层才看得见。
+        
         RequestCloseLanDevices?.Invoke();
         LanDisconnectConfirmVisible = true;
     }
 
-    /// <summary>断开当前连接，并通知对端同步断开。</summary>
+    
     private void DisconnectLan()
     {
         _lanConnectCts?.Cancel();
@@ -3671,12 +3671,12 @@ public sealed class MainViewModel : BindableBase
         var req = IncomingPair;
         IncomingPair = null;
         RequestClosePairDialog?.Invoke();
-        _lan.DecidePair(req.Id, accept); // 同意时连接事件会把两端界面切到"已连接"
+        _lan.DecidePair(req.Id, accept); 
         if (!accept) ShowLanToast($"已拒绝 {req.Name} 的连接申请");
         else LanStatus = $"正在连接 {req.Name}…";
     }
 
-    /// <summary>审批对方的远控申请：桌面端不需要额外的系统屏幕授权。</summary>
+    
     private void DecideIncomingControl(bool accept)
     {
         if (_lan is null || IncomingControl is null) return;
@@ -3693,16 +3693,16 @@ public sealed class MainViewModel : BindableBase
             : $"已拒绝 {req.Name} 的远控申请");
     }
 
-    /// <summary>UI 事件：连接成功后关闭「附近设备」弹窗。</summary>
+    
     public event Action? RequestCloseLanDevices;
-    /// <summary>UI 事件：审批完成后关闭连接申请弹窗。</summary>
+    
     public event Action? RequestClosePairDialog;
 
     private void RefreshLanDevices()
     {
         if (_lan is null) return;
         var list = _lan.Devices;
-        // 增量同步，避免重复添加；保留列表里的对象实例，选中项不会因替换而丢失。
+        
         for (var i = LanDevices.Count - 1; i >= 0; i--)
         {
             var latest = list.FirstOrDefault(d => d.Id == LanDevices[i].Id);
@@ -3719,8 +3719,8 @@ public sealed class MainViewModel : BindableBase
         }
         foreach (var d in list)
             if (!LanDevices.Any(x => x.Id == d.Id)) LanDevices.Add(d);
-        // 设备对象可能在发现过程中被替换；按 Id 把选中项指回列表里的新实例，
-        // 避免 ListBox 因引用变化把详情页清空。
+        
+        
         if (_selectedLan is not null && !LanDevices.Contains(_selectedLan))
         {
             var match = LanDevices.FirstOrDefault(d => d.Id == _selectedLan.Id);
@@ -3731,7 +3731,7 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(CanRemoteControl));
         Raise(nameof(SelectedLanMeta));
 
-        // 与手机端一致：新设备出现且用户打开提醒时弹通知；首次渲染只记录，不打扰。
+        
         var added = false;
         foreach (var d in list) if (_lanKnownDeviceIds.Add(d.Id)) added = true;
         if (!_lanDevicesSeeded) { _lanDevicesSeeded = true; return; }
@@ -3739,7 +3739,7 @@ public sealed class MainViewModel : BindableBase
             LanNotification?.Invoke("附近有设备可以连接，打开互传与远控查看", null);
     }
 
-    /// <summary>查看文件显示的是本机收到的文件（手机传过来的），不是对方共享目录。</summary>
+    
     private void LoadReceivedFiles()
     {
         LanRemoteFiles.Clear();
@@ -3787,7 +3787,7 @@ public sealed class MainViewModel : BindableBase
             var files = await _lan.ListRemoteAsync(SelectedLanDevice, dir);
             if (files is null)
             {
-                // 空数组代表目录确实为空；null 代表请求失败，两者不能混在一起。
+                
                 LanFilesMessage = "读取失败，请检查连接后重试";
                 LanStatus = LanFilesMessage;
                 return;
@@ -3912,7 +3912,7 @@ public sealed class MainViewModel : BindableBase
         if (_lan is null || SelectedLanDevice is null) return;
         if (IsRemoteControlling || LanControlPending) return;
         var dev = SelectedLanDevice;
-        // 未配对的设备只允许发连接申请，不能直接拉画面或传文件。
+        
         if (!_lan.IsConnectedTo(dev.Id))
         {
             LanStatus = "请先连接设备，再发起远程控制";
@@ -3964,7 +3964,7 @@ public sealed class MainViewModel : BindableBase
             if (cts.IsCancellationRequested) return;
             IsRemoteControlling = true;
             LanStatus = "远控中 · 实时画面";
-            // 优先 H.264 硬件编码：先试 /screen-h264，接口不存在或解不出画面再退回 MJPEG。
+            
             var useH264 = true;
             var h264Worked = false;
             var usedStream = false;
@@ -3979,7 +3979,7 @@ public sealed class MainViewModel : BindableBase
                     if (useH264)
                     {
                         StartLanH264Pipeline();
-                        // 首次连接 4 秒还解不出一帧，说明系统解码器不认这路码流，立刻回退。
+                        
                         if (!h264Worked)
                         {
                             _ = Task.Run(async () =>
@@ -4000,7 +4000,7 @@ public sealed class MainViewModel : BindableBase
                         }, LanQuality, LanFps, streamCts.Token);
                         gotFrame = h264.GotFrame;
                         if (cts.IsCancellationRequested || !IsRemoteControlling) return;
-                        // 画质切换保留 H.264；解码失败或首帧超时才回退 MJPEG。
+                        
                         if (streamCts.IsCancellationRequested)
                         {
                             if (_lanH264Fatal || (!h264Worked && !_lanH264EverDecoded))
@@ -4010,7 +4010,7 @@ public sealed class MainViewModel : BindableBase
                         }
                         if (!h264.Supported)
                         {
-                            // 旧版被控端没有 /screen-h264，直接换 MJPEG 长连接。
+                            
                             useH264 = false;
                             reconnectFailures = 0;
                             continue;
@@ -4023,7 +4023,7 @@ public sealed class MainViewModel : BindableBase
                         }
                         else if (!h264Worked)
                         {
-                            // 接口在却没有出包，不必空等，直接换 MJPEG。
+                            
                             useH264 = false;
                             reconnectFailures = 0;
                             continue;
@@ -4040,7 +4040,7 @@ public sealed class MainViewModel : BindableBase
                             return Task.CompletedTask;
                         }, LanQuality, LanFps, streamCts.Token);
                         if (cts.IsCancellationRequested || !IsRemoteControlling) return;
-                        // 画质切换只取消当前拉流，保留授权会话，立即用新档位重连。
+                        
                         if (streamCts.IsCancellationRequested)
                         {
                             reconnectFailures = 0;
@@ -4053,13 +4053,13 @@ public sealed class MainViewModel : BindableBase
                         }
                     }
 
-                    // 流断开后先确认会话：对方主动停止就立刻收尾，网络抖动则短暂重连。
+                    
                     var state = await _lan.PollControlAsync(dev, start.Cid);
                     if (cts.IsCancellationRequested || !IsRemoteControlling) return;
                     if (state == "no") { LanStatus = "对方已停止屏幕共享"; return; }
                     if (state == "busy") { LanStatus = "对方正在被其他设备控制"; return; }
 
-                    if (!usedStream) break; // 旧版被控端没有长连接接口，退回单帧轮询
+                    if (!usedStream) break; 
                     if (++reconnectFailures >= 5) { LanStatus = "远控画面连接中断"; return; }
                     try { await Task.Delay(400, cts.Token); }
                     catch (OperationCanceledException) { return; }
@@ -4079,7 +4079,7 @@ public sealed class MainViewModel : BindableBase
                 var bytes = await _lan.GetScreenAsync(dev, LanQuality);
                 if (cts.IsCancellationRequested || !IsRemoteControlling) break;
                 if (bytes is not null) ShowLanScreenFrame(bytes, bytes.Length, pooled: false);
-                // 每 2 秒确认一次对方是否已停止共享，避免画面卡在最后一帧。
+                
                 if (++ticks % 8 == 0)
                 {
                     var polled = await _lan.PollControlAsync(dev, start.Cid);
@@ -4101,7 +4101,7 @@ public sealed class MainViewModel : BindableBase
             LanControlPending = false;
             IsRemoteControlling = false;
             ClearLanScreenFrame();
-            // 正常停止时 StopLanControl 已经取走 cid 并通知过对方；这里只为异常/超时兜底。
+            
             var cid = _lanControlCid;
             _lanControlCid = null;
             if (cid is not null) _ = _lan.StopControlAsync(dev, cid);
@@ -4125,7 +4125,7 @@ public sealed class MainViewModel : BindableBase
         LanStatus = "已停止远控";
     }
 
-    /// <summary>把当前远控画面存到系统图片目录，方便直接分享或留证。</summary>
+    
     private void SaveLanScreenshot()
     {
         var frame = _lanScreenFrame;
@@ -4149,7 +4149,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>连接断开时本地收尾，不再向已离线设备发请求。</summary>
+    
     private void AbortLanControl()
     {
         _lanControlCts?.Cancel();
@@ -4165,7 +4165,7 @@ public sealed class MainViewModel : BindableBase
     private async Task LanTapAsync(object? p)
     {
         if (_lan is null || SelectedLanDevice is null) return;
-        // p 为 (double x, double y) 归一化坐标，由 LanView 传入
+        
         if (p is not ValueTuple<double, double> xy) return;
         await _lan.SendInputAsync(SelectedLanDevice, new { a = "tap", x = xy.Item1, y = xy.Item2 });
     }
@@ -4173,7 +4173,7 @@ public sealed class MainViewModel : BindableBase
     private async Task LanSwipeAsync(object? p)
     {
         if (_lan is null || SelectedLanDevice is null) return;
-        // p 为 (x1, y1, x2, y2) 归一化坐标，由 LanView 拖拽手势传入
+        
         if (p is not ValueTuple<double, double, double, double> s) return;
         await _lan.SendInputAsync(SelectedLanDevice,
             new { a = "swipe", x1 = s.Item1, y1 = s.Item2, x2 = s.Item3, y2 = s.Item4 });
@@ -4232,7 +4232,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>网络线程把访问单元复制进解码队列；队列失控时清空并等下一个关键帧重新同步。</summary>
+    
     private void SubmitLanH264(byte[] data, int length, bool keyframe)
     {
         if (length <= 0) return;
@@ -4289,7 +4289,7 @@ public sealed class MainViewModel : BindableBase
                 _lanH264Units++;
                 if (ok && !_lanH264EverDecoded && _lanH264Units >= 120)
                 {
-                    // 连续 2 秒（60fps）都没有解出一帧，说明系统解码器不认这路码流，回退 MJPEG。
+                    
                     ok = false;
                 }
                 if (ok) continue;
@@ -4303,7 +4303,7 @@ public sealed class MainViewModel : BindableBase
                     _lanH264NeedKey = true;
                     _lanH264Queue.Clear();
                 }
-                // 交给上层重建解码器，这里直接退出，避免继续吃队列里的旧参考帧。
+                
                 break;
             }
         }
@@ -4313,7 +4313,7 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>界面还没取走上一帧时只解码不转换，既保持参考帧又避免白做 NV12→BGRA。</summary>
+    
     private bool IsLanH264FrameWanted()
     {
         lock (_lanFrameLock)
@@ -4327,7 +4327,7 @@ public sealed class MainViewModel : BindableBase
         if (!IsRemoteControlling || width <= 0 || height <= 0) return;
         lock (_lanH264Lock)
         {
-            // 上一路 H.264 的残留回调不能覆盖已经切换过去的 MJPEG 画面。
+            
             if (generation != _lanH264Generation) return;
         }
         WriteableBitmap? bitmap = null;
@@ -4369,10 +4369,10 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
-    /// <summary>
-    /// 网络线程只保存最新一帧并唤醒解码任务；解码跟不上时旧帧直接覆盖丢弃，
-    /// 避免 TCP 缓冲区堆积让画面越看越滞后。
-    /// </summary>
+    
+    
+    
+    
     private void ShowLanScreenFrame(byte[] bytes, int length, bool pooled)
     {
         var next = new EncodedLanFrame(bytes, length, pooled);
@@ -4384,11 +4384,11 @@ public sealed class MainViewModel : BindableBase
 
     private static void ReturnLanFrame(EncodedLanFrame frame)
     {
-        // 只有从 ArrayPool 租来的缓冲才归还；旧版 /screen 轮询的 byte[] 交给 GC。
+        
         if (frame.Pooled) System.Buffers.ArrayPool<byte>.Shared.Return(frame.Data);
     }
 
-    /// <summary>后台线程解码 JPEG，再把最新位图异步交给 UI；UI 没画完时旧帧直接覆盖，不排队。</summary>
+    
     private void DecodeLatestLanFrame()
     {
         try
@@ -4418,8 +4418,8 @@ public sealed class MainViewModel : BindableBase
                 var frame = decoded;
                 lock (_lanFrameLock)
                 {
-                    // 等 UI 把上一张图取走再交付下一张：60Hz 屏不需要按 120fps 解码，
-                    // 否则大量位图解码完立刻被丢弃，既浪费 CPU 又制造 GC/显存压力。
+                    
+                    
                     while (_lanPendingFrame is not null && IsRemoteControlling)
                         Monitor.Wait(_lanFrameLock, 20);
                     if (!IsRemoteControlling)
@@ -4439,7 +4439,7 @@ public sealed class MainViewModel : BindableBase
         finally
         {
             Volatile.Write(ref _lanDecodeBusy, 0);
-            // 退出前刚好来了新帧时把解码任务重新拉起，避免最后一帧一直停在槽位里。
+            
             if (Volatile.Read(ref _lanLatestFrame) is not null &&
                 Interlocked.CompareExchange(ref _lanDecodeBusy, 1, 0) == 0)
                 _ = Task.Run(DecodeLatestLanFrame);
@@ -4454,7 +4454,7 @@ public sealed class MainViewModel : BindableBase
             frame = _lanPendingFrame;
             _lanPendingFrame = null;
             _lanFrameUiScheduled = false;
-            // 唤醒在后台等上屏的解码线程，允许它解码下一帧。
+            
             Monitor.PulseAll(_lanFrameLock);
         }
         if (frame is null) return;
@@ -4465,7 +4465,7 @@ public sealed class MainViewModel : BindableBase
         }
         var old = _lanScreenFrame;
         LanScreenFrame = frame;
-        // 等这一轮渲染结束后再释放旧帧，避免渲染线程仍持有旧位图。
+        
         if (old is not null)
             Dispatcher.UIThread.Post(() => { try { old.Dispose(); } catch { } }, DispatcherPriority.Background);
         CountLanFrame();
@@ -4511,8 +4511,8 @@ public sealed class MainViewModel : BindableBase
 
     private static void Dispatch(Action a)
     {
-        // 应用正在退出/尚未初始化时，后台解码线程绝不能直接碰 Avalonia 对象：
-        // 旧实现会在 Application.Current 为 null 时原地执行，导致后台线程初始化 Dispatcher 崩溃。
+        
+        
         if (Application.Current is null) return;
         try
         {
@@ -4522,7 +4522,7 @@ public sealed class MainViewModel : BindableBase
         }
         catch
         {
-            // 窗口关闭/Dispatcher 停止时丢弃这一帧，不能让解码线程带崩进程。
+            
         }
     }
 }

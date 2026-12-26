@@ -8,7 +8,7 @@ namespace VSP.Desktop.Views;
 
 public partial class HistoryWindow : Window
 {
-    // XAML 运行时加载器要求公共无参构造；实际使用走带 MainViewModel 的构造函数。
+    
     public HistoryWindow() => InitializeComponent();
 
     public HistoryWindow(MainViewModel owner)

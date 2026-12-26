@@ -5,7 +5,7 @@ using Avalonia.Media;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>轻量文本输入弹窗：批量重命名前缀等场景复用。</summary>
+
 public sealed class PromptWindow : Window
 {
     private readonly TextBox _input;

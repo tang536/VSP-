@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 
-// ---------------- 回收站 / 存储统计 / 重复文件 / LIVE 事件 ----------------
+
 
 sealed record TrashEntryDto(
     string Id, string FileName, string OriginalPath, long Size, string Title, long DeletedAt);
@@ -28,7 +28,7 @@ sealed class TrashMeta
     public long DeletedAt { get; set; }
 }
 
-/// <summary>删除文件先移到数据目录下的回收站，可恢复或彻底清空。</summary>
+
 sealed class TrashManager
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -139,7 +139,7 @@ sealed class TrashManager
                     }
                     catch (IOException)
                     {
-                        // 跨卷或目标已存在：复制后删除源文件。
+                        
                         File.Copy(full, dest, overwrite: true);
                         File.Delete(full);
                     }
@@ -152,7 +152,7 @@ sealed class TrashManager
                     }
                     catch (IOException)
                     {
-                        // 跨卷：递归复制后删除原目录。
+                        
                         CopyDirectory(full, dest);
                         Directory.Delete(full, true);
                     }
@@ -369,10 +369,10 @@ static class StorageTools
                         exts.TryGetValue(ext, out var ev);
                         exts[ext] = (ev.Size + info.Length, ev.Count + 1);
                     }
-                    catch { /* skip inaccessible */ }
+                    catch {                     }
                 }
             }
-            catch { /* directory inaccessible */ }
+            catch {                          }
         }
         var trashStats = trash.Stats();
         return new
@@ -593,7 +593,7 @@ sealed class LiveEventSubscription : IAsyncDisposable
     }
 }
 
-/// <summary>SSE 订阅中心：任务队列 / 订阅状态变化时推送给所有已连接页面。</summary>
+
 sealed class LiveEventHub
 {
     private readonly object _gate = new();

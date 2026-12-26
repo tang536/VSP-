@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 音频播放页的底色：深色竖向渐变 + 顶部一团很淡的暖光，避免整屏纯黑 -->
+ 
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape>

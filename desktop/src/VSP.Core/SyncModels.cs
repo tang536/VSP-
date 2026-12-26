@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace VSP.Core;
 
-/// <summary>可跨设备同步的安全设置：外观、字幕样式、命名模板与播放队列等，不含路径 / 代理 / Cookie。</summary>
+
 public sealed class SyncSettings
 {
     public string Theme { get; set; } = "light";
@@ -22,7 +22,7 @@ public sealed class SyncSettings
     public int QueueMode { get; set; } = 0;
 }
 
-/// <summary>同步快照里的一条历史；时间统一用 UTC 毫秒，避免各端时间格式不同。</summary>
+
 public sealed class SyncHistoryItem
 {
     public string Url { get; set; } = "";
@@ -87,7 +87,7 @@ public sealed class SyncDefinitions
     public List<SyncRuleItem> Rules { get; set; } = [];
 }
 
-/// <summary>一次同步交换的完整快照，JSON 字段为 camelCase，与 Web / Android 对齐。</summary>
+
 public sealed class SyncSnapshot
 {
     public List<SyncHistoryItem> History { get; set; } = [];
@@ -100,7 +100,7 @@ public sealed class SyncSnapshot
     public List<SyncProgressItem> Progress { get; set; } = [];
 }
 
-/// <summary>跨端一致的合并规则：历史并集、收藏取或、设置按时间戳 + 哈希决胜，其余集合按自然键 + updatedAt 决胜。</summary>
+
 public static class SyncRules
 {
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -171,7 +171,7 @@ public static class SyncRules
         };
     }
 
-    /// <summary>规范字符串与 Web / Android 完全一致，hash 相同才表示设置逐项相同。</summary>
+    
     public static string HashSettings(SyncSettings? settings)
     {
         var s = NormalizeSettings(settings);
@@ -185,7 +185,7 @@ public static class SyncRules
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 
-    // ---------------- 订阅 / 定时 / 规则 / 进度集合 ----------------
+    
 
     private static SyncSubscriptionItem? NormalizeSubscription(SyncSubscriptionItem? item)
     {
@@ -624,7 +624,7 @@ public static class SyncRules
         var y = (yRaw ?? "").Trim();
         if (xNewer && !yNewer) return x.Length > 0 ? x : y;
         if (yNewer && !xNewer) return y.Length > 0 ? y : x;
-        // 时间戳相同：对称且确定性地取非空 / 字典序较大的值，两端得到同一结果。
+        
         if (x.Length == 0) return y;
         if (y.Length == 0) return x;
         return string.CompareOrdinal(x, y) >= 0 ? x : y;
@@ -652,7 +652,7 @@ public static class SyncRules
             return (l, Math.Max(leftUpdatedAt, rightUpdatedAt), lh);
         if (leftUpdatedAt > rightUpdatedAt) return (l, leftUpdatedAt, lh);
         if (rightUpdatedAt > leftUpdatedAt) return (r, rightUpdatedAt, rh);
-        // 同一毫秒内两端都改了不同设置：按哈希字典序取较大者，保证两端收敛到同一结果。
+        
         return string.CompareOrdinal(lh, rh) >= 0 ? (l, leftUpdatedAt, lh) : (r, rightUpdatedAt, rh);
     }
 

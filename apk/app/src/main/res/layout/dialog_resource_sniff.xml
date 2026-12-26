@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 资源嗅探底部弹层：标题 + 关闭，资源图标与两行标题，流畅播 / 下载 / 播放 三个大圆角按钮 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

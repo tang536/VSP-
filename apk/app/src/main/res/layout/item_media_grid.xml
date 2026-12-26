@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 本机媒体网格单元：纯缩略图正方形，间距由 padding 控制，缩放列数时等比变化 -->
+ 
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -44,6 +44,17 @@
             android:paddingBottom="1dp"
             android:textColor="#FFFFFF"
             android:textSize="9sp"
+            android:visibility="gone" />
+
+        <CheckBox
+            android:id="@+id/grid_check"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="5dp"
+            android:button="@drawable/ic_check"
+            android:clickable="false"
+            android:focusable="false"
             android:visibility="gone" />
     </com.vsp.app.RatioFrameLayout>
 </LinearLayout>

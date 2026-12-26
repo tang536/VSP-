@@ -6,9 +6,9 @@ public sealed record DiskUsage(long Total, long Free)
     public double UsagePercent => Total > 0 ? Used * 100.0 / Total : 0;
 }
 
-/// <summary>
-/// 存储统计：磁盘容量、预览缓存占用与清理。对应 App 端「存储管理」页。
-/// </summary>
+
+
+
 public sealed class StorageService
 {
     public string CacheDir => Path.Combine(Path.GetTempPath(), "vsp-preview");

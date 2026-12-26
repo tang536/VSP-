@@ -6,18 +6,18 @@ using Avalonia.Media;
 
 namespace VSP.Desktop.Views;
 
-/// <summary>合集 / 主页条目（带时长、来源与直播回放标记）。</summary>
+
 public sealed record PlaylistRowData(string Url, string Title, int Duration = 0, string Source = "", bool LiveReplay = false);
 
-/// <summary>合集 / 主页元信息。</summary>
+
 public sealed record PlaylistChannelData(string Title, string Uploader, string Avatar, int Total, string Source, bool HasMore, string NextCursor);
 
-/// <summary>一页合集条目与续页游标。</summary>
+
 public sealed record PlaylistPageData(List<PlaylistRowData> Items, PlaylistChannelData? Channel, bool HasMore, string NextCursor);
 
 public delegate Task<PlaylistPageData?> PlaylistPageLoader(int offset, string cursor);
 
-/// <summary>合集 / 频道条目选择：支持搜索、排序、全选 / 反选与加载更多。</summary>
+
 public sealed class PlaylistWindow : Window
 {
     private sealed class RowModel
@@ -77,7 +77,7 @@ public sealed class PlaylistWindow : Window
 
         var top = new StackPanel { Spacing = 8 };
 
-        // 主页 / 频道信息
+        
         _channelText.FontSize = 12.5;
         _channelText.Opacity = 0.75;
         _channelText.TextWrapping = TextWrapping.Wrap;

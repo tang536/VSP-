@@ -4,9 +4,8 @@ Reversed from Douyin's own ``bdms.js`` v1.0.1.19-fix.01 on 2026-09-09, by this
 project, for this project. Nothing here is ported from anybody else's
 implementation: the previous revision of this module was a port of GPL-3.0 code
 and could not be shipped under this repository's Apache-2.0 licence, and that is
-the reason the work was done. The method is
-``docs/design/17-signature-reversing.md``; the working notes, the disassembler
-and the offline decoder are in ``docs/design/tools/douyin/``.
+the reason the work was done. The method was reconstructed from the bundle's
+bytecode VM, working notes and offline decoder.
 
 Where it comes from
 -------------------
@@ -55,20 +54,20 @@ back out. Writing uniform random there is a tell, and :data:`_HEADER_NOISE_BANDS
 and :func:`_tripwire_noise` are what stop it being one.
 """
 
-# The most-read file in this repository, by a distance. If you got this far
-# down a pure-Python a_bogus, the cat would like something for the trouble.
-# ==============================================================================
-# 　　　　 　　  ＿＿
-# 　　　 　　 ／＞　　フ
-# 　　　 　　| 　_　 _ l
-# 　 　　 　／` ミ＿xノ
-# 　　 　 /　　　 　 |       Feed me Stars ⭐ ️
-# 　　　 /　 ヽ　　 ﾉ
-# 　 　 │　　|　|　|
-# 　／￣|　　 |　|　|
-# 　| (￣ヽ＿_ヽ_)__)
-# 　＼二つ
-# ==============================================================================
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 from __future__ import annotations
 
@@ -81,67 +80,67 @@ from typing import Any, Final
 
 from sm3 import sm3_to_array
 
-#: The five alphabets ``bdms.js`` carries. Only two are reachable from here:
-#: ``s4`` encodes the finished signature, ``s3`` encodes the User-Agent on its
-#: way into the third digest.
+
+
+
 ALPHABETS: Final[Mapping[str, str]] = {
     "s3": "ckdp1h4ZKsUB80/Mfvw36XIgR25+WQAlEi7NLboqYTOPuzmFjJnryx9HVGDaStCe",
     "s4": "Dkdpgh2ZmsQB80/MfvV36XI1R45-WUAlEixNLwoqYTOPuzKFjJnry79HbGcaStCe",
 }
 
-#: Appended to the query and to the body before hashing. A salt in the sense
-#: that it is constant and secret-ish; it is neither long nor keyed.
+
+
 SALT: Final = "dhzx"
 
-#: The two plaintext bytes the header carries, before noise dilution. They are
-#: the closest thing this format has to a magic number, and the first thing
-#: :func:`structure_error` checks.
+
+
+
 HEADER_MAGIC: Final[tuple[int, int]] = (3, 82)
 
-#: ``"1.0.1.19-fix.01"`` as the SDK parses it: ``split(".")`` then a JS ``~~``,
-#: which truncates ``"19-fix"`` to 19 and ``"01"`` to 1 - but only the first four
-#: are used, and the fourth is 19 -> the version block reads ``[1, 0, 1, 0]``
-#: because ``mask2`` is called on pairs and the second pair is ``[1, 19]``... it
-#: is not: the SDK passes ``[v0, v1]`` and ``[v2, v3]`` where the parse yields
-#: ``[1, 0, 1, 0, 1]``. Live captures agree: the block decodes to ``[1, 0, 1, 0]``.
+
+
+
+
+
+
 SDK_VERSION: Final[tuple[int, int, int, int]] = (1, 0, 1, 0)
 
-#: One byte, and the whole key. See the module docstring on why searching for it
-#: with a textbook RC4 does not find it.
+
+
 PAYLOAD_KEY: Final = 0xD3
 
-#: ``2024-07-24T16:00:00Z``. One field counts fortnights from here.
+
 FORTNIGHT_EPOCH_MS: Final = 1_721_836_800_000
 
-#: Douyin web's own identifiers, as the page configures ``bdms``. They are not
-#: ours to choose: they travel in the signature and in the query, and a
-#: disagreement between the two is the cheapest possible tell.
+
+
+
 PAGE_ID: Final = 6241
 AID: Final = 6383
 
-#: The masks ``fn148`` uses to hide three body bytes among four carrier bytes.
-#: They partition a byte - ``0x91 | 0x42 | 0x2C == 0xFF`` - which is what lets
-#: the fourth byte carry exactly the bits the first three surrendered to noise,
-#: and what makes the whole layer reversible.
+
+
+
+
 NOISE_MASKS: Final[tuple[int, int, int]] = (0x91, 0x42, 0x2C)
 DATA_MASKS: Final[tuple[int, int, int]] = (0x6E, 0xBD, 0xD3)
 
-#: How the fifty scalar fields are shuffled into the body. Not a cipher, just a
-#: fixed permutation; it is written out rather than computed because that is how
-#: it appears in the bytecode and because a reader checking this against a live
-#: capture wants to see the same order the decoder prints.
+
+
+
+
 FIELD_ORDER: Final[tuple[str, ...]] = (
     "L34", "L44", "L56", "L61", "L73", "L29", "L70", "L45", "L35", "L49",
     "L38", "L66", "L51", "L68", "L28", "L48", "L64", "L47", "L30", "L71",
     "L26", "L55", "L31", "L69", "L59", "L40", "L62", "L63", "L27", "L72",
     "L41", "L74", "L57", "L52", "L42", "L39", "L33", "L67", "L53", "L43",
     "L65", "L46", "L36", "L24", "L60", "L32", "L79", "L80", "L84", "L85",
-)  # fmt: skip
+)
 
-#: Sentinel/offset/fallback for the three digest canaries. Normally the field
-#: holds the first digest byte at or after ``offset`` that is not ``sentinel``;
-#: writing the sentinel itself is how the SDK reports that its own environment
-#: probe flagged something. We always write the honest value.
+
+
+
+
 CANARIES: Final[tuple[tuple[int, int, int], ...]] = ((3, 11, 12), (4, 8, 9), (5, 12, 13))
 
 
@@ -159,15 +158,15 @@ class DigestChain:
     canary: tuple[int, int, int]
 
 
-#: The three hashed inputs and where each one lands. Read by the generator and
-#: by :mod:`dtk.signing.native.decoding` alike, so a decoder cannot drift from
-#: the thing it decodes.
-#:
-#: Three bytes per input is the whole binding, and that asymmetry is the point:
-#: enough to *prove* that a given query, body or User-Agent is the one a
-#: signature sealed, nowhere near enough to run the hash backwards. A decoder
-#: that reported these as "the query" would be inventing; one that checks a
-#: candidate against them is telling the truth.
+
+
+
+
+
+
+
+
+
 DIGEST_CHAINS: Final[Mapping[str, DigestChain]] = MappingProxyType(
     {
         "query": DigestChain(("L48", "L49", "L51"), (9, 18), CANARIES[0]),
@@ -176,30 +175,30 @@ DIGEST_CHAINS: Final[Mapping[str, DigestChain]] = MappingProxyType(
     }
 )
 
-#: What an untouched browser reports about itself. ``fn150`` reads six probes
-#: and a bot-detection bitset; a real page that has not been instrumented
-#: produces these, and they are what a pool identity should look like.
+
+
+
 ENV_FLAGS: Final = 1
 DETECT_FLAGS: Final = 14
 NR_FLAGS: Final = 0x21
 NR_TAG: Final[tuple[int, int, int, int]] = (0, 0, 0, 0)
 
-#: ``window.onwheelx._Ax`` present and locked - the state the SDK installs on
-#: itself and then freezes. 12 would mean somebody unlocked it, 11 that it is
-#: missing; both are things Douyin can score, so neither is a good thing to be.
+
+
+
 TRIPWIRE_LOCKED: Final = 3
 
-#: ``fn149`` buckets a per-page signature counter. 6 is "this page has signed
-#: fewer than 140 times", which is where a browser spends most of its life.
+
+
 CALL_BUCKET: Final = 6
 
-#: Chrome on a 1080p display: 1920x1080 screen, 1032 of usable height once the
-#: OS taskbar is gone, 947 of viewport once the browser's own chrome is. Used
-#: when a fingerprint does not carry a screen size, because a plausible constant
-#: beats a random value - a geometry that changes per request is itself a tell.
+
+
+
+
 DEFAULT_BROWSER_INFO: Final = "1920|947|1920|1032|1920|1032|1920|1080|Win32"
 
-#: Rows of browser chrome to subtract from a screen height to guess a viewport.
+
 _TASKBAR_PX: Final = 48
 _CHROME_PX: Final = 85
 
@@ -261,9 +260,9 @@ def browser_info_from_screen(width: int, height: int, platform: str) -> str:
     )
 
 
-# --------------------------------------------------------------------------
-# Primitives
-# --------------------------------------------------------------------------
+
+
+
 
 
 def rc4(key: bytes, data: bytes) -> bytes:
@@ -332,15 +331,15 @@ def decode_base64(text: str, alphabet: str = "s4") -> bytes:
     return bytes(out)
 
 
-#: Which browser family the SDK thinks it is in, as ``fn143`` reports it: a
-#: 40-wide band per family, and the value it puts in the header's second noise
-#: byte is ``floor(random * 40) + base``. Measured across 43 live Chrome
-#: signatures, every observed value fell in 0..38.
-#:
-#: The bands do not cover 0..255. A value in a gap is one no browser can emit,
-#: and a value in the wrong band contradicts the User-Agent sent beside it -
-#: both free for Douyin to score. Uniform random lands in a gap 6% of the time
-#: and in the wrong family 78% of the time.
+
+
+
+
+
+
+
+
+
 _HEADER_NOISE_BANDS: Final[Mapping[str, int]] = {
     "chrome": 0,
     "firefox": 40,
@@ -350,12 +349,12 @@ _HEADER_NOISE_BANDS: Final[Mapping[str, int]] = {
     "other": 210,
 }
 
-#: ``fn145`` reports the SDK's own tripwires. ``fn152`` installs three of them -
-#: ``window.onwheelx._Ax`` and two misspelled ``pemrissions`` properties - and
-#: ``fn153`` freezes all three, so bits 1, 4, 5 and 7 set is the *healthy*
-#: state, in the same way ``L66 == 3`` is. Live captures took exactly the 16
-#: values this allows. Uniform random reports a stripped or unlocked page 94%
-#: of the time.
+
+
+
+
+
+
 _TRIPWIRE_SET: Final = 0xB2
 _TRIPWIRE_FREE: Final = 0x4D
 
@@ -443,9 +442,9 @@ def _expand_noise(body: bytes, rng: random.Random) -> bytes:
     for offset in range(0, len(body), 3):
         group = body[offset : offset + 3]
         if len(group) < 3:
-            # The SDK's tail branch. Unreachable for the bodies this builds -
-            # they are always a multiple of three - and reproduced so that a
-            # future field change does not silently diverge here.
+
+
+
             out.append(group[0])
             if len(group) > 1 and group[1]:
                 out.append(group[1])
@@ -531,10 +530,10 @@ def user_agent_digest(user_agent: str) -> list[int]:
     call.
     """
     key = bytes((ENV_FLAGS // 256, ENV_FLAGS % 256, DETECT_FLAGS % 256))
-    # Code units, not UTF-8: the cipher reads `charCodeAt` unmasked and the
-    # base64 after it masks to eight bits, so the keystream advances once per
-    # code unit. UTF-8 would advance three times on a Chinese character and give
-    # a different digest - measured, 43/43 against 40/43.
+
+
+
+
     sealed = rc4(key, bytes(byte & 0xFF for byte in js_bytes(user_agent.strip())))
     return sm3_to_array(encode_base64(sealed, "s3"))
 
@@ -545,9 +544,9 @@ def chain_bytes(chain: DigestChain, digest: Sequence[int]) -> tuple[int, int, in
     return digest[first], digest[second], canary(digest, *chain.canary)
 
 
-# --------------------------------------------------------------------------
-# The generator
-# --------------------------------------------------------------------------
+
+
+
 
 
 class ABogus:
@@ -581,10 +580,10 @@ class ABogus:
             "user_agent": user_agent_digest(self.user_agent),
         }
 
-        # `ink` is Date.now() - 1, planted on navigator's prototype by the SDK
-        # one call earlier. It is a liveness check on itself: a payload whose
-        # `ink` is not one millisecond behind its clock was not assembled by
-        # code that ran through the whole entry point.
+
+
+
+
         ink = now_ms - 1
         fortnights = (now_ms - FORTNIGHT_EPOCH_MS) // (1000 * 60 * 60 * 24 * 14)
         info_bytes = js_bytes(self.browser_info)
@@ -594,10 +593,10 @@ class ABogus:
             "L24": 41,
             "L26": fortnights,
             "L27": CALL_BUCKET,
-            # Milliseconds since the SDK initialised, plus three. A page that
-            # has just loaded signs with a small number here; ours says the
-            # entry point was reached promptly, which is the honest answer for
-            # a process that does not keep a page open.
+
+
+
+
             "L28": 3,
             "L35": ENV_FLAGS & 0xFF,
             "L36": (ENV_FLAGS // 256) & 0xFF,
@@ -621,9 +620,9 @@ class ABogus:
             fields[f"L{67 + index}"] = byte
         for index, byte in enumerate(_le_bytes(self.aid, 4)):
             fields[f"L{71 + index}"] = byte
-        # The three hashed inputs, written through the same table the decoder
-        # reads. Nine slots that used to be spelled out one at a time here, and
-        # were the one place a decoder could silently disagree with us.
+
+
+
         for name, chain in DIGEST_CHAINS.items():
             written = chain_bytes(chain, digests[name])
             for slot, value in zip(chain.slots, written, strict=True):
@@ -658,16 +657,16 @@ class ABogus:
             body = ""
         now = now_ms if now_ms is not None else int(time.time() * 1000)
         if now < FORTNIGHT_EPOCH_MS:
-            # One field counts fortnights from 2024-07-24 and has nowhere to put
-            # a negative. Refusing is right: a clock before the epoch means the
-            # caller passed seconds where milliseconds were wanted, and a
-            # signature built from it would be quietly wrong rather than absent.
+
+
+
+
             raise ValueError(f"clock is before the a_bogus epoch: {now}")
         fields = self._fields(query, body, now)
 
-        # Three of the four noise bytes below are environment reports rather
-        # than noise; see the module docstring. The fourth, the version block's
-        # low byte, really is a free draw.
+
+
+
         version = _mask_pair(SDK_VERSION[:2], self._rng) + _mask_pair(
             SDK_VERSION[2:],
             self._rng,
@@ -675,10 +674,10 @@ class ABogus:
             high=_tripwire_noise(self._rng),
         )
 
-        # The checksum covers the version block and the fifty scalars, and
-        # nothing else - not the geometry, not the tail. It is what makes the
-        # format internally redundant, and therefore what makes
-        # `structure_error` able to tell a real signature from a plausible one.
+
+
+
+
         checksum = 0
         for byte in version:
             checksum ^= byte
@@ -698,13 +697,13 @@ class ABogus:
         return encode_base64(header + sealed, "s4")
 
 
-# --------------------------------------------------------------------------
-# Structural checking, for the shadow comparison
-# --------------------------------------------------------------------------
 
-#: Problems that mean the string is not an ``a_bogus`` at all, as opposed to one
-#: whose contents are unexpected. :mod:`dtk.signing.registry` treats the first
-#: kind as a mismatch and the second as inconclusive.
+
+
+
+
+
+
 _DECODE_PROBLEMS: Final[frozenset[str]] = frozenset(
     {"alphabet", "length not a multiple of four", "payload too short"}
 )
@@ -736,7 +735,7 @@ def structure_error(value: str, *, alphabet: str = "s4") -> str | None:
         return "length not a multiple of four"
 
     payload = decode_base64(value, alphabet)
-    # Header, version block, and enough frame for the fifty scalars: 4 + 8 + 68.
+
     if len(payload) < 80:
         return "payload too short"
 
@@ -760,11 +759,11 @@ def structure_error(value: str, *, alphabet: str = "s4") -> str | None:
     end = len(FIELD_ORDER) + info_length + tail_length
     if end + 1 > len(unpacked):
         return "declared lengths overrun the frame"
-    # And the other way. Only checking for underrun accepted a signature
-    # concatenated with itself: the cipher is a keystream, so the first half
-    # still decrypts and the trailing junk was simply never looked at. The
-    # declared lengths have to account for the payload, give or take the two
-    # bytes the noise expansion pads a final group with.
+
+
+
+
+
     if len(unpacked) - (end + 1) > 2:
         return "declared lengths leave a tail"
 

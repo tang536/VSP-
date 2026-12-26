@@ -26,7 +26,7 @@ public partial class LanView : UserControl
         RemoteScreen.PointerReleased += OnScreenReleased;
         RemoteScreen.DoubleTapped += (_, _) => ToggleFullscreen();
 
-        // 鼠标一动就重新计时；5 秒无操作后把远控浮层淡出，画面保持干净。
+        
         _overlayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _overlayTimer.Tick += (_, _) => UpdateOverlayVisibility();
         PointerMoved += (_, _) => ShowOverlay();
@@ -108,9 +108,9 @@ public partial class LanView : UserControl
         }
     }
 
-    /// <summary>
-    /// 远控画面嵌在设备页取景框里；全屏时收起页面装饰，把同一块画面铺满窗口。
-    /// </summary>
+    
+    
+    
     private void UpdateRemoteLayout()
     {
         var vm = DataContext as MainViewModel;
@@ -124,7 +124,7 @@ public partial class LanView : UserControl
         StageBorder.CornerRadius = full ? new CornerRadius(0) : new CornerRadius(8);
     }
 
-    /// <summary>显示远控浮层并重置 5 秒计时；浮层展开时收起右侧手柄。</summary>
+    
     private void ShowOverlay()
     {
         if (DataContext is not MainViewModel vm || !vm.IsRemoteControlling) return;
@@ -142,7 +142,7 @@ public partial class LanView : UserControl
         _overlayShown = false;
         ControlOverlay.Opacity = 0;
         ControlOverlay.IsHitTestVisible = false;
-        // 手柄放在浮层外，控件收起后仍能点它唤回；没有远控时父级整体隐藏。
+        
         OverlayHandle.IsVisible = true;
     }
 
@@ -158,7 +158,7 @@ public partial class LanView : UserControl
         UpdateFullscreenUi(window.WindowState == WindowState.FullScreen);
     }
 
-    /// <summary>Esc / 返回：全屏时先退出全屏，再按一次结束远控（与手机返回键一致）。</summary>
+    
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape || _bound is not { IsRemoteControlling: true, IsLanPage: true } vm) return;
@@ -177,7 +177,7 @@ public partial class LanView : UserControl
     {
         var owner = OwnerWindow();
         if (owner is null) return;
-        // 避免重复打开
+        
         foreach (var w in owner.OwnedWindows)
             if (w is LanDevicesWindow) { w.Activate(); return; }
         new LanDevicesWindow(_bound!).Show(owner);
@@ -246,7 +246,7 @@ public partial class LanView : UserControl
         FullscreenExitIcon.IsVisible = fullscreen;
     }
 
-    /// <summary>把鼠标位置换算成画面内容的归一化坐标，跳过上下/左右黑边。</summary>
+    
     private bool TryGetPoint(PointerEventArgs e, out double x, out double y)
     {
         x = y = 0;
@@ -287,7 +287,7 @@ public partial class LanView : UserControl
     private void OnScreenMoved(object? sender, PointerEventArgs e)
     {
         ShowOverlay();
-        // 桌面端拖拽即视为滑动：抬起时统一发送 swipe，避免每帧都发请求。
+        
         if (!_pressing) return;
     }
 

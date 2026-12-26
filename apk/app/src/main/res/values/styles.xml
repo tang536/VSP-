@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 应用内弹窗统一使用这套调色板：浅色 / 深色各一份，跟随 App 内的深色开关，
-     不跟随系统 Material You，因此不会出现蓝紫色按钮或刺眼的白色弹窗。 -->
+ 
+
 <resources>
     <color name="vsp_dialog_accent">#FFC400</color>
     <color name="vsp_dialog_surface_light">#FFFFFF</color>

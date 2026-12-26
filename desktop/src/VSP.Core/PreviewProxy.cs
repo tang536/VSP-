@@ -4,11 +4,11 @@ using System.Net.Sockets;
 
 namespace VSP.Core;
 
-/// <summary>
-/// Local preview proxy. VLC only sees a short http://127.0.0.1/v/&lt;id&gt; URL while this
-/// process attaches the original CDN Referer/UA and forwards Range, so direct links that
-/// would 403 in a plain player play fine. Same idea as vsp.py's _PreviewProxy.
-/// </summary>
+
+
+
+
+
 public sealed class PreviewProxy : IDisposable
 {
     private sealed record Target(string Url, string Referer);

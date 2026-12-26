@@ -7,7 +7,7 @@
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
         <Grid Margin="28,24">
             <StackPanel Spacing="0">
-                <!-- 本地用户，对应 App 端 me 页头像卡片 -->
+                 
                 <Border Classes="card" Padding="20">
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand"
@@ -33,7 +33,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 下载：入口行，具体任务在新页面 -->
+                 
                 <TextBlock Text="下载" Classes="h2" Margin="2,18,0,8" />
                 <Border Classes="card">
                     <StackPanel>
@@ -71,7 +71,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 设置 -->
+                 
                 <TextBlock Text="设置" Classes="h2" Margin="2,24,0,8" />
                 <Border Classes="card">
                     <StackPanel>
@@ -95,7 +95,7 @@
                                 <PathIcon Grid.Column="0" Data="{Binding ThemeIcon}"
                                           Foreground="{DynamicResource InkDim}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Text="深色模式" Classes="rowLabel" />
-                                <!-- 自绘开关：Fluent 默认样式与品牌色不统一，这里直接用调色板 -->
+                                 
                                 <Button Grid.Column="2" Command="{Binding ToggleThemeCommand}"
                                         Background="Transparent" BorderThickness="0" Padding="0"
                                         VerticalAlignment="Center" Cursor="Hand">
@@ -138,7 +138,7 @@
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 
-                        <!-- 应用图标：标题栏 / 任务栏 / 托盘 / 快捷方式同步，exe 资源退出时改写 -->
+                         
                         <Border Padding="16,0" MinHeight="56">
                             <Grid ColumnDefinitions="Auto,*,Auto">
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconImage}"
@@ -192,7 +192,7 @@
 
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" />
 
-                        <!-- 命名模板 / 解析缓存独立弹窗，避免主界面误触 -->
+                         
                         <Button Classes="row" Command="{Binding ShowDownloadSettingsCommand}">
                             <Grid ColumnDefinitions="Auto,*,Auto">
                                 <PathIcon Grid.Column="0" Data="{StaticResource IconDownload}"
@@ -350,12 +350,12 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 关于 -->
+                 
                 <TextBlock Text="关于" Classes="h2" Margin="2,24,0,8" />
                 <Border Classes="card">
                     <StackPanel>
-                        <!-- 检查更新与「下载更新」放同一行：发现新版本时按钮出现在右侧，
-                             不再单独占一行把卡片撑高 -->
+                         
+
                         <Grid ColumnDefinitions="*,Auto">
                             <Button Grid.Column="0" Classes="row" Command="{Binding CheckUpdateCommand}">
                                 <Grid ColumnDefinitions="Auto,*,Auto">

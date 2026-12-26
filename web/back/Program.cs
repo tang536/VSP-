@@ -23,16 +23,16 @@ using Microsoft.Extensions.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 端口：硬编码 80 会在已有实例 / 系统服务占用时直接抛 AddressInUseException 导致「启动报错」。
-// 现在优先读取 VSP_PORT 或 --port，默认仍为 80；被占用时自动顺延到下一个空闲端口，并打印真实地址。
+
+
 var presetUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
 int port = 80;
 var envPort = Environment.GetEnvironmentVariable("VSP_PORT");
 if (int.TryParse(envPort, out var ep) && ep > 0 && ep <= 65535) port = ep;
 var portArg = Array.IndexOf(args, "--port");
 if (portArg >= 0 && portArg + 1 < args.Length && int.TryParse(args[portArg + 1], out var ap) && ap > 0 && ap <= 65535) port = ap;
-// 监听地址：默认只绑定本机回环，避免把下载 / 文件能力直接暴露到局域网。
-// 需要局域网或容器访问时显式设置 VSP_WEB_HOST=0.0.0.0（或 *），并建议同时配置 VSP_WEB_TOKEN。
+
+
 var bindHost = (Environment.GetEnvironmentVariable("VSP_WEB_HOST") ?? "").Trim();
 if (string.IsNullOrEmpty(bindHost)) bindHost = "127.0.0.1";
 if (bindHost is "*" or "+" or "0.0.0.0") bindHost = "0.0.0.0";
@@ -40,8 +40,8 @@ var urlHost = bindHost.Contains(':') && !bindHost.StartsWith('[') ? $"[{bindHost
 if (string.IsNullOrWhiteSpace(presetUrls))
 {
     port = FirstFreePort(port);
-    // 可选 HTTPS：提供 PFX（VSP_WEB_CERT_PFX + VSP_WEB_CERT_PASSWORD）或
-    // PEM 证书与私钥（VSP_WEB_CERT_PEM + VSP_WEB_CERT_KEY）时同时监听 HTTPS。
+    
+    
     X509Certificate2? httpsCert = null;
     var certPfx = (Environment.GetEnvironmentVariable("VSP_WEB_CERT_PFX") ?? "").Trim();
     var certPfxPassword = Environment.GetEnvironmentVariable("VSP_WEB_CERT_PASSWORD") ?? "";
@@ -76,8 +76,8 @@ if (string.IsNullOrWhiteSpace(presetUrls))
     }
 }
 
-// 可选访问令牌：设置后所有 /api/* 请求都必须携带令牌（静态前端仍可访问，供前端弹出令牌输入框）。
-// 同时兼容 VSP_WEB_PASSWORD 作为旧变量名；空值表示不启用。
+
+
 var webToken = (Environment.GetEnvironmentVariable("VSP_WEB_TOKEN") ?? "").Trim();
 if (webToken.Length == 0)
     webToken = (Environment.GetEnvironmentVariable("VSP_WEB_PASSWORD") ?? "").Trim();
@@ -93,7 +93,7 @@ static bool TokenMatches(string expected, string candidate)
     return CryptographicOperations.FixedTimeEquals(a, b);
 }
 
-// 静态文件目录：优先 wwwroot（发布后），其次 ../front/dist（开发时）
+
 var contentRoot = builder.Environment.ContentRootPath;
 var wwwroot = Path.Combine(contentRoot, "wwwroot");
 var devFrontDist = Path.GetFullPath(Path.Combine(contentRoot, "..", "front", "dist"));
@@ -102,7 +102,7 @@ if (!Directory.Exists(wwwroot) && Directory.Exists(devFrontDist))
     wwwroot = devFrontDist;
 }
 
-// 默认保存目录：目录不可写不能让整个服务起不来
+
 var saveDir = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     "Downloads", "VSP解析");
@@ -115,8 +115,8 @@ static int FirstFreePort(int start)
     {
         try
         {
-            // 用与 Kestrel 相同的 0.0.0.0 + 独占绑定来探测；
-            // 仅探测 127.0.0.1 在 Windows 的 SO_REUSEADDR 下会误判为空闲。
+            
+            
             using var probe = new System.Net.Sockets.Socket(
                 System.Net.Sockets.AddressFamily.InterNetwork,
                 System.Net.Sockets.SocketType.Stream,
@@ -125,7 +125,7 @@ static int FirstFreePort(int start)
             probe.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, p));
             return p;
         }
-        catch (System.Net.Sockets.SocketException) { /* 已占用，继续找 */ }
+        catch (System.Net.Sockets.SocketException) {           }
     }
     return start;
 }
@@ -239,15 +239,15 @@ builder.Services.AddHostedService<LiveEventsPublisher>();
 
 var app = builder.Build();
 
-// 所有响应统一带上安全响应头（CSP / 禁止 iframe 嵌入 / nosniff / 不泄露 Referer 等）。
+
 app.Use(async (context, next) =>
 {
     WebSecurity.ApplySecurityHeaders(context);
     await next();
 });
 
-// 同源校验：阻止跨站页面借浏览器向本机回环 API 发起状态变更（CSRF）。
-// 前端与 API 同源，由本服务静态托管；不再开放跨源 CORS。
+
+
 app.Use(async (context, next) =>
 {
     if (context.Request.Path.StartsWithSegments("/api")
@@ -261,10 +261,10 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// 可选访问令牌与分权限 API 令牌：只接受 Authorization: Bearer、X-VSP-Token 或首次校验后
-// 写入的 HttpOnly Cookie（值为主令牌 SHA-256）。不接受 ?token= 查询参数，避免令牌进入
-// 浏览器历史、代理日志与 Referer；前端从地址栏片段读取后仅保存在内存中。
-// API 令牌（/api/api-tokens 创建）哈希存储，仅用于脚本 / 扩展；read 令牌只能读，write 可写。
+
+
+
+
 var authLimiter = new AuthFailureLimiter();
 app.Use(async (context, next) =>
 {
@@ -300,7 +300,7 @@ app.Use(async (context, next) =>
     var apiScope = "";
     if (!masterOk && supplied.Length > 0)
         apiOk = store.MatchApiToken(supplied, out apiScope);
-    // 未配置主令牌时保持本机免密访问；但如果显式带了无效令牌则拒绝，避免误以为已鉴权。
+    
     bool openLocal = !hasMaster && supplied.Length == 0;
     if (!masterOk && !apiOk && !openLocal)
     {
@@ -332,7 +332,7 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// ---------------- API ----------------
+
 
 app.MapGet("/api/config", (WebStore webStore) => Results.Ok(new
 {
@@ -421,7 +421,7 @@ app.MapPost("/api/config", (ConfigUpdateReq req, WebStore webStore, DownloadTask
     });
 });
 
-// ---------------- AI 字幕 / 翻译 / 摘要 ----------------
+
 
 app.MapGet("/api/ai/config", async () =>
 {
@@ -486,7 +486,7 @@ app.MapPost("/api/ai/operation", async (HttpRequest request, WebStore webStore) 
     }
 });
 
-// 配置备份导出 / 导入（复用同步快照格式，只含安全字段，导入采用合并而非覆盖）。
+
 app.MapGet("/api/config/export", (WebStore webStore) =>
 {
     var bytes = Encoding.UTF8.GetBytes(webStore.ExportConfigJson());
@@ -522,7 +522,7 @@ app.MapPost("/api/config/import", async (HttpRequest request, WebStore webStore)
     }
 });
 
-// 打开浏览器默认下载目录（~/Downloads）
+
 app.MapGet("/api/open-folder", () =>
 {
     var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
@@ -540,7 +540,7 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, WebStore webStore
     if (string.IsNullOrWhiteSpace(req.Url))
         return Results.BadRequest(new { detail = "URL 不能为空" });
     Exception? firstError = null;
-    // 频道 / UP 主主页直接交给 App 引擎扁平展开，避免 yt-dlp 把整个频道逐条完整解析。
+    
     if (!LooksLikeChannelUrl(req.Url))
     {
         try
@@ -551,13 +551,13 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, WebStore webStore
         }
         catch (Exception ex) { firstError = ex; }
     }
-    // yt-dlp 不认这类「archives」站点（Unsupported URL）。app 端 vsp.py 自带站点提取器，
-    // 这里回退到同一份引擎，web 与 app 的解析能力保持一致。
+    
+    
     try
     {
         var json = await VspBridge.ParseAsync(req.Url, webStore.ProxyUrl, webStore.CookieFileOrEmpty);
-        // 引擎偶发不吐出结果（进程被系统杀掉、输出被截断）时会返回空串，
-        // 直接 200 + 空响应体，前端 r.json() 会抛「Unexpected end of JSON input」。
+        
+        
         if (string.IsNullOrWhiteSpace(json) || !json.TrimStart().StartsWith("{"))
             throw new Exception("解析引擎没有返回结果，请重试");
         var meta = ParseMeta.FromJson(json);
@@ -573,7 +573,7 @@ app.MapPost("/api/parse", async (ParseReq req, YtDlpRunner yt, WebStore webStore
     }
 });
 
-// ---------------- 播放列表 / 合集 / 频道 ----------------
+
 
 app.MapPost("/api/playlist", async (PlaylistReq req, WebStore webStore) =>
 {
@@ -713,7 +713,7 @@ app.MapPost("/api/playlist/download", async (PlaylistDownloadReq req, DownloadTa
     });
 });
 
-// ---------------- 在线字幕（站点语言列表 / 下载到保存目录） ----------------
+
 
 app.MapPost("/api/subtitles", async (SubtitleReq req, WebStore webStore) =>
 {
@@ -818,7 +818,7 @@ app.MapPost("/api/subtitles/download", async (SubtitleDownloadReq req, WebStore 
     });
 });
 
-// 预览层：把页面 / 合集条目解析成可直接播放的地址（可带独立音轨）。
+
 app.MapPost("/api/preview-info", async (PreviewInfoReq req, WebStore webStore) =>
 {
     if (string.IsNullOrWhiteSpace(req.Url))
@@ -883,7 +883,7 @@ app.MapPost("/api/preview-info", async (PreviewInfoReq req, WebStore webStore) =
     }
 });
 
-// 预览层在线字幕：下载到临时目录后只回传正文，不写用户下载目录。
+
 app.MapPost("/api/subtitle-body", async (SubtitleBodyReq req, WebStore webStore) =>
 {
     if (string.IsNullOrWhiteSpace(req.Url))
@@ -924,7 +924,7 @@ app.MapPost("/api/subtitle-body", async (SubtitleBodyReq req, WebStore webStore)
     }
 });
 
-// ---------------- 解析历史 ----------------
+
 
 app.MapGet("/api/history", (WebStore webStore) => Results.Ok(webStore.GetHistory()));
 
@@ -960,7 +960,7 @@ app.MapGet("/api/history/export", (WebStore webStore) =>
     return Results.File(bytes, "text/csv; charset=utf-8", $"VSP历史-{DateTime.Now:yyyyMMdd}.csv");
 });
 
-// ---------------- 回收站 / 空间统计 / 重复清理 / M3U / 规则 / SSE ----------------
+
 
 app.MapGet("/api/trash", (TrashManager trash) =>
 {
@@ -1125,7 +1125,7 @@ app.MapPost("/api/rules/save", async (RulesSaveReq req) =>
     }
 });
 
-// SSE：前端用 EventSource 订阅任务 / 订阅状态变化，断线后浏览器自动重连；轮询仍保留作兜底。
+
 app.MapGet("/api/events", async (HttpContext ctx, LiveEventHub hub, DownloadTaskManager mgr, WebStore webStore) =>
 {
     ctx.Response.StatusCode = StatusCodes.Status200OK;
@@ -1159,7 +1159,7 @@ app.MapGet("/api/events", async (HttpContext ctx, LiveEventHub hub, DownloadTask
     catch (IOException) { }
 });
 
-// ---------------- 跨设备同步（Web 只主动外连，不监听局域网端口） ----------------
+
 
 app.MapGet("/api/sync/status", (WebStore webStore, WebSyncManager sync) => Results.Ok(sync.GetStatus(webStore)));
 
@@ -1201,9 +1201,9 @@ app.MapPost("/api/sync/unpair", async (WebStore webStore, WebSyncManager sync, C
     return Results.Ok(new { ok = true, status = sync.GetStatus(webStore) });
 });
 
-// ---------------- 下载队列 ----------------
 
-// Cookie 管理（仅返回统计，不回显 Cookie 值）与订阅 / 定时下载。
+
+
 app.MapGet("/api/cookies", (WebStore webStore) => Results.Ok(webStore.GetCookieStats()));
 
 app.MapPost("/api/cookies", (CookieImportReq req, WebStore webStore) =>
@@ -1267,7 +1267,7 @@ app.MapDelete("/api/schedules/{id}", (string id, WebStore webStore) =>
 app.MapPost("/api/schedules/run", async (SubscriptionService svc) =>
     Results.Ok(new { ran = await svc.RunSchedulesAsync() }));
 
-// ---------------- 通知 / RSS / OpenAPI / API 令牌 ----------------
+
 
 app.MapGet("/api/notifications", (WebStore webStore) => Results.Ok(webStore.GetNotificationSettings()));
 
@@ -1340,8 +1340,8 @@ app.MapGet("/feed/{token}.xml", (string token, WebStore webStore) =>
     return Results.Text(RssFeed.Build(webStore, expected), "application/rss+xml; charset=utf-8");
 });
 
-// 一键入队：不先解析格式，直接把链接（频道 / 合集 / 播放列表自动展开）按最佳画质加入下载队列。
-// 引擎下载 "best" 时会自己解析并在拿到真实标题后更新任务标题，前端无需等待解析返回。
+
+
 app.MapPost("/api/quick-download", async (QuickDownloadReq req, DownloadTaskManager mgr, WebStore webStore) =>
 {
     var raw = new List<string>();
@@ -1384,7 +1384,7 @@ app.MapPost("/api/quick-download", async (QuickDownloadReq req, DownloadTaskMana
                 var (items, err) = await FetchPlaylistItemsAsync(u, 100, webStore);
                 if (!string.IsNullOrWhiteSpace(err) || items.Count == 0)
                 {
-                    // 有些「多 P」链接按合集取不到条目，退回当单条链接交给引擎
+                    
                     if (!LooksLikeChannelUrl(u) && !u.Contains("list=", StringComparison.OrdinalIgnoreCase))
                     {
                         work.Add((u, QuickTitle(u), "", ""));
@@ -1537,7 +1537,7 @@ app.MapPost("/api/cancel", (string taskId, DownloadTaskManager mgr) =>
     return Results.Ok(new { ok = true });
 });
 
-// 浏览器原生流式下载：后端不存固定目录，直接把文件流传给浏览器，用户自己选保存位置
+
 app.MapGet("/api/download-stream", async (HttpRequest request, HttpResponse response, DownloadTaskManager mgr, WebStore webStore) =>
 {
     var kind = request.Query["kind"].ToString();
@@ -1588,13 +1588,13 @@ app.MapGet("/api/download-stream", async (HttpRequest request, HttpResponse resp
             return;
         }
 
-        // 视频/音频：用 yt-dlp 下载到临时目录，再流式返回给浏览器
+        
         var tmpDir = Path.Combine(Path.GetTempPath(), "vsp_dl_" + Guid.NewGuid().ToString("N")[..10]);
         Directory.CreateDirectory(tmpDir);
         try
         {
             var outTmpl = Path.Combine(tmpDir, "%(title)s.%(ext)s");
-            // 自动合并：选了纯视频轨就加最佳音频；合并失败 fallback 到 best
+            
             var fmt = string.IsNullOrEmpty(formatId) ? "best" : $"{formatId}+bestaudio/best";
             var psi = new ProcessStartInfo
             {
@@ -1699,7 +1699,7 @@ app.MapGet("/api/download-stream", async (HttpRequest request, HttpResponse resp
     }
 });
 
-// 流式代理（解决防盗链 / CORS）
+
 app.MapGet("/api/proxy", async (HttpRequest request, HttpResponse response) =>
 {
     var url = request.Query["url"].ToString();
@@ -1720,7 +1720,7 @@ app.MapGet("/api/proxy", async (HttpRequest request, HttpResponse response) =>
     var req = new HttpRequestMessage(HttpMethod.Get, url);
     if (!string.IsNullOrEmpty(referer))
         req.Headers.Referrer = new Uri(referer);
-    // 转发 Range（用于 <video> 拖动进度）
+    
     if (request.Headers.TryGetValue("Range", out var range))
         req.Headers.TryAddWithoutValidation("Range", range.ToString());
 
@@ -1741,16 +1741,16 @@ app.MapGet("/api/proxy", async (HttpRequest request, HttpResponse response) =>
     }
     catch (Exception)
     {
-        // 客户端断开等，忽略
+        
     }
 });
 
-// ---------------- 静态文件 ----------------
+
 if (Directory.Exists(wwwroot))
 {
     var fileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(wwwroot);
-    // index.html 必须每次回源：否则浏览器继续用旧的 index.html 去加载旧 JS，
-    // 改了前端却看不到效果（表现为「修了还报同样的错」）。带哈希的 assets 可以长缓存。
+    
+    
     var opts = new StaticFileOptions
     {
         FileProvider = fileProvider,
@@ -1771,7 +1771,7 @@ if (Directory.Exists(wwwroot))
     };
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
     app.UseStaticFiles(opts);
-    // SPA fallback
+    
     app.MapFallback(async context =>
     {
         if (context.Request.Path.StartsWithSegments("/api"))

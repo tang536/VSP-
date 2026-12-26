@@ -17,14 +17,14 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/**
- * 代理地址等敏感配置的落盘保护。
- *
- * 使用 Android Keystore 里的 AES/GCM 密钥加密后存到独立的 {@code parse_proxy_enc}，
- * 格式为 {@code enc1:<base64(iv+ciphertext)>}；旧版本的明文 {@code parse_proxy}
- * 在读取时自动迁移并删除。Keystore 不可用（个别 ROM / 系统异常）时自动退回明文，
- * 保证设置不丢、应用不崩。
- */
+ 
+                  
+  
+                                                                     
+                                                                      
+                                                  
+               
+ 
 final class SecretPrefs {
     static final String KEY_PLAIN = "parse_proxy";
     static final String KEY_ENC = "parse_proxy_enc";
@@ -38,7 +38,7 @@ final class SecretPrefs {
     private SecretPrefs() {
     }
 
-    /** 读取代理地址：优先解密 parse_proxy_enc，并把旧明文透明迁移为密文。 */
+                                                
     static String loadProxy(SharedPreferences prefs, Context ctx) {
         if (prefs == null) return "";
         String enc = prefs.getString(KEY_ENC, "");
@@ -56,14 +56,14 @@ final class SecretPrefs {
         }
         String plain = prefs.getString(KEY_PLAIN, "");
         if (plain == null) plain = "";
-        // 旧版本留下的明文：迁移到 Keystore 密文并删除明文；失败则继续保留明文。
+        
         if (!plain.isEmpty()) {
             saveProxy(prefs, plain);
         }
         return plain;
     }
 
-    /** 保存代理地址：成功则写密文并移除明文，失败则退回明文。 */
+                                  
     static void saveProxy(SharedPreferences prefs, String plain) {
         if (prefs == null) return;
         String value = plain == null ? "" : plain;
@@ -79,7 +79,7 @@ final class SecretPrefs {
                 prefs.edit().putString(KEY_PLAIN, value).remove(KEY_ENC).apply();
             }
         } catch (Throwable t) {
-            // 绝不因为偏好写入异常或 Keystore 故障丢配置
+            
             try {
                 prefs.edit().putString(KEY_PLAIN, value).remove(KEY_ENC).apply();
             } catch (Throwable ignored) {
@@ -159,7 +159,7 @@ final class SecretPrefs {
             kg.init(spec);
             return kg.generateKey();
         } catch (Throwable t) {
-            // 个别设备/ROM 不支持 256 位时退回 128 位
+            
             try {
                 KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
                 KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(ALIAS,
