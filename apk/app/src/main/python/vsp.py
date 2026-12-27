@@ -8020,6 +8020,29 @@ def clear_finished():
     return "ok"
 
 
+def clear_failed():
+    """清空失败记录：只移除失败任务，已完成任务和已下载文件保持不动。"""
+    try:
+        with task_lock:
+            keep = {}
+            for tid, t in tasks.items():
+                if t.get("status") == "error":
+                    cancel_flags.pop(tid, None)
+                    pause_flags.pop(tid, None)
+                    pause_conds.pop(tid, None)
+                    abort_flags.pop(tid, None)
+                    last_activity.pop(tid, None)
+                    ydl_instances.pop(tid, None)
+                    continue
+                keep[tid] = t
+            tasks.clear()
+            tasks.update(keep)
+            _write_tasks(_task_snapshot_locked(), True)
+    except Exception:
+        pass
+    return "ok"
+
+
 def get_tasks():
     with task_lock:
         result = []
@@ -10779,6 +10802,30 @@ def get_ai_config():
     return json.dumps(_ai_public_config(cfg), ensure_ascii=False)
 
 
+def _ai_apply_config_dict(cfg, config):
+    if not isinstance(cfg, dict):
+        cfg = dict(_AI_DEFAULT_CONFIG)
+    if not isinstance(config, dict):
+        raise Exception("AI 配置格式不正确")
+    if "baseUrl" in config:
+        cfg["baseUrl"] = _ai_normalize_base_url(config.get("baseUrl"))
+    if config.get("clearApiKey") or config.get("clear_key"):
+        cfg["apiKey"] = ""
+    else:
+        incoming_key = config.get("apiKey")
+        if incoming_key is None:
+            incoming_key = config.get("api_key")
+        if incoming_key is not None and str(incoming_key).strip():
+            cfg["apiKey"] = str(incoming_key).strip()
+    if "chatModel" in config:
+        m = str(config.get("chatModel") or "").strip()[:120]
+        cfg["chatModel"] = m or _AI_DEFAULT_CONFIG["chatModel"]
+    if "transcribeModel" in config:
+        m = str(config.get("transcribeModel") or "").strip()[:120]
+        cfg["transcribeModel"] = m or _AI_DEFAULT_CONFIG["transcribeModel"]
+    return cfg
+
+
 def set_ai_config(config):
     """保存 AI 配置。apiKey 留空表示保留原 Key，clearApiKey=true 才清空。"""
     if isinstance(config, str):
@@ -10789,23 +10836,7 @@ def set_ai_config(config):
     if not isinstance(config, dict):
         raise Exception("AI 配置格式不正确")
     with _ai_config_lock:
-        cfg = _ai_read_config_raw()
-        if "baseUrl" in config:
-            cfg["baseUrl"] = _ai_normalize_base_url(config.get("baseUrl"))
-        if config.get("clearApiKey") or config.get("clear_key"):
-            cfg["apiKey"] = ""
-        else:
-            incoming_key = config.get("apiKey")
-            if incoming_key is None:
-                incoming_key = config.get("api_key")
-            if incoming_key is not None and str(incoming_key).strip():
-                cfg["apiKey"] = str(incoming_key).strip()
-        if "chatModel" in config:
-            m = str(config.get("chatModel") or "").strip()[:120]
-            cfg["chatModel"] = m or _AI_DEFAULT_CONFIG["chatModel"]
-        if "transcribeModel" in config:
-            m = str(config.get("transcribeModel") or "").strip()[:120]
-            cfg["transcribeModel"] = m or _AI_DEFAULT_CONFIG["transcribeModel"]
+        cfg = _ai_apply_config_dict(_ai_read_config_raw(), config)
         path = _ai_config_file()
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -12670,7 +12701,18 @@ def _ai_summarize_operation(payload, tmpdir):
 
 
 def _ai_test_operation(payload):
-    cfg = _ai_read_config_raw()
+    with _ai_config_lock:
+        cfg = _ai_read_config_raw()
+        override = payload.get("config")
+        if override is not None:
+            if isinstance(override, str):
+                try:
+                    override = json.loads(override) if override.strip() else {}
+                except Exception:
+                    raise _AiError("AI 配置格式不正确")
+            if not isinstance(override, dict):
+                raise _AiError("AI 配置格式不正确")
+            cfg = _ai_apply_config_dict(dict(cfg), override)
     _ai_ready_or_raise(cfg)
 
     reply = _ai_chat(cfg, [

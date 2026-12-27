@@ -57,4 +57,26 @@
             android:focusable="false"
             android:visibility="gone" />
     </com.vsp.app.RatioFrameLayout>
+
+    <TextView
+        android:id="@+id/grid_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#1c1c1a"
+        android:tag="text"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/grid_meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="9sp" />
 </LinearLayout>
