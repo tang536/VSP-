@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APK_PY = ROOT / "apk" / "app" / "src" / "main" / "python"
-CLI = ROOT / "web" / "back" / "python" / "vsp_cli.py"
+CLI = ROOT / "desktop" / "python" / "vsp_cli.py"
 sys.path.insert(0, str(APK_PY))
 import vsp
 

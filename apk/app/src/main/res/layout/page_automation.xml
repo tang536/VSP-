@@ -78,6 +78,7 @@
                 android:padding="3dp">
                 <TextView
                     android:id="@+id/auto_tab_subs"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
                     android:layout_weight="1"
@@ -86,6 +87,7 @@
                     android:textSize="13sp" />
                 <TextView
                     android:id="@+id/auto_tab_sched"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
                     android:layout_weight="1"

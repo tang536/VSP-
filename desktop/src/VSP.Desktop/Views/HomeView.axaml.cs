@@ -10,7 +10,14 @@ public partial class HomeView : UserControl
 
     private void UrlBox_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || DataContext is not MainViewModel vm) return;
+        if (DataContext is not MainViewModel vm) return;
+        if (e.Key == Key.Escape)
+        {
+            if (vm.HasUrl) vm.ClearUrlCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key != Key.Enter) return;
         vm.ParseCommand.Execute(null);
     }
 }

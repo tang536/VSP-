@@ -335,7 +335,9 @@
                 android:text="返回下载文件"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
-                android:textSize="13sp" />
+                android:textSize="13sp" 
+                android:stateListAnimator="@null"
+                android:elevation="0dp" />
         </LinearLayout>
 
         <ProgressBar

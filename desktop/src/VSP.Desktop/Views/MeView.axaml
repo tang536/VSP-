@@ -419,7 +419,7 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Text="解析引擎与 App / Web 同源 · 基于 yt-dlp" Classes="dim"
+                <TextBlock Text="解析引擎与手机端同源 · 基于 yt-dlp" Classes="dim"
                            HorizontalAlignment="Center" Margin="0,22,0,12" />
             </StackPanel>
         </Grid>

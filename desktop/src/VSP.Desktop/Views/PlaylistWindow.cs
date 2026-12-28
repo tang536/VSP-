@@ -28,7 +28,7 @@ public sealed class PlaylistWindow : Window
 
     private readonly List<RowModel> _rows = new();
     private readonly StackPanel _listPanel = new() { Spacing = 2 };
-    private readonly TextBox _search = new() { Watermark = "搜索标题、站点或链接", Width = 240 };
+    private readonly TextBox _search = new() { PlaceholderText = "搜索标题、站点或链接", Width = 240 };
     private readonly ComboBox _sort = new()
     {
         Width = 140,

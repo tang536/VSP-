@@ -17,6 +17,8 @@
         tools:ignore="SelectedPhotoAccess,BroadStorage" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"
         tools:ignore="SelectedPhotoAccess,BroadStorage" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+        tools:ignore="SelectedPhotoAccess" />
      
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"
         tools:ignore="RequestInstallPackages" />
@@ -196,6 +198,18 @@
             android:exported="false" />
 
          
+        <receiver
+            android:name=".VspWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_vsp_info" />
+        </receiver>
+
         <service
             android:name=".LanAccessibilityService"
             android:exported="true"

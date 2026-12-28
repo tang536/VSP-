@@ -2615,7 +2615,7 @@ def _bili_space_meta(mid):
 
 
 def _bili_subtitle_options(bvid, cid):
-    """只读 B 站字幕元数据，不下载正文：给解析页 / Web 端列可选语言。"""
+    """只读 B 站字幕元数据，不下载正文：给解析页 / 桌面端列可选语言。"""
     try:
         data = _bili_api("/x/player/v2", bvid=bvid, cid=cid)
         subs = (((data.get("data") or {}).get("subtitle") or {}).get("subtitles") or [])

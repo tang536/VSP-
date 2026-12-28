@@ -772,17 +772,16 @@ final class Automation {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(context,
                     success ? 0x56530001 : 0x56530002, open, flags);
-            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(context, channelId)
-                    : new Notification.Builder(context);
+            androidx.core.app.NotificationCompat.Builder b =
+                    new androidx.core.app.NotificationCompat.Builder(context, channelId);
             b.setSmallIcon(R.drawable.ic_stat_vsp)
                     .setContentTitle("VSP解析 · " + title)
                     .setContentText(body)
-                    .setStyle(new Notification.BigTextStyle().bigText(body))
+                    .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
                     .setContentIntent(pi)
                     .setAutoCancel(true)
                     .setWhen(System.currentTimeMillis())
-                    .setCategory(Notification.CATEGORY_STATUS);
+                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STATUS);
             nm.notify(success ? 0x1203 : 0x1204, b.build());
         } catch (Throwable ignored) {
         }

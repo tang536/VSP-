@@ -64,11 +64,13 @@
          
         <TextView
             android:id="@+id/privacy_password"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
         <TextView
             android:id="@+id/privacy_manage"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
@@ -97,6 +99,7 @@
             android:scrollbars="none" />
         <LinearLayout
             android:id="@+id/privacy_empty"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
@@ -129,6 +132,7 @@
 
             <TextView
                 android:id="@+id/privacy_import"
+                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"

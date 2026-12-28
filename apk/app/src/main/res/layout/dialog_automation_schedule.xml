@@ -162,6 +162,7 @@
                 android:layout_marginTop="14dp" />
 
             <TextView
+                android:foreground="?android:attr/selectableItemBackground"
                 android:id="@+id/auto_sched_time_value"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"

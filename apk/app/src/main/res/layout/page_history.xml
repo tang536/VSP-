@@ -123,6 +123,23 @@
             android:focusable="true" />
     </LinearLayout>
 
+    <HorizontalScrollView
+        android:id="@+id/history_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="6dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/history_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -164,6 +181,8 @@
                 android:layout_marginTop="14dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:elevation="0dp"
                 android:text="去解析"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"

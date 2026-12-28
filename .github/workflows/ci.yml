@@ -18,39 +18,12 @@ env:
   PYTHONUTF8: "1"
 
 jobs:
-  python-web:
-    name: Python tests & Web build/tests
+  python:
+    name: Python tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out
         uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/front/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: web/front
-        run: npm ci
-
-      - name: Lint frontend
-        working-directory: web/front
-        run: npm run lint
-
-      - name: Build frontend
-        working-directory: web/front
-        run: npm run build
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Build Web backend
-        run: dotnet build web/back/back.csproj -c Release --nologo
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -164,5 +137,5 @@ jobs:
             node --check "$f"
           done
 
-      - name: Validate extension manifest and token handling
+      - name: Validate extension manifest
         run: python -m unittest discover -s tests -p "test_browser_extension.py" -v

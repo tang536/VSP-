@@ -103,6 +103,74 @@
         </FrameLayout>
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/browser_find_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+        <EditText
+            android:id="@+id/browser_find_input"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="#f1f1ee"
+            android:tag="input"
+            android:hint="在本页查找"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#1c1c1a"
+            android:textColorHint="#8b8b85"
+            android:textSize="13sp" />
+        <TextView
+            android:id="@+id/browser_find_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="50dp"
+            android:gravity="center"
+            android:text=""
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="11sp" />
+        <ImageButton
+            android:id="@+id/browser_find_prev"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="上一个匹配"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_arrow_up"
+            android:tag="icon" />
+        <ImageButton
+            android:id="@+id/browser_find_next"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="下一个匹配"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_arrow_down"
+            android:tag="icon" />
+        <ImageButton
+            android:id="@+id/browser_find_close"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="关闭查找"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close"
+            android:tag="icon" />
+    </LinearLayout>
+
      
     <FrameLayout
         android:layout_width="match_parent"

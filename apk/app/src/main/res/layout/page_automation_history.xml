@@ -244,7 +244,9 @@
                 android:text="返回订阅与定时"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
-                android:textSize="13sp" />
+                android:textSize="13sp" 
+                android:stateListAnimator="@null"
+                android:elevation="0dp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

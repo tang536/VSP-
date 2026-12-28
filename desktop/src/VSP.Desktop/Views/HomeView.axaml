@@ -21,6 +21,9 @@
 
                  
                 <DockPanel LastChildFill="True" Margin="0,16,0,0">
+                    <Button DockPanel.Dock="Right" Classes="ghost small" Height="40"
+                            Margin="8,0,0,0" Padding="14,0" Content="粘贴"
+                            Command="{Binding PasteFromClipboardCommand}" ToolTip.Tip="从剪贴板粘贴链接" />
                     <Button DockPanel.Dock="Right" Classes="primary" Height="40"
                             Margin="8,0,0,0" Command="{Binding ParseCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -29,9 +32,18 @@
                             <TextBlock Text="解析" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <TextBox x:Name="UrlBox" Classes="url" Text="{Binding Url}"
-                             PlaceholderText="粘贴视频 / 图片 / 音频页面链接，回车解析"
-                             VerticalContentAlignment="Center" KeyDown="UrlBox_KeyDown" />
+                    <Grid>
+                        <TextBox x:Name="UrlBox" Classes="url" Text="{Binding Url}"
+                                 Padding="12,0,38,0"
+                                 PlaceholderText="粘贴视频 / 图片 / 音频页面链接，回车解析"
+                                 VerticalContentAlignment="Center" KeyDown="UrlBox_KeyDown" />
+                        <Button Classes="ghost small" Width="26" Height="26" Padding="0"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"
+                                IsVisible="{Binding HasUrl}" Command="{Binding ClearUrlCommand}"
+                                ToolTip.Tip="清空输入（Esc）" AutomationProperties.Name="清空输入">
+                            <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+                        </Button>
+                    </Grid>
                 </DockPanel>
 
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,10,0,0" IsVisible="{Binding IsBusy}">
@@ -43,6 +55,37 @@
                            Foreground="{DynamicResource Danger}" IsVisible="{Binding IsErrorStatus}" />
                 <TextBlock Text="{Binding Status}" Classes="sub" Margin="2,10,0,0"
                            IsVisible="{Binding IsInfoStatus}" />
+
+                <StackPanel Margin="0,34,0,0" Spacing="10" IsVisible="{Binding ShowHomeEmpty}">
+                    <TextBlock Text="粘贴链接开始解析" Classes="h2" FontSize="16" HorizontalAlignment="Center" />
+                    <TextBlock Text="支持抖音、B站、快手、小红书、YouTube 等平台" Classes="dim"
+                               HorizontalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <Button Classes="ghost small" Content="粘贴剪贴板" Command="{Binding PasteFromClipboardCommand}" />
+                        <Button Classes="ghost small" Content="解析历史" Command="{Binding ShowHistoryCommand}" />
+                    </StackPanel>
+                    <StackPanel Spacing="6" Margin="0,14,0,0" IsVisible="{Binding HasHomeRecent}">
+                        <TextBlock Text="最近解析" Classes="dim" Margin="2,0,0,2" />
+                        <ItemsControl ItemsSource="{Binding HomeRecentItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:HistoryItemViewModel">
+                                    <Button Classes="row" Command="{Binding UseCommand}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                            Padding="10,7" Margin="0,0,0,4">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{Binding Title}" FontSize="13"
+                                                       Foreground="{DynamicResource Ink}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DetailText}" FontSize="11"
+                                                       Foreground="{DynamicResource InkDim}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
 
                  
                 <Grid ColumnDefinitions="156,*" ColumnSpacing="16" Margin="0,24,0,0"

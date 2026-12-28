@@ -24,9 +24,7 @@ captures/
 
 # ---------- 前端 ----------
 node_modules/
-web/front/node_modules/
 dist/
-web/front/dist/
 # Gitee 兜底更新源：版本索引要入库（同一层级的构建产物仍忽略）
 !apk/dist/
 apk/dist/*
@@ -37,8 +35,6 @@ apk/dist/*
 # ---------- .NET ----------
 bin/
 obj/
-web/back/bin/
-web/back/obj/
 *.user
 *.suo
 

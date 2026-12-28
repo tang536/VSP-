@@ -124,6 +124,8 @@
             android:textColor="#ffffff"
             android:background="#f97316"
             android:tag="accent_bg"
-            android:textSize="14sp" />
+            android:textSize="14sp" 
+                android:stateListAnimator="@null"
+                android:elevation="0dp" />
     </LinearLayout>
 </LinearLayout>

@@ -32,8 +32,16 @@
         </Grid>
 
         <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,14,0,0">
-            <TextBox Grid.Column="0" Classes="setting" Height="32"
-                     Text="{Binding HistoryQuery}" PlaceholderText="搜索标题、链接或作者" />
+            <Grid Grid.Column="0">
+                <TextBox Classes="setting" Height="32" Padding="10,5,32,5"
+                         Text="{Binding HistoryQuery}" PlaceholderText="搜索标题、链接或作者" />
+                <Button Classes="ghost small" Width="24" Height="24" Padding="0"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                        Command="{Binding ClearHistoryQueryCommand}" IsVisible="{Binding HasHistoryQuery}"
+                        ToolTip.Tip="清除搜索" AutomationProperties.Name="清除搜索">
+                    <PathIcon Data="{StaticResource IconClose}" Width="9" Height="9" />
+                </Button>
+            </Grid>
             <Button Grid.Column="1" Classes="ghost small" Command="{Binding ToggleHistoryFavoritesCommand}"
                     Content="{Binding HistoryFavoritesLabel}" />
             <Button Grid.Column="2" Classes="ghost small" Click="Export_Click">

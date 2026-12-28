@@ -227,7 +227,9 @@
                 android:text="去解析"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
-                android:textSize="13sp" />
+                android:textSize="13sp" 
+                android:stateListAnimator="@null"
+                android:elevation="0dp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

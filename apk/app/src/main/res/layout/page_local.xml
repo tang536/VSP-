@@ -203,7 +203,9 @@
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
                 android:textSize="13sp"
-                android:layout_marginTop="18dp" />
+                android:layout_marginTop="18dp" 
+                android:stateListAnimator="@null"
+                android:elevation="0dp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

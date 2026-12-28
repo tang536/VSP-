@@ -222,10 +222,6 @@ final class AppLock {
                 return bm != null && bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
                         == BiometricManager.BIOMETRIC_SUCCESS;
             }
-            if (Build.VERSION.SDK_INT == 29) {
-                BiometricManager bm = ctx.getSystemService(BiometricManager.class);
-                return bm != null && bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
-            }
             if (Build.VERSION.SDK_INT >= 28) {
                 
                 @SuppressLint("WrongConstant")

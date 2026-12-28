@@ -97,7 +97,7 @@ class EngineNamingAndRulesTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(download, "vsp_rules.json")))
         self.assertEqual(vsp._internal_dir(), state)
 
-        cli = ROOT / "web" / "back" / "python" / "vsp_cli.py"
+        cli = ROOT / "desktop" / "python" / "vsp_cli.py"
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
         env["VSP_STATE_DIR"] = state

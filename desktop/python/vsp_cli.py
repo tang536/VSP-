@@ -1,14 +1,14 @@
-"""web 后端调用 app 端 vsp.py 的命令行壳。
+"""桌面端调用 app 端 vsp.py 的命令行壳。
 
 为什么要有这一层：
-- web 后端原来只用 yt-dlp，而 yt-dlp 不认这类「archives」站点的页面（Unsupported URL），
+- 桌面端原来只用 yt-dlp，而 yt-dlp 不认这类「archives」站点的页面（Unsupported URL），
   也正因为它的 HLS 下载器只取一次播放列表，分片签名过期后不会刷新，才会一直卡在 2~3MB。
 - app 端 vsp.py 里已经有站点提取器 + 自实现的 HLS 分片下载器（刷新播放列表、指数退避、分片缓存）。
   这里直接把同一份引擎以子进程方式复用，行为与 app 完全一致，不再两套实现各写一遍。
 
 用法：
   python vsp_cli.py parse <url>
-      → stdout 输出 vsp.parse 的 JSON（字段与 web 前端一致）
+      → stdout 输出 vsp.parse 的 JSON（字段与解析结果一致）
   python vsp_cli.py download <pageUrl> <formatId> <title> <outDir>
       → 每行输出一个 JSON 进度对象，直到 status 变成 done / error
 """
@@ -21,7 +21,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK_VSP_DIR = os.path.abspath(
-    os.path.join(HERE, "..", "..", "..", "apk", "app", "src", "main", "python")
+    os.path.join(HERE, "..", "..", "apk", "app", "src", "main", "python")
 )
 
 
@@ -242,7 +242,7 @@ def cmd_record(page_url, title, out_dir, proxy="", cookie_file=""):
 
 
 def cmd_playlist(url, limit=200, proxy="", cookie_file="", offset=0, cursor=""):
-    """只列条目不下载：桌面端/Web 据此把合集逐条加入自己的队列。"""
+    """只列条目不下载：桌面端据此把合集逐条加入自己的队列。"""
     vsp.set_network_options(proxy, cookie_file)
     try:
         page = vsp.playlist_page(url, limit, offset, cursor)
@@ -335,7 +335,7 @@ def cmd_subtitles_list(url, proxy="", cookie_file=""):
 
 def cmd_preview_info(url, format_id="", hint_url="", fallback="0", proxy="", cookie_file="",
                      audio_format_id=""):
-    """给桌面 / Web 预览层一份可直接播放的地址（含可选独立音轨与章节）。"""
+    """给桌面预览层一份可直接播放的地址（含可选独立音轨与章节）。"""
     vsp.set_network_options(proxy, cookie_file)
     try:
         if audio_format_id:

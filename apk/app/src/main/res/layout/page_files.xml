@@ -70,6 +70,7 @@
 
         <ImageButton
             android:id="@+id/files_more"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
@@ -165,6 +166,23 @@
             android:focusable="true" />
     </LinearLayout>
 
+    <HorizontalScrollView
+        android:id="@+id/files_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/files_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -211,6 +229,7 @@
 
         <TextView
             android:id="@+id/files_sort"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
@@ -263,6 +282,8 @@
                 android:layout_marginTop="14dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:elevation="0dp"
                 android:text="去解析"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
@@ -275,6 +296,8 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:elevation="0dp"
                 android:text="新建文件夹"
                 android:tag="soft_btn"
                 android:textSize="13sp" />
@@ -287,16 +310,4 @@
             android:indeterminate="true"
             android:visibility="gone" />
     </FrameLayout>
-
-    <TextView
-        android:id="@+id/files_privacy_hint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:paddingTop="2dp"
-        android:paddingBottom="6dp"
-        android:text="↓ 在列表顶部继续下拉进入隐私空间"
-        android:textColor="#8b909a"
-        android:tag="dim"
-        android:textSize="10.5sp" />
 </LinearLayout>

@@ -157,7 +157,7 @@
                     <StackPanel Spacing="8">
                         <TextBlock Text="新增定时下载" Classes="h2" />
                         <TextBlock Classes="sub" TextWrapping="Wrap"
-                                   Text="单次执行按本机时间换算成时间戳；重复执行使用 5 段 cron（分 时 日 月 周），默认时区 Asia/Shanghai，与 Web 端行为一致。" />
+                                   Text="单次执行按本机时间换算成时间戳；重复执行使用 5 段 cron（分 时 日 月 周），默认时区 Asia/Shanghai，与手机端行为一致。" />
                         <TextBox x:Name="SchedUrlBox" Classes="setting" Height="34"
                                  PlaceholderText="https://…（视频链接）" />
                         <TextBox x:Name="SchedTitleBox" Classes="setting" Height="34"

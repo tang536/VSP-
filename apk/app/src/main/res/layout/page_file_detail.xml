@@ -65,6 +65,7 @@
 
             <FrameLayout
                 android:id="@+id/fd_preview_box"
+                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="match_parent"
                 android:layout_height="210dp"
                 android:layout_marginBottom="12dp"

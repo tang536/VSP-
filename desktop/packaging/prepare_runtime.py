@@ -1,6 +1,6 @@
 """Prepare a self-contained CPython runtime for the VSP desktop app.
 
-The runtime is shared by the Web and Android engines (vsp.py + vsp_cli.py), so the
+The runtime is shared by the Desktop and Android engines (vsp.py + vsp_cli.py), so the
 desktop build does NOT depend on a system-wide Python installation.
 
 Usage:

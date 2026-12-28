@@ -61,7 +61,7 @@ public static class IconTheme
         {
             var bmp = custom is null ? DrawTheme(theme, size) : DrawCustom(custom, size);
             using var ms = new MemoryStream();
-            bmp.Save(ms);
+            bmp.Save(ms, PngBitmapEncoderOptions.Default);
             images.Add((size, ms.ToArray()));
             if (size == 256) biggest = bmp; else bmp.Dispose();
         }

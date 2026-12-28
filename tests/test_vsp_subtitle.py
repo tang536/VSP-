@@ -14,7 +14,7 @@ import vsp
 
 
 def _load_vsp_cli():
-    path = ROOT / "web" / "back" / "python" / "vsp_cli.py"
+    path = ROOT / "desktop" / "python" / "vsp_cli.py"
     spec = importlib.util.spec_from_file_location("vsp_cli_for_test", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -58,6 +58,7 @@
 
         <TextView
             android:id="@+id/dl_select_all"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
@@ -103,6 +104,7 @@
         android:tag="segmented">
         <TextView
             android:id="@+id/queue_tab_downloads"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="32dp"
             android:layout_weight="1"
@@ -114,6 +116,7 @@
             android:textStyle="bold" />
         <TextView
             android:id="@+id/queue_tab_queue"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="32dp"
             android:layout_weight="1"
@@ -169,6 +172,23 @@
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
+
+    <HorizontalScrollView
+        android:id="@+id/queue_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/queue_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <TextView
         android:id="@+id/queue_failed_filter"
@@ -232,6 +252,8 @@
                 android:layout_marginBottom="34dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:elevation="0dp"
                 android:text="去解析"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"

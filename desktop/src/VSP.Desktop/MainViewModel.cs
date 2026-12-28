@@ -314,25 +314,42 @@ public sealed class MainViewModel : BindableBase
     private string _clipStart = "";
     private string _clipEnd = "";
     private bool _splitChapters;
+    private string _taskQuery = "";
+    private bool _taskFailedOnly;
+    private string _localQuery = "";
+    private int _localTotal;
+    private IReadOnlyList<LocalMedia> _localCache = [];
+    private string _toastText = "";
+    private bool _toastVisible;
+    private DispatcherTimer? _toastTimer;
 
     public ObservableCollection<FormatItemViewModel> CurrentFormats { get; } = [];
     
     public ObservableCollection<FormatItemViewModel> OtherFormats { get; } = [];
     public ObservableCollection<TaskItemViewModel> TaskItems { get; } = [];
+    public ObservableCollection<TaskItemViewModel> VisibleTaskItems { get; } = [];
     public ObservableCollection<LocalItemViewModel> LocalItems { get; } = [];
     public ObservableCollection<RecentPlayedItemViewModel> RecentPlayedItems { get; } = [];
     public ObservableCollection<RecentItemViewModel> RecentItems { get; } = [];
     public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
+    public ObservableCollection<HistoryItemViewModel> HomeRecentItems { get; } = [];
     public ObservableCollection<ChapterInfo> ResultChapters { get; } = [];
 
     public event Action? FormatTasksChanged;
     public event Action? HistoryItemPicked;
 
-    public string Url { get => _url; set => Set(ref _url, value); }
-    public string Status { get => _status; private set { if (Set(ref _status, value)) { Raise(nameof(HasStatus)); Raise(nameof(IsErrorStatus)); } } }
+    public string Url
+    {
+        get => _url;
+        set { if (Set(ref _url, value)) Raise(nameof(HasUrl)); }
+    }
+    public bool HasUrl => !string.IsNullOrEmpty(_url);
+    public string Status { get => _status; private set { if (Set(ref _status, value)) { Raise(nameof(HasStatus)); Raise(nameof(IsErrorStatus)); Raise(nameof(ShowHomeEmpty)); } } }
     public bool HasStatus => !string.IsNullOrEmpty(Status);
     public bool IsErrorStatus => Status.StartsWith("失败", StringComparison.Ordinal);
     public bool IsInfoStatus => HasStatus && !IsErrorStatus;
+    public string ToastText { get => _toastText; private set => Set(ref _toastText, value); }
+    public bool ToastVisible { get => _toastVisible; private set => Set(ref _toastVisible, value); }
     
     public Bitmap? CoverImage
     {
@@ -366,7 +383,7 @@ public sealed class MainViewModel : BindableBase
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VSP解析", "avatar.img");
     public string AvatarHint => HasAvatar ? "点击头像可再次更换 · 长按恢复默认" : "点击头像可更换 · 长按恢复默认";
 
-    public bool IsBusy { get => _isBusy; set => Set(ref _isBusy, value); }
+    public bool IsBusy { get => _isBusy; set { if (Set(ref _isBusy, value)) Raise(nameof(ShowHomeEmpty)); } }
     public bool HasResult => _result is not null;
     public string ResultTitle => _result?.Title ?? "";
     public string ResultUploader => _result?.Uploader ?? "";
@@ -680,11 +697,24 @@ public sealed class MainViewModel : BindableBase
     private double _updateProgress;
 
     public bool HasNoTasks => TaskItems.Count(i => !i.IsDone) == 0;
+    public bool HasAnyTask => TaskItems.Count > 0;
     public bool HasNoLocal => LocalItems.Count == 0;
+    public string LocalQuery
+    {
+        get => _localQuery;
+        set { if (Set(ref _localQuery, value)) ApplyLocalFilter(); }
+    }
+    public bool HasLocalQuery => !string.IsNullOrWhiteSpace(_localQuery);
+    public string LocalEmptyText => HasLocalQuery ? "没有匹配的文件" : "下载目录里还没有媒体文件";
+    public string LocalEmptyHint => HasLocalQuery
+        ? "换个关键词试试，或清除搜索查看全部文件"
+        : "解析并下载后，媒体文件会自动出现在这里";
     public bool HasRecent => RecentItems.Count > 0;
     public bool HasRecentPlayed => RecentPlayedItems.Count > 0;
     public string RecentSummary => $"{RecentItems.Count} 条";
     public bool HasHistory => HistoryItems.Count > 0;
+    public bool HasHomeRecent => HomeRecentItems.Count > 0;
+    public bool ShowHomeEmpty => !HasResult && !IsBusy && !IsErrorStatus;
     public bool HasHistoryAny => _services.Settings.History.Count > 0;
     public bool HasUnfavoritedHistory => _services.Settings.History.Any(h => !h.Favorite);
     public string HistorySummary
@@ -705,6 +735,7 @@ public sealed class MainViewModel : BindableBase
         get => _historyQuery;
         set { if (Set(ref _historyQuery, value)) RebuildHistory(); }
     }
+    public bool HasHistoryQuery => !string.IsNullOrWhiteSpace(_historyQuery);
     public bool HistoryFavoritesOnly
     {
         get => _historyFavoritesOnly;
@@ -712,7 +743,27 @@ public sealed class MainViewModel : BindableBase
     }
     public bool HasFailedTasks => _services.Downloads.Tasks.Any(t =>
         t.Status == "error" && t.Error != "已取消");
-    public string LocalSummary => $"共 {LocalItems.Count} 个媒体文件";
+    public string TaskQuery
+    {
+        get => _taskQuery;
+        set { if (Set(ref _taskQuery, value)) RebuildTaskView(); }
+    }
+    public bool TaskFailedOnly
+    {
+        get => _taskFailedOnly;
+        set { if (Set(ref _taskFailedOnly, value)) RebuildTaskView(); }
+    }
+    public bool HasTaskQuery => !string.IsNullOrWhiteSpace(_taskQuery);
+    public bool HasTaskFilter => HasTaskQuery || _taskFailedOnly;
+    public bool ShowTaskFailedChip => TaskFailedOnly || HasFailedTasks;
+    public bool HasVisibleTasks => VisibleTaskItems.Count > 0;
+    public bool ShowTaskNoMatch => TaskItems.Count > 0 && VisibleTaskItems.Count == 0;
+    public bool HasRunningTasks => TaskItems.Any(i => i.IsRunning);
+    public bool HasPausedTasks => TaskItems.Any(i => i.IsPaused);
+    public bool HasDoneTasks => TaskItems.Any(i => i.IsDone);
+    public string LocalSummary => HasLocalQuery
+        ? $"匹配 {LocalItems.Count} / 共 {_localTotal} 个媒体文件"
+        : $"共 {_localTotal} 个媒体文件";
     public int LocalSortIndex
     {
         get => _services.Settings.LocalSort;
@@ -807,6 +858,7 @@ public sealed class MainViewModel : BindableBase
     public ICommand BackCommand { get; }
     public ICommand ParseCommand { get; }
     public ICommand ClearCommand { get; }
+    public ICommand PasteFromClipboardCommand { get; }
     public ICommand SelectTabCommand { get; }
     public ICommand ToggleFormatsCommand { get; }
     public ICommand OpenDownloadDirCommand { get; }
@@ -816,6 +868,16 @@ public sealed class MainViewModel : BindableBase
     public ICommand ClearLocalSelectionCommand { get; }
     public ICommand SelectAllLocalCommand { get; }
     public ICommand ClearFinishedCommand { get; }
+    public ICommand ClearUrlCommand { get; }
+    public ICommand ClearLocalQueryCommand { get; }
+    public ICommand ClearTaskFilterCommand { get; }
+    public ICommand ClearTaskQueryCommand { get; }
+    public ICommand ClearHistoryQueryCommand { get; }
+    public ICommand ToggleTaskFailedOnlyCommand { get; }
+    public ICommand PauseAllTasksCommand { get; }
+    public ICommand ResumeAllTasksCommand { get; }
+    public ICommand ClearDoneTasksCommand { get; }
+    public ICommand ClearFailedTasksCommand { get; }
     public ICommand RetryFailedCommand { get; }
     public ICommand RefreshStorageCommand { get; }
     public ICommand ClearCacheCommand { get; }
@@ -1304,6 +1366,7 @@ public sealed class MainViewModel : BindableBase
         BackCommand = new RelayCommand(() => Go(2));
         ParseCommand = new RelayCommand(() => _ = ParseAsync());
         ClearCommand = new RelayCommand(Clear);
+        PasteFromClipboardCommand = new RelayCommand(() => _ = PasteFromClipboardAsync());
         SelectTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out var tab)) SelectedTab = tab; });
         ToggleFormatsCommand = new RelayCommand(() => IsFormatExpanded = !IsFormatExpanded);
         SaveAllImagesCommand = new RelayCommand(DownloadAllImages);
@@ -1320,6 +1383,21 @@ public sealed class MainViewModel : BindableBase
         ClearLocalSelectionCommand = new RelayCommand(ClearLocalSelection);
         SelectAllLocalCommand = new RelayCommand(SelectAllLocal);
         ClearFinishedCommand = new RelayCommand(() => { _services.Downloads.ClearFinished(); RebuildTasks(); });
+        ClearUrlCommand = new RelayCommand(() => { Url = ""; });
+        ClearLocalQueryCommand = new RelayCommand(() => { LocalQuery = ""; });
+        ClearTaskFilterCommand = new RelayCommand(() =>
+        {
+            _taskQuery = ""; _taskFailedOnly = false;
+            Raise(nameof(TaskQuery)); Raise(nameof(TaskFailedOnly));
+            RebuildTaskView();
+        });
+        ClearTaskQueryCommand = new RelayCommand(() => TaskQuery = "");
+        ClearHistoryQueryCommand = new RelayCommand(() => HistoryQuery = "");
+        ToggleTaskFailedOnlyCommand = new RelayCommand(() => TaskFailedOnly = !TaskFailedOnly);
+        PauseAllTasksCommand = new RelayCommand(PauseAllTasks);
+        ResumeAllTasksCommand = new RelayCommand(ResumeAllTasks);
+        ClearDoneTasksCommand = new RelayCommand(() => _ = ClearDoneTasksAsync());
+        ClearFailedTasksCommand = new RelayCommand(() => _ = ClearFailedTasksAsync());
         RetryFailedCommand = new RelayCommand(RetryFailedTasks);
         RefreshStorageCommand = new RelayCommand(RefreshStorage);
         ClearCacheCommand = new RelayCommand(ClearCache);
@@ -1421,6 +1499,7 @@ public sealed class MainViewModel : BindableBase
             RebuildTasks();
             FormatTasksChanged?.Invoke();
             Raise(nameof(HasNoTasks));
+        Raise(nameof(HasAnyTask));
             Raise(nameof(TaskSummary));
         };
         _services.Automation.Changed += () => Dispatch(() => Raise(nameof(AutomationSummary)));
@@ -1442,13 +1521,26 @@ public sealed class MainViewModel : BindableBase
         _splitChapters = false; _clipStart = ""; _clipEnd = "";
         RecommendedFormat = null;
         _formatExpanded = false;
-        Raise(nameof(HasResult)); RaiseTabs(); Raise(nameof(FormatCountText));
+        Raise(nameof(HasResult)); Raise(nameof(ShowHomeEmpty)); RaiseTabs(); Raise(nameof(FormatCountText));
         Raise(nameof(HasMoreFormats)); Raise(nameof(FormatMoreText)); Raise(nameof(IsFormatExpanded));
         Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
         Raise(nameof(CanFetchDanmaku)); Raise(nameof(HasParseActions)); Raise(nameof(CanRecordLive));
         Raise(nameof(CanClipDownload)); Raise(nameof(HasResultChapters));
         Raise(nameof(ResultChapterSummary)); Raise(nameof(ClipOptionsHint));
         Raise(nameof(SplitChapters)); Raise(nameof(ClipStart)); Raise(nameof(ClipEnd));
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        var text = await ReadClipboardTextAsync();
+        var url = UrlExtractor.FirstHttpUrl(text);
+        if (string.IsNullOrEmpty(url))
+        {
+            Status = "失败：剪贴板里没有可识别的链接";
+            return;
+        }
+        Url = url;
+        Status = "已从剪贴板填入链接，点「解析」开始";
     }
 
     private void Go(int page)
@@ -1625,7 +1717,7 @@ public sealed class MainViewModel : BindableBase
         RebuildRecent();
         RebuildHistory();
         Status = $"解析完成：{result.Videos.Count} 个视频 / {result.Audios.Count} 个音频 / {result.Images.Count} 张图片";
-        Raise(nameof(HasResult)); Raise(nameof(ResultTitle)); Raise(nameof(ResultMeta));
+        Raise(nameof(HasResult)); Raise(nameof(ShowHomeEmpty)); Raise(nameof(ResultTitle)); Raise(nameof(ResultMeta));
         Raise(nameof(ResultUploader)); Raise(nameof(HasUploader)); Raise(nameof(ResultDurationText));
         Raise(nameof(HasDuration)); Raise(nameof(ResultDescription)); Raise(nameof(HasDescription));
         Raise(nameof(CanDownloadAudio)); Raise(nameof(HasPlaylist)); Raise(nameof(CanFetchSubtitles));
@@ -2204,6 +2296,95 @@ public sealed class MainViewModel : BindableBase
         }
     }
 
+    public void ShowToast(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        Dispatch(() =>
+        {
+            ToastText = text;
+            ToastVisible = true;
+            if (_toastTimer is null)
+            {
+                _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
+                _toastTimer.Tick += (_, _) =>
+                {
+                    _toastTimer?.Stop();
+                    ToastVisible = false;
+                };
+            }
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        });
+    }
+
+    private void PauseAllTasks()
+    {
+        var n = _services.Downloads.PauseAll();
+        RebuildTasks();
+        ShowToast(n > 0 ? $"已暂停 {n} 个任务" : "没有正在下载的任务");
+    }
+
+    private void ResumeAllTasks()
+    {
+        var n = _services.Downloads.ResumeAll();
+        RebuildTasks();
+        ShowToast(n > 0 ? $"已继续 {n} 个任务" : "没有已暂停的任务");
+    }
+
+    private async Task ClearDoneTasksAsync()
+    {
+        var count = _services.Downloads.Tasks.Count(t => t.Status == "done");
+        if (count == 0) { ShowToast("没有已完成的任务"); return; }
+        if (MainWindowOrNull() is { } owner)
+        {
+            var confirm = new ConfirmWindow("清理已完成记录",
+                $"将移除 {count} 条已完成的队列记录，已下载的文件不会被删除。", "清理");
+            if (await confirm.ShowDialog<bool>(owner) != true) return;
+        }
+        var n = _services.Downloads.ClearDone();
+        RebuildTasks();
+        ShowToast($"已清理 {n} 条已完成记录");
+    }
+
+    private async Task ClearFailedTasksAsync()
+    {
+        var count = _services.Downloads.Tasks.Count(t => t.Status == "error");
+        if (count == 0) { ShowToast("没有失败的任务"); return; }
+        if (MainWindowOrNull() is { } owner)
+        {
+            var confirm = new ConfirmWindow("清理失败记录",
+                $"将移除 {count} 条失败的任务记录，不会删除已下载的部分文件。", "清理",
+                danger: true);
+            if (await confirm.ShowDialog<bool>(owner) != true) return;
+        }
+        var n = _services.Downloads.ClearFailed();
+        RebuildTasks();
+        ShowToast($"已清理 {n} 条失败记录");
+    }
+
+    private void RebuildTaskView()
+    {
+        var query = _taskQuery.Trim();
+        VisibleTaskItems.Clear();
+        foreach (var item in TaskItems)
+        {
+            if (_taskFailedOnly && item.Task.Status != "error") continue;
+            if (query.Length > 0 &&
+                !item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !item.Task.Uploader.Contains(query, StringComparison.OrdinalIgnoreCase))
+                continue;
+            VisibleTaskItems.Add(item);
+        }
+        Raise(nameof(HasVisibleTasks));
+        Raise(nameof(ShowTaskNoMatch));
+        Raise(nameof(HasTaskFilter));
+        Raise(nameof(HasTaskQuery));
+        Raise(nameof(ShowTaskFailedChip));
+        Raise(nameof(HasRunningTasks));
+        Raise(nameof(HasPausedTasks));
+        Raise(nameof(HasDoneTasks));
+    }
+
     private void RebuildTasks()
     {
         foreach (var old in TaskItems) old.Dispose();
@@ -2214,7 +2395,9 @@ public sealed class MainViewModel : BindableBase
             task.PropertyChanged -= OnTaskProgress;
             task.PropertyChanged += OnTaskProgress;
         }
+        RebuildTaskView();
         Raise(nameof(HasNoTasks));
+        Raise(nameof(HasAnyTask));
         Raise(nameof(TaskSummary));
     }
 
@@ -2225,8 +2408,10 @@ public sealed class MainViewModel : BindableBase
             
             foreach (var item in TaskItems) item.RefreshQueueState();
             Raise(nameof(HasNoTasks));
+        Raise(nameof(HasAnyTask));
             Raise(nameof(TaskSummary));
             Raise(nameof(HasFailedTasks));
+            RebuildTaskView();
         }
         FormatTasksChanged?.Invoke();
     }
@@ -2260,6 +2445,16 @@ public sealed class MainViewModel : BindableBase
         Raise(nameof(HistorySummary));
         Raise(nameof(HistoryEmptyText));
         Raise(nameof(HistoryFavoritesLabel));
+        Raise(nameof(HasHistoryQuery));
+        RebuildHomeRecent();
+    }
+
+    private void RebuildHomeRecent()
+    {
+        HomeRecentItems.Clear();
+        foreach (var entry in _services.Settings.History.Take(3))
+            HomeRecentItems.Add(new HistoryItemViewModel(this, entry));
+        Raise(nameof(HasHomeRecent));
     }
 
     private void ShowHistory()
@@ -2388,8 +2583,10 @@ public sealed class MainViewModel : BindableBase
             foreach (var remaining in TaskItems) remaining.RefreshQueueState();
         }
         Raise(nameof(HasNoTasks));
+        Raise(nameof(HasAnyTask));
         Raise(nameof(TaskSummary));
         Raise(nameof(HasFailedTasks));
+        RebuildTaskView();
     }
     public int QueuePositionFor(DownloadTaskInfo task) => _services.Downloads.QueuePosition(task.TaskId);
     public bool CanMoveTask(DownloadTaskInfo task, int delta) => _services.Downloads.CanMove(task.TaskId, delta);
@@ -2410,9 +2607,9 @@ public sealed class MainViewModel : BindableBase
     public void RetryFailedTasks()
     {
         var count = _services.Downloads.RetryAllFailed();
-        if (count <= 0) return;
+        if (count <= 0) { ShowToast("没有失败的任务"); return; }
         RebuildTasks();
-        Status = $"已重新排队 {count} 个失败任务";
+        ShowToast($"已重新排队 {count} 个失败任务");
     }
     public void OpenFile(DownloadTaskInfo task)
     {
@@ -2495,7 +2692,19 @@ public sealed class MainViewModel : BindableBase
 
     private void RefreshLocal()
     {
-        var files = _services.Local.Scan(DownloadDir);
+        _localCache = _services.Local.Scan(DownloadDir);
+        ApplyLocalFilter();
+        RefreshRecentPlayed();
+        RefreshStorage();
+    }
+
+    private void ApplyLocalFilter()
+    {
+        _localTotal = _localCache.Count;
+        var query = _localQuery.Trim();
+        IEnumerable<LocalMedia> files = query.Length > 0
+            ? _localCache.Where(m => m.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            : _localCache;
         IEnumerable<LocalMedia> sorted = LocalSortIndex switch
         {
             1 => files.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase),
@@ -2505,10 +2714,9 @@ public sealed class MainViewModel : BindableBase
 
         LocalItems.Clear();
         foreach (var media in sorted) LocalItems.Add(new LocalItemViewModel(this, media));
-        RefreshRecentPlayed();
         Raise(nameof(HasNoLocal)); Raise(nameof(LocalSummary));
+        Raise(nameof(HasLocalQuery)); Raise(nameof(LocalEmptyText)); Raise(nameof(LocalEmptyHint));
         Raise(nameof(HasLocalSelection)); Raise(nameof(LocalSelectionText));
-        RefreshStorage();
     }
 
     public void NotifyLocalSelectionChanged()
@@ -4139,7 +4347,7 @@ public sealed class MainViewModel : BindableBase
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "VSP");
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, $"远控截图_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
-            frame.Save(path);
+            frame.Save(path, PngBitmapEncoderOptions.Default);
             LanStatus = "远控截图已保存：" + path;
             LanNotification?.Invoke("远控截图已保存", path);
         }

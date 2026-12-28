@@ -694,4 +694,40 @@ public sealed class DownloadManager
         }
         ScheduleSave();
     }
+
+    public int PauseAll()
+    {
+        var ids = Tasks.Where(t => t.Status == "running").Select(t => t.TaskId).ToList();
+        foreach (var id in ids) Pause(id);
+        return ids.Count;
+    }
+
+    public int ResumeAll()
+    {
+        var ids = Tasks.Where(t => t.Status == "paused").Select(t => t.TaskId).ToList();
+        foreach (var id in ids) Resume(id);
+        return ids.Count;
+    }
+
+    public int ClearDone()
+    {
+        var done = Tasks.Where(t => t.Status == "done").ToList();
+        lock (_queueLock)
+        {
+            foreach (var t in done) Tasks.Remove(t);
+        }
+        if (done.Count > 0) ScheduleSave();
+        return done.Count;
+    }
+
+    public int ClearFailed()
+    {
+        var failed = Tasks.Where(t => t.Status == "error").ToList();
+        lock (_queueLock)
+        {
+            foreach (var t in failed) Tasks.Remove(t);
+        }
+        if (failed.Count > 0) ScheduleSave();
+        return failed.Count;
+    }
 }

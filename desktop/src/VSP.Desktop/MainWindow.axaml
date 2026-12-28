@@ -160,5 +160,16 @@
                 IsVisible="{Binding LanHostStatsVisible}">
             <TextBlock Text="{Binding LanHostStatsText}" Classes="dim" FontSize="10.5" />
         </Border>
+
+        <Border Grid.RowSpan="2" Grid.ColumnSpan="2"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,26" Padding="16,9"
+                Background="{DynamicResource Surface2}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                CornerRadius="10" IsHitTestVisible="False"
+                IsVisible="{Binding ToastVisible}">
+            <TextBlock Text="{Binding ToastText}" Foreground="{DynamicResource Ink}"
+                       FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="460" />
+        </Border>
     </Grid>
 </Window>

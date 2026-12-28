@@ -39,7 +39,14 @@
                 <Button Classes="tab active" Content="已下载" />
             </StackPanel>
 
-            <TextBlock Text="{Binding LocalSummary}" Classes="dim" Margin="0,14,0,4" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
+                <TextBox Classes="setting" Width="280" Height="34" Text="{Binding LocalQuery}"
+                         PlaceholderText="搜索文件名…" VerticalContentAlignment="Center" />
+                <Button Classes="ghost small" Content="清除" Command="{Binding ClearLocalQueryCommand}"
+                        IsVisible="{Binding HasLocalQuery}" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding LocalSummary}" Classes="dim" Margin="0,12,0,4" />
 
              
             <StackPanel IsVisible="{Binding HasRecentPlayed}" Margin="0,6,0,10">
@@ -83,8 +90,21 @@
                 </Grid>
             </Border>
 
-            <TextBlock Text="下载目录里还没有媒体文件" Classes="dim" HorizontalAlignment="Center" Margin="0,60,0,0"
-                       IsVisible="{Binding HasNoLocal}" />
+            <StackPanel IsVisible="{Binding HasNoLocal}" HorizontalAlignment="Center"
+                        Margin="0,56,0,0" Spacing="9">
+                <PathIcon Data="{StaticResource IconFolder}" Width="32" Height="32"
+                          Foreground="{DynamicResource InkDim}" HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding LocalEmptyText}" Classes="h2" FontSize="15"
+                           HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding LocalEmptyHint}" Classes="dim"
+                           HorizontalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,6,0,0">
+                    <Button Classes="primary small" Content="去解析" Command="{Binding ShowHomeCommand}" />
+                    <Button Classes="ghost small" Content="清除搜索" Command="{Binding ClearLocalQueryCommand}"
+                            IsVisible="{Binding HasLocalQuery}" />
+                    <Button Classes="ghost small" Content="打开下载目录" Command="{Binding OpenDownloadDirCommand}" />
+                </StackPanel>
+            </StackPanel>
 
             <ItemsControl ItemsSource="{Binding LocalItems}">
                 <ItemsControl.ItemTemplate>
