@@ -32,6 +32,8 @@
                 android:layout_height="48dp"
                 android:orientation="horizontal"
                 android:gravity="center"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="返回"
                 android:clickable="true"
                 android:focusable="true">
                 <ImageView

@@ -173,6 +173,7 @@
 
             <TextView
                 android:id="@+id/mp4_result_confirm"
+                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginTop="16dp"

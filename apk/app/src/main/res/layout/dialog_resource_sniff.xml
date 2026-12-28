@@ -67,6 +67,7 @@
 
     <TextView
         android:id="@+id/sheet_flow"
+        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:layout_marginTop="24dp"
@@ -81,6 +82,7 @@
 
     <TextView
         android:id="@+id/sheet_download"
+        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:layout_marginTop="12dp"
@@ -95,6 +97,7 @@
 
     <TextView
         android:id="@+id/sheet_play"
+        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:layout_marginTop="12dp"

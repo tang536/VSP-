@@ -46,7 +46,8 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="textUri" />
+            android:inputType="textUri"
+            android:imeOptions="actionNext" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -71,7 +72,8 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="textPassword" />
+            android:inputType="textPassword"
+            android:imeOptions="actionNext" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -96,7 +98,8 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="text" />
+            android:inputType="text"
+            android:imeOptions="actionNext" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -121,10 +124,12 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="text" />
+            android:inputType="text"
+            android:imeOptions="actionDone" />
 
         <TextView
             android:id="@+id/ai_clear_key"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -150,6 +155,7 @@
 
         <TextView
             android:id="@+id/ai_batch_entry"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"

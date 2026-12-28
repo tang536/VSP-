@@ -59,6 +59,7 @@
 
         <TextView
             android:id="@+id/clean_detail_all"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -87,6 +88,7 @@
 
         <TextView
             android:id="@+id/clean_detail_cancel"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -124,6 +126,7 @@
 
         <TextView
             android:id="@+id/clean_detail_confirm"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:gravity="center"

@@ -109,20 +109,39 @@
         android:layout_marginEnd="16dp"
         android:layout_marginTop="8dp">
 
-        <EditText
-            android:id="@+id/pl_search"
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="40dp"
-            android:layout_weight="1"
-            android:hint="搜索合集条目"
-            android:inputType="text"
-            android:singleLine="true"
-            android:importantForAutofill="no"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp" />
+            android:layout_weight="1">
+
+            <EditText
+                android:id="@+id/pl_search"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:hint="搜索合集条目"
+                android:inputType="text"
+                android:singleLine="true"
+                android:importantForAutofill="no"
+                android:textColor="#e8eaed"
+                android:textSize="13sp"
+                android:tag="input"
+                android:paddingStart="12dp"
+                android:paddingEnd="40dp" />
+
+            <ImageButton
+                android:id="@+id/pl_search_clear"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="2dp"
+                android:src="@drawable/ic_close"
+                android:tag="icon"
+                android:scaleType="fitCenter"
+                android:padding="10dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:visibility="gone"
+                android:contentDescription="清空搜索" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/pl_sort"
@@ -137,17 +156,58 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/pl_list"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginTop="6dp"
-        android:clipToPadding="false"
-        android:paddingBottom="8dp"
-        android:scrollbars="vertical" />
+        android:layout_marginTop="6dp">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/pl_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingBottom="8dp"
+            android:scrollbars="vertical" />
+
+        <LinearLayout
+            android:id="@+id/pl_empty_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/pl_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="没有匹配的合集条目"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/pl_empty_action"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="清除搜索"
+                android:tag="accent_bg"
+                android:textSize="12sp"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
 
     <TextView
         android:id="@+id/pl_hint"

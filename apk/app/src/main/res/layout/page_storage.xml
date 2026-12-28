@@ -120,6 +120,7 @@
                  
                 <LinearLayout
                     android:id="@+id/row_cache"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -163,6 +164,7 @@
                  
                 <LinearLayout
                     android:id="@+id/row_files"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -217,6 +219,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_trash"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -267,6 +270,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_stats"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -308,6 +312,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_duplicates"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -349,6 +354,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_clean"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"
@@ -390,6 +396,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_ai_cache"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
                     android:orientation="horizontal"

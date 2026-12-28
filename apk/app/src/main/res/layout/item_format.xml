@@ -11,6 +11,7 @@
     android:paddingBottom="10dp"
     android:background="#ffffff"
     android:tag="panel"
+    android:foreground="?android:attr/selectableItemBackground"
     android:layout_marginBottom="6dp">
 
     <CheckBox
@@ -109,6 +110,7 @@
             android:layout_marginTop="2dp">
             <ImageButton
                 android:id="@+id/btn_desktop_enqueue"
+                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:src="@drawable/ic_windows"
@@ -123,6 +125,7 @@
                 android:layout_height="42dp">
                 <ImageButton
                     android:id="@+id/btn_download"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="42dp"
                     android:layout_height="42dp"
                     android:src="@drawable/ic_download"

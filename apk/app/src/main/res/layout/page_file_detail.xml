@@ -231,6 +231,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_url_row"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
@@ -302,6 +303,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_open"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -332,6 +334,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_share_file"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -362,6 +365,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_rename"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -392,6 +396,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_copy_path"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -422,6 +427,7 @@
 
                 <LinearLayout
                     android:id="@+id/fd_trash"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -453,6 +459,7 @@
 
             <TextView
                 android:id="@+id/fd_share_page"
+                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="16dp"

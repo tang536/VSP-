@@ -674,7 +674,10 @@ public class MainActivity extends Activity {
     private RecyclerView localGrid, videoGrid, filesList;
                                             
     private EditText localSearch;
-    private final Runnable localSearchApply = this::renderLocal;
+    private final Runnable localSearchApply = () -> {
+        renderLocal();
+        scrollListToTop(localGrid);
+    };
     private TextView localFilterBtn;
     private String localQuery = "";
     private int localType = -1;
@@ -1007,6 +1010,8 @@ public class MainActivity extends Activity {
     private boolean playlistForPlay = false, playlistHasMore = false, playlistLoading = false;
     private int playlistTotalCount = 0;
     private EditText playlistSearch;
+    private View playlistSearchClear, playlistEmptyBox;
+    private TextView playlistEmpty, playlistEmptyAction;
     private TextView playlistSort, playlistHint, playlistToggle, playlistMore, playlistConfirm;
     private View playlistHeader;
     private View playlistTop, playlistFooter;
@@ -2686,6 +2691,7 @@ public class MainActivity extends Activity {
         Switch validateMerge = view.findViewById(R.id.download_validate_merge);
         EditText concurrencyInput = view.findViewById(R.id.download_concurrency);
         EditText speedInput = view.findViewById(R.id.download_speed_limit);
+        bindImeDone(speedInput);
         styleAutoSwitch(wifiOnly);
         styleAutoSwitch(chargingOnly);
         styleAutoSwitch(lowBattery);
@@ -2932,6 +2938,7 @@ public class MainActivity extends Activity {
         final EditText keyInput = view.findViewById(R.id.ai_api_key);
         final EditText chatInput = view.findViewById(R.id.ai_chat_model);
         final EditText transcribeInput = view.findViewById(R.id.ai_transcribe_model);
+        bindImeDone(transcribeInput);
         final TextView clearKeyLabel = view.findViewById(R.id.ai_clear_key);
         final TextView statusView = view.findViewById(R.id.ai_status);
         final TextView batchEntry = view.findViewById(R.id.ai_batch_entry);
@@ -3643,6 +3650,7 @@ public class MainActivity extends Activity {
         row.setPadding(dp(8), dp(8), dp(8), dp(8));
         row.setClickable(true);
         row.setFocusable(true);
+        applyPressRipple(row);
         StringBuilder sb = new StringBuilder();
         sb.append(aiActionLabel(job.action)).append(" · ").append(job.title).append("\n")
                 .append(aiBatchStatusLabel(job));
@@ -3803,6 +3811,7 @@ public class MainActivity extends Activity {
         View view = getLayoutInflater().inflate(R.layout.dialog_network_settings, null);
         applyThemeToTree(view);
         EditText proxyInput = view.findViewById(R.id.proxy_input);
+        bindImeDone(proxyInput);
         proxyInput.setText(parseProxy == null ? "" : parseProxy);
         TextView cookieValue = view.findViewById(R.id.cookie_value);
         cookieValue.setText(parseCookiePath == null || parseCookiePath.isEmpty()
@@ -3908,6 +3917,7 @@ public class MainActivity extends Activity {
         queueSearchBar = pageQueue.findViewById(R.id.queue_search_bar);
         queueSearchInput = pageQueue.findViewById(R.id.queue_search_input);
         queueSearchClear = pageQueue.findViewById(R.id.queue_search_clear);
+        bindSearchIme(queueSearchInput);
         queueEmptyAction = pageQueue.findViewById(R.id.queue_empty_action);
         if (queueSearchBtn != null) queueSearchBtn.setOnClickListener(v -> toggleQueueSearch());
         if (queueSearchClear != null) queueSearchClear.setOnClickListener(v -> closeQueueSearch());
@@ -3916,6 +3926,7 @@ public class MainActivity extends Activity {
             else if (queueFailedOnly) {
                 queueFailedOnly = false;
                 renderTasks(activeTasks, finishedTasks);
+                scrollListToTop(downloadingList);
             } else switchPage(PAGE_HOME);
         });
         if (queueSearchInput != null) {
@@ -3924,7 +3935,10 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
                     queueQuery = s == null ? "" : s.toString().trim();
                     if (queueSearchRunnable != null) ui.removeCallbacks(queueSearchRunnable);
-                    queueSearchRunnable = () -> renderTasks(activeTasks, finishedTasks);
+                    queueSearchRunnable = () -> {
+                        renderTasks(activeTasks, finishedTasks);
+                        scrollListToTop(downloadingList);
+                    };
                     ui.postDelayed(queueSearchRunnable, 140);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) { }
@@ -3934,6 +3948,7 @@ public class MainActivity extends Activity {
         if (queueFailedFilter != null) queueFailedFilter.setOnClickListener(v -> {
             queueFailedOnly = !queueFailedOnly;
             renderTasks(activeTasks, finishedTasks);
+            scrollListToTop(downloadingList);
         });
         queueActiveTitle = pageQueue.findViewById(R.id.queue_active_title);
         
@@ -4006,6 +4021,7 @@ public class MainActivity extends Activity {
             if (imm != null && focus != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
         } catch (Throwable ignored) { }
         renderTasks(activeTasks, finishedTasks);
+        scrollListToTop(downloadingList);
     }
 
     private boolean matchesQueue(JSONObject o) {
@@ -4381,10 +4397,8 @@ public class MainActivity extends Activity {
 
     private void renderAutomation() {
         if (pageAutomation == null || autoSubAdapter == null || autoSchedAdapter == null) return;
-        syncList(autoSubAdapter.data, autoSubs);
-        syncList(autoSchedAdapter.data, autoScheds);
-        autoSubAdapter.notifyDataSetChanged();
-        autoSchedAdapter.notifyDataSetChanged();
+        autoSubAdapter.submit(autoSubs);
+        autoSchedAdapter.submit(autoScheds);
         boolean subsTab = autoTab == 0;
         if (autoSubsPanel != null) autoSubsPanel.setVisibility(subsTab ? View.VISIBLE : View.GONE);
         if (autoSchedsPanel != null) autoSchedsPanel.setVisibility(subsTab ? View.GONE : View.VISIBLE);
@@ -4552,6 +4566,24 @@ public class MainActivity extends Activity {
 
                                            
     private class AutoHistoryAdapter extends RecyclerView.Adapter<AutoHistoryAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        void notifySelectionChanged() {
+            if (!autoHistoryVisible.isEmpty()) {
+                notifyItemRangeChanged(0, autoHistoryVisible.size(), PAYLOAD_SELECTION);
+            }
+        }
+
+        void applySelectionStyle(VH h, JSONObject item) {
+            String runId = item == null ? "" : item.optString("runId", "");
+            boolean selecting = selectionMode && selectionOwner == SEL_AUTO_HISTORY;
+            boolean selected = selecting && selectedIds.contains(runId);
+            if (selecting) styleSelectionCheck(h.check, selected, true);
+            else h.check.setVisibility(View.GONE);
+            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+            if (h.delete != null) h.delete.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             final CheckBox check;
             final TextView title;
@@ -4579,18 +4611,13 @@ public class MainActivity extends Activity {
         public void onBindViewHolder(VH h, int position) {
             final JSONObject item = autoHistoryVisible.get(position);
             final String runId = item.optString("runId", "");
-            boolean selecting = selectionMode && selectionOwner == SEL_AUTO_HISTORY;
-            boolean selected = selecting && selectedIds.contains(runId);
-            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-            if (selecting) styleSelectionCheck(h.check, selected, true);
-            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+            applySelectionStyle(h, item);
 
             boolean isSchedule = "schedule".equals(item.optString("type", ""));
             String titleText = item.optString("title", "").trim();
             if (titleText.isEmpty()) titleText = item.optString("url", "");
             h.title.setText((isSchedule ? "定时 · " : "订阅 · ") + titleText);
             h.title.setTextColor(P.text);
-            h.delete.setVisibility(selecting ? View.GONE : View.VISIBLE);
             h.delete.setTextColor(P.dim);
             h.delete.setOnClickListener(v -> deleteAutomationHistoryEntry(runId));
 
@@ -4690,6 +4717,17 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty()
+                    && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < autoHistoryVisible.size()) {
+                applySelectionStyle(h, autoHistoryVisible.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
+        }
+
+        @Override
         public int getItemCount() {
             return autoHistoryVisible.size();
         }
@@ -4707,6 +4745,7 @@ public class MainActivity extends Activity {
         autoHistoryStatusRow = pageAutomationHistory.findViewById(R.id.auto_hist_status_row);
         autoHistorySearchInput = pageAutomationHistory.findViewById(R.id.auto_hist_search_input);
         autoHistorySearchClear = pageAutomationHistory.findViewById(R.id.auto_hist_search_clear);
+        bindSearchIme(autoHistorySearchInput);
         autoHistoryList = pageAutomationHistory.findViewById(R.id.auto_hist_list);
         autoHistoryList.setLayoutManager(new LinearLayoutManager(this));
         autoHistoryList.setItemAnimator(null);
@@ -4728,7 +4767,10 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
                     autoHistoryQuery = s == null ? "" : s.toString().trim();
                     if (autoHistorySearchRunnable != null) ui.removeCallbacks(autoHistorySearchRunnable);
-                    autoHistorySearchRunnable = MainActivity.this::refreshAutomationHistoryPage;
+                    autoHistorySearchRunnable = () -> {
+                        refreshAutomationHistoryPage();
+                        scrollListToTop(autoHistoryList);
+                    };
                     ui.postDelayed(autoHistorySearchRunnable, 140);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) { }
@@ -4753,6 +4795,7 @@ public class MainActivity extends Activity {
         autoHistoryStatus = status;
         styleAutoHistoryStatusChips();
         refreshAutomationHistoryPage();
+        scrollListToTop(autoHistoryList);
     }
 
     private void styleAutoHistoryStatusChips() {
@@ -4803,6 +4846,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
         autoHistoryQuery = "";
         refreshAutomationHistoryPage();
+        scrollListToTop(autoHistoryList);
     }
 
     private void clearAutoHistoryFilters() {
@@ -4838,8 +4882,24 @@ public class MainActivity extends Activity {
 
     private void refreshAutomationHistoryPage() {
         if (autoHistoryAdapter == null) return;
+        final List<JSONObject> old = new ArrayList<>(autoHistoryVisible);
         rebuildAutoHistoryVisible();
-        autoHistoryAdapter.notifyDataSetChanged();
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return old.size(); }
+            @Override public int getNewListSize() { return autoHistoryVisible.size(); }
+            @Override public boolean areItemsTheSame(int o, int n) {
+                JSONObject a = old.get(o);
+                JSONObject b = autoHistoryVisible.get(n);
+                String aid = a.optString("runId", "");
+                String bid = b.optString("runId", "");
+                if (!aid.isEmpty() || !bid.isEmpty()) return aid.equals(bid);
+                return a == b;
+            }
+            @Override public boolean areContentsTheSame(int o, int n) {
+                return old.get(o) == autoHistoryVisible.get(n);
+            }
+        });
+        diff.dispatchUpdatesTo(autoHistoryAdapter);
         boolean empty = autoHistoryVisible.isEmpty();
         if (autoHistoryEmptyBox != null) autoHistoryEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (autoHistoryEmpty != null) {
@@ -4987,10 +5047,6 @@ public class MainActivity extends Activity {
             return;
         }
         if (autoSubs != null) autoSubs.remove(sub);
-        if (autoSubAdapter != null) {
-            autoSubAdapter.data.remove(sub);
-            autoSubAdapter.notifyDataSetChanged();
-        }
         renderAutomation();
         Automation.run(() -> {
             final String raw = Automation.removeSubscriptionForUndo(this, sub.id);
@@ -5031,10 +5087,6 @@ public class MainActivity extends Activity {
             return;
         }
         if (autoScheds != null) autoScheds.remove(sched);
-        if (autoSchedAdapter != null) {
-            autoSchedAdapter.data.remove(sched);
-            autoSchedAdapter.notifyDataSetChanged();
-        }
         renderAutomation();
         Automation.run(() -> {
             final String raw = Automation.removeScheduleForUndo(this, sched.id);
@@ -5080,6 +5132,7 @@ public class MainActivity extends Activity {
         final EditText maxDurBox = view.findViewById(R.id.auto_sub_max_dur);
         final EditText maxPerRunBox = view.findViewById(R.id.auto_sub_max_per_run);
         final EditText nameTplBox = view.findViewById(R.id.auto_sub_name_template);
+        bindImeDone(nameTplBox);
         final CheckBox skipShortsBox = view.findViewById(R.id.auto_sub_skip_shorts);
         final CheckBox skipLiveReplayBox = view.findViewById(R.id.auto_sub_skip_live_replay);
         final Switch notifyOnlySw = view.findViewById(R.id.auto_sub_notify_only);
@@ -5264,6 +5317,7 @@ public class MainActivity extends Activity {
         final TextView timeValue = view.findViewById(R.id.auto_sched_time_value);
         final EditText cronBox = view.findViewById(R.id.auto_sched_cron);
         final EditText tzBox = view.findViewById(R.id.auto_sched_timezone);
+        bindImeDone(tzBox);
         final TextView preview = view.findViewById(R.id.auto_sched_cron_preview);
         final TextView errText = view.findViewById(R.id.auto_sched_error);
         final TextView[] kindTabs = {kindVideo, kindAudio};
@@ -5712,6 +5766,10 @@ public class MainActivity extends Activity {
         localGrid.setAdapter(localAdapter);
         localEmpty.setVisibility(View.VISIBLE);
         pageLocal.findViewById(R.id.local_scan).setOnClickListener(v -> {
+            if (!localFiles.isEmpty() && (localType >= 0 || !localQuery.isEmpty())) {
+                clearLocalFilters();
+                return;
+            }
             switchPage(PAGE_SCAN);
             startScan();
         });
@@ -5719,6 +5777,7 @@ public class MainActivity extends Activity {
         pageLocal.findViewById(R.id.local_more).setOnClickListener(v -> showLocalMenu(v));
 
         localSearch = pageLocal.findViewById(R.id.local_search);
+        bindSearchIme(localSearch);
         localFilterBtn = pageLocal.findViewById(R.id.local_filter);
         if (localFilterBtn != null) localFilterBtn.setOnClickListener(this::showLocalTypePicker);
         localSummary = null;
@@ -5829,7 +5888,6 @@ public class MainActivity extends Activity {
         if (cols > 6) cols = 6;
         if (cols == lm.getSpanCount()) return;
         lm.setSpanCount(cols);
-        if (localAdapter != null) localAdapter.notifyDataSetChanged();
         if (prefs != null) {
             prefs.edit().putInt("local_grid_cols", cols)
                     .putString("local_view_mode", "grid").apply();
@@ -5879,6 +5937,7 @@ public class MainActivity extends Activity {
                 if (prefs != null) prefs.edit().putInt("local_filter_type", type).apply();
                 refreshLocalFilterLabel();
                 renderLocal();
+                scrollListToTop(localGrid);
             });
             box.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
@@ -5989,6 +6048,7 @@ public class MainActivity extends Activity {
         if (filesMore != null) filesMore.setOnClickListener(this::showFilesOverflowMenu);
         filesSearchBar = pageFiles.findViewById(R.id.files_search_bar);
         filesSearchInput = pageFiles.findViewById(R.id.files_search_input);
+        bindSearchIme(filesSearchInput);
         filesEmptyBox = pageFiles.findViewById(R.id.files_empty_box);
         View searchBtn = pageFiles.findViewById(R.id.files_search_btn);
         if (searchBtn != null) searchBtn.setOnClickListener(v -> toggleFilesSearch());
@@ -6000,7 +6060,10 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                     filesQuery = s == null ? "" : s.toString().trim();
                     if (filesSearchRunnable != null) ui.removeCallbacks(filesSearchRunnable);
-                    filesSearchRunnable = () -> renderFilesPage(filesCurrentData);
+                    filesSearchRunnable = () -> {
+                        renderFilesPage(filesCurrentData);
+                        scrollListToTop(filesList);
+                    };
                     ui.postDelayed(filesSearchRunnable, 160);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) { }
@@ -6008,6 +6071,10 @@ public class MainActivity extends Activity {
         }
         View emptyParse = pageFiles.findViewById(R.id.files_empty_parse);
         if (emptyParse != null) emptyParse.setOnClickListener(v -> {
+            if (!filesQuery.isEmpty() || filesTypeFilter != 0) {
+                clearFilesFilters();
+                return;
+            }
             switchPage(PAGE_HOME);
             if (urlInput != null) urlInput.requestFocus();
         });
@@ -6089,6 +6156,19 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         renderFilesPage(filesCurrentData);
+        scrollListToTop(filesList);
+    }
+
+    private void clearFilesFilters() {
+        dismissKeyboard();
+        filesQuery = "";
+        filesTypeFilter = 0;
+        if (prefs != null) prefs.edit().putInt("files_type_filter", 0).apply();
+        if (filesSearchInput != null) filesSearchInput.setText("");
+        if (filesSearchBar != null) filesSearchBar.setVisibility(View.GONE);
+        if (filesSearchRunnable != null) ui.removeCallbacks(filesSearchRunnable);
+        renderFilesPage(filesCurrentData);
+        scrollListToTop(filesList);
     }
 
     private void goFilesUp() {
@@ -6195,6 +6275,7 @@ public class MainActivity extends Activity {
                     if (prefs != null) prefs.edit().putInt("files_type_filter", which).apply();
                     dlg.dismiss();
                     renderFilesPage(filesCurrentData);
+                    scrollListToTop(filesList);
                     Toast.makeText(this, "已筛选：" + filesTypeLabel(), Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("取消", null)
@@ -6211,6 +6292,7 @@ public class MainActivity extends Activity {
             applyFilesLayoutManager();
             fileAdapter = new FileAdapter(prev, false);
             filesList.setAdapter(fileAdapter);
+            scrollListToTop(filesList);
         }
         refreshFilesPage();
         showSnackbar(filesGridMode ? "已切换为网格视图" : "已切换为列表视图", null, null, false);
@@ -6262,6 +6344,7 @@ public class MainActivity extends Activity {
         d.show();
         styleDialogPanel(d);
         guardInputDialog(d);
+        bindDialogImeSubmit(input, d);
     }
 
     private static String sanitizeFolderName(String raw) {
@@ -6350,6 +6433,7 @@ public class MainActivity extends Activity {
         d.show();
         styleDialogPanel(d);
         guardInputDialog(d);
+        bindDialogImeSubmit(input, d);
     }
 
     private void confirmTrashFolder(final File folder) {
@@ -6559,6 +6643,8 @@ public class MainActivity extends Activity {
                 }));
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void confirmTrashFileDetail(final File f) {
@@ -7286,6 +7372,7 @@ public class MainActivity extends Activity {
         row.setPadding(0, dp(14), 0, dp(14));
         row.setClickable(true);
         row.setFocusable(true);
+        applyPressRipple(row);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         row.addView(texts, new LinearLayout.LayoutParams(0,
@@ -7342,9 +7429,11 @@ public class MainActivity extends Activity {
                 .setTitle(changing ? "修改应用锁密码" : "设置应用锁")
                 .setView(box)
                 .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String oldPin = changing ? oldInput.getText().toString().trim() : "";
             String newPin = newInput.getText().toString();
@@ -7378,6 +7467,10 @@ public class MainActivity extends Activity {
             Toast.makeText(this, changing ? "应用锁密码已修改" : "应用锁已开启，下次进入需验证",
                     Toast.LENGTH_SHORT).show();
         });
+        for (int i = 0; i < inputs.length - 1; i++) {
+            inputs[i].setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        }
+        bindDialogImeSubmit(inputs[inputs.length - 1], dialog);
     }
 
     private void showDisableAppLockDialog() {
@@ -7400,9 +7493,11 @@ public class MainActivity extends Activity {
                 .setTitle("关闭应用锁")
                 .setView(box)
                 .setPositiveButton("关闭应用锁", null)
+                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String password = input.getText().toString();
             if (!verifyAppLockForChange(password)) {
@@ -7418,6 +7513,7 @@ public class MainActivity extends Activity {
                         dialog.dismiss();
             Toast.makeText(this, "应用锁已关闭", Toast.LENGTH_SHORT).show();
         });
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void showForgotPasswordGuidance(String which) {
@@ -7593,6 +7689,7 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String password = input.getText().toString();
             if (!verifyPrivacyGatePassword(password)) {
@@ -7653,6 +7750,7 @@ public class MainActivity extends Activity {
                 appLockAuthSignal = null;
             }
         });
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void afterPrivacyAppLockVerified() {
@@ -7722,6 +7820,7 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String pin = input.getText().toString().trim();
             String again = confirm.getText().toString().trim();
@@ -7751,6 +7850,8 @@ public class MainActivity extends Activity {
             refreshSecureFlag();
             Toast.makeText(this, "隐私空间密码已设置，下次进入需验证", Toast.LENGTH_SHORT).show();
         });
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        bindDialogImeSubmit(confirm, dialog);
     }
 
     private void showVerifyPrivacyPinDialog() {
@@ -7761,9 +7862,11 @@ public class MainActivity extends Activity {
                 .setTitle("进入隐私空间")
                 .setView(box)
                 .setPositiveButton("进入", null)
+                .setNeutralButton("忘记密码", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String pin = input.getText().toString().trim();
             if (!validPrivacyPin(pin) || !checkPrivacyPin(pin)) {
@@ -7777,8 +7880,11 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             switchPage(PAGE_PRIVACY);
         });
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
-                showForgotPasswordGuidance("privacy"));
+        Button forgot = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (forgot != null) {
+            forgot.setOnClickListener(v -> showForgotPasswordGuidance("privacy"));
+        }
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void showChangePrivacyPinDialog() {
@@ -7797,6 +7903,7 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String oldPin = oldInput.getText().toString().trim();
             String newPin = newInput.getText().toString().trim();
@@ -7830,6 +7937,9 @@ public class MainActivity extends Activity {
             refreshSecureFlag();
             Toast.makeText(this, "隐私空间密码已修改", Toast.LENGTH_SHORT).show();
         });
+        bindDialogImeSubmit(confirmInput, dialog);
+        oldInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        newInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             String oldPin = oldInput.getText().toString().trim();
             if (!checkPrivacyPin(oldPin)) {
@@ -7911,7 +8021,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 privacyFileList = list;
-                if (syncList(privacyAdapter.data, list)) privacyAdapter.notifyDataSetChanged();
+                privacyAdapter.submit(list);
                 if (privacyEmpty != null) privacyEmpty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
                 if (selectionMode && selectionOwner == SEL_PRIVACY) {
                     Set<String> alive = new HashSet<>();
@@ -8169,26 +8279,36 @@ public class MainActivity extends Activity {
         input.setHint("文件夹名称");
         input.setTextColor(P.text);
         input.setHintTextColor(P.dim);
-        dialogBuilder()
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("新建文件夹")
                 .setView(input)
-                .setPositiveButton("创建并移动", (d, w) -> {
-                    String name = input.getText().toString().trim();
+                .setPositiveButton("创建并移动", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String name = sanitizeFolderName(input.getText().toString());
                     if (name.isEmpty()) {
-                        Toast.makeText(this, "请输入文件夹名称", Toast.LENGTH_SHORT).show();
+                        input.setError("请输入文件夹名称");
                         return;
                     }
-                    name = name.replace('/', '_').replace("\\", "_").replace("..", "");
                     File root = downloadRootDir();
-                    if (root == null) return;
+                    if (root == null) {
+                        showSnackbar("下载目录不可用", null, null, true);
+                        return;
+                    }
                     File dir = new File(root, name);
                     if (!dir.exists() && !dir.mkdirs()) {
                         Toast.makeText(this, "创建文件夹失败", Toast.LENGTH_SHORT).show();
                         return;
                     }
+                    dialog.dismiss();
                     moveFilesInto(picked, dir);
-                })
-                .show();
+                }));
+        dialog.show();
+        styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void moveFilesInto(final List<File> picked, final File target) {
@@ -8586,7 +8706,7 @@ public class MainActivity extends Activity {
         if (all != null) all.setOnClickListener(v -> {
             if (cleanDetailSelected.size() >= cleanDetailFiles.size()) cleanDetailSelected.clear();
             else for (File f : cleanDetailFiles) cleanDetailSelected.add(f.getAbsolutePath());
-            if (cleanDetailAdapter != null) cleanDetailAdapter.notifyDataSetChanged();
+            if (cleanDetailAdapter != null) cleanDetailAdapter.notifySelectionChanged();
             updateCleanDetailUi();
         });
         View confirm = pageCleanDetail.findViewById(R.id.clean_detail_confirm);
@@ -8662,32 +8782,56 @@ public class MainActivity extends Activity {
     }
 
     private class CleanDetailAdapter extends RecyclerView.Adapter<CleanDetailAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        void notifySelectionChanged() {
+            int count = getItemCount();
+            if (count > 0) notifyItemRangeChanged(0, count, PAYLOAD_SELECTION);
+        }
+
+        private void applySelection(VH h, File f) {
+            boolean selected = cleanDetailSelected.contains(f.getAbsolutePath());
+            styleSelectionCheck(h.check, selected, true);
+            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+        }
+
+        private void toggleAt(VH h) {
+            int p = h.getBindingAdapterPosition();
+            if (p == RecyclerView.NO_POSITION || p < 0 || p >= cleanDetailFiles.size()) return;
+            String path = cleanDetailFiles.get(p).getAbsolutePath();
+            if (cleanDetailSelected.contains(path)) cleanDetailSelected.remove(path);
+            else cleanDetailSelected.add(path);
+            notifyItemChanged(p, PAYLOAD_SELECTION);
+            updateCleanDetailUi();
+        }
+
         @Override
         public VH onCreateViewHolder(ViewGroup parent, int viewType) {
             return new VH(getLayoutInflater().inflate(R.layout.item_batch_file, parent, false));
         }
 
         @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < cleanDetailFiles.size()) {
+                applySelection(h, cleanDetailFiles.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
+        }
+
+        @Override
         public void onBindViewHolder(VH h, int position) {
             if (position < 0 || position >= cleanDetailFiles.size()) return;
             File f = cleanDetailFiles.get(position);
-            String path = f.getAbsolutePath();
-            boolean selected = cleanDetailSelected.contains(path);
             h.name.setText(f.getName());
             h.meta.setText(compactSize(f.length()) + " · " + formatTagOfName(f.getName()));
             h.icon.setImageResource(batchFileIcon(f));
             h.icon.setColorFilter(P.icon);
-            styleSelectionCheck(h.check, selected, true);
-            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
-            View.OnClickListener toggle = v -> {
-                if (cleanDetailSelected.contains(path)) cleanDetailSelected.remove(path);
-                else cleanDetailSelected.add(path);
-                notifyItemChanged(position);
-                updateCleanDetailUi();
-            };
-            h.itemView.setOnClickListener(toggle);
+            applySelection(h, f);
+            h.itemView.setOnClickListener(v -> toggleAt(h));
             h.itemView.setOnLongClickListener(v -> {
-                toggle.onClick(v);
+                toggleAt(h);
                 return true;
             });
             applyThemeToTree(h.itemView);
@@ -8733,6 +8877,7 @@ public class MainActivity extends Activity {
         trashSearchBtn = pageTrash.findViewById(R.id.trash_search_btn);
         trashSearchBar = pageTrash.findViewById(R.id.trash_search_bar);
         trashSearchInput = pageTrash.findViewById(R.id.trash_search_input);
+        bindSearchIme(trashSearchInput);
         trashSearchClear = pageTrash.findViewById(R.id.trash_search_clear);
         trashTypeRow = pageTrash.findViewById(R.id.trash_type_row);
         trashSortLabel = pageTrash.findViewById(R.id.trash_sort_label);
@@ -8746,7 +8891,7 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
                     trashQuery = s == null ? "" : s.toString().trim();
                     if (trashSearchRunnable != null) ui.removeCallbacks(trashSearchRunnable);
-                    trashSearchRunnable = () -> renderTrashPage(0);
+                    trashSearchRunnable = () -> renderTrashPage(0, true);
                     ui.postDelayed(trashSearchRunnable, 140);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) { }
@@ -8787,7 +8932,7 @@ public class MainActivity extends Activity {
     private void setTrashType(int type) {
         trashType = type;
         styleTrashTypeChips();
-        renderTrashPage(0);
+        renderTrashPage(0, true);
     }
 
     private void updateTrashSortLabel() {
@@ -8805,7 +8950,7 @@ public class MainActivity extends Activity {
                     trashSortMode = which;
                     updateTrashSortLabel();
                     d.dismiss();
-                    renderTrashPage(0);
+                    renderTrashPage(0, true);
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -8858,7 +9003,7 @@ public class MainActivity extends Activity {
             if (imm != null && focus != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
         } catch (Throwable ignored) { }
         trashQuery = "";
-        renderTrashPage(0);
+        renderTrashPage(0, true);
     }
 
     private void clearTrashFilters() {
@@ -9068,12 +9213,39 @@ public class MainActivity extends Activity {
         return -1;
     }
 
-    private void renderDuplicateSelectionChanged(DuplicateGroup g) {
+    private int duplicateGroupSelectedCount(DuplicateGroup g) {
+        if (g == null) return 0;
+        int count = 0;
+        for (File f : visibleDuplicateFiles(g)) {
+            if (f != null && g.selected.contains(f.getAbsolutePath())) count++;
+        }
+        return count;
+    }
+
+    private long duplicateGroupSelectedBytes(DuplicateGroup g) {
+        if (g == null) return 0L;
+        long bytes = 0L;
+        for (File f : visibleDuplicateFiles(g)) {
+            if (f != null && g.selected.contains(f.getAbsolutePath())) bytes += f.length();
+        }
+        return bytes;
+    }
+
+    private void renderDuplicateSelectionChanged(DuplicateGroup g, int oldSelected, long oldBytes) {
         if (dupList == null || P == null) return;
-        rebuildDuplicateSummary(false);
+        if (dupSummaryValid) {
+            int newSelected = duplicateGroupSelectedCount(g);
+            long newBytes = duplicateGroupSelectedBytes(g);
+            dupVisibleSelected = Math.max(0, dupVisibleSelected - oldSelected + newSelected);
+            dupVisibleBytes = Math.max(0L, dupVisibleBytes - oldBytes + newBytes);
+        } else {
+            rebuildDuplicateSummary(false);
+        }
         renderDuplicateHeader();
         int pos = duplicateGroupPosition(g);
-        if (pos >= 0 && dupAdapter != null) dupAdapter.notifyItemChanged(pos);
+        if (pos >= 0 && dupAdapter != null) {
+            dupAdapter.notifyItemChanged(pos, DuplicateAdapter.PAYLOAD_SELECTION);
+        }
     }
 
     private void toggleAllDuplicates() {
@@ -9096,10 +9268,12 @@ public class MainActivity extends Activity {
         if (g == null || f == null || !f.isFile()) return;
         List<File> visible = visibleDuplicateFiles(g);
         if (visible.size() < 2) return;
+        int oldSelected = duplicateGroupSelectedCount(g);
+        long oldBytes = duplicateGroupSelectedBytes(g);
         pruneDuplicateSelection(g);
         String path = f.getAbsolutePath();
         if (g.selected.remove(path)) {
-            renderDuplicateSelectionChanged(g);
+            renderDuplicateSelectionChanged(g, oldSelected, oldBytes);
             return;
         }
         if (g.selected.size() >= visible.size() - 1) {
@@ -9107,7 +9281,7 @@ public class MainActivity extends Activity {
             return;
         }
         g.selected.add(path);
-        renderDuplicateSelectionChanged(g);
+        renderDuplicateSelectionChanged(g, oldSelected, oldBytes);
     }
 
     private void previewDuplicateFile(File f) {
@@ -9722,6 +9896,7 @@ public class MainActivity extends Activity {
         final Switch sniffAudio = view.findViewById(R.id.browser_sniff_audio_sw);
         final EditText include = view.findViewById(R.id.browser_sniff_include);
         final EditText exclude = view.findViewById(R.id.browser_sniff_exclude);
+        bindImeDone(exclude);
         final TextView clearData = view.findViewById(R.id.browser_clear_data);
         styleAutoSwitch(adblock);
         styleAutoSwitch(sniffVideo);
@@ -10062,6 +10237,7 @@ public class MainActivity extends Activity {
         slp.bottomMargin = dp(12);
         search.setLayoutParams(slp);
         rootBox.addView(search);
+        bindSearchIme(search);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -10433,7 +10609,7 @@ public class MainActivity extends Activity {
         boolean empty = n == 0;
         browserResEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         browserResList.setVisibility(empty ? View.GONE : View.VISIBLE);
-        if (browserResAdapter != null) browserResAdapter.notifyDataSetChanged();
+        if (browserResAdapter != null) browserResAdapter.submit(browserResources);
         if (empty) {
             browserResFloat.setVisibility(View.GONE);
             browserResFab.setVisibility(View.GONE);
@@ -10594,6 +10770,30 @@ public class MainActivity extends Activity {
 
                  
     private class BrowserResAdapter extends RecyclerView.Adapter<BrowserResAdapter.VH> {
+        private final List<BrowserResource> items = new ArrayList<>();
+
+        void submit(List<BrowserResource> next) {
+            final List<BrowserResource> oldItems = new ArrayList<>(items);
+            final List<BrowserResource> newItems = next == null
+                    ? new ArrayList<>() : new ArrayList<>(next);
+            DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                @Override public int getOldListSize() { return oldItems.size(); }
+                @Override public int getNewListSize() { return newItems.size(); }
+                @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                    return oldItems.get(oldPos).url.equals(newItems.get(newPos).url);
+                }
+                @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                    BrowserResource a = oldItems.get(oldPos);
+                    BrowserResource b = newItems.get(newPos);
+                    return a.video == b.video && java.util.Objects.equals(a.name, b.name)
+                            && a.url.equals(b.url);
+                }
+            });
+            items.clear();
+            items.addAll(newItems);
+            diff.dispatchUpdatesTo(this);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             ImageView kind;
             TextView name, url, download;
@@ -10609,7 +10809,7 @@ public class MainActivity extends Activity {
             return new VH(getLayoutInflater().inflate(R.layout.item_browser_res, parent, false));
         }
         @Override public void onBindViewHolder(VH h, int pos) {
-            BrowserResource r = browserResources.get(pos);
+            BrowserResource r = items.get(pos);
             h.kind.setImageResource(r.video ? R.drawable.ic_video : R.drawable.ic_audio);
             h.kind.setColorFilter(P.accentInk);
             h.name.setText(r.name);
@@ -10618,7 +10818,7 @@ public class MainActivity extends Activity {
             h.itemView.setOnClickListener(v -> showResourceSniffSheet(r));
             h.download.setOnClickListener(v -> downloadBrowserResource(r));
         }
-        @Override public int getItemCount() { return browserResources.size(); }
+        @Override public int getItemCount() { return items.size(); }
     }
 
      
@@ -15346,9 +15546,9 @@ public class MainActivity extends Activity {
     }
 
     private void bindGlobal() {
-        findViewById(R.id.tab_home).setOnClickListener(v -> switchPage(PAGE_HOME));
-        findViewById(R.id.tab_local).setOnClickListener(v -> switchPage(PAGE_LAN));
-        findViewById(R.id.tab_me).setOnClickListener(v -> switchPage(PAGE_ME));
+        findViewById(R.id.tab_home).setOnClickListener(v -> onBottomTabClick(PAGE_HOME));
+        findViewById(R.id.tab_local).setOnClickListener(v -> onBottomTabClick(PAGE_LAN));
+        findViewById(R.id.tab_me).setOnClickListener(v -> onBottomTabClick(PAGE_ME));
         btnHistory.setOnClickListener(v -> showHistory());
         if (btnMore != null) {
             btnMore.setOnClickListener(v -> {
@@ -16262,9 +16462,12 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
                     showAppIconDialog();
                 })
+                .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
                                                       
@@ -16966,6 +17169,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void applyPressRipple(View v) {
+        if (v == null) return;
+        try {
+            android.util.TypedValue tv = new android.util.TypedValue();
+            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                    && tv.resourceId != 0) {
+                v.setForeground(getDrawable(tv.resourceId));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void setActiveColor(View v, boolean active) {
         if (v == null) return;
         int c = active ? P.accentInk : P.dim;
@@ -17194,11 +17409,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void onBottomTabClick(int page) {
+        if (currentPage == page) {
+            View scroll = topLevelScrollView(page);
+            if (scroll instanceof ScrollView) {
+                ScrollView sv = (ScrollView) scroll;
+                if (sv.getScrollY() != 0) sv.smoothScrollTo(0, 0);
+            }
+            return;
+        }
+        switchPage(page);
+    }
+
+    private View topLevelScrollView(int page) {
+        if (page == PAGE_HOME && pageHome != null) return pageHome.findViewById(R.id.home_scroll);
+        if (page == PAGE_ME && pageMe != null) return pageMe.findViewById(R.id.me_scroll);
+        if (page == PAGE_LAN && pageLan != null) return pageLan.findViewById(R.id.lan_scroll);
+        return null;
+    }
+
     private void switchPage(int page) {
         if (page == PAGE_PRIVACY && !privacyUnlocked) {
             promptPrivacyEntry();
             return;
         }
+        if (page != currentPage) dismissKeyboard();
         ensurePageReady(page);
         dismissResourceSniffSheet();
         if (selectionMode && page != selectionOwner) exitSelection();
@@ -17384,8 +17619,28 @@ public class MainActivity extends Activity {
             exitTrashSelection();
             return;
         }
+        if (currentPage == PAGE_QUEUE && queueSearchBar != null
+                && queueSearchBar.getVisibility() == View.VISIBLE) {
+            closeQueueSearch();
+            return;
+        }
+        if (currentPage == PAGE_TRASH && (trashSearchOpen || (trashSearchBar != null
+                && trashSearchBar.getVisibility() == View.VISIBLE))) {
+            closeTrashSearch();
+            return;
+        }
+        if (currentPage == PAGE_AUTOMATION_HISTORY && (autoHistorySearchOpen
+                || (autoHistorySearchBar != null
+                && autoHistorySearchBar.getVisibility() == View.VISIBLE))) {
+            closeAutoHistorySearch();
+            return;
+        }
         
         if (currentPage == PAGE_BROWSER) {
+            if (browserResFloat != null && browserResFloat.getVisibility() == View.VISIBLE) {
+                collapseBrowserRes();
+                return;
+            }
             if (browserView != null && browserView.canGoBack()) browserView.goBack();
             else goBackTo(PAGE_ME);
             return;
@@ -18036,9 +18291,9 @@ public class MainActivity extends Activity {
                 thumbLoadingPaused = paused;
                 if (!paused && thumbPausedSkips > 0) {
                     thumbPausedSkips = 0;
-                    if (localAdapter != null) localAdapter.notifyDataSetChanged();
-                    if (videoAdapter != null) videoAdapter.notifyDataSetChanged();
-                    if (fileAdapter != null) fileAdapter.notifyDataSetChanged();
+                    if (localAdapter != null) localAdapter.notifyThumbsChanged();
+                    if (videoAdapter != null) videoAdapter.notifyThumbsChanged();
+                    if (fileAdapter != null) fileAdapter.notifyThumbsChanged();
                 }
             }
         });
@@ -19825,12 +20080,20 @@ public class MainActivity extends Activity {
         historyEmptyBox = pageHistory.findViewById(R.id.history_empty_box);
         View emptyParse = pageHistory.findViewById(R.id.history_empty_parse);
         if (emptyParse != null) emptyParse.setOnClickListener(v -> {
+            boolean filtering = historyFavOnly || (historySearch != null
+                    && historySearch.getText() != null
+                    && historySearch.getText().toString().trim().length() > 0);
+            if (filtering) {
+                clearHistoryFilters();
+                return;
+            }
             switchPage(PAGE_HOME);
             if (urlInput != null) urlInput.requestFocus();
         });
         historyLoading = pageHistory.findViewById(R.id.history_loading);
         historyFav = pageHistory.findViewById(R.id.history_fav);
         historySearch = pageHistory.findViewById(R.id.history_search);
+        bindSearchIme(historySearch);
         historyList.setLayoutManager(new LinearLayoutManager(this));
         historyList.setItemAnimator(null);
         historyAdapter = new HistoryAdapter();
@@ -19884,6 +20147,17 @@ public class MainActivity extends Activity {
         boolean selecting = selectionMode && selectionOwner == SEL_HISTORY;
         if (historyTop != null) historyTop.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (historyTools != null) historyTools.setVisibility(selecting ? View.GONE : View.VISIBLE);
+    }
+
+    private void clearHistoryFilters() {
+        dismissKeyboard();
+        historyFavOnly = false;
+        if (prefs != null) {
+            prefs.edit().putBoolean("history_fav_only", false).putString("history_query", "").apply();
+        }
+        if (historySearch != null) historySearch.setText("");
+        if (historySearchRunnable != null) ui.removeCallbacks(historySearchRunnable);
+        renderHistoryPage();
     }
 
     private void renderHistoryPage() {
@@ -19941,9 +20215,13 @@ public class MainActivity extends Activity {
                         if (historyEmptyBox != null) historyEmptyBox.setVisibility(View.VISIBLE);
                         View action = pageHistory == null ? null
                                 : pageHistory.findViewById(R.id.history_empty_parse);
-                        if (action != null) action.setVisibility(
-                                allEmpty && query.trim().isEmpty() && !favOnly
-                                        ? View.VISIBLE : View.GONE);
+                        if (action != null) {
+                            action.setVisibility(View.VISIBLE);
+                            if (action instanceof TextView) {
+                                boolean filtering = !query.trim().isEmpty() || favOnly;
+                                ((TextView) action).setText(filtering ? "清除筛选" : "去解析");
+                            }
+                        }
                     } else {
                         if (historyEmptyBox != null) historyEmptyBox.setVisibility(View.GONE);
                     }
@@ -20365,6 +20643,7 @@ public class MainActivity extends Activity {
         if (parseBatchStatus != null) parseBatchStatus.setVisibility(View.GONE);
         List<String> batch = collectHttpUrls(urlInput.getText().toString());
         if (batch.size() > 1) {
+            dismissKeyboard();
             confirmBatchParse(batch);
             return;
         }
@@ -20378,6 +20657,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
+        dismissKeyboard();
         currentUrl = u;
         urlInput.setText(u);
         errorText.setVisibility(View.GONE);
@@ -21625,6 +21905,9 @@ public class MainActivity extends Activity {
         dialog.show();
         styleDialogPanel(dialog);
         applyThemeToTree(box);
+        startInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(endInput, dialog);
 
         Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (positive != null) {
@@ -22895,10 +23178,74 @@ public class MainActivity extends Activity {
     }
 
                                         
+    private void bindSearchIme(EditText input) {
+        if (input == null) return;
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                hideKeyboard(v);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void hideKeyboard(View anchor) {
+        if (anchor == null) return;
+        try {
+            anchor.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(anchor.getWindowToken(), 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void bindImeDone(EditText input) {
+        if (input == null) return;
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                hideKeyboard(v);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void bindDialogImeSubmit(EditText input, AlertDialog dialog) {
+        if (input == null || dialog == null) return;
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            boolean enter = event != null
+                    && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE || enter) {
+                Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (positive != null && positive.isEnabled()) {
+                    positive.performClick();
+                } else {
+                    hideKeyboard(v);
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
     private void dismissKeyboard() {
         try {
             View focus = getCurrentFocus();
-            if (focus != null) focus.clearFocus();
+            if (focus != null) {
+                hideKeyboard(focus);
+                return;
+            }
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager)
                             getSystemService(INPUT_METHOD_SERVICE);
@@ -23493,7 +23840,7 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setText("书签 " + fmtTime(pos));
         input.setSelection(input.getText().length());
-        dialogBuilder()
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("添加书签 · " + fmtTime(pos))
                 .setView(input)
                 .setPositiveButton("保存", (d, w) -> {
@@ -23511,7 +23858,12 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "已添加书签：" + label, Toast.LENGTH_SHORT).show();
                     } catch (Throwable ignored) { }
                 })
-                .show();
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void showBookmarksDialog() {
@@ -24859,6 +25211,9 @@ public class MainActivity extends Activity {
         dialog.show();
         styleDialogPanel(dialog);
         applyThemeToTree(box);
+        startInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(endInput, dialog);
 
         Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (positive != null) {
@@ -27152,6 +27507,8 @@ public class MainActivity extends Activity {
                 });
             }
         }
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
     private void startSleepTimer(int minutes) {
@@ -27337,6 +27694,16 @@ public class MainActivity extends Activity {
 
                                        
     private class PlaylistBrowserAdapter extends RecyclerView.Adapter<PlaylistBrowserAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        void notifySelectionChanged() {
+            if (!shown.isEmpty()) notifyItemRangeChanged(0, shown.size(), PAYLOAD_SELECTION);
+        }
+
+        boolean hasQuery() {
+            return query != null && !query.trim().isEmpty();
+        }
+
         class VH extends RecyclerView.ViewHolder {
             final CheckBox check;
             final TextView title;
@@ -27355,7 +27722,7 @@ public class MainActivity extends Activity {
         int sortMode = 0;
         Runnable onStateChanged;
 
-        void addAll(JSONArray items) {
+        private void appendRows(JSONArray items) {
             if (items == null) return;
             for (int i = 0; i < items.length(); i++) {
                 JSONObject o = items.optJSONObject(i);
@@ -27374,6 +27741,18 @@ public class MainActivity extends Activity {
                         .toLowerCase(Locale.ROOT);
                 all.add(r);
             }
+        }
+
+        void addAll(JSONArray items) {
+            appendRows(items);
+            rebuild();
+        }
+
+        void reset(JSONArray items, int mode, String q) {
+            all.clear();
+            appendRows(items);
+            query = q == null ? "" : q.trim();
+            sortMode = mode;
             rebuild();
         }
 
@@ -27392,6 +27771,7 @@ public class MainActivity extends Activity {
         }
 
         void rebuild() {
+            final List<PlaylistRow> old = new ArrayList<>(shown);
             shown.clear();
             String q = query.toLowerCase(Locale.ROOT);
             for (PlaylistRow r : all) {
@@ -27414,7 +27794,17 @@ public class MainActivity extends Activity {
             } else if (sortMode == 3) {
                 Collections.sort(shown, (a, b) -> Integer.compare(b.duration, a.duration));
             }
-            notifyDataSetChanged();
+            DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                @Override public int getOldListSize() { return old.size(); }
+                @Override public int getNewListSize() { return shown.size(); }
+                @Override public boolean areItemsTheSame(int o, int n) {
+                    return old.get(o).url.equals(shown.get(n).url);
+                }
+                @Override public boolean areContentsTheSame(int o, int n) {
+                    return o == n && old.get(o) == shown.get(n);
+                }
+            });
+            diff.dispatchUpdatesTo(this);
             if (selectionMode && selectionOwner == SEL_PLAYLIST) updateSelectionBar();
             if (onStateChanged != null) onStateChanged.run();
         }
@@ -27462,14 +27852,18 @@ public class MainActivity extends Activity {
                     .inflate(R.layout.item_playlist_row, parent, false));
         }
 
+        private void applySelectionStyle(VH h, PlaylistRow r) {
+            boolean selecting = isSelecting();
+            boolean selected = selecting && r != null && selectedIds.contains(r.url);
+            if (selecting) styleSelectionCheck(h.check, selected, true);
+            else h.check.setVisibility(View.GONE);
+            roundBg(h.itemView, selected ? P.soft : P.card, 12, false);
+        }
+
         @Override
         public void onBindViewHolder(VH h, int position) {
             PlaylistRow r = shown.get(position);
-            boolean selecting = isSelecting();
-            boolean selected = selecting && selectedIds.contains(r.url);
-            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-            if (selecting) styleSelectionCheck(h.check, selected, true);
-            roundBg(h.itemView, selected ? P.soft : P.card, 12, false);
+            applySelectionStyle(h, r);
             h.title.setText((position + 1) + ". " + (r.title.isEmpty() ? r.url : r.title));
             h.title.setTextColor(P.text);
             h.meta.setTextColor(P.dim);
@@ -27493,6 +27887,17 @@ public class MainActivity extends Activity {
                 else toggleSelect(row.url);
                 return true;
             });
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty()
+                    && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < shown.size()) {
+                applySelectionStyle(h, shown.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
         }
 
         @Override
@@ -27583,11 +27988,25 @@ public class MainActivity extends Activity {
         playlistTop = pagePlaylist.findViewById(R.id.pl_top);
         playlistFooter = pagePlaylist.findViewById(R.id.pl_footer);
         playlistSearch = pagePlaylist.findViewById(R.id.pl_search);
+        bindSearchIme(playlistSearch);
+        playlistSearchClear = pagePlaylist.findViewById(R.id.pl_search_clear);
         playlistSort = pagePlaylist.findViewById(R.id.pl_sort);
         playlistHint = pagePlaylist.findViewById(R.id.pl_hint);
         playlistToggle = pagePlaylist.findViewById(R.id.pl_toggle);
         playlistMore = pagePlaylist.findViewById(R.id.pl_more);
         playlistConfirm = pagePlaylist.findViewById(R.id.pl_confirm);
+        playlistEmptyBox = pagePlaylist.findViewById(R.id.pl_empty_box);
+        playlistEmpty = pagePlaylist.findViewById(R.id.pl_empty);
+        playlistEmptyAction = pagePlaylist.findViewById(R.id.pl_empty_action);
+        if (playlistSearchClear != null) {
+            playlistSearchClear.setOnClickListener(v -> clearPlaylistSearch());
+        }
+        if (playlistEmptyAction != null) {
+            playlistEmptyAction.setOnClickListener(v -> {
+                clearPlaylistSearch();
+                dismissKeyboard();
+            });
+        }
         RecyclerView list = pagePlaylist.findViewById(R.id.pl_list);
         list.setLayoutManager(new LinearLayoutManager(this));
         list.setItemAnimator(null);
@@ -27599,6 +28018,10 @@ public class MainActivity extends Activity {
             playlistSearch.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    if (playlistSearchClear != null) {
+                        playlistSearchClear.setVisibility(
+                                s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                    }
                     if (playlistAdapter == null) return;
                     final String q = s == null ? "" : s.toString();
                     if (playlistSearchRunnable != null) ui.removeCallbacks(playlistSearchRunnable);
@@ -27606,6 +28029,7 @@ public class MainActivity extends Activity {
                         if (playlistAdapter != null) {
                             playlistAdapter.setQuery(q);
                             refreshPlaylistFooter();
+                            scrollPlaylistToTop();
                         }
                     };
                     ui.postDelayed(playlistSearchRunnable, 140);
@@ -27619,6 +28043,7 @@ public class MainActivity extends Activity {
             playlistAdapter.setSortMode((playlistAdapter.sortMode + 1) % sortNames.length);
             playlistSort.setText("排序：" + sortNames[playlistAdapter.sortMode]);
             refreshPlaylistFooter();
+            scrollPlaylistToTop();
         });
         if (playlistToggle != null) playlistToggle.setOnClickListener(v -> {
             if (playlistAdapter == null || playlistAdapter.getCount() == 0) return;
@@ -27657,11 +28082,7 @@ public class MainActivity extends Activity {
         if (pagePlaylist == null || playlistAdapter == null) return;
         playlistPageUrl = pageUrl == null ? "" : pageUrl;
         playlistForPlay = forPlay;
-        playlistAdapter.all.clear();
-        playlistAdapter.shown.clear();
-        playlistAdapter.setSortMode(0);
-        playlistAdapter.setQuery("");
-        playlistAdapter.addAll(firstItems);
+        playlistAdapter.reset(firstItems, 0, "");
         if (playlistSearch != null) playlistSearch.setText("");
         if (playlistSort != null) playlistSort.setText("排序：默认");
         JSONObject channel = pageData == null ? null : pageData.optJSONObject("channel");
@@ -27680,6 +28101,37 @@ public class MainActivity extends Activity {
         if (playlistConfirm != null) playlistConfirm.setText(forPlay ? "播放所选" : "下载所选");
         switchPage(PAGE_PLAYLIST);
         refreshPlaylistFooter();
+        scrollPlaylistToTop();
+    }
+
+    private void clearPlaylistSearch() {
+        if (playlistSearch != null) playlistSearch.setText("");
+        if (playlistSearchRunnable != null) ui.removeCallbacks(playlistSearchRunnable);
+        if (playlistSearchClear != null) playlistSearchClear.setVisibility(View.GONE);
+        if (playlistAdapter != null) {
+            playlistAdapter.setQuery("");
+            refreshPlaylistFooter();
+            scrollPlaylistToTop();
+        }
+    }
+
+    private void scrollPlaylistToTop() {
+        if (pagePlaylist == null) return;
+        scrollListToTop((RecyclerView) pagePlaylist.findViewById(R.id.pl_list));
+    }
+
+    private void refreshPlaylistEmptyState(boolean hasItems) {
+        if (playlistEmptyBox == null) return;
+        boolean show = !hasItems;
+        playlistEmptyBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        boolean filtering = playlistAdapter != null && playlistAdapter.hasQuery();
+        if (playlistEmpty != null) {
+            playlistEmpty.setText(filtering ? "没有匹配的合集条目" : "合集里没有条目");
+        }
+        if (playlistEmptyAction != null) {
+            playlistEmptyAction.setVisibility(filtering ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void refreshPlaylistFooter() {
@@ -27687,8 +28139,9 @@ public class MainActivity extends Activity {
         boolean selecting = selectionMode && selectionOwner == SEL_PLAYLIST;
         if (playlistTop != null) playlistTop.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (playlistFooter != null) playlistFooter.setVisibility(selecting ? View.GONE : View.VISIBLE);
-        if (selecting) return;
         boolean hasItems = playlistAdapter.getCount() > 0;
+        refreshPlaylistEmptyState(hasItems);
+        if (selecting) return;
         if (playlistToggle != null) {
             playlistToggle.setText("全选");
             playlistToggle.setAlpha(hasItems ? 1f : 0.45f);
@@ -27970,6 +28423,24 @@ public class MainActivity extends Activity {
 
                                         
     private class QueueDrawerAdapter extends RecyclerView.Adapter<QueueDrawerAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        private void applyRowSelection(VH h, int position, PlayQueueItem it) {
+            boolean current = position == playQueueIndex;
+            boolean selecting = queueSelecting;
+            boolean selected = selecting && queueSelected.contains(it.id);
+            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
+            if (selecting) styleSelectionCheck(h.check, selected, true);
+            roundBg(h.row, selected || current ? P.soft : 0x00000000, 14, false);
+            h.title.setTextColor(current ? P.accentInk : P.text);
+            String kind = it.type == TYPE_AUDIO ? "音频" : "视频";
+            h.sub.setText(current ? "正在播放 · " + kind : (it.local ? "本地" : "网络") + " · " + kind);
+            h.sub.setTextColor(current ? P.accentInk : P.dim);
+            h.drag.setTextColor(selecting ? P.dim : P.icon);
+            h.drag.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            h.remove.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             final FrameLayout wrap;
             final LinearLayout row;
@@ -28058,18 +28529,23 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < playQueue.size()) {
+                applyRowSelection(h, position, playQueue.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
+        }
+
+        @Override
         public void onBindViewHolder(VH h, int position) {
             if (position < 0 || position >= playQueue.size()) return;
             final PlayQueueItem it = playQueue.get(position);
             boolean current = position == playQueueIndex;
-            boolean selecting = queueSelecting;
-            boolean selected = selecting && queueSelected.contains(it.id);
             String base = it.title == null || it.title.trim().isEmpty()
                     ? (it.local ? mediaNameFromUrl(it.source) : "未命名") : it.title.trim();
 
-            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-            if (selecting) styleSelectionCheck(h.check, selected, true);
-            roundBg(h.row, selected || current ? P.soft : 0x00000000, 14, false);
             h.cover.setImageDrawable(null);
             h.cover.setPadding(0, 0, 0, 0);
             h.cover.setColorFilter(null);
@@ -28092,13 +28568,7 @@ public class MainActivity extends Activity {
             }
 
             h.title.setText(base);
-            h.title.setTextColor(current ? P.accentInk : P.text);
-            String kind = it.type == TYPE_AUDIO ? "音频" : "视频";
-            h.sub.setText(current ? "正在播放 · " + kind : (it.local ? "本地" : "网络") + " · " + kind);
-            h.sub.setTextColor(current ? P.accentInk : P.dim);
-            h.drag.setTextColor(selecting ? P.dim : P.icon);
-            h.drag.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            h.remove.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            applyRowSelection(h, position, it);
             h.remove.setTextColor(P.dim);
             h.remove.setOnClickListener(v -> {
                 int p = h.getBindingAdapterPosition();
@@ -28381,7 +28851,14 @@ public class MainActivity extends Activity {
     private void toggleQueueSelection(long id) {
         if (queueSelected.contains(id)) queueSelected.remove(id);
         else queueSelected.add(id);
-        if (queueDrawerAdapter != null) queueDrawerAdapter.notifyDataSetChanged();
+        if (queueDrawerAdapter != null) {
+            for (int i = 0; i < playQueue.size(); i++) {
+                if (playQueue.get(i).id == id) {
+                    queueDrawerAdapter.notifyItemChanged(i, QueueDrawerAdapter.PAYLOAD_SELECTION);
+                    break;
+                }
+            }
+        }
         updateQueueSelectionBar();
     }
 
@@ -28392,7 +28869,10 @@ public class MainActivity extends Activity {
             queueSelected.clear();
             for (PlayQueueItem q : playQueue) queueSelected.add(q.id);
         }
-        if (queueDrawerAdapter != null) queueDrawerAdapter.notifyDataSetChanged();
+        if (queueDrawerAdapter != null && !playQueue.isEmpty()) {
+            queueDrawerAdapter.notifyItemRangeChanged(0, playQueue.size(),
+                    QueueDrawerAdapter.PAYLOAD_SELECTION);
+        }
         updateQueueSelectionBar();
     }
 
@@ -28852,13 +29332,17 @@ public class MainActivity extends Activity {
         recentPlayedEmpty = pageRecent.findViewById(R.id.recent_empty);
         recentPlayedClear = pageRecent.findViewById(R.id.recent_clear);
         recentPlayedSearch = pageRecent.findViewById(R.id.recent_search_input);
+        bindSearchIme(recentPlayedSearch);
         recentPlayedSearchClear = pageRecent.findViewById(R.id.recent_search_clear);
         recentFilterAll = pageRecent.findViewById(R.id.recent_filter_all);
         recentFilterLocal = pageRecent.findViewById(R.id.recent_filter_local);
         recentFilterOnline = pageRecent.findViewById(R.id.recent_filter_online);
         recentCount = pageRecent.findViewById(R.id.recent_count);
         pageRecent.findViewById(R.id.recent_back).setOnClickListener(v -> goBackTo(PAGE_ME));
-        pageRecent.findViewById(R.id.recent_empty_action).setOnClickListener(v -> switchPage(PAGE_HOME));
+        pageRecent.findViewById(R.id.recent_empty_action).setOnClickListener(v -> {
+            if (recentFilter != 0 || !recentQuery.isEmpty()) clearRecentFilters();
+            else switchPage(PAGE_HOME);
+        });
         if (recentPlayedClear != null) recentPlayedClear.setOnClickListener(v -> confirmClearRecentPlayed());
         if (recentFilterAll != null) recentFilterAll.setOnClickListener(v -> setRecentFilter(0));
         if (recentFilterLocal != null) recentFilterLocal.setOnClickListener(v -> setRecentFilter(1));
@@ -28889,12 +29373,16 @@ public class MainActivity extends Activity {
         renderRecentPlayedPage();
     }
 
-    private final Runnable recentFilterApply = () -> renderRecentPlayedPage();
+    private final Runnable recentFilterApply = () -> {
+        renderRecentPlayedPage();
+        scrollListToTop(recentPlayedList);
+    };
 
     private void setRecentFilter(int filter) {
         recentFilter = filter;
         updateRecentFilterLabels();
         renderRecentPlayedPage();
+        scrollListToTop(recentPlayedList);
     }
 
     private void updateRecentFilterLabels() {
@@ -28934,9 +29422,21 @@ public class MainActivity extends Activity {
         recentLoaded = true;
     }
 
+    private void clearRecentFilters() {
+        dismissKeyboard();
+        recentFilter = 0;
+        if (recentPlayedSearch != null) recentPlayedSearch.setText("");
+        ui.removeCallbacks(recentFilterApply);
+        recentQuery = "";
+        updateRecentFilterLabels();
+        renderRecentPlayedPage();
+        scrollListToTop(recentPlayedList);
+    }
+
     private void renderRecentPlayedPage() {
         if (recentPlayedList == null || recentPlayedAdapter == null) return;
         if (!recentLoaded) loadRecentPlayedAll();
+        final List<JSONObject> old = new ArrayList<>(recentPlayedData);
         recentPlayedData.clear();
         String q = recentQuery == null ? "" : recentQuery;
         for (JSONObject o : recentAllData) {
@@ -28954,14 +29454,30 @@ public class MainActivity extends Activity {
             }
             recentPlayedData.add(o);
         }
-        recentPlayedAdapter.notifyDataSetChanged();
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return old.size(); }
+            @Override public int getNewListSize() { return recentPlayedData.size(); }
+            @Override public boolean areItemsTheSame(int o, int n) {
+                return old.get(o).optString("key", "")
+                        .equals(recentPlayedData.get(n).optString("key", ""));
+            }
+            @Override public boolean areContentsTheSame(int o, int n) {
+                return old.get(o) == recentPlayedData.get(n);
+            }
+        });
+        diff.dispatchUpdatesTo(recentPlayedAdapter);
         boolean empty = recentPlayedData.isEmpty();
         if (recentPlayedEmptyBox != null) recentPlayedEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (recentPlayedEmpty != null) {
             recentPlayedEmpty.setText(!recentHasAny ? "还没有播放记录" : "没有匹配的播放记录");
             View action = pageRecent == null ? null : pageRecent.findViewById(R.id.recent_empty_action);
-            if (action != null) action.setVisibility(
-                    !recentHasAny && q.isEmpty() && recentFilter == 0 ? View.VISIBLE : View.GONE);
+            if (action != null) {
+                action.setVisibility(View.VISIBLE);
+                if (action instanceof TextView) {
+                    boolean filtering = recentFilter != 0 || !q.isEmpty();
+                    ((TextView) action).setText(filtering ? "清除筛选" : "去解析");
+                }
+            }
         }
         if (recentCount != null) {
             recentCount.setText(empty ? "" : recentPlayedData.size() + " 条");
@@ -28977,6 +29493,23 @@ public class MainActivity extends Activity {
     }
 
     private class RecentPlayedAdapter extends RecyclerView.Adapter<RecentPlayedAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        void notifySelectionChanged() {
+            if (!recentPlayedData.isEmpty()) {
+                notifyItemRangeChanged(0, recentPlayedData.size(), PAYLOAD_SELECTION);
+            }
+        }
+
+        private void applySelectionStyle(VH h, JSONObject o) {
+            String key = o == null ? "" : o.optString("key", "");
+            boolean selecting = selectionMode && selectionOwner == SEL_RECENT;
+            boolean selected = selecting && selectedIds.contains(key);
+            if (selecting) styleSelectionCheck(h.check, selected, true);
+            else h.check.setVisibility(View.GONE);
+            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             final CheckBox check;
             final ImageView icon;
@@ -29003,11 +29536,7 @@ public class MainActivity extends Activity {
         public void onBindViewHolder(VH h, int position) {
             final JSONObject o = recentPlayedData.get(position);
             final String key = o.optString("key", "");
-            boolean selecting = selectionMode && selectionOwner == SEL_RECENT;
-            boolean selected = selecting && selectedIds.contains(key);
-            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-            if (selecting) styleSelectionCheck(h.check, selected, true);
-            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+            applySelectionStyle(h, o);
 
             String title = o.optString("title", "");
             if (title.isEmpty()) title = mediaNameFromUrl(key);
@@ -29044,6 +29573,17 @@ public class MainActivity extends Activity {
                 else toggleSelect(key);
                 return true;
             });
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty()
+                    && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < recentPlayedData.size()) {
+                applySelectionStyle(h, recentPlayedData.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
         }
 
         @Override
@@ -29097,6 +29637,7 @@ public class MainActivity extends Activity {
         lanHistoryEmpty = pageLanHistory.findViewById(R.id.lan_hist_empty);
         lanHistoryClear = pageLanHistory.findViewById(R.id.lan_hist_clear);
         lanHistorySearch = pageLanHistory.findViewById(R.id.lan_hist_search_input);
+        bindSearchIme(lanHistorySearch);
         lanHistorySearchClear = pageLanHistory.findViewById(R.id.lan_hist_search_clear);
         lanFilterAll = pageLanHistory.findViewById(R.id.lan_hist_filter_all);
         lanFilterSend = pageLanHistory.findViewById(R.id.lan_hist_filter_send);
@@ -29104,7 +29645,10 @@ public class MainActivity extends Activity {
         lanFilterFail = pageLanHistory.findViewById(R.id.lan_hist_filter_fail);
         lanHistorySort = pageLanHistory.findViewById(R.id.lan_hist_sort);
         pageLanHistory.findViewById(R.id.lan_hist_back).setOnClickListener(v -> goBackTo(PAGE_LAN));
-        pageLanHistory.findViewById(R.id.lan_hist_empty_action).setOnClickListener(v -> goBackTo(PAGE_LAN));
+        pageLanHistory.findViewById(R.id.lan_hist_empty_action).setOnClickListener(v -> {
+            if (lanHistoryFilter != 0 || !lanHistoryQuery.isEmpty()) clearLanHistoryFilters();
+            else goBackTo(PAGE_LAN);
+        });
         if (lanHistoryClear != null) lanHistoryClear.setOnClickListener(v -> confirmClearLanHistory());
         if (lanFilterAll != null) lanFilterAll.setOnClickListener(v -> setLanHistoryFilter(0));
         if (lanFilterSend != null) lanFilterSend.setOnClickListener(v -> setLanHistoryFilter(1));
@@ -29115,6 +29659,7 @@ public class MainActivity extends Activity {
                 lanHistorySortMode = lanHistorySortMode == 0 ? 1 : 0;
                 updateLanHistoryFilterLabels();
                 renderLanHistoryPage();
+                scrollListToTop(lanHistoryList);
             });
         }
         if (lanHistorySearchClear != null) {
@@ -29143,12 +29688,16 @@ public class MainActivity extends Activity {
         renderLanHistoryPage();
     }
 
-    private final Runnable lanHistoryFilterApply = () -> renderLanHistoryPage();
+    private final Runnable lanHistoryFilterApply = () -> {
+        renderLanHistoryPage();
+        scrollListToTop(lanHistoryList);
+    };
 
     private void setLanHistoryFilter(int filter) {
         lanHistoryFilter = filter;
         updateLanHistoryFilterLabels();
         renderLanHistoryPage();
+        scrollListToTop(lanHistoryList);
     }
 
     private void updateLanHistoryFilterLabels() {
@@ -29187,9 +29736,21 @@ public class MainActivity extends Activity {
         lanHistoryLoaded = true;
     }
 
+    private void clearLanHistoryFilters() {
+        dismissKeyboard();
+        lanHistoryFilter = 0;
+        if (lanHistorySearch != null) lanHistorySearch.setText("");
+        ui.removeCallbacks(lanHistoryFilterApply);
+        lanHistoryQuery = "";
+        updateLanHistoryFilterLabels();
+        renderLanHistoryPage();
+        scrollListToTop(lanHistoryList);
+    }
+
     private void renderLanHistoryPage() {
         if (lanHistoryList == null || lanHistoryAdapter == null) return;
         if (!lanHistoryLoaded) loadLanHistoryAll();
+        final List<JSONObject> old = new ArrayList<>(lanHistoryData);
         lanHistoryData.clear();
         String q = lanHistoryQuery == null ? "" : lanHistoryQuery;
         for (JSONObject o : lanHistoryAllData) {
@@ -29213,14 +29774,30 @@ public class MainActivity extends Activity {
         } else {
             lanHistoryData.sort((a, b) -> Long.compare(b.optLong("time", 0L), a.optLong("time", 0L)));
         }
-        lanHistoryAdapter.notifyDataSetChanged();
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return old.size(); }
+            @Override public int getNewListSize() { return lanHistoryData.size(); }
+            @Override public boolean areItemsTheSame(int o, int n) {
+                return old.get(o).optString("id", "")
+                        .equals(lanHistoryData.get(n).optString("id", ""));
+            }
+            @Override public boolean areContentsTheSame(int o, int n) {
+                return old.get(o) == lanHistoryData.get(n);
+            }
+        });
+        diff.dispatchUpdatesTo(lanHistoryAdapter);
         boolean empty = lanHistoryData.isEmpty();
         if (lanHistoryEmptyBox != null) lanHistoryEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (lanHistoryEmpty != null) {
             lanHistoryEmpty.setText(!lanHistoryHasAny ? "还没有传输记录" : "没有匹配的传输记录");
             View action = pageLanHistory == null ? null : pageLanHistory.findViewById(R.id.lan_hist_empty_action);
-            if (action != null) action.setVisibility(
-                    !lanHistoryHasAny && q.isEmpty() && lanHistoryFilter == 0 ? View.VISIBLE : View.GONE);
+            if (action != null) {
+                action.setVisibility(View.VISIBLE);
+                if (action instanceof TextView) {
+                    boolean filtering = lanHistoryFilter != 0 || !q.isEmpty();
+                    ((TextView) action).setText(filtering ? "清除筛选" : "去互传");
+                }
+            }
         }
         if (lanHistoryClear != null) {
             lanHistoryClear.setEnabled(lanHistoryHasAny);
@@ -29319,6 +29896,23 @@ public class MainActivity extends Activity {
     }
 
     private class LanHistoryAdapter extends RecyclerView.Adapter<LanHistoryAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
+        void notifySelectionChanged() {
+            if (!lanHistoryData.isEmpty()) {
+                notifyItemRangeChanged(0, lanHistoryData.size(), PAYLOAD_SELECTION);
+            }
+        }
+
+        private void applySelectionStyle(VH h, JSONObject o) {
+            String id = o == null ? "" : o.optString("id", "");
+            boolean selecting = selectionMode && selectionOwner == SEL_LAN_HISTORY;
+            boolean selected = selecting && selectedIds.contains(id);
+            if (selecting) styleSelectionCheck(h.check, selected, true);
+            else h.check.setVisibility(View.GONE);
+            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             final CheckBox check;
             final ImageView icon;
@@ -29344,11 +29938,7 @@ public class MainActivity extends Activity {
         public void onBindViewHolder(VH h, int position) {
             final JSONObject o = lanHistoryData.get(position);
             final String id = o.optString("id", "");
-            boolean selecting = selectionMode && selectionOwner == SEL_LAN_HISTORY;
-            boolean selected = selecting && selectedIds.contains(id);
-            h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-            if (selecting) styleSelectionCheck(h.check, selected, true);
-            roundBg(h.itemView, selected ? P.soft : P.card, 16, false);
+            applySelectionStyle(h, o);
 
             boolean send = "send".equals(o.optString("dir", ""));
             String name = o.optString("name", "");
@@ -29395,6 +29985,17 @@ public class MainActivity extends Activity {
                 else toggleSelect(id);
                 return true;
             });
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty()
+                    && payloads.contains(PAYLOAD_SELECTION)
+                    && position >= 0 && position < lanHistoryData.size()) {
+                applySelectionStyle(h, lanHistoryData.get(position));
+                return;
+            }
+            onBindViewHolder(h, position);
         }
 
         @Override
@@ -30847,13 +31448,30 @@ public class MainActivity extends Activity {
     }
 
                                        
+    private void clearLocalFilters() {
+        dismissKeyboard();
+        localType = -1;
+        if (localSearch != null) localSearch.setText("");
+        ui.removeCallbacks(localSearchApply);
+        localQuery = "";
+        if (prefs != null) {
+            prefs.edit().putInt("local_filter_type", -1).putString("local_query", "").apply();
+        }
+        refreshLocalFilterLabel();
+        renderLocal();
+        scrollListToTop(localGrid);
+    }
+
     private void applyLocalEmptyState(boolean noMatch) {
         if (localEmptyTitle == null || localEmptySub == null) return;
         localEmptyTitle.setText(noMatch ? "没有符合条件的媒体" : "还没有本地媒体");
         localEmptySub.setText(noMatch ? "换个分类或关键词试试" : "扫描手机里的视频、音频和图片");
         localEmptySub.setVisibility(noMatch ? View.VISIBLE : View.GONE);
         View scan = pageLocal.findViewById(R.id.local_scan);
-        if (scan != null) scan.setVisibility(noMatch ? View.GONE : View.VISIBLE);
+        if (scan != null) {
+            scan.setVisibility(View.VISIBLE);
+            if (scan instanceof TextView) ((TextView) scan).setText(noMatch ? "清除筛选" : "扫描");
+        }
     }
 
     private void openVideosPage() {
@@ -31300,17 +31918,22 @@ public class MainActivity extends Activity {
         final EditText et = new EditText(this);
         et.setHint("/storage/emulated/0/Download");
         et.setText(prefs.getString("scan_path", ""));
+        et.setSingleLine(true);
         et.setTextColor(P.text);
         et.setHintTextColor(P.dim);
         roundBg(et, P.input, 12, false);
         et.setPadding(dp(16), dp(10), dp(16), dp(10));
-        dialogBuilder()
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("输入扫描目录的绝对路径")
                 .setView(et)
-                .setPositiveButton("确定", (d, w) -> {
+                .setPositiveButton("确定", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
                     String p = et.getText().toString().trim();
                     if (p.isEmpty()) {
-                        Toast.makeText(this, "路径不能为空", Toast.LENGTH_SHORT).show();
+                        et.setError("路径不能为空");
                         return;
                     }
                     prefs.edit()
@@ -31318,9 +31941,13 @@ public class MainActivity extends Activity {
                             .putString("scan_path", p)
                             .putString("scan_label", new File(p).getName())
                             .apply();
+                    dialog.dismiss();
                     promptScanManual();
-                })
-                .show();
+                }));
+        dialog.show();
+        styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(et, dialog);
     }
 
     private void showScanFilter() {
@@ -31566,6 +32193,7 @@ public class MainActivity extends Activity {
                 }
                 if (filesSort != null) filesSort.setText(filesSortLabel());
                 refreshFilesPage();
+                scrollListToTop(filesList);
                 showSnackbar("排序：" + filesSortLabel(), null, null, false);
             });
             box.addView(row, new LinearLayout.LayoutParams(
@@ -31581,6 +32209,7 @@ public class MainActivity extends Activity {
             }
             if (filesSort != null) filesSort.setText(filesSortLabel());
             refreshFilesPage();
+            scrollListToTop(filesList);
             showSnackbar("排序已切换为" + filesSortLabel(), null, null, false);
         });
         box.addView(reverse, new LinearLayout.LayoutParams(
@@ -31647,6 +32276,7 @@ public class MainActivity extends Activity {
                 .setTitle("批量重命名")
                 .setView(box)
                 .setPositiveButton("重命名", null)
+                .setNegativeButton("取消", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String prefix = input.getText().toString().trim();
@@ -31662,6 +32292,8 @@ public class MainActivity extends Activity {
         }));
         dialog.show();
         styleDialogPanel(dialog);
+        guardInputDialog(dialog);
+        bindDialogImeSubmit(input, dialog);
     }
 
                                      
@@ -31985,7 +32617,12 @@ public class MainActivity extends Activity {
         if (filesEmptyBox != null) filesEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         View emptyParse = pageFiles == null ? null : pageFiles.findViewById(R.id.files_empty_parse);
         View emptyFolder = pageFiles == null ? null : pageFiles.findViewById(R.id.files_empty_folder);
-        if (emptyParse != null) emptyParse.setVisibility(filtering ? View.GONE : View.VISIBLE);
+        if (emptyParse != null) {
+            emptyParse.setVisibility(View.VISIBLE);
+            if (emptyParse instanceof TextView) {
+                ((TextView) emptyParse).setText(filtering ? "清除筛选" : "去解析");
+            }
+        }
         if (emptyFolder != null) emptyFolder.setVisibility(filtering ? View.GONE : View.VISIBLE);
         if (fileAdapter != null) fileAdapter.submit(shown);
         if (selectionMode && selectionOwner == PAGE_FILES) {
@@ -32640,9 +33277,28 @@ public class MainActivity extends Activity {
     }
 
     private void renderTrashPage(int purged) {
+        renderTrashPage(purged, false);
+    }
+
+    private void renderTrashPage(int purged, boolean resetScroll) {
         if (trashList == null) return;
+        final List<TrashEntry> old = new ArrayList<>(trashVisible);
         rebuildTrashVisible();
-        if (trashAdapter != null) trashAdapter.notifyDataSetChanged();
+        if (trashAdapter != null) {
+            DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                @Override public int getOldListSize() { return old.size(); }
+                @Override public int getNewListSize() { return trashVisible.size(); }
+                @Override public boolean areItemsTheSame(int o, int n) {
+                    String a = old.get(o).id == null ? "" : old.get(o).id;
+                    String b = trashVisible.get(n).id == null ? "" : trashVisible.get(n).id;
+                    return a.equals(b);
+                }
+                @Override public boolean areContentsTheSame(int o, int n) {
+                    return old.get(o) == trashVisible.get(n);
+                }
+            });
+            diff.dispatchUpdatesTo(trashAdapter);
+        }
         if (trashLoadingView != null) trashLoadingView.setVisibility(View.GONE);
         boolean empty = trashVisible.isEmpty();
         if (trashEmptyBox != null) trashEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
@@ -32674,7 +33330,9 @@ public class MainActivity extends Activity {
         View firstView = first < 0 || lm == null ? null : lm.findViewByPosition(first);
         int offset = firstView == null ? 0 : firstView.getTop();
         updateTrashSelectionUi();
-        if (first > 0 && lm != null) {
+        if (resetScroll) {
+            scrollListToTop(trashList);
+        } else if (first > 0 && lm != null) {
             final int target = first;
             final int top = offset;
             trashList.post(() -> lm.scrollToPositionWithOffset(target, top));
@@ -32851,6 +33509,8 @@ public class MainActivity extends Activity {
     }
 
     private class DuplicateAdapter extends RecyclerView.Adapter<DuplicateAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+
         @Override
         public VH onCreateViewHolder(ViewGroup parent, int viewType) {
             FrameLayout holder = new FrameLayout(MainActivity.this);
@@ -32870,6 +33530,20 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(10);
             box.addView(card, lp);
+        }
+
+        @Override
+        public void onBindViewHolder(VH holder, int position, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty()
+                    && payloads.contains(PAYLOAD_SELECTION)) {
+                ViewGroup box = (ViewGroup) holder.itemView;
+                DuplicateGroup g = groupAt(position);
+                if (g != null && box.getChildCount() > 0) {
+                    updateDuplicateCardSelection(box.getChildAt(0), g);
+                    return;
+                }
+            }
+            onBindViewHolder(holder, position);
         }
 
         @Override
@@ -33037,9 +33711,13 @@ public class MainActivity extends Activity {
         skip.setTextSize(12);
         skip.setTextColor(P.accentInk);
         skip.setPadding(dp(8), dp(6), dp(8), dp(6));
+        skip.setTag(R.id.dup_row_skip);
+        applyPressRipple(skip);
         skip.setOnClickListener(v -> {
             List<File> visible = visibleDuplicateFiles(g);
             if (visible.size() < 2) return;
+            int oldSelected = duplicateGroupSelectedCount(g);
+            long oldBytes = duplicateGroupSelectedBytes(g);
             if (g.selectedCount() > 0) {
                 g.selected.clear();
             } else {
@@ -33049,7 +33727,7 @@ public class MainActivity extends Activity {
                     if (i != keep) g.selected.add(visible.get(i).getAbsolutePath());
                 }
             }
-            renderDuplicateSelectionChanged(g);
+            renderDuplicateSelectionChanged(g, oldSelected, oldBytes);
         });
         header.addView(skip);
         card.addView(header);
@@ -33082,6 +33760,8 @@ public class MainActivity extends Activity {
         row.setPadding(dp(8), dp(8), dp(8), dp(8));
         row.setClickable(true);
         row.setFocusable(false);
+        row.setTag(R.id.dup_row_path, f.getAbsolutePath());
+        applyPressRipple(row);
         roundBg(row, selected ? P.soft : Color.TRANSPARENT, 12, false);
         row.setOnClickListener(v -> toggleDuplicateFile(g, f));
 
@@ -33129,32 +33809,82 @@ public class MainActivity extends Activity {
         path.setPadding(0, dp(2), 0, 0);
         info.addView(path);
 
-        if (!selected) {
-            TextView keep = new TextView(this);
-            keep.setText("保留");
-            keep.setTextSize(9);
-            keep.setTextColor(P.accentInk);
-            keep.setPadding(dp(5), dp(2), dp(5), dp(2));
-            roundBg(keep, P.soft, 7, false);
-            LinearLayout.LayoutParams keepLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            keepLp.rightMargin = dp(8);
-            row.addView(keep, keepLp);
-        }
+        TextView keep = new TextView(this);
+        keep.setText("保留");
+        keep.setTextSize(9);
+        keep.setTextColor(P.accentInk);
+        keep.setPadding(dp(5), dp(2), dp(5), dp(2));
+        keep.setTag(R.id.dup_row_keep);
+        roundBg(keep, P.soft, 7, false);
+        LinearLayout.LayoutParams keepLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        keepLp.rightMargin = dp(8);
+        row.addView(keep, keepLp);
 
         ImageView check = new ImageView(this);
         LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(22), dp(22));
         check.setLayoutParams(checkLp);
         check.setImageResource(R.drawable.ic_check);
-        GradientDrawable oval = new GradientDrawable();
-        oval.setShape(GradientDrawable.OVAL);
-        oval.setColor(selected ? P.accent : Color.TRANSPARENT);
-        oval.setStroke(dp(1), selected ? P.accent : P.dim);
-        check.setBackground(oval);
-        check.setColorFilter(P.accentInk);
-        check.setImageAlpha(selected ? 255 : 0);
+        check.setTag(R.id.dup_row_check);
         row.addView(check);
+        applyDuplicateRowSelection(row, selected);
         return row;
+    }
+
+    private void applyDuplicateRowSelection(LinearLayout row, boolean selected) {
+        if (row == null || P == null) return;
+        roundBg(row, selected ? P.soft : Color.TRANSPARENT, 12, false);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child.getTag(R.id.dup_row_keep) != null) {
+                child.setVisibility(selected ? View.GONE : View.VISIBLE);
+            } else if (child.getTag(R.id.dup_row_check) != null && child instanceof ImageView) {
+                ImageView check = (ImageView) child;
+                GradientDrawable oval = new GradientDrawable();
+                oval.setShape(GradientDrawable.OVAL);
+                oval.setColor(selected ? P.accent : Color.TRANSPARENT);
+                oval.setStroke(dp(1), selected ? P.accent : P.dim);
+                check.setBackground(oval);
+                check.setColorFilter(P.accentInk);
+                check.setImageAlpha(selected ? 255 : 0);
+            }
+        }
+    }
+
+    private void updateDuplicateCardSelection(View card, DuplicateGroup g) {
+        if (card == null || g == null) return;
+        View skip = findChildByKeyedTag(card, R.id.dup_row_skip);
+        if (skip instanceof TextView) {
+            ((TextView) skip).setText(g.selectedCount() > 0 ? "跳过本组" : "恢复推荐");
+        }
+        updateDuplicateRowsSelection(card, g);
+    }
+
+    private void updateDuplicateRowsSelection(View v, DuplicateGroup g) {
+        if (v == null) return;
+        Object pathObj = v.getTag(R.id.dup_row_path);
+        if (pathObj instanceof String && v instanceof LinearLayout) {
+            applyDuplicateRowSelection((LinearLayout) v, g.selected.contains(pathObj));
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                updateDuplicateRowsSelection(group.getChildAt(i), g);
+            }
+        }
+    }
+
+    private static View findChildByKeyedTag(View v, int key) {
+        if (v == null || v.getTag(key) != null) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findChildByKeyedTag(group.getChildAt(i), key);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private int trashIconFor(TrashEntry e) {
@@ -34960,7 +35690,7 @@ public class MainActivity extends Activity {
             formatSig = formatTaskSignature();
             if (!formatSig.equals(lastFormatTaskSig)) {
                 lastFormatTaskSig = formatSig;
-                formatAdapter.notifyDataSetChanged();
+                formatAdapter.notifyTasksChanged();
             }
         }
         int failedCount = 0, pausedCount = 0;
@@ -35229,24 +35959,31 @@ public class MainActivity extends Activity {
         if (owner == PAGE_FILES) {
             if (fileAdapter != null) fileAdapter.notifySelectionChanged();
             else safeNotify(filesList);
-        } else if (owner == SEL_ACTIVE) safeNotify(downloadingList);
-        else if (owner == SEL_FINISHED) safeNotify(taskList);
-        else if (owner == SEL_PRIVACY) {
+        } else if (owner == SEL_ACTIVE) {
+            if (downloadingAdapter != null) downloadingAdapter.notifySelectionChanged();
+            else safeNotify(downloadingList);
+        } else if (owner == SEL_FINISHED) {
+            if (finishedAdapter != null) finishedAdapter.notifySelectionChanged();
+            else safeNotify(taskList);
+        } else if (owner == SEL_PRIVACY) {
             if (privacyAdapter != null) privacyAdapter.notifySelectionChanged();
             else safeNotify(privacyList);
-        } else if (owner == PAGE_HOME) safeNotify(formatList);
+        } else if (owner == PAGE_HOME) {
+            if (formatAdapter != null) formatAdapter.notifySelectionChanged();
+            else safeNotify(formatList);
+        }
         else if (owner == SEL_HISTORY) updateHistoryRowsSelection();
         else if (owner == SEL_AUTO_HISTORY) {
-            if (autoHistoryAdapter != null) autoHistoryAdapter.notifyDataSetChanged();
+            if (autoHistoryAdapter != null) autoHistoryAdapter.notifySelectionChanged();
         }
         else if (owner == SEL_PLAYLIST && playlistAdapter != null) {
-            playlistAdapter.notifyDataSetChanged();
+            playlistAdapter.notifySelectionChanged();
         }
         else if (owner == SEL_RECENT && recentPlayedAdapter != null) {
-            recentPlayedAdapter.notifyDataSetChanged();
+            recentPlayedAdapter.notifySelectionChanged();
         }
         else if (owner == SEL_LAN_HISTORY && lanHistoryAdapter != null) {
-            lanHistoryAdapter.notifyDataSetChanged();
+            lanHistoryAdapter.notifySelectionChanged();
         }
         else if (owner == SEL_LOCAL && localAdapter != null) localAdapter.notifySelectionChanged();
     }
@@ -36563,6 +37300,12 @@ public class MainActivity extends Activity {
         if (a != null) a.notifyDataSetChanged();
     }
 
+    private static void scrollListToTop(RecyclerView rv) {
+        if (rv == null) return;
+        rv.stopScroll();
+        rv.scrollToPosition(0);
+    }
+
     
 
                               
@@ -36579,6 +37322,8 @@ public class MainActivity extends Activity {
     }
 
     class FormatAdapter extends RecyclerView.Adapter<FormatAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+        static final Object PAYLOAD_TASK = new Object();
         final List<JSONObject> data;
         private final Map<String, JSONObject> taskByFormat = new HashMap<>();
         private final Map<String, JSONObject> taskByPath = new HashMap<>();
@@ -36591,6 +37336,30 @@ public class MainActivity extends Activity {
 
         void invalidateTaskIndex() {
             taskIndexDirty = true;
+        }
+
+        void notifySelectionChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_SELECTION);
+        }
+
+        void notifyTasksChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_TASK);
+        }
+
+        private void applySelection(VH h, int i) {
+            boolean choosing = selectionMode && selectionOwner == PAGE_HOME;
+            final String key = formatKey(i);
+            boolean selected = choosing && selectedIds.contains(key);
+            h.check.setOnCheckedChangeListener(null);
+            h.check.setVisibility(choosing ? View.VISIBLE : View.GONE);
+            h.check.setChecked(selected);
+            h.check.setOnCheckedChangeListener((b, checked) -> {
+                if (checked) selectedIds.add(key);
+                else selectedIds.remove(key);
+                afterSelectionToggle();
+            });
+            boolean desktopOnline = lan != null && lan.hasConnectedDesktop();
+            h.btnEnqueue.setVisibility(desktopOnline && !choosing ? View.VISIBLE : View.GONE);
         }
 
         private String taskIndexKey(String url, String id) {
@@ -36624,6 +37393,48 @@ public class MainActivity extends Activity {
         @Override
         public VH onCreateViewHolder(ViewGroup p, int t) {
             return new VH(getLayoutInflater().inflate(R.layout.item_format, p, false));
+        }
+
+        private void applyTaskState(VH h, JSONObject f, final String key) {
+            final JSONObject matchingTask = formatTask(f);
+            final String taskStatus = matchingTask == null ? "" : matchingTask.optString("status", "");
+            final String taskId = matchingTask == null ? "" : matchingTask.optString("taskId", "");
+            final boolean paused = "paused".equals(taskStatus);
+            final boolean downloading = isFormatDownloading(matchingTask);
+            final boolean downloaded = isFormatDownloaded(matchingTask);
+            if (downloading) {
+                int pct = (int) Math.round(matchingTask.optDouble("progress", 0));
+                h.downloadProgress.setProgress(pct);
+            }
+            h.downloadProgress.setPaused(paused);
+            h.downloadProgress.setVisibility(downloading ? View.VISIBLE : View.GONE);
+            h.downloadProgress.setClickable(downloading);
+            h.downloadProgress.setFocusable(downloading);
+            h.downloadProgress.setOnClickListener(downloading
+                    ? v -> togglePause(taskId, taskStatus) : null);
+            h.downloadProgress.setContentDescription(paused ? "继续下载" : "暂停下载");
+            h.btnDownload.setEnabled(!downloading || paused);
+            if (downloading) {
+                h.btnDownload.setImageDrawable(null);
+                h.btnDownload.setContentDescription(paused ? "已暂停" : "正在下载");
+            } else {
+                h.btnDownload.setImageResource(R.drawable.ic_download);
+                h.btnDownload.setContentDescription(downloaded ? "重新下载" : "下载");
+            }
+
+            h.btnEnqueue.setOnClickListener(v -> sendFormatToDesktop(f));
+
+            h.btnDownload.setOnClickListener(v -> {
+                if (selectionMode && selectionOwner == PAGE_HOME) toggleSelect(key);
+                else if (isFormatDownloading(matchingTask)) {
+                    String st = matchingTask == null ? "" : matchingTask.optString("status", "");
+                    if ("paused".equals(st)) togglePause(taskId, st);
+                    else Toast.makeText(MainActivity.this, "正在下载，点进度环可暂停",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    startDownload(f, false);
+                }
+            });
         }
 
         @Override
@@ -36681,64 +37492,12 @@ public class MainActivity extends Activity {
             if (size.isEmpty() || "-".equals(size)) size = "大小未知";
             h.size.setText(size);
 
-            boolean choosing = selectionMode && selectionOwner == PAGE_HOME;
             final String key = formatKey(i);
-            boolean selected = choosing && selectedIds.contains(key);
-            
-            h.check.setOnCheckedChangeListener(null);
-            h.check.setVisibility(choosing ? View.VISIBLE : View.GONE);
-            h.check.setChecked(selected);
-            h.check.setOnCheckedChangeListener((b, checked) -> {
-                if (checked) selectedIds.add(key);
-                else selectedIds.remove(key);
-                afterSelectionToggle();
-            });
+            applySelection(h, i);
+            applyTaskState(h, f, key);
 
-            
-            
-            final JSONObject matchingTask = formatTask(f);
-            final String taskStatus = matchingTask == null ? "" : matchingTask.optString("status", "");
-            final String taskId = matchingTask == null ? "" : matchingTask.optString("taskId", "");
-            final boolean paused = "paused".equals(taskStatus);
-            final boolean downloading = isFormatDownloading(matchingTask);
-            final boolean downloaded = isFormatDownloaded(matchingTask);
-            if (downloading) {
-                int pct = (int) Math.round(matchingTask.optDouble("progress", 0));
-                h.downloadProgress.setProgress(pct);
-            }
-            h.downloadProgress.setPaused(paused);
-            h.downloadProgress.setVisibility(downloading ? View.VISIBLE : View.GONE);
-            h.downloadProgress.setClickable(downloading);
-            h.downloadProgress.setFocusable(downloading);
-            h.downloadProgress.setOnClickListener(downloading
-                    ? v -> togglePause(taskId, taskStatus) : null);
-            h.downloadProgress.setContentDescription(paused ? "继续下载" : "暂停下载");
-            h.btnDownload.setEnabled(!downloading || paused);
-            if (downloading) {
-                h.btnDownload.setImageDrawable(null);
-                h.btnDownload.setContentDescription(paused ? "已暂停" : "正在下载");
-            } else {
-                h.btnDownload.setImageResource(R.drawable.ic_download);
-                h.btnDownload.setContentDescription(downloaded ? "重新下载" : "下载");
-            }
-
-            boolean desktopOnline = lan != null && lan.hasConnectedDesktop();
-            h.btnEnqueue.setVisibility(desktopOnline && !choosing ? View.VISIBLE : View.GONE);
-            h.btnEnqueue.setOnClickListener(v -> sendFormatToDesktop(f));
-
-            h.btnDownload.setOnClickListener(v -> {
-                if (choosing) toggleSelect(key);
-                else if (isFormatDownloading(matchingTask)) {
-                    String st = matchingTask == null ? "" : matchingTask.optString("status", "");
-                    if ("paused".equals(st)) togglePause(taskId, st);
-                    else Toast.makeText(MainActivity.this, "正在下载，点进度环可暂停",
-                            Toast.LENGTH_SHORT).show();
-                } else {
-                    startDownload(f, false);
-                }
-            });
             h.itemView.setOnClickListener(v -> {
-                if (choosing) toggleSelect(key);
+                if (selectionMode && selectionOwner == PAGE_HOME) toggleSelect(key);
                 else doPreview(f);
             });
             h.itemView.setOnLongClickListener(v -> {
@@ -36746,6 +37505,23 @@ public class MainActivity extends Activity {
                 return true;
             });
             applyThemeToTree(h.itemView);
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int i, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty() && i >= 0 && i < data.size()) {
+                boolean handled = false;
+                if (payloads.contains(PAYLOAD_SELECTION)) {
+                    applySelection(h, i);
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_TASK)) {
+                    applyTaskState(h, data.get(i), formatKey(i));
+                    handled = true;
+                }
+                if (handled) return;
+            }
+            onBindViewHolder(h, i);
         }
 
         @Override
@@ -36948,10 +37724,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSeenBadges() {
-        if (fileAdapter != null) fileAdapter.notifyDataSetChanged();
-        if (privacyAdapter != null) privacyAdapter.notifyDataSetChanged();
-        if (downloadingAdapter != null) downloadingAdapter.notifyDataSetChanged();
-        if (finishedAdapter != null) finishedAdapter.notifyDataSetChanged();
+        if (fileAdapter != null) fileAdapter.notifySeenChanged();
+        if (privacyAdapter != null) privacyAdapter.notifySeenChanged();
+        if (finishedAdapter != null) finishedAdapter.notifySeenChanged();
     }
 
                                                     
@@ -37029,12 +37804,60 @@ public class MainActivity extends Activity {
     }
 
     class TaskAdapter extends RecyclerView.Adapter<TaskAdapter.VH> {
+        static final Object PAYLOAD_SELECTION = new Object();
+        static final Object PAYLOAD_PROGRESS = new Object();
         final List<JSONObject> data;
         final boolean activeMode;
 
         TaskAdapter(List<JSONObject> d, boolean active) {
             data = d;
             activeMode = active;
+        }
+
+        void notifySelectionChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_SELECTION);
+        }
+
+        void notifySeenChanged() {
+            if (!activeMode && !data.isEmpty()) {
+                notifyItemRangeChanged(0, data.size(), PAYLOAD_PROGRESS);
+            }
+        }
+
+        private void applyFinishedStatus(VH h, JSONObject t, String status, String fn,
+                boolean fileMissing, MediaItem outputItem, String path,
+                boolean dirOutput, List<File> outputFiles, int watched) {
+            if (h == null || t == null) return;
+            String err = t.optString("error", "");
+            String statusText;
+            if (fileMissing) statusText = "文件已移走";
+            else if ("done".equals(status)) {
+                if (dirOutput) {
+                    statusText = outputFiles == null || outputFiles.isEmpty() ? "目录为空"
+                            : "共 " + outputFiles.size() + " 个片段";
+                } else {
+                    statusText = watchedStatusText(outputItem != null ? outputItem.type : guessType(fn), watched);
+                }
+            } else if ("已取消".equals(err)) statusText = "已取消";
+            else statusText = "下载失败";
+            h.status.setText(statusText);
+            h.newBadge.setVisibility(outputItem != null
+                    && shouldShowNewBadge(outputItem.time, path, true, watched)
+                    ? View.VISIBLE : View.GONE);
+        }
+
+        private void applySelection(VH h, JSONObject t) {
+            final String tid = t.optString("taskId", "");
+            int myOwner = activeMode ? SEL_ACTIVE : SEL_FINISHED;
+            boolean choosing = selectionMode && selectionOwner == myOwner;
+            boolean selected = choosing && selectedIds.contains(tid);
+            styleSelectionCheck(h.check, selected, false);
+            styleSelectionRow(h.itemView, choosing, selected);
+            h.check.setOnCheckedChangeListener((b, checked) -> {
+                if (checked) selectedIds.add(tid);
+                else selectedIds.remove(tid);
+                afterSelectionToggle();
+            });
         }
 
         @Override
@@ -37074,16 +37897,8 @@ public class MainActivity extends Activity {
                 h.post.setVisibility(View.GONE);
             }
 
-            int myOwner = activeMode ? SEL_ACTIVE : SEL_FINISHED;
-            boolean choosing = selectionMode && selectionOwner == myOwner;
-            boolean selected = choosing && selectedIds.contains(tid);
-            styleSelectionCheck(h.check, selected, false);
-            styleSelectionRow(h.itemView, choosing, selected);
-            h.check.setOnCheckedChangeListener((b, checked) -> {
-                if (checked) selectedIds.add(tid);
-                else selectedIds.remove(tid);
-                afterSelectionToggle();
-            });
+            final int myOwner = activeMode ? SEL_ACTIVE : SEL_FINISHED;
+            applySelection(h, t);
 
             if (activeMode) {
                 long total = t.optLong("total", 0L);
@@ -37210,19 +38025,8 @@ public class MainActivity extends Activity {
                 MediaItem outputItem = (hasFile && !dirOutput) ? mediaItemForFile(df) : null;
                 int watched = (outputItem != null && !fileMissing) ? watchedPercentOf(path) : 0;
 
-                String err = t.optString("error", "");
-                String statusText;
-                if (fileMissing) statusText = "文件已移走";
-                else if ("done".equals(status)) {
-                    if (dirOutput) {
-                        statusText = outputFiles == null || outputFiles.isEmpty() ? "目录为空"
-                                : "共 " + outputFiles.size() + " 个片段";
-                    } else {
-                        statusText = watchedStatusText(outputItem != null ? outputItem.type : guessType(fn), watched);
-                    }
-                } else if ("已取消".equals(err)) statusText = "已取消";
-                else statusText = "下载失败";
-                h.status.setText(statusText);
+                applyFinishedStatus(h, t, status, fn, fileMissing, outputItem, path,
+                        dirOutput, outputFiles, watched);
 
                 long sizeBytes;
                 if (!hasFile) {
@@ -37253,9 +38057,6 @@ public class MainActivity extends Activity {
                 if (h.actionRow != null) h.actionRow.setVisibility(View.GONE);
                 if (h.percent != null) h.percent.setVisibility(View.GONE);
                 h.metaRow.setVisibility(View.VISIBLE);
-                h.newBadge.setVisibility(outputItem != null
-                        && shouldShowNewBadge(outputItem.time, path, true, watched)
-                        ? View.VISIBLE : View.GONE);
 
                 if (outputItem != null) {
                     loadMediaThumb(h.thumb, outputItem);
@@ -37285,7 +38086,7 @@ public class MainActivity extends Activity {
             }
 
             h.itemView.setOnClickListener(v -> {
-                if (choosing) {
+                if (selectionMode && selectionOwner == myOwner) {
                     toggleSelect(tid);
                     return;
                 }
@@ -37313,6 +38114,40 @@ public class MainActivity extends Activity {
                 else enterSelection(myOwner, tid);
                 return true;
             });
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int i, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty() && i >= 0 && i < data.size()) {
+                boolean handled = false;
+                if (payloads.contains(PAYLOAD_PROGRESS)) {
+                    if (!activeMode) {
+                        JSONObject t = data.get(i);
+                        String status = t.optString("status", "running");
+                        String fn = t.optString("filename", "");
+                        boolean fileMissing = "done".equals(status) && downloadedFileMissing(fn);
+                        h.itemView.setAlpha(fileMissing ? 0.45f : 1f);
+                        File df = downloadedFileOf(fn);
+                        boolean dirOutput = taskIsDirectoryOutput(t);
+                        List<File> outputFiles = dirOutput ? taskOutputFileList(t) : null;
+                        boolean hasFile = dirOutput
+                                ? (df != null && df.isDirectory())
+                                : (df != null && df.isFile());
+                        String path = hasFile ? df.getAbsolutePath() : "";
+                        MediaItem outputItem = (hasFile && !dirOutput) ? mediaItemForFile(df) : null;
+                        int watched = (outputItem != null && !fileMissing) ? watchedPercentOf(path) : 0;
+                        applyFinishedStatus(h, t, status, fn, fileMissing, outputItem, path,
+                                dirOutput, outputFiles, watched);
+                    }
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_SELECTION)) {
+                    applySelection(h, data.get(i));
+                    handled = true;
+                }
+                if (handled) return;
+            }
+            onBindViewHolder(h, i);
         }
 
         @Override
@@ -37374,6 +38209,7 @@ public class MainActivity extends Activity {
         final boolean videoPage;
         volatile int diffSeq;
         static final Object PAYLOAD_SELECTION = new Object();
+        static final Object PAYLOAD_THUMB = new Object();
 
         MediaAdapter(List<MediaItem> d, boolean videoPage) {
             data = d;
@@ -37382,6 +38218,10 @@ public class MainActivity extends Activity {
 
         void notifySelectionChanged() {
             if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_SELECTION);
+        }
+
+        void notifyThumbsChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_THUMB);
         }
 
         @Override
@@ -37394,10 +38234,8 @@ public class MainActivity extends Activity {
         public void onBindViewHolder(VH h, int i) {
             if (i < 0 || i >= data.size()) return;
             final MediaItem m = data.get(i);
-            final boolean selecting = !videoPage && selectionMode && selectionOwner == SEL_LOCAL;
-            final boolean selected = selecting && selectedIds.contains(localMediaKey(m));
             final boolean missing = m.missing;
-            h.itemView.setAlpha(selecting ? 1f : missing ? 0.45f : 1f);
+            applyMediaSelectionVisual(h, m);
             if (!videoPage) {
                 
                 View box = h.itemView.findViewById(R.id.grid_thumb_box);
@@ -37415,10 +38253,6 @@ public class MainActivity extends Activity {
                     box.setClipToOutline(true);
                 }
                 if (h.thumb != null) h.thumb.setBackgroundColor(P.input);
-                CheckBox check = h.itemView.findViewById(R.id.grid_check);
-                styleSelectionCheck(check, selected, selecting);
-                if (selecting) roundBg(h.itemView, selected ? P.soft : 0x00000000, 16, false);
-                else roundBg(h.itemView, 0x00000000, 16, false);
             }
             if (h.name != null) {
                 h.name.setText(m.name == null ? "" : m.name);
@@ -37447,7 +38281,7 @@ public class MainActivity extends Activity {
             }
             loadMediaThumb(h.thumb, m);
             h.itemView.setOnClickListener(v -> {
-                if (selecting) {
+                if (!videoPage && selectionMode && selectionOwner == SEL_LOCAL) {
                     toggleSelect(localMediaKey(m));
                 } else if (missing) {
                     Toast.makeText(MainActivity.this, "文件已移走，已标记为失效", Toast.LENGTH_SHORT).show();
@@ -37472,6 +38306,33 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onBindViewHolder(VH h, int i, List<Object> payloads) {
+            if (payloads != null && !payloads.isEmpty() && i >= 0 && i < data.size()) {
+                boolean handled = false;
+                if (payloads.contains(PAYLOAD_THUMB)) {
+                    if (h.thumb != null) loadMediaThumb(h.thumb, data.get(i));
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_SELECTION) && !videoPage) {
+                    applyMediaSelectionVisual(h, data.get(i));
+                    handled = true;
+                }
+                if (handled) return;
+            }
+            onBindViewHolder(h, i);
+        }
+
+        private void applyMediaSelectionVisual(VH h, MediaItem m) {
+            boolean selecting = !videoPage && selectionMode && selectionOwner == SEL_LOCAL;
+            boolean selected = selecting && selectedIds.contains(localMediaKey(m));
+            h.itemView.setAlpha(selecting ? 1f : (m.missing ? 0.45f : 1f));
+            if (!videoPage) {
+                styleSelectionCheck(h.check, selected, selecting);
+                roundBg(h.itemView, selecting && selected ? P.soft : 0x00000000, 16, false);
+            }
+        }
+
+        @Override
         public int getItemCount() {
             return data.size();
         }
@@ -37480,6 +38341,7 @@ public class MainActivity extends Activity {
             TextView name, meta, dur;
             ImageView thumb, type;
             ImageButton extract;
+            CheckBox check;
 
             VH(View v) {
                 super(v);
@@ -37489,6 +38351,7 @@ public class MainActivity extends Activity {
                     dur = v.findViewById(R.id.grid_dur);
                     name = v.findViewById(R.id.grid_name);
                     meta = v.findViewById(R.id.grid_meta);
+                    check = v.findViewById(R.id.grid_check);
                     extract = null;
                     return;
                 }
@@ -37523,9 +38386,19 @@ public class MainActivity extends Activity {
         volatile int diffSeq;
         final Map<String, FileMeta> metaByPath = new HashMap<>();
         static final Object PAYLOAD_SELECTION = new Object();
+        static final Object PAYLOAD_PROGRESS = new Object();
+        static final Object PAYLOAD_THUMB = new Object();
 
         void notifySelectionChanged() {
             if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_SELECTION);
+        }
+
+        void notifySeenChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_PROGRESS);
+        }
+
+        void notifyThumbsChanged() {
+            if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_THUMB);
         }
 
         FileAdapter(List<File> d) {
@@ -37660,13 +38533,53 @@ public class MainActivity extends Activity {
             });
         }
 
+        private void applyWatchedState(VH h, File f) {
+            if (h == null || f == null) return;
+            final String path = f.getAbsolutePath();
+            final FileMeta meta = metaByPath.get(path);
+            final boolean isDir = meta == null ? f.isDirectory() : meta.directory;
+            if (!privacyMode && isDir) return;
+            final long fileSize = meta == null ? f.length() : meta.length;
+            final long fileTime = meta == null ? f.lastModified() : meta.modified;
+            final boolean fileExists = meta == null ? f.isFile() : (meta.exists && !meta.directory);
+            final MediaItem item = mediaItemForFile(f, fileSize, fileTime);
+            final int watched = watchedPercentOf(path);
+            h.status.setText(watchedStatusText(item.type, watched));
+            h.newBadge.setVisibility(privacyMode ? View.GONE
+                    : shouldShowNewBadge(fileTime, path, fileExists, watched)
+                    ? View.VISIBLE : View.GONE);
+        }
+
         @Override
         public void onBindViewHolder(VH h, int i, List<Object> payloads) {
-            if (payloads != null && !payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
+            if (payloads != null && !payloads.isEmpty()) {
                 if (i < 0 || i >= data.size()) return;
-                final int owner = privacyMode ? SEL_PRIVACY : PAGE_FILES;
-                bindSelectionCheck(h, data.get(i).getAbsolutePath(), owner);
-                return;
+                boolean handled = false;
+                if (payloads.contains(PAYLOAD_THUMB)) {
+                    if (!privacyMode) {
+                        final File f = data.get(i);
+                        final String path = f.getAbsolutePath();
+                        final FileMeta meta = metaByPath.get(path);
+                        final boolean isDir = meta == null ? f.isDirectory() : meta.directory;
+                        if (!isDir) {
+                            final long fileSize = meta == null ? f.length() : meta.length;
+                            final long fileTime = meta == null ? f.lastModified() : meta.modified;
+                            final MediaItem item = mediaItemForFile(f, fileSize, fileTime);
+                            loadMediaThumb(h.thumb, item);
+                        }
+                    }
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_PROGRESS)) {
+                    applyWatchedState(h, data.get(i));
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_SELECTION)) {
+                    final int owner = privacyMode ? SEL_PRIVACY : PAGE_FILES;
+                    bindSelectionCheck(h, data.get(i).getAbsolutePath(), owner);
+                    handled = true;
+                }
+                if (handled) return;
             }
             onBindViewHolder(h, i);
         }
@@ -37717,15 +38630,11 @@ public class MainActivity extends Activity {
             }
             final MediaItem item = mediaItemForFile(f, fileSize, fileTime);
             final int type = item.type;
-            final int watched = watchedPercentOf(path);
 
             h.name.setText(n);
-            h.status.setText(watchedStatusText(type, watched));
             h.size.setText(compactSize(fileSize));
             h.format.setText(formatTagOfName(n));
-            h.newBadge.setVisibility(privacyMode ? View.GONE
-                    : shouldShowNewBadge(fileTime, path, fileExists, watched)
-                    ? View.VISIBLE : View.GONE);
+            applyWatchedState(h, f);
             if (privacyMode) {
                 
                 
@@ -37782,11 +38691,75 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean sameSubscriptionContent(Automation.Sub a, Automation.Sub b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return java.util.Objects.equals(a.id, b.id)
+                && java.util.Objects.equals(a.url, b.url)
+                && java.util.Objects.equals(a.title, b.title)
+                && java.util.Objects.equals(a.kind, b.kind)
+                && java.util.Objects.equals(a.saveDir, b.saveDir)
+                && java.util.Objects.equals(a.lastStatus, b.lastStatus)
+                && java.util.Objects.equals(a.lastError, b.lastError)
+                && a.intervalMinutes == b.intervalMinutes
+                && a.lastAdded == b.lastAdded
+                && a.enabled == b.enabled
+                && a.createdAt == b.createdAt
+                && a.nextRunAt == b.nextRunAt
+                && a.lastRunAt == b.lastRunAt
+                && java.util.Objects.equals(a.includeKeywords, b.includeKeywords)
+                && java.util.Objects.equals(a.excludeKeywords, b.excludeKeywords)
+                && a.minDurationSec == b.minDurationSec
+                && a.maxDurationSec == b.maxDurationSec
+                && a.skipShorts == b.skipShorts
+                && a.skipLiveReplay == b.skipLiveReplay
+                && a.maxPerRun == b.maxPerRun
+                && java.util.Objects.equals(a.nameTemplate, b.nameTemplate)
+                && a.notifyOnly == b.notifyOnly;
+    }
+
+    private static boolean sameScheduleContent(Automation.Sched a, Automation.Sched b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return java.util.Objects.equals(a.id, b.id)
+                && java.util.Objects.equals(a.url, b.url)
+                && java.util.Objects.equals(a.title, b.title)
+                && java.util.Objects.equals(a.kind, b.kind)
+                && java.util.Objects.equals(a.saveDir, b.saveDir)
+                && java.util.Objects.equals(a.cron, b.cron)
+                && java.util.Objects.equals(a.timezone, b.timezone)
+                && java.util.Objects.equals(a.status, b.status)
+                && java.util.Objects.equals(a.taskId, b.taskId)
+                && java.util.Objects.equals(a.error, b.error)
+                && a.enabled == b.enabled
+                && a.runAt == b.runAt
+                && a.createdAt == b.createdAt;
+    }
+
     class AutoSubAdapter extends RecyclerView.Adapter<AutoSubAdapter.VH> {
         final List<Automation.Sub> data;
 
         AutoSubAdapter(List<Automation.Sub> d) {
             data = d;
+        }
+
+        void submit(List<Automation.Sub> next) {
+            final List<Automation.Sub> oldItems = new ArrayList<>(data);
+            final List<Automation.Sub> newItems = next == null
+                    ? new ArrayList<>() : new ArrayList<>(next);
+            DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                @Override public int getOldListSize() { return oldItems.size(); }
+                @Override public int getNewListSize() { return newItems.size(); }
+                @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                    return java.util.Objects.equals(oldItems.get(oldPos).id, newItems.get(newPos).id);
+                }
+                @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                    return sameSubscriptionContent(oldItems.get(oldPos), newItems.get(newPos));
+                }
+            });
+            data.clear();
+            data.addAll(newItems);
+            diff.dispatchUpdatesTo(this);
         }
 
         @Override
@@ -37849,6 +38822,25 @@ public class MainActivity extends Activity {
 
         AutoSchedAdapter(List<Automation.Sched> d) {
             data = d;
+        }
+
+        void submit(List<Automation.Sched> next) {
+            final List<Automation.Sched> oldItems = new ArrayList<>(data);
+            final List<Automation.Sched> newItems = next == null
+                    ? new ArrayList<>() : new ArrayList<>(next);
+            DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                @Override public int getOldListSize() { return oldItems.size(); }
+                @Override public int getNewListSize() { return newItems.size(); }
+                @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                    return java.util.Objects.equals(oldItems.get(oldPos).id, newItems.get(newPos).id);
+                }
+                @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                    return sameScheduleContent(oldItems.get(oldPos), newItems.get(newPos));
+                }
+            });
+            data.clear();
+            data.addAll(newItems);
+            diff.dispatchUpdatesTo(this);
         }
 
         @Override

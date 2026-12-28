@@ -108,6 +108,7 @@
 
         <TextView
             android:id="@+id/sel_all_top"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -136,6 +137,7 @@
 
         <TextView
             android:id="@+id/sel_cancel_top"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"

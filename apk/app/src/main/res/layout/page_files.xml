@@ -160,6 +160,7 @@
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>

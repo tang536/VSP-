@@ -7,6 +7,7 @@
     android:tag="bg">
 
     <ScrollView
+        android:id="@+id/me_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scrollbars="none">
@@ -88,6 +89,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_files"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -129,6 +131,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_recent"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -170,6 +173,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_local"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -211,6 +215,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_automation"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -252,6 +257,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_browser"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"

@@ -99,7 +99,8 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="text" />
+            android:inputType="text"
+            android:imeOptions="actionNext" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -124,7 +125,8 @@
             android:paddingEnd="12dp"
             android:textSize="13sp"
             android:singleLine="true"
-            android:inputType="text" />
+            android:inputType="text"
+            android:imeOptions="actionDone" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -166,6 +168,7 @@
 
         <TextView
             android:id="@+id/browser_clear_data"
+            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"

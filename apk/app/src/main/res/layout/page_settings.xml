@@ -82,6 +82,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_theme"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -120,6 +121,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_splash"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -172,6 +174,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_appearance"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -232,6 +235,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_dir"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -274,6 +278,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_clip_prompt"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -326,6 +331,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_download_settings"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -372,6 +378,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_network"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -418,6 +425,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_ai"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -477,6 +485,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_app_lock"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -523,6 +532,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_silent"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -561,6 +571,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_storage"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -602,6 +613,7 @@
 
                 <LinearLayout
                     android:id="@+id/row_update"
+                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
