@@ -183,6 +183,34 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <LinearLayout
+            android:id="@+id/browser_loading"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:background="#171a21"
+            android:tag="bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:indeterminate="true"
+                android:indeterminateTint="#f97316" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="正在加载页面…"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
         <ProgressBar
             android:id="@+id/browser_progress"
             android:layout_width="match_parent"

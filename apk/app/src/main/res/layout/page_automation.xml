@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
  
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -120,6 +120,8 @@
 
                 <TextView
                     android:id="@+id/auto_subs_empty"
+                    android:drawableTop="@drawable/empty_automation"
+                    android:drawablePadding="10dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="还没有订阅"
@@ -165,6 +167,8 @@
 
                 <TextView
                     android:id="@+id/auto_scheds_empty"
+                    android:drawableTop="@drawable/empty_timer"
+                    android:drawablePadding="10dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="还没有定时任务"

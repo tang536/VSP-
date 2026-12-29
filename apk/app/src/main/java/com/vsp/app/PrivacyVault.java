@@ -1,5 +1,6 @@
 package com.vsp.app;
 
+import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Log;
@@ -15,24 +16,22 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.Key;
 import java.security.KeyStore;
 import java.security.SecureRandom;
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
- 
-                                     
-  
-                                                         
-                                                       
-                                      
- 
 final class PrivacyVault {
-    private static final byte[] MAGIC = "VSPV1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] MAGIC_V1 = "VSPV1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] MAGIC_V2 = "VSPV2".getBytes(StandardCharsets.US_ASCII);
     private static final String TAG = "VSP";
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String ALIAS = "vsp_privacy_vault_key";
@@ -41,35 +40,46 @@ final class PrivacyVault {
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
     private static final int FILE_ID_LENGTH = 8;
+    private static final int DATA_KEY_LENGTH = 32;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Object MIGRATION_LOCK = new Object();
+
+    interface Progress {
+        void onProgress(int percent);
+    }
 
     private PrivacyVault() {
     }
 
     static boolean isEncrypted(File file) {
-        if (file == null || !file.isFile() || file.length() < MAGIC.length) return false;
+        byte[] head = readHead(file);
+        return matchesMagic(head, MAGIC_V1) || matchesMagic(head, MAGIC_V2);
+    }
+
+    static boolean isLegacyEncrypted(File file) {
+        return matchesMagic(readHead(file), MAGIC_V1);
+    }
+
+    private static byte[] readHead(File file) {
+        if (file == null || !file.isFile() || file.length() < MAGIC_V1.length) return null;
         InputStream in = null;
         try {
             in = new FileInputStream(file);
-            byte[] head = new byte[MAGIC.length];
+            byte[] head = new byte[MAGIC_V1.length];
             int n = 0;
             while (n < head.length) {
                 int r = in.read(head, n, head.length - n);
-                if (r < 0) return false;
+                if (r < 0) return null;
                 n += r;
             }
-            for (int i = 0; i < MAGIC.length; i++) {
-                if (head[i] != MAGIC[i]) return false;
-            }
-            return true;
+            return head;
         } catch (Throwable t) {
-            return false;
+            return null;
         } finally {
             closeQuietly(in);
         }
     }
 
-                                                  
     static boolean encryptInto(File src, File dst) {
         if (src == null || dst == null || !src.isFile()) return false;
         if (isEncrypted(src)) {
@@ -87,8 +97,11 @@ final class PrivacyVault {
         }
     }
 
-                                    
     static boolean decryptInto(File src, File dst) {
+        return decryptInto(src, dst, null);
+    }
+
+    static boolean decryptInto(File src, File dst, Progress progress) {
         if (src == null || dst == null || !src.isFile()) return false;
         if (!isEncrypted(src)) {
             return src.renameTo(dst) || copyRaw(src, dst);
@@ -97,7 +110,7 @@ final class PrivacyVault {
         try {
             SecretKey key = getExistingKey();
             if (key == null) return false;
-            decryptFileWithKey(src, tmp, key);
+            decryptFileWithKey(src, tmp, key, progress);
             return commitTemp(tmp, dst);
         } catch (Throwable t) {
             Log.w(TAG, "隐私文件解密失败: " + src.getName(), t);
@@ -121,12 +134,17 @@ final class PrivacyVault {
     }
 
     static void decryptFileWithKey(File src, File dst, SecretKey key) throws Exception {
+        decryptFileWithKey(src, dst, key, null);
+    }
+
+    static void decryptFileWithKey(File src, File dst, SecretKey key, Progress progress) throws Exception {
         InputStream in = null;
         OutputStream out = null;
         try {
             in = new BufferedInputStream(new FileInputStream(src), CHUNK);
             out = new BufferedOutputStream(new FileOutputStream(dst), CHUNK);
-            decryptStream(in, out, key);
+            decryptStream(in, out, key, src.length(), progress);
+            if (progress != null) progress.onProgress(100);
             out.flush();
         } finally {
             closeQuietly(in);
@@ -134,32 +152,69 @@ final class PrivacyVault {
         }
     }
 
-    static void encryptStream(InputStream in, OutputStream out, SecretKey key) throws Exception {
+    static void encryptStream(InputStream in, OutputStream out, SecretKey wrapKey) throws Exception {
         DataOutputStream dos = new DataOutputStream(out);
         byte[] fileId = new byte[FILE_ID_LENGTH];
         RANDOM.nextBytes(fileId);
-        dos.write(MAGIC);
-        dos.write(fileId);
-        byte[] buf = new byte[CHUNK];
-        int index = 0;
-        while (true) {
-            int n = fill(in, buf, 0, CHUNK);
-            if (n <= 0) break;
-            writeRecord(dos, key, fileId, index++, buf, n, false);
+        byte[] dataKey = new byte[DATA_KEY_LENGTH];
+        RANDOM.nextBytes(dataKey);
+        try {
+            SecretKeySpec dataSpec = new SecretKeySpec(dataKey, "AES");
+            writeV2Header(dos, fileId, wrapKey, dataKey);
+            byte[] buf = new byte[CHUNK];
+            int index = 0;
+            while (true) {
+                int n = fill(in, buf, 0, CHUNK);
+                if (n <= 0) break;
+                writeRecordV2(dos, dataSpec, fileId, index++, buf, n, false);
+            }
+            writeRecordV2(dos, dataSpec, fileId, index, buf, 0, true);
+            dos.flush();
+        } finally {
+            Arrays.fill(dataKey, (byte) 0);
         }
-        
-        writeRecord(dos, key, fileId, index, buf, 0, true);
-        dos.flush();
     }
 
-    static void decryptStream(InputStream in, OutputStream out, SecretKey key) throws Exception {
+    static void decryptStream(InputStream in, OutputStream out, SecretKey wrapKey) throws Exception {
+        decryptStream(in, out, wrapKey, 0, null);
+    }
+
+    private static void decryptStream(InputStream in, OutputStream out, SecretKey wrapKey,
+                                      long totalLength, Progress progress) throws Exception {
         DataInputStream dis = new DataInputStream(in);
-        byte[] head = new byte[MAGIC.length];
+        byte[] head = new byte[MAGIC_V1.length];
         dis.readFully(head);
-        if (!matchesMagic(head)) throw new IOException("不是有效的隐私加密文件");
+        if (matchesMagic(head, MAGIC_V2)) {
+            decryptV2Stream(dis, out, wrapKey, totalLength, progress);
+        } else if (matchesMagic(head, MAGIC_V1)) {
+            decryptV1Stream(dis, out, wrapKey, totalLength, progress);
+        } else {
+            throw new IOException("不是有效的隐私加密文件");
+        }
+        out.flush();
+    }
+
+    private static void writeV2Header(DataOutputStream dos, byte[] fileId,
+                                      SecretKey wrapKey, byte[] dataKey) throws Exception {
+        Cipher wrap = Cipher.getInstance(TRANSFORMATION);
+        wrap.init(Cipher.ENCRYPT_MODE, wrapKey);
+        byte[] wrapIv = wrap.getIV();
+        if (wrapIv == null || wrapIv.length != IV_LENGTH) throw new IOException("加密 IV 无效");
+        wrap.updateAAD(buildWrapAad(fileId));
+        byte[] wrapped = wrap.doFinal(dataKey);
+        dos.write(MAGIC_V2);
+        dos.write(fileId);
+        dos.write(wrapIv);
+        dos.writeInt(wrapped.length);
+        dos.write(wrapped);
+    }
+
+    private static void decryptV1Stream(DataInputStream dis, OutputStream out, SecretKey legacyKey,
+                                        long totalLength, Progress progress) throws Exception {
         byte[] fileId = new byte[FILE_ID_LENGTH];
         dis.readFully(fileId);
         int index = 0;
+        long processed = MAGIC_V1.length + FILE_ID_LENGTH;
         while (true) {
             int plainLen = dis.readInt();
             if (plainLen < 0 || plainLen > CHUNK) throw new IOException("加密分块长度无效");
@@ -171,15 +226,12 @@ final class PrivacyVault {
             }
             byte[] ct = new byte[ctLen];
             dis.readFully(ct);
+            processed += 20L + ctLen;
             boolean last = plainLen == 0;
-            if (last && index == 0 && ctLen == TAG_BITS / 8) {
-                
-            } else if (last && ctLen != TAG_BITS / 8) {
-                throw new IOException("结束块格式无效");
-            }
+            if (last && ctLen != TAG_BITS / 8) throw new IOException("结束块格式无效");
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-            cipher.updateAAD(buildAad(fileId, index, last));
+            cipher.init(Cipher.DECRYPT_MODE, legacyKey, new GCMParameterSpec(TAG_BITS, iv));
+            cipher.updateAAD(buildAad(MAGIC_V1, fileId, index, last));
             byte[] plain = cipher.doFinal(ct);
             if (last) {
                 if (plain.length != 0) throw new IOException("结束块格式无效");
@@ -188,22 +240,70 @@ final class PrivacyVault {
             if (plain.length != plainLen) throw new IOException("分块长度不匹配");
             out.write(plain);
             index++;
+            reportProgress(progress, processed, totalLength);
         }
-        if (in.read() != -1) throw new IOException("加密文件尾部存在多余数据");
-        out.flush();
+        if (dis.read() != -1) throw new IOException("加密文件尾部存在多余数据");
     }
 
-    private static void writeRecord(DataOutputStream dos, SecretKey key, byte[] fileId,
-                                    int index, byte[] buf, int len, boolean last)
-            throws Exception {
-        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-        // AndroidKeyStore 默认要求随机 IV：调用方不能自带 IV，必须由 Keystore 生成后读取。
-        cipher.init(Cipher.ENCRYPT_MODE, key);
-        byte[] iv = cipher.getIV();
-        if (iv == null || iv.length != IV_LENGTH) {
-            throw new IOException("加密 IV 无效");
+    private static void decryptV2Stream(DataInputStream dis, OutputStream out, SecretKey wrapKey,
+                                        long totalLength, Progress progress) throws Exception {
+        byte[] fileId = new byte[FILE_ID_LENGTH];
+        dis.readFully(fileId);
+        byte[] wrapIv = new byte[IV_LENGTH];
+        dis.readFully(wrapIv);
+        int wrappedLen = dis.readInt();
+        if (wrappedLen < TAG_BITS / 8 || wrappedLen > 80) throw new IOException("密钥数据无效");
+        byte[] wrapped = new byte[wrappedLen];
+        dis.readFully(wrapped);
+        Cipher wrap = Cipher.getInstance(TRANSFORMATION);
+        wrap.init(Cipher.DECRYPT_MODE, wrapKey, new GCMParameterSpec(TAG_BITS, wrapIv));
+        wrap.updateAAD(buildWrapAad(fileId));
+        byte[] dataKey = wrap.doFinal(wrapped);
+        if (dataKey.length != 16 && dataKey.length != 32) throw new IOException("密钥长度无效");
+        SecretKeySpec dataSpec = new SecretKeySpec(dataKey, "AES");
+        int index = 0;
+        long processed = MAGIC_V2.length + FILE_ID_LENGTH + IV_LENGTH + 4L + wrappedLen;
+        try {
+            while (true) {
+                int plainLen = dis.readInt();
+                if (plainLen < 0 || plainLen > CHUNK) throw new IOException("加密分块长度无效");
+                byte[] iv = new byte[IV_LENGTH];
+                dis.readFully(iv);
+                int ctLen = dis.readInt();
+                if (ctLen < TAG_BITS / 8 || ctLen > CHUNK + TAG_BITS / 8) {
+                    throw new IOException("加密分块长度无效");
+                }
+                byte[] ct = new byte[ctLen];
+                dis.readFully(ct);
+                processed += 20L + ctLen;
+                boolean last = plainLen == 0;
+                if (last && ctLen != TAG_BITS / 8) throw new IOException("结束块格式无效");
+                Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, dataSpec, new GCMParameterSpec(TAG_BITS, iv));
+                cipher.updateAAD(buildAad(MAGIC_V2, fileId, index, last));
+                byte[] plain = cipher.doFinal(ct);
+                if (last) {
+                    if (plain.length != 0) throw new IOException("结束块格式无效");
+                    break;
+                }
+                if (plain.length != plainLen) throw new IOException("分块长度不匹配");
+                out.write(plain);
+                index++;
+                reportProgress(progress, processed, totalLength);
+            }
+            if (dis.read() != -1) throw new IOException("加密文件尾部存在多余数据");
+        } finally {
+            Arrays.fill(dataKey, (byte) 0);
         }
-        cipher.updateAAD(buildAad(fileId, index, last));
+    }
+
+    private static void writeRecordV2(DataOutputStream dos, SecretKeySpec keySpec, byte[] fileId,
+                                      int index, byte[] buf, int len, boolean last) throws Exception {
+        byte[] iv = new byte[IV_LENGTH];
+        RANDOM.nextBytes(iv);
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, new GCMParameterSpec(TAG_BITS, iv));
+        cipher.updateAAD(buildAad(MAGIC_V2, fileId, index, last));
         byte[] ct = cipher.doFinal(buf, 0, len);
         dos.writeInt(len);
         dos.write(iv);
@@ -211,11 +311,11 @@ final class PrivacyVault {
         dos.write(ct);
     }
 
-    private static byte[] buildAad(byte[] fileId, int index, boolean last) {
-        byte[] aad = new byte[MAGIC.length + FILE_ID_LENGTH + 5];
-        System.arraycopy(MAGIC, 0, aad, 0, MAGIC.length);
-        System.arraycopy(fileId, 0, aad, MAGIC.length, FILE_ID_LENGTH);
-        int p = MAGIC.length + FILE_ID_LENGTH;
+    private static byte[] buildAad(byte[] magic, byte[] fileId, int index, boolean last) {
+        byte[] aad = new byte[magic.length + FILE_ID_LENGTH + 5];
+        System.arraycopy(magic, 0, aad, 0, magic.length);
+        System.arraycopy(fileId, 0, aad, magic.length, FILE_ID_LENGTH);
+        int p = magic.length + FILE_ID_LENGTH;
         aad[p++] = (byte) (index >>> 24);
         aad[p++] = (byte) (index >>> 16);
         aad[p++] = (byte) (index >>> 8);
@@ -224,9 +324,22 @@ final class PrivacyVault {
         return aad;
     }
 
-    private static boolean matchesMagic(byte[] head) {
-        if (head == null || head.length != MAGIC.length) return false;
-        for (int i = 0; i < MAGIC.length; i++) if (head[i] != MAGIC[i]) return false;
+    private static byte[] buildWrapAad(byte[] fileId) {
+        byte[] aad = new byte[MAGIC_V2.length + FILE_ID_LENGTH];
+        System.arraycopy(MAGIC_V2, 0, aad, 0, MAGIC_V2.length);
+        System.arraycopy(fileId, 0, aad, MAGIC_V2.length, FILE_ID_LENGTH);
+        return aad;
+    }
+
+    private static void reportProgress(Progress progress, long processed, long total) {
+        if (progress == null || total <= 0) return;
+        int pct = (int) Math.min(99, Math.max(0, processed * 100L / total));
+        progress.onProgress(pct);
+    }
+
+    private static boolean matchesMagic(byte[] head, byte[] magic) {
+        if (head == null || magic == null || head.length != magic.length) return false;
+        for (int i = 0; i < magic.length; i++) if (head[i] != magic[i]) return false;
         return true;
     }
 
@@ -244,7 +357,6 @@ final class PrivacyVault {
         if (tmp == null || !tmp.isFile()) return false;
         try {
             if (dst.exists() && !dst.delete()) {
-                
                 tmp.delete();
                 return false;
             }
@@ -257,6 +369,24 @@ final class PrivacyVault {
         }
         tmp.delete();
         return false;
+    }
+
+    private static boolean replaceFile(File tmp, File dst) {
+        if (tmp == null || !tmp.isFile()) return false;
+        if (dst != null && dst.exists() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Files.move(tmp.toPath(), dst.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                return true;
+            } catch (Throwable ignored) {
+                try {
+                    Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    return true;
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+        return commitTemp(tmp, dst);
     }
 
     private static boolean copyRaw(File src, File dst) {
@@ -279,7 +409,6 @@ final class PrivacyVault {
         }
     }
 
-                                     
     static int migratePlainFiles(File dir) {
         if (dir == null || !dir.isDirectory()) return 0;
         File[] files = dir.listFiles();
@@ -287,18 +416,16 @@ final class PrivacyVault {
         int count = 0;
         for (File f : files) {
             if (f == null || !f.isFile() || f.getName().startsWith(".")) continue;
-            if (isEncrypted(f)) continue;
+            if (isEncrypted(f)) {
+                if (isLegacyEncrypted(f) && migrateLegacyToV2(f)) count++;
+                continue;
+            }
             File tmp = new File(dir, "." + f.getName() + ".mig.tmp");
             try {
                 SecretKey key = getOrCreateKey();
                 encryptFileWithKey(f, tmp, key);
                 if (commitTemp(tmp, f)) {
-                    
-                    if (!isEncrypted(f) && tmp.exists()) {
-                        
-                    } else {
-                        count++;
-                    }
+                    if (isEncrypted(f) || !tmp.exists()) count++;
                 } else {
                     tmp.delete();
                 }
@@ -308,6 +435,78 @@ final class PrivacyVault {
             }
         }
         return count;
+    }
+
+    private static boolean migrateLegacyToV2(File f) {
+        if (f == null || !f.isFile()) return false;
+        synchronized (MIGRATION_LOCK) {
+            if (!isLegacyEncrypted(f)) return false;
+            File tmp = new File(f.getParentFile(), "." + f.getName() + ".v2mig.tmp");
+            try {
+                SecretKey legacyKey = getExistingKey();
+                if (legacyKey == null) return false;
+                convertV1ToV2(f, tmp, legacyKey);
+                if (replaceFile(tmp, f)) return true;
+                tmp.delete();
+                return false;
+            } catch (Throwable t) {
+                Log.w(TAG, "隐私文件加速迁移失败: " + f.getName(), t);
+                tmp.delete();
+                return false;
+            }
+        }
+    }
+
+    private static void convertV1ToV2(File src, File dst, SecretKey legacyKey) throws Exception {
+        DataInputStream dis = null;
+        DataOutputStream dos = null;
+        OutputStream raw = null;
+        byte[] dataKey = new byte[DATA_KEY_LENGTH];
+        try {
+            dis = new DataInputStream(new BufferedInputStream(new FileInputStream(src), CHUNK));
+            byte[] head = new byte[MAGIC_V1.length];
+            dis.readFully(head);
+            if (!matchesMagic(head, MAGIC_V1)) throw new IOException("不是旧版隐私文件");
+            byte[] fileId = new byte[FILE_ID_LENGTH];
+            dis.readFully(fileId);
+            RANDOM.nextBytes(dataKey);
+            SecretKeySpec dataSpec = new SecretKeySpec(dataKey, "AES");
+            raw = new BufferedOutputStream(new FileOutputStream(dst), CHUNK);
+            dos = new DataOutputStream(raw);
+            writeV2Header(dos, fileId, legacyKey, dataKey);
+            int index = 0;
+            while (true) {
+                int plainLen = dis.readInt();
+                if (plainLen < 0 || plainLen > CHUNK) throw new IOException("加密分块长度无效");
+                byte[] iv = new byte[IV_LENGTH];
+                dis.readFully(iv);
+                int ctLen = dis.readInt();
+                if (ctLen < TAG_BITS / 8 || ctLen > CHUNK + TAG_BITS / 8) {
+                    throw new IOException("加密分块长度无效");
+                }
+                byte[] ct = new byte[ctLen];
+                dis.readFully(ct);
+                boolean last = plainLen == 0;
+                Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, legacyKey, new GCMParameterSpec(TAG_BITS, iv));
+                cipher.updateAAD(buildAad(MAGIC_V1, fileId, index, last));
+                byte[] plain = cipher.doFinal(ct);
+                if (last) {
+                    if (plain.length != 0) throw new IOException("结束块格式无效");
+                    writeRecordV2(dos, dataSpec, fileId, index, plain, 0, true);
+                    break;
+                }
+                if (plain.length != plainLen) throw new IOException("分块长度不匹配");
+                writeRecordV2(dos, dataSpec, fileId, index++, plain, plain.length, false);
+            }
+            if (dis.read() != -1) throw new IOException("加密文件尾部存在多余数据");
+            dos.flush();
+        } finally {
+            Arrays.fill(dataKey, (byte) 0);
+            closeQuietly(dis);
+            closeQuietly(dos);
+            closeQuietly(raw);
+        }
     }
 
     private static SecretKey getExistingKey() {

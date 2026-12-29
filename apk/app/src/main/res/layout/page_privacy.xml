@@ -61,19 +61,6 @@
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="隐私空间更多操作" />
 
-         
-        <TextView
-            android:id="@+id/privacy_password"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/privacy_manage"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone" />
     </FrameLayout>
 
     <FrameLayout
@@ -99,7 +86,6 @@
             android:scrollbars="none" />
         <LinearLayout
             android:id="@+id/privacy_empty"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
@@ -114,11 +100,11 @@
                 android:id="@+id/privacy_empty_icon"
                 android:layout_width="72dp"
                 android:layout_height="72dp"
-                android:src="@drawable/ic_privacy"
+                android:src="@drawable/ic_sniff_file"
                 android:tag="accent_icon"
                 android:scaleType="fitCenter"
                 android:padding="20dp"
-                android:contentDescription="隐私空间" />
+                android:contentDescription="文件" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -129,23 +115,6 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:layout_marginTop="16dp" />
-
-            <TextView
-                android:id="@+id/privacy_import"
-                android:foreground="?android:attr/selectableItemBackground"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:minHeight="44dp"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:gravity="center"
-                android:text="点此导入文件"
-                android:textColor="#e8b400"
-                android:tag="accent"
-                android:textSize="13sp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

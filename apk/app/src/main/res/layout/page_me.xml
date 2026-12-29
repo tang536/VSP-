@@ -467,17 +467,6 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/me_version_footer"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:paddingTop="18dp"
-                android:paddingBottom="10dp"
-                android:text="VSP解析"
-                android:textColor="#8b8b85"
-                android:tag="dim"
-                android:textSize="11.5sp" />
-        </LinearLayout>
+            </LinearLayout>
     </ScrollView>
 </LinearLayout>

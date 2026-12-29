@@ -245,6 +245,8 @@
 
             <TextView
                 android:id="@+id/auto_hist_empty"
+                android:drawableTop="@drawable/empty_automation"
+                android:drawablePadding="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"

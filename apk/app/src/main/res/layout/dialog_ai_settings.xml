@@ -128,50 +128,14 @@
             android:imeOptions="actionDone" />
 
         <TextView
-            android:id="@+id/ai_clear_key"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minHeight="44dp"
-            android:gravity="center_vertical"
-            android:layout_marginTop="10dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:paddingEnd="8dp"
-            android:text="清除已保存的 API Key"
-            android:textColor="#7a5600"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:clickable="true"
-            android:focusable="true" />
-
-        <TextView
             android:id="@+id/ai_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="12dp"
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp"
             android:lineSpacingExtra="2dp" />
-
-        <TextView
-            android:id="@+id/ai_batch_entry"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minHeight="44dp"
-            android:gravity="center_vertical"
-            android:layout_marginTop="10dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:paddingEnd="8dp"
-            android:text="批量处理本地视频…"
-            android:textColor="#7a5600"
-            android:tag="accent"
-            android:textSize="12sp"
-            android:clickable="true"
-            android:focusable="true" />
 
         <LinearLayout
             android:layout_width="match_parent"

@@ -67,6 +67,8 @@
             android:scrollbars="none" />
         <TextView
             android:id="@+id/video_empty"
+            android:drawableTop="@drawable/empty_video"
+            android:drawablePadding="10dp"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
@@ -77,22 +79,6 @@
             android:tag="dim"
             android:textSize="13sp"
             android:lineSpacingExtra="4dp"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/video_scan"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_gravity="center"
-            android:layout_marginTop="52dp"
-            android:gravity="center"
-            android:paddingStart="18dp"
-            android:paddingEnd="18dp"
-            android:text="扫描本地媒体"
-            android:textColor="#1D1B13"
-            android:tag="accent_bg"
-            android:textSize="13sp"
-            android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

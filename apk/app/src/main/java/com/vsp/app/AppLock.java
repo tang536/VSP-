@@ -143,17 +143,18 @@ final class AppLock {
                                       
     static int lockTimeoutSeconds(Context ctx) {
         int v = prefs(ctx).getInt(KEY_LOCK_TIMEOUT, 0);
-        return (v == 30 || v == 60) ? v : 0;
+        return (v == 30 || v == 60 || v == 180) ? v : 0;
     }
 
     static void setLockTimeoutSeconds(Context ctx, int seconds) {
-        int v = (seconds == 30 || seconds == 60) ? seconds : 0;
+        int v = (seconds == 30 || seconds == 60 || seconds == 180) ? seconds : 0;
         prefs(ctx).edit().putInt(KEY_LOCK_TIMEOUT, v).apply();
     }
 
     static String lockTimeoutLabel(int seconds) {
         if (seconds == 30) return "30 秒";
         if (seconds == 60) return "1 分钟";
+        if (seconds == 180) return "3 分钟";
         return "立即";
     }
 

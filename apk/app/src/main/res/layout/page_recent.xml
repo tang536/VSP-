@@ -228,6 +228,8 @@
 
             <TextView
                 android:id="@+id/recent_empty"
+                android:drawableTop="@drawable/empty_play"
+                android:drawablePadding="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"

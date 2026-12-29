@@ -230,12 +230,15 @@
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="4dp"
-            android:text="删除时间 ↓"
+            android:paddingStart="8dp"
+            android:paddingEnd="6dp"
+            android:text="最新"
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="11sp"
+            android:drawableEnd="@drawable/ic_chevron_down"
+            android:drawableTint="#8b8b85"
+            android:drawablePadding="2dp"
             android:clickable="true"
             android:focusable="true"
             android:contentDescription="切换回收站排序" />
@@ -326,6 +329,8 @@
 
             <TextView
                 android:id="@+id/trash_empty"
+                android:drawableTop="@drawable/empty_trash"
+                android:drawablePadding="10dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="回收站是空的"

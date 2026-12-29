@@ -48,60 +48,53 @@
             android:paddingEnd="12dp"
             android:layout_marginTop="8dp" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Cookie 文件"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="20dp" />
-
-        <TextView
-            android:id="@+id/cookie_value"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="未选择"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="12sp"
-            android:paddingTop="10dp"
-            android:paddingBottom="6dp" />
-
         <LinearLayout
+            android:id="@+id/row_cookie"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
             android:orientation="horizontal"
-            android:layout_marginTop="4dp">
+            android:gravity="center_vertical"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true">
 
-            <Button
-                android:id="@+id/pick_cookie"
+            <TextView
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:singleLine="true"
-                android:includeFontPadding="false"
-                android:gravity="center"
-                android:text="选择 cookies.txt"
-                android:tag="soft_btn"
-                android:textSize="13sp" />
+                android:text="Cookie 文件"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="14sp" />
 
-            <Button
+            <TextView
+                android:id="@+id/cookie_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="选择 ›"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12sp" />
+
+            <TextView
                 android:id="@+id/clear_cookie"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:singleLine="true"
-                android:includeFontPadding="false"
+                android:layout_marginStart="10dp"
                 android:gravity="center"
-                android:text="清除 Cookie"
-                android:tag="soft_btn"
-                android:textSize="13sp" />
+                android:paddingStart="8dp"
+                android:paddingEnd="2dp"
+                android:text="清除"
+                android:textColor="#7a5600"
+                android:tag="accent"
+                android:textSize="12sp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone" />
         </LinearLayout>
 
         <include layout="@layout/dialog_footer" />
