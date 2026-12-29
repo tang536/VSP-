@@ -1,9 +1,9 @@
 {
-  "version": "1.9.7",
-  "versionCode": 11907,
-  "apk": "dist/VSP-Parse-v1.9.7.apk",
-  "size": 15307743,
-  "sha256": "e9bd80f9df354ac87e9831da6e615e8476ff3e119c2e6b90021a9ccae819ebe4",
+  "version": "1.9.8",
+  "versionCode": 11908,
+  "apk": "dist/VSP-Parse-v1.9.8.apk",
+  "size": 15311147,
+  "sha256": "baaa739ef17c3374a5a21b8eb8e9197642b8112fce759cae84873becf9008ba0",
   "date": "2026-12-29",
-  "notes": "- 去除多个页面与弹窗中的重复功能入口\n- 隐私空间升级 V2 流式加密，视频异步解密并显示打开进度\n- 补齐页面空状态图标并优化弹出菜单与列表交互"
+  "notes": "v1.9.8\n\n- feat(android): 隐私视频流式秒播并优化清理勾选、空间统计与错误提示\n- chore(release): publish Android v1.9.7 index"
 }
