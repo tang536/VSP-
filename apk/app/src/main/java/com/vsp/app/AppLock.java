@@ -192,12 +192,6 @@ final class AppLock {
         return shouldLockOnResume(backgroundAt(ctx), lockTimeoutSeconds(ctx), nowMs);
     }
 
-    static String lockTimeoutSummary(Context ctx) {
-        int t = lockTimeoutSeconds(ctx);
-        return "切后台" + lockTimeoutLabel(t) + "锁定"
-                + (isLockOnScreenOff(ctx) ? " · 熄屏立即锁定" : "");
-    }
-
     
 
     static boolean isPrivacyAppLockAllowed(Context ctx) {

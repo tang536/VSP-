@@ -7,7 +7,6 @@
     android:background="#171a21"
     android:tag="panel"
     android:padding="10dp"
-    android:foreground="?android:attr/selectableItemBackground"
     android:layout_marginBottom="10dp">
 
     <FrameLayout
@@ -157,7 +156,6 @@
 
             <TextView
                 android:id="@+id/t_pause"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:layout_marginStart="8dp"
@@ -182,7 +180,7 @@
                 android:padding="8dp"
                 android:src="@drawable/ic_link"
                 android:scaleType="fitCenter"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@android:color/transparent"
                 android:clickable="true"
                 android:focusable="true"
                 android:contentDescription="复制链接" />

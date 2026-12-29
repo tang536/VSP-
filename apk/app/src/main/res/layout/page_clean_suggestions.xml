@@ -18,7 +18,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
         <LinearLayout
             android:layout_width="wrap_content"
@@ -75,11 +75,21 @@
                 android:paddingEnd="12dp"
                 android:paddingBottom="20dp" />
         </ScrollView>
+        <ProgressBar
+            android:id="@+id/clean_loading"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            android:visibility="gone" />
         <TextView
             android:id="@+id/clean_empty"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:drawableTop="@drawable/empty_clean"
+            android:drawablePadding="10dp"
+            android:gravity="center"
             android:text="暂时没有可清理的内容"
             android:textColor="#8b909a"
             android:tag="dim"

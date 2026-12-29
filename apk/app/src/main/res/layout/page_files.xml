@@ -20,7 +20,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -65,12 +65,11 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="搜索文件" />
 
         <ImageButton
             android:id="@+id/files_more"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
@@ -79,7 +78,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="文件页更多操作" />
     </FrameLayout>
 
@@ -163,7 +162,7 @@
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
@@ -212,7 +211,7 @@
             android:textStyle="bold"
             android:clickable="true"
             android:focusable="true"
-            android:background="?android:attr/selectableItemBackgroundBorderless" />
+            android:background="@android:color/transparent" />
 
         <TextView
             android:id="@+id/files_total"

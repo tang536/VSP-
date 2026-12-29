@@ -691,7 +691,7 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:gravity="center"
-                android:background="?android:attr/selectableItemBackgroundBorderless">
+                android:background="@android:color/transparent">
 
                 <ImageView
                     android:layout_width="22dp"
@@ -717,7 +717,7 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:gravity="center"
-                android:background="?android:attr/selectableItemBackgroundBorderless">
+                android:background="@android:color/transparent">
 
                 <ImageView
                     android:layout_width="22dp"
@@ -743,7 +743,7 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:gravity="center"
-                android:background="?android:attr/selectableItemBackgroundBorderless">
+                android:background="@android:color/transparent">
 
                 <ImageView
                     android:layout_width="22dp"

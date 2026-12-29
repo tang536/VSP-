@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
  
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -63,7 +63,6 @@
 
             <LinearLayout
                 android:id="@+id/me_storage_card"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -147,7 +146,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_files"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -190,7 +188,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_recent"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -232,7 +229,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_local"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -275,7 +271,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_automation"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -318,7 +313,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_browser"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -374,7 +368,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_me_privacy"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -431,7 +424,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_me_about"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"

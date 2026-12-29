@@ -19,7 +19,7 @@
         android:textColor="#7a5600"
         android:textSize="13sp"
         android:tag="accent"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:background="@android:color/transparent"
         android:clickable="true"
         android:focusable="true" />
 
@@ -42,7 +42,6 @@
         android:textSize="14sp"
         android:textStyle="bold"
         android:tag="accent_bg"
-        android:foreground="?android:attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true" />
 </LinearLayout>

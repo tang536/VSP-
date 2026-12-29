@@ -19,7 +19,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -65,13 +65,10 @@
 
             <FrameLayout
                 android:id="@+id/fd_preview_box"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="match_parent"
                 android:layout_height="210dp"
                 android:layout_marginBottom="12dp"
                 android:background="#171717"
-                android:clickable="true"
-                android:focusable="true"
                 android:visibility="gone">
 
                 <ImageView
@@ -232,7 +229,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_url_row"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
@@ -304,7 +300,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_open"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -335,7 +330,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_share_file"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -366,7 +360,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_rename"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -397,7 +390,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_copy_path"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -428,7 +420,6 @@
 
                 <LinearLayout
                     android:id="@+id/fd_trash"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -460,7 +451,6 @@
 
             <TextView
                 android:id="@+id/fd_share_page"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="16dp"

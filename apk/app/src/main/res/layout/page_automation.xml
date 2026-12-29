@@ -19,7 +19,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
         <LinearLayout
             android:layout_width="wrap_content"
@@ -53,7 +53,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="更多操作" />
     </FrameLayout>
 
@@ -78,7 +78,6 @@
                 android:padding="3dp">
                 <TextView
                     android:id="@+id/auto_tab_subs"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
@@ -87,7 +86,6 @@
                     android:textSize="13sp" />
                 <TextView
                     android:id="@+id/auto_tab_sched"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"

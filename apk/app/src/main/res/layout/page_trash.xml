@@ -20,7 +20,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -57,7 +57,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="搜索回收站文件" />
     </FrameLayout>
 
@@ -104,7 +104,7 @@
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
@@ -138,7 +138,6 @@
 
         <TextView
             android:id="@+id/trash_type_all"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:gravity="center"
@@ -153,7 +152,6 @@
 
         <TextView
             android:id="@+id/trash_type_video"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="2dp"
@@ -169,7 +167,6 @@
 
         <TextView
             android:id="@+id/trash_type_audio"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="2dp"
@@ -185,7 +182,6 @@
 
         <TextView
             android:id="@+id/trash_type_image"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="2dp"
@@ -201,7 +197,6 @@
 
         <TextView
             android:id="@+id/trash_type_other"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="2dp"
@@ -226,7 +221,6 @@
 
         <TextView
             android:id="@+id/trash_sort_label"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -259,7 +253,6 @@
 
             <TextView
                 android:id="@+id/trash_sel_all"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:gravity="center"
@@ -288,7 +281,6 @@
 
             <TextView
                 android:id="@+id/trash_sel_cancel"
-                android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:gravity="center"
@@ -393,7 +385,6 @@
 
         <LinearLayout
             android:id="@+id/trash_restore"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -424,7 +415,6 @@
 
         <LinearLayout
             android:id="@+id/trash_delete"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"

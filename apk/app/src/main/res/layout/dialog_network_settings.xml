@@ -57,7 +57,7 @@
             android:gravity="center_vertical"
             android:paddingStart="2dp"
             android:paddingEnd="2dp"
-            android:background="?android:attr/selectableItemBackground"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true">
 
@@ -91,7 +91,7 @@
                 android:textColor="#7a5600"
                 android:tag="accent"
                 android:textSize="12sp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@android:color/transparent"
                 android:clickable="true"
                 android:focusable="true"
                 android:visibility="gone" />

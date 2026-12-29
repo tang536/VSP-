@@ -19,7 +19,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -106,7 +106,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_about_update"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -150,7 +149,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_about_changelog"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -193,7 +191,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_about_feedback"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -238,7 +235,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_about_diagnostics"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"
@@ -281,7 +277,6 @@
 
                 <LinearLayout
                     android:id="@+id/row_about_license"
-                    android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
                     android:orientation="horizontal"

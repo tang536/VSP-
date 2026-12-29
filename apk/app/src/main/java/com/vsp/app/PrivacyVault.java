@@ -556,4 +556,156 @@ final class PrivacyVault {
         } catch (Throwable ignored) {
         }
     }
+
+    static Stream openStream(File file) throws Exception {
+        return new Stream(file);
+    }
+
+    static final class Stream {
+        private final byte[] magic;
+        private final byte[] fileId;
+        private final SecretKeySpec dataSpec;
+        private final Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        private final java.io.RandomAccessFile raf;
+        private final long[] recPos;
+        private final long[] plainStart;
+        private final long totalLength;
+        private final java.util.LinkedHashMap<Integer, byte[]> cache =
+                new java.util.LinkedHashMap<Integer, byte[]>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(java.util.Map.Entry<Integer, byte[]> eldest) {
+                        return size() > 24;
+                    }
+                };
+
+        Stream(File file) throws Exception {
+            if (file == null || !file.isFile()) throw new IOException("隐私文件不存在");
+            raf = new java.io.RandomAccessFile(file, "r");
+            try {
+                long fileLen = raf.length();
+                if (fileLen < MAGIC_V1.length + FILE_ID_LENGTH) throw new IOException("隐私文件头无效");
+                byte[] head = new byte[MAGIC_V1.length];
+                raf.readFully(head);
+                SecretKey key;
+                byte[] magicFound;
+                long pos;
+                if (matchesMagic(head, MAGIC_V2)) {
+                    magicFound = MAGIC_V2;
+                    fileId = new byte[FILE_ID_LENGTH];
+                    raf.readFully(fileId);
+                    byte[] wrapIv = new byte[IV_LENGTH];
+                    raf.readFully(wrapIv);
+                    int wrappedLen = raf.readInt();
+                    if (wrappedLen < TAG_BITS / 8 || wrappedLen > 80) throw new IOException("密钥数据无效");
+                    byte[] wrapped = new byte[wrappedLen];
+                    raf.readFully(wrapped);
+                    key = getExistingKey();
+                    if (key == null) throw new IOException("隐私密钥不可用");
+                    Cipher wrap = Cipher.getInstance(TRANSFORMATION);
+                    wrap.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, wrapIv));
+                    wrap.updateAAD(buildWrapAad(fileId));
+                    byte[] dataKey = wrap.doFinal(wrapped);
+                    if (dataKey.length != 16 && dataKey.length != 32) throw new IOException("密钥长度无效");
+                    dataSpec = new SecretKeySpec(dataKey, "AES");
+                    Arrays.fill(dataKey, (byte) 0);
+                    pos = raf.getFilePointer();
+                } else if (matchesMagic(head, MAGIC_V1)) {
+                    magicFound = MAGIC_V1;
+                    fileId = new byte[FILE_ID_LENGTH];
+                    raf.readFully(fileId);
+                    key = getExistingKey();
+                    if (key == null) throw new IOException("隐私密钥不可用");
+                    dataSpec = new SecretKeySpec(key.getEncoded(), "AES");
+                    pos = raf.getFilePointer();
+                } else {
+                    throw new IOException("不是有效的隐私加密文件");
+                }
+                magic = magicFound;
+                java.util.ArrayList<Long> offsets = new java.util.ArrayList<>();
+                java.util.ArrayList<Long> starts = new java.util.ArrayList<>();
+                long plainOffset = 0;
+                int index = 0;
+                while (pos < fileLen) {
+                    raf.seek(pos);
+                    if (pos + 20 > fileLen) throw new IOException("分块头不完整");
+                    int plainLen = raf.readInt();
+                    if (plainLen < 0 || plainLen > CHUNK) throw new IOException("分块长度无效");
+                    raf.skipBytes(IV_LENGTH);
+                    int ctLen = raf.readInt();
+                    if (ctLen < TAG_BITS / 8 || ctLen > CHUNK + TAG_BITS / 8) {
+                        throw new IOException("密文长度无效");
+                    }
+                    long next = pos + 20L + ctLen;
+                    if (next > fileLen) throw new IOException("分块超出文件边界");
+                    if (plainLen == 0) {
+                        pos = next;
+                        break;
+                    }
+                    offsets.add(pos);
+                    starts.add(plainOffset);
+                    plainOffset += plainLen;
+                    pos = next;
+                    index++;
+                    if (index > 10_000_000) throw new IOException("分块数量异常");
+                }
+                recPos = new long[offsets.size()];
+                plainStart = new long[starts.size()];
+                for (int i = 0; i < recPos.length; i++) {
+                    recPos[i] = offsets.get(i);
+                    plainStart[i] = starts.get(i);
+                }
+                totalLength = plainOffset;
+            } catch (Throwable t) {
+                try { raf.close(); } catch (Throwable ignored) { }
+                throw t;
+            }
+        }
+
+        long length() {
+            return totalLength;
+        }
+
+        synchronized int read(long position, byte[] dst, int off, int len) throws Exception {
+            if (dst == null || len <= 0 || position >= totalLength || off < 0 || off + len > dst.length) return -1;
+            if (position < 0) position = 0;
+            int written = 0;
+            while (written < len && position < totalLength) {
+                int idx = Arrays.binarySearch(plainStart, position);
+                if (idx < 0) idx = -idx - 2;
+                if (idx < 0 || idx >= recPos.length) break;
+                byte[] block = decryptBlock(idx);
+                int blockOff = (int) (position - plainStart[idx]);
+                int copy = Math.min(len - written, block.length - blockOff);
+                if (copy <= 0) break;
+                System.arraycopy(block, blockOff, dst, off + written, copy);
+                position += copy;
+                written += copy;
+            }
+            return written > 0 ? written : -1;
+        }
+
+        private byte[] decryptBlock(int index) throws Exception {
+            byte[] cached = cache.get(index);
+            if (cached != null) return cached;
+            long rec = recPos[index];
+            raf.seek(rec);
+            int plainLen = raf.readInt();
+            byte[] iv = new byte[IV_LENGTH];
+            raf.readFully(iv);
+            int ctLen = raf.readInt();
+            byte[] ct = new byte[ctLen];
+            raf.readFully(ct);
+            cipher.init(Cipher.DECRYPT_MODE, dataSpec, new GCMParameterSpec(TAG_BITS, iv));
+            cipher.updateAAD(buildAad(magic, fileId, index, false));
+            byte[] plain = cipher.doFinal(ct);
+            if (plain.length != plainLen) throw new IOException("解密分块长度不匹配");
+            cache.put(index, plain);
+            return plain;
+        }
+
+        synchronized void close() {
+            cache.clear();
+            try { raf.close(); } catch (Throwable ignored) { }
+        }
+    }
 }

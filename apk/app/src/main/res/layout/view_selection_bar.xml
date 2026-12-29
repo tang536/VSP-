@@ -19,7 +19,6 @@
 
     <LinearLayout
         android:id="@+id/sel_delete"
-        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
@@ -49,7 +48,6 @@
 
     <LinearLayout
         android:id="@+id/sel_move"
-        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
@@ -79,7 +77,6 @@
 
     <LinearLayout
         android:id="@+id/sel_rename"
-        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
@@ -109,7 +106,6 @@
 
     <LinearLayout
         android:id="@+id/sel_more"
-        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"

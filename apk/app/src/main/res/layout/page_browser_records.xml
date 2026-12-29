@@ -20,7 +20,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -62,7 +62,7 @@
             android:textColor="#d14b45"
             android:tag="danger"
             android:textSize="13sp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true" />
     </FrameLayout>
@@ -110,7 +110,7 @@
             android:tag="dim"
             android:textSize="12sp"
             android:visibility="gone"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>

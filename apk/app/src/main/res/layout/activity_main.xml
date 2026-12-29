@@ -47,7 +47,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="最近解析" />
         <ImageButton
             android:id="@+id/btn_lan_refresh"
@@ -57,7 +57,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:visibility="gone"
             android:contentDescription="刷新附近设备" />
         <ImageButton
@@ -68,7 +68,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:visibility="gone"
             android:contentDescription="传输记录" />
         <ImageButton
@@ -79,7 +79,7 @@
             android:tag="accent_icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:visibility="gone"
             android:contentDescription="连接设置" />
         <ImageButton
@@ -90,7 +90,7 @@
             android:tag="accent_icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:visibility="gone"
             android:contentDescription="设置" />
     </LinearLayout>
@@ -108,7 +108,6 @@
 
         <TextView
             android:id="@+id/sel_all_top"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -137,7 +136,6 @@
 
         <TextView
             android:id="@+id/sel_cancel_top"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -182,7 +180,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:orientation="vertical"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true"
             android:contentDescription="解析标签页">
@@ -212,7 +210,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:orientation="vertical"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true"
             android:contentDescription="互传标签页">
@@ -242,7 +240,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:orientation="vertical"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true"
             android:contentDescription="我的标签页">

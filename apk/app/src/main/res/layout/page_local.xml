@@ -19,7 +19,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
         <LinearLayout
             android:layout_width="wrap_content"
@@ -53,7 +53,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:visibility="gone"
             android:contentDescription="更多" />
     </FrameLayout>
@@ -106,14 +106,13 @@
                 android:src="@drawable/ic_close"
                 android:tag="icon"
                 android:scaleType="fitCenter"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@android:color/transparent"
                 android:visibility="gone"
                 android:contentDescription="清空搜索" />
         </FrameLayout>
 
         <TextView
             android:id="@+id/local_filter"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"

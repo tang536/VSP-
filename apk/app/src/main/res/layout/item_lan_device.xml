@@ -9,7 +9,6 @@
     android:padding="14dp"
     android:layout_marginBottom="8dp"
         android:clickable="true"
-    android:foreground="?android:attr/selectableItemBackground"
     android:focusable="true">
 
     <FrameLayout

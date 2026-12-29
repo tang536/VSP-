@@ -9,16 +9,14 @@
     android:paddingTop="12dp"
     android:paddingBottom="12dp"
     android:clickable="true"
-    android:foreground="?android:attr/selectableItemBackground"
     android:focusable="true">
 
     <ImageView
         android:id="@+id/batch_row_icon"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
-        android:padding="8dp"
-        android:scaleType="fitCenter"
-        android:tag="icon" />
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:scaleType="centerCrop"
+        android:contentDescription="预览" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -49,13 +47,13 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <CheckBox
+    <ImageView
         android:id="@+id/batch_row_check"
         android:layout_width="24dp"
         android:layout_height="24dp"
-        android:layout_marginStart="8dp"
-        android:button="@drawable/ic_check"
+        android:layout_marginStart="12dp"
+        android:scaleType="centerInside"
+        android:contentDescription="选择"
         android:clickable="false"
-        android:focusable="false"
-        android:visibility="invisible" />
+        android:focusable="false" />
 </LinearLayout>

@@ -12,7 +12,6 @@
     android:paddingStart="14dp"
     android:paddingEnd="14dp"
     android:paddingTop="11dp"
-    android:foreground="?android:attr/selectableItemBackground"
     android:paddingBottom="11dp">
 
     <LinearLayout

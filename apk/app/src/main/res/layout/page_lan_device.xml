@@ -32,7 +32,7 @@
                 android:layout_height="48dp"
                 android:orientation="horizontal"
                 android:gravity="center"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@android:color/transparent"
                 android:contentDescription="返回"
                 android:clickable="true"
                 android:focusable="true">
@@ -85,7 +85,7 @@
                 android:tag="icon"
                 android:scaleType="fitCenter"
                 android:padding="12dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@android:color/transparent"
                 android:contentDescription="更多" />
         </LinearLayout>
 

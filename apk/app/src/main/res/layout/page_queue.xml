@@ -21,7 +21,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="返回" />
 
         <LinearLayout
@@ -58,7 +58,6 @@
 
         <TextView
             android:id="@+id/dl_select_all"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone" />
@@ -73,7 +72,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="搜索下载任务" />
 
         <ImageButton
@@ -86,7 +85,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="下载队列更多操作" />
     </FrameLayout>
 
@@ -104,7 +103,6 @@
         android:tag="segmented">
         <TextView
             android:id="@+id/queue_tab_downloads"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
@@ -116,7 +114,6 @@
             android:textStyle="bold" />
         <TextView
             android:id="@+id/queue_tab_queue"
-            android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
@@ -170,7 +167,7 @@
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
@@ -194,7 +191,6 @@
 
     <TextView
         android:id="@+id/queue_failed_filter"
-        android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="wrap_content"
         android:layout_height="44dp"
         android:layout_gravity="end"
