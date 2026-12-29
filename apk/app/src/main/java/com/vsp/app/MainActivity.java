@@ -742,6 +742,7 @@ public class MainActivity extends Activity {
     private boolean privatePlaybackOpening = false;
     private boolean watchPrivacy = false;
     private List<File> privacyFileList = new ArrayList<>();
+    private int privacyRenderSeq = 0;
                                   
     private final List<File> mp4Queue = new ArrayList<>();
     private int mp4BatchTotal = 0;
@@ -1053,7 +1054,8 @@ public class MainActivity extends Activity {
     private int queueResolveToken = 0;
     private PlaylistBrowserAdapter playlistAdapter;
     private String playlistPageUrl = "", playlistCursor = "";
-    private boolean playlistForPlay = false, playlistHasMore = false, playlistLoading = false;
+    private boolean playlistForPlay = false, playlistHasMore = false, playlistLoading = false, playlistRefreshing = false;
+    private int playlistPageToken = 0;
     private int playlistTotalCount = 0;
     private EditText playlistSearch;
     private View playlistSearchClear, playlistEmptyBox;
@@ -6914,6 +6916,7 @@ public class MainActivity extends Activity {
 
     private void bindVideos() {
         videoGrid = pageVideos.findViewById(R.id.video_grid);
+        attachScrollTopForPage(PAGE_VIDEOS, videoGrid);
         videoEmpty = pageVideos.findViewById(R.id.video_empty);
         videoScan = pageVideos.findViewById(R.id.video_scan);
         videoGrid.setLayoutManager(new GridLayoutManager(this, 3));
@@ -8492,6 +8495,14 @@ public class MainActivity extends Activity {
         privacyList.setItemAnimator(null);
         privacyAdapter = new FileAdapter(new ArrayList<>(), true);
         privacyList.setAdapter(privacyAdapter);
+        attachScrollTopForPage(PAGE_PRIVACY, privacyList);
+        attachPullRefresh(privacyList, () -> {
+            if (currentPage == PAGE_PRIVACY) {
+                hapticTick();
+                renderPrivacyFiles();
+                Toast.makeText(this, "已刷新", Toast.LENGTH_SHORT).show();
+            }
+        });
         cleanupStalePrivacyPlaybackCache();
         new Thread(() -> {
             int migrated = PrivacyVault.migratePlainFiles(privacyDir());
@@ -8950,10 +8961,11 @@ public class MainActivity extends Activity {
 
     private void renderPrivacyFiles() {
         if (privacyAdapter == null) return;
+        final int seq = ++privacyRenderSeq;
         new Thread(() -> {
             final List<File> list = listPrivacyFiles();
             ui.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || seq != privacyRenderSeq) return;
                 privacyFileList = list;
                 privacyAdapter.submit(list);
                 if (privacyEmpty != null) privacyEmpty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
@@ -11134,7 +11146,7 @@ public class MainActivity extends Activity {
         }
         if (removed) {
             saveBrowserBookmarks(keep);
-            showSnackbar("已移除书签", null, null, false);
+            showSnackbar("已移除书签", "撤销", () -> saveBrowserBookmarks(old), false);
             return;
         }
         try {
@@ -11194,8 +11206,14 @@ public class MainActivity extends Activity {
                 .setTitle("清空书签")
                 .setMessage("将删除全部书签，确定吗？")
                 .setPositiveButton("清空", (d, w) -> {
+                    final JSONArray snapshot = loadBrowserBookmarks();
                     saveBrowserBookmarks(new JSONArray());
-                    showSnackbar("已清空书签", null, null, false);
+                    if (snapshot.length() > 0) {
+                        showSnackbar("已清空书签", "撤销",
+                                () -> saveBrowserBookmarks(snapshot), false);
+                    } else {
+                        showSnackbar("已清空书签", null, null, false);
+                    }
                 })
                 .setNegativeButton("取消", null)
                 .create();
@@ -11244,8 +11262,14 @@ public class MainActivity extends Activity {
                 .setTitle("清空浏览历史")
                 .setMessage("将删除全部浏览历史记录，不影响已下载文件与解析历史。")
                 .setPositiveButton("清空", (d, w) -> {
+                    final JSONArray snapshot = loadBrowserHistory();
                     saveBrowserHistory(new JSONArray());
-                    showSnackbar("已清空浏览历史", null, null, false);
+                    if (snapshot.length() > 0) {
+                        showSnackbar("已清空浏览历史", "撤销",
+                                () -> saveBrowserHistory(snapshot), false);
+                    } else {
+                        showSnackbar("已清空浏览历史", null, null, false);
+                    }
                 })
                 .setNegativeButton("取消", null)
                 .create();
@@ -25740,10 +25764,16 @@ public class MainActivity extends Activity {
             clearChip.setClickable(true);
             clearChip.setOnClickListener(v -> {
                 hapticTick();
-                if (prefs != null) {
-                    prefs.edit().remove("qh_" + searchHistoryKey(input)).apply();
-                }
+                final String key = "qh_" + searchHistoryKey(input);
+                final String snapshot = prefs == null ? null : prefs.getString(key, null);
+                if (prefs != null) prefs.edit().remove(key).apply();
                 refreshSearchChips(input);
+                if (snapshot != null && !snapshot.isEmpty()) {
+                    showSnackbar("已清除搜索历史", "撤销", () -> {
+                        if (prefs != null) prefs.edit().putString(key, snapshot).apply();
+                        refreshSearchChips(input);
+                    }, false);
+                }
             });
             LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -30528,6 +30558,12 @@ public class MainActivity extends Activity {
             rebuild();
         }
 
+        void replaceAll(JSONArray items) {
+            all.clear();
+            appendRows(items);
+            rebuild();
+        }
+
         void reset(JSONArray items, int mode, String q) {
             all.clear();
             appendRows(items);
@@ -30803,6 +30839,9 @@ public class MainActivity extends Activity {
         playlistAdapter = new PlaylistBrowserAdapter();
         list.setAdapter(playlistAdapter);
         attachHideKeyboardOnScroll(list);
+        attachPullRefresh(list, () -> {
+            if (currentPage == PAGE_PLAYLIST) reloadPlaylistFromStart();
+        });
         playlistAdapter.onStateChanged = this::refreshPlaylistFooter;
         pagePlaylist.findViewById(R.id.pl_back).setOnClickListener(v -> goBackTo(PAGE_HOME));
         if (playlistSearch != null) {
@@ -30873,6 +30912,8 @@ public class MainActivity extends Activity {
         ensurePageReady(PAGE_PLAYLIST);
         if (pagePlaylist == null || playlistAdapter == null) return;
         playlistPageUrl = pageUrl == null ? "" : pageUrl;
+        playlistPageToken++;
+        playlistRefreshing = false;
         playlistForPlay = forPlay;
         playlistAdapter.reset(firstItems, 0, "");
         if (playlistSearch != null) playlistSearch.setText("");
@@ -30953,18 +30994,78 @@ public class MainActivity extends Activity {
                 sb.append(" · 匹配 ").append(playlistAdapter.getCount()).append(" 条");
             }
             if (playlistLoading) sb.append(" · 加载中…");
+            else if (playlistRefreshing) sb.append(" · 刷新中…");
             else if (!playlistHasMore) sb.append(" · 已全部加载");
             playlistHint.setText(sb.toString());
         }
         if (playlistMore != null) {
             playlistMore.setVisibility(playlistHasMore ? View.VISIBLE : View.GONE);
-            playlistMore.setAlpha(playlistLoading ? 0.45f : 1f);
-            playlistMore.setEnabled(!playlistLoading);
+            playlistMore.setAlpha(playlistLoading || playlistRefreshing ? 0.45f : 1f);
+            playlistMore.setEnabled(!playlistLoading && !playlistRefreshing);
         }
     }
 
+    private void reloadPlaylistFromStart() {
+        if (playlistRefreshing || playlistLoading || playlistPageUrl.isEmpty()
+                || playlistAdapter == null) return;
+        playlistRefreshing = true;
+        final String pageUrl = playlistPageUrl;
+        final int token = playlistPageToken;
+        refreshPlaylistFooter();
+        new Thread(() -> {
+            JSONObject page = null;
+            String why = "";
+            try {
+                String raw = py.getModule("vsp")
+                        .callAttr("playlist_page_json", pageUrl, 50, 0, "").toString();
+                page = new JSONObject(raw);
+            } catch (Exception e) {
+                why = friendlyError(e);
+            }
+            final JSONObject pageObj = page;
+            final String error = why;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || pagePlaylist == null || playlistAdapter == null) return;
+                if (token != playlistPageToken) return;
+                playlistRefreshing = false;
+                if (pageObj == null) {
+                    refreshPlaylistFooter();
+                    Toast.makeText(MainActivity.this, "刷新失败：" + error, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                JSONArray items = pageObj.optJSONArray("items");
+                if (items == null) items = new JSONArray();
+                playlistAdapter.replaceAll(items);
+                if (selectionMode && selectionOwner == SEL_PLAYLIST) {
+                    selectedIds.retainAll(new HashSet<>(playlistAdapter.shownIds()));
+                    if (selectedIds.isEmpty()) exitSelection();
+                    else updateSelectionBar();
+                }
+                playlistCursor = pageObj.optString("nextCursor", "");
+                playlistHasMore = pageObj.optBoolean("hasMore", false) && !playlistCursor.isEmpty();
+                JSONObject ch = pageObj.optJSONObject("channel");
+                if (ch != null) {
+                    if (playlistHeader != null) {
+                        updatePlaylistHeader(playlistHeader,
+                                (ImageView) pagePlaylist.findViewById(R.id.pl_avatar),
+                                (TextView) pagePlaylist.findViewById(R.id.pl_channel_title),
+                                (TextView) pagePlaylist.findViewById(R.id.pl_channel_meta), ch);
+                    }
+                    int t = ch.optInt("total", 0);
+                    if (t > 0) playlistTotalCount = t;
+                }
+                if (items.length() == 0 && playlistCursor.isEmpty()) playlistHasMore = false;
+                refreshPlaylistFooter();
+                if (currentPage == PAGE_PLAYLIST) {
+                    hapticTick();
+                    Toast.makeText(MainActivity.this, "已刷新", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "vsp-playlist-refresh").start();
+    }
+
     private void loadPlaylistMoreFromPage() {
-        if (playlistLoading || !playlistHasMore || playlistPageUrl.isEmpty() || playlistAdapter == null) return;
+        if (playlistRefreshing || playlistLoading || !playlistHasMore || playlistPageUrl.isEmpty() || playlistAdapter == null) return;
         playlistLoading = true;
         refreshPlaylistFooter();
         final int offset = playlistAdapter.allCount();
