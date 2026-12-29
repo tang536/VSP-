@@ -11159,7 +11159,7 @@ public class MainActivity extends Activity {
                 next.put(keep.get(i));
             }
             saveBrowserBookmarks(next);
-            showSnackbar("已添加书签", null, null, false);
+            showSnackbar("已添加书签", "撤销", () -> saveBrowserBookmarks(old), false);
         } catch (Throwable t) {
             showSnackbar("添加书签失败", null, null, true);
         }
@@ -25938,6 +25938,49 @@ public class MainActivity extends Activity {
         new ItemTouchHelper(cb).attachToRecyclerView(rv);
     }
 
+    private void attachRecentSwipeDelete(RecyclerView rv) {
+        if (rv == null) return;
+        ItemTouchHelper.SimpleCallback cb = new ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
+            @Override
+            public boolean onMove(RecyclerView r, RecyclerView.ViewHolder vh, RecyclerView.ViewHolder target) {
+                return false;
+            }
+
+            @Override
+            public boolean isItemViewSwipeEnabled() {
+                return !(selectionMode && selectionOwner == SEL_RECENT);
+            }
+
+            @Override
+            public void onSwiped(RecyclerView.ViewHolder vh, int direction) {
+                int pos = vh.getBindingAdapterPosition();
+                if (pos == RecyclerView.NO_POSITION || pos >= recentPlayedData.size()) return;
+                if (selectionMode && selectionOwner == SEL_RECENT) {
+                    recentPlayedAdapter.notifyItemChanged(pos);
+                    return;
+                }
+                String key = recentPlayedData.get(pos).optString("key", "");
+                if (key.isEmpty()) return;
+                final String snapshot = playbackPrefs == null ? null
+                        : playbackPrefs.getString("recent", null);
+                hapticTick();
+                removeRecentPlayed(key);
+                hapticLong();
+                if (snapshot != null && !snapshot.isEmpty()) {
+                    showSnackbar("已删除 1 条播放记录", "撤销", () -> {
+                        if (playbackPrefs != null) {
+                            playbackPrefs.edit().putString("recent", snapshot).apply();
+                        }
+                        recentLoaded = false;
+                        renderRecentPlayedPage();
+                        renderRecentPlayedRow();
+                    }, false);
+                }
+            }
+        };
+        new ItemTouchHelper(cb).attachToRecyclerView(rv);
+    }
+
     private void bindSearchIme(EditText input) {
         if (input == null) return;
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
@@ -32276,6 +32319,7 @@ public class MainActivity extends Activity {
         recentPlayedAdapter = new RecentPlayedAdapter();
         recentPlayedList.setAdapter(recentPlayedAdapter);
         attachHideKeyboardOnScroll(recentPlayedList);
+        attachRecentSwipeDelete(recentPlayedList);
         attachPullRefresh(recentPlayedList, () -> {
             if (currentPage == PAGE_RECENT) {
                 hapticTick();
@@ -32805,9 +32849,20 @@ public class MainActivity extends Activity {
                 .setTitle("清空传输记录")
                 .setMessage("只会清除记录，不会删除已传输的文件。")
                 .setPositiveButton("清空", (d, w) -> {
-                    if (lanHistoryPrefs() != null) lanHistoryPrefs().edit().remove("items").apply();
+                    final SharedPreferences lp = lanHistoryPrefs();
+                    final String snapshot = lp == null ? null : lp.getString("items", null);
+                    if (lp != null) lp.edit().remove("items").apply();
                     lanHistoryLoaded = false;
                     renderLanHistoryPage();
+                    refreshLanHomePanel();
+                    if (snapshot != null && !snapshot.isEmpty()) {
+                        showSnackbar("已清空传输记录", "撤销", () -> {
+                            if (lp != null) lp.edit().putString("items", snapshot).apply();
+                            lanHistoryLoaded = false;
+                            renderLanHistoryPage();
+                            refreshLanHomePanel();
+                        }, false);
+                    }
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -32823,6 +32878,8 @@ public class MainActivity extends Activity {
                 .setTitle("删除传输记录")
                 .setMessage("删除所选 " + ids.size() + " 条记录？不会删除已传输的文件。")
                 .setPositiveButton("删除", (d, w) -> {
+                    final SharedPreferences lp = lanHistoryPrefs();
+                    final String snapshot = lp == null ? null : lp.getString("items", null);
                     try {
                         JSONArray old = loadLanHistory();
                         JSONArray next = new JSONArray();
@@ -32831,11 +32888,20 @@ public class MainActivity extends Activity {
                             if (o == null || ids.contains(o.optString("id", ""))) continue;
                             next.put(o);
                         }
-                        lanHistoryPrefs().edit().putString("items", next.toString()).apply();
+                        if (lp != null) lp.edit().putString("items", next.toString()).apply();
                     } catch (Throwable ignored) { }
                     exitSelection();
                     lanHistoryLoaded = false;
                     renderLanHistoryPage();
+                    refreshLanHomePanel();
+                    if (snapshot != null && !snapshot.isEmpty()) {
+                        showSnackbar("已删除 " + ids.size() + " 条传输记录", "撤销", () -> {
+                            if (lp != null) lp.edit().putString("items", snapshot).apply();
+                            lanHistoryLoaded = false;
+                            renderLanHistoryPage();
+                            refreshLanHomePanel();
+                        }, false);
+                    }
                 })
                 .setNegativeButton("取消", null)
                 .show();
