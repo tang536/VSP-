@@ -53,7 +53,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="API Key（留空保留原 Key）"
+            android:text="API Key"
             android:textColor="#8b8b85"
             android:tag="dim"
             android:textSize="12sp" />
@@ -166,7 +166,7 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:paddingEnd="8dp"
-            android:text="批量处理本地视频（生成字幕 / 总结摘要）…"
+            android:text="批量处理本地视频…"
             android:textColor="#7a5600"
             android:tag="accent"
             android:textSize="12sp"
@@ -189,19 +189,10 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="强制重新生成（忽略 AI 缓存）"
+                    android:text="强制重新生成"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="13sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="翻译与摘要将跳过缓存并重新请求 AI"
-                    android:textColor="#8b8b85"
-                    android:tag="dim"
-                    android:textSize="11sp" />
             </LinearLayout>
 
             <Switch

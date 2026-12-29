@@ -243,7 +243,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="下载链接（点按复制）"
+                        android:text="下载链接"
                         android:textColor="#8b8b85"
                         android:tag="dim"
                         android:textSize="12sp" />

@@ -118,7 +118,7 @@
                 android:id="@+id/pl_search"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:hint="搜索合集条目"
+                android:hint="搜索"
                 android:inputType="text"
                 android:singleLine="true"
                 android:importantForAutofill="no"

@@ -80,17 +80,16 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="只显示包含以下关键词的资源（逗号分隔，留空为全部）"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="12sp" />
+            android:text="包含关键词"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp" />
 
         <EditText
             android:id="@+id/browser_sniff_include"
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:layout_marginTop="4dp"
-            android:hint="例如：movie, 纪录片"
             android:textColorHint="#8b8b85"
             android:textColor="#1c1c1a"
             android:background="#f1f1ee"
@@ -106,17 +105,16 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="排除包含以下关键词的资源（逗号分隔）"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="12sp" />
+            android:text="排除关键词"
+            android:textColor="#e8eaed"
+            android:tag="text"
+            android:textSize="13sp" />
 
         <EditText
             android:id="@+id/browser_sniff_exclude"
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:layout_marginTop="4dp"
-            android:hint="例如：preview, trailer"
             android:textColorHint="#8b8b85"
             android:textColor="#1c1c1a"
             android:background="#f1f1ee"

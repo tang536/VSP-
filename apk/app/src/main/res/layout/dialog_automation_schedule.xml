@@ -39,7 +39,7 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="https://…（视频 / 合集 / 播放列表）"
+            android:hint="https://…"
             android:inputType="textUri"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -65,7 +65,6 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="可选"
             android:inputType="text"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -189,7 +188,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="cron 表达式（分 时 日 月 周）"
+                android:text="cron 表达式"
                 android:textColor="#e8eaed"
                 android:tag="text"
                 android:textSize="14sp"
@@ -213,16 +212,6 @@
                 android:layout_marginTop="8dp" />
 
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="cron：分 时 日 月 周，例如 0 20 * * *"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginTop="4dp" />
-
-            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="时区"
@@ -238,7 +227,6 @@
                 android:text="Asia/Shanghai"
                 android:textColor="#e8eaed"
                 android:textSize="13sp"
-                android:hint="Asia/Shanghai"
                 android:inputType="textNoSuggestions"
                 android:singleLine="true"
                 android:imeOptions="actionDone"
@@ -250,35 +238,16 @@
                 android:layout_marginTop="8dp" />
 
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="例如 Asia/Shanghai 或 UTC+8"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="11sp"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginTop="4dp" />
-
-            <TextView
                 android:id="@+id/auto_sched_cron_preview"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="输入 cron 后自动预览下次执行时间"
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp"
                 android:lineSpacingExtra="2dp"
-                android:layout_marginTop="10dp" />
+                android:layout_marginTop="10dp"
+                android:visibility="gone" />
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="下载文件统一保存到应用默认下载目录。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:layout_marginTop="12dp" />
 
         <TextView
             android:id="@+id/auto_sched_error"

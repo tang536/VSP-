@@ -51,16 +51,6 @@
                         android:textSize="17sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="同一 Wi-Fi 下，手机与电脑、平板之间秒传文件，也能远程查看和操作屏幕"
-                        android:textColor="#75756f"
-                        android:tag="dim"
-                        android:textSize="12sp"
-                        android:lineSpacingExtra="2dp" />
-
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -167,7 +157,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="还没有传输记录，连接后传输的文件会显示在这里"
+                    android:text="还没有传输记录"
                     android:textColor="#75756f"
                     android:tag="dim"
                     android:textSize="12sp" />

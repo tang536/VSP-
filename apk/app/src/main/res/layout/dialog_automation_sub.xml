@@ -39,7 +39,7 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="https://…（合集 / 主页 / 播放列表）"
+            android:hint="https://…"
             android:inputType="textUri"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -49,16 +49,6 @@
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:layout_marginTop="8dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="支持合集、主页、播放列表与单条视频。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -75,7 +65,6 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="可选，留空沿用上次标题"
             android:inputType="text"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -137,7 +126,6 @@
             android:text="360"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="360"
             android:inputType="number"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -149,19 +137,9 @@
             android:layout_marginTop="8dp" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="15–10080 分钟，默认 360。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="4dp" />
-
-        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="过滤与命名（可选）"
+            android:text="过滤与命名"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="14sp"
@@ -170,7 +148,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="包含关键词（逗号 / 分号 / 换行分隔）"
+            android:text="包含关键词"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="13sp"
@@ -182,7 +160,6 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="例如：教程，评测（命中任一）"
             android:inputType="text"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -196,7 +173,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="排除关键词（命中任一即跳过）"
+            android:text="排除关键词"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="13sp"
@@ -208,7 +185,6 @@
             android:layout_height="44dp"
             android:textColor="#e8eaed"
             android:textSize="13sp"
-            android:hint="例如：广告，直播回放"
             android:inputType="text"
             android:singleLine="true"
             android:imeOptions="actionNext"
@@ -234,7 +210,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="最短时长（秒，0 不限）"
+                    android:text="最短时长（秒）"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="13sp" />
@@ -267,7 +243,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="最长时长（秒，0 不限）"
+                    android:text="最长时长（秒）"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="13sp" />
@@ -306,7 +282,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="每次最多条目（1–200）"
+                    android:text="每次最多条目"
                     android:textColor="#e8eaed"
                     android:tag="text"
                     android:textSize="13sp" />
@@ -351,7 +327,6 @@
                     android:layout_height="44dp"
                     android:textColor="#e8eaed"
                     android:textSize="13sp"
-                    android:hint="留空沿用全局模板"
                     android:inputType="text"
                     android:singleLine="true"
                     android:imeOptions="actionDone"
@@ -388,7 +363,7 @@
             android:id="@+id/auto_sub_notify_only"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="仅通知新内容（不自动下载）"
+            android:text="仅通知新内容"
             android:textColor="#e8eaed"
             android:tag="text"
             android:textSize="13sp"
@@ -413,15 +388,6 @@
             android:tag="text"
             android:textSize="13sp"
             android:layout_marginTop="4dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="下载文件统一保存到应用默认下载目录。"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="11sp"
-            android:layout_marginTop="12dp" />
 
         <TextView
             android:id="@+id/auto_sub_error"

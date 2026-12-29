@@ -54,6 +54,7 @@
             android:scaleType="fitCenter"
             android:padding="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
             android:contentDescription="更多" />
     </FrameLayout>
 
@@ -74,7 +75,7 @@
                 android:id="@+id/local_search"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:hint="搜索标题 / 文件名"
+                android:hint="搜索"
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
@@ -199,16 +200,6 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:layout_marginTop="14dp" />
-            <TextView
-                android:id="@+id/local_empty_sub"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="扫描手机里的视频、音频和图片"
-                android:visibility="gone"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp"
-                android:layout_marginTop="6dp" />
             <Button
                 android:id="@+id/local_scan"
                 android:layout_width="wrap_content"

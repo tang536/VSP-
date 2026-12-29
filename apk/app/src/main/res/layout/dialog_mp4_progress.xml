@@ -79,16 +79,6 @@
                 android:textSize="12sp"
                 android:gravity="center"
                 android:text="正在准备…" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="26dp"
-                android:tag="dim"
-                android:textColor="#8b909a"
-                android:textSize="14sp"
-                android:gravity="center"
-                android:text="文件转换中，请勿离开此页面" />
         </LinearLayout>
 
         <LinearLayout

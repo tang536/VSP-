@@ -29,7 +29,7 @@
                 android:id="@+id/url_input"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:hint="粘贴链接或抖音分享文案"
+                android:hint="粘贴链接"
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
@@ -157,17 +157,6 @@
                 android:tag="text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/home_empty_sub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
-                android:gravity="center"
-                android:text="复制视频分享链接，粘贴到上方输入框即可"
-                android:textColor="#8b8b85"
-                android:tag="dim"
-                android:textSize="12sp" />
 
             <LinearLayout
                 android:id="@+id/home_platform_chips"

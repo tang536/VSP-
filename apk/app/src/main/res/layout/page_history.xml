@@ -83,7 +83,7 @@
                 android:id="@+id/history_search"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:hint="搜索标题 / UP主 / 来源 / 链接"
+                android:hint="搜索"
                 android:singleLine="true"
                 android:textSize="13sp"
                 android:paddingStart="14dp"

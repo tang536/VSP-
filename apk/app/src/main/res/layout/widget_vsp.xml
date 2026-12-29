@@ -33,13 +33,5 @@
             android:textSize="14sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:singleLine="true"
-            android:text="粘贴链接 · 一键解析下载"
-            android:textColor="#75736A"
-            android:textSize="11sp" />
-    </LinearLayout>
+        </LinearLayout>
 </LinearLayout>

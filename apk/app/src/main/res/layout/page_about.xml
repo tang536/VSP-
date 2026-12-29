@@ -94,15 +94,6 @@
                     android:textColor="#75756f"
                     android:tag="dim"
                     android:textSize="12sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="解析 · 下载 · 互传与远控"
-                    android:textColor="#8b8b85"
-                    android:tag="dim"
-                    android:textSize="11.5sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -330,7 +321,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
                 android:gravity="center"
-                android:text="© 2026 VSP解析\n解析与下载在本地完成，不上传用户链接与文件"
+                android:text="© 2026 VSP解析"
                 android:textColor="#8b8b85"
                 android:tag="dim"
                 android:textSize="11sp"

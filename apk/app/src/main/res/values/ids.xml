@@ -3,6 +3,7 @@
      
 
     <item name="thumb_url" type="id" />
+    <item name="theme_gen" type="id" />
     <item name="dup_thumb_path" type="id" />
     <item name="dup_row_path" type="id" />
     <item name="dup_row_keep" type="id" />
