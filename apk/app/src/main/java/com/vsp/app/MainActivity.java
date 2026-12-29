@@ -186,7 +186,8 @@ public class MainActivity extends Activity {
     private static final int PAGE_RECENT = 23;
     private static final int PAGE_LAN_HISTORY = 24;
     private static final int PAGE_ABOUT = 25;
-    private static final int PAGE_COUNT = 26;
+    private static final int PAGE_BROWSER_RECORDS = 26;
+    private static final int PAGE_COUNT = 27;
 
     
     private static final int SEL_ACTIVE = 10;
@@ -569,6 +570,16 @@ public class MainActivity extends Activity {
     private TextView meStorageMeta, meStorageSub, meAboutMeta;
     private ProgressBar meStorageBar;
     private View pageAbout;
+    private View pageBrowserRecords;
+    private RecyclerView browserRecordsList;
+    private BrowserRecordsAdapter browserRecordsAdapter;
+    private EditText browserRecordsSearch;
+    private TextView browserRecordsTitle, browserRecordsClear, browserRecordsSearchClear,
+            browserRecordsEmpty, browserRecordsEmptyAction;
+    private View browserRecordsEmptyBox;
+    private int browserRecordsMode = 0;
+    private String browserRecordsQuery = "";
+    private final List<JSONObject> browserRecordsData = new ArrayList<>();
     private TextView aboutVersion, aboutUpdateStatus;
     private TextView downloadSettingsSummary;
     private TextView networkSettingsSummary, aiSettingsSummary;
@@ -825,6 +836,8 @@ public class MainActivity extends Activity {
     private List<MediaItem> localFiles = new ArrayList<>();
     private List<MediaItem> videoFiles = new ArrayList<>();
     private List<File> storageFiles = new ArrayList<>();
+    private int storageLoadSeq = 0;
+    private boolean storageLoadedOnce = false;
                                            
     private int filesReturnPage = PAGE_ME;
     private boolean privacyImportFlow = false;
@@ -11166,51 +11179,22 @@ public class MainActivity extends Activity {
     }
 
     private void showBrowserBookmarks() {
-        JSONArray arr = loadBrowserBookmarks();
-        List<String> items = new ArrayList<>();
-        List<String> urls = new ArrayList<>();
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null) continue;
-            String u = o.optString("url", "").trim();
-            if (u.isEmpty()) continue;
-            String title = o.optString("title", "").trim();
-            if (title.isEmpty()) title = u;
-            if (title.length() > 34) title = title.substring(0, 34) + "…";
-            String host = u;
-            try {
-                host = new java.net.URL(u).getHost();
-            } catch (Throwable ignored) { }
-            items.add(title + "\n" + host);
-            urls.add(u);
-        }
-        if (items.isEmpty()) {
-            showSnackbar("还没有书签", null, null, false);
-            return;
-        }
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("书签")
-                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which < 0 || which >= urls.size()) return;
-                    if (browserView != null) browserView.loadUrl(urls.get(which));
-                })
-                .setNegativeButton("关闭", null)
-                .setNeutralButton("清空书签", (d, w) -> confirmClearBrowserBookmarks())
-                .create();
-        dialog.show();
-        styleDialogPanel(dialog);
+        showBrowserRecordsPage(0);
     }
 
     private void confirmClearBrowserBookmarks() {
         AlertDialog confirm = dialogBuilder()
                 .setTitle("清空书签")
-                .setMessage("将删除全部书签，确定吗？")
+                .setMessage("将删除全部书签，不影响浏览历史与已下载文件。")
                 .setPositiveButton("清空", (d, w) -> {
                     final JSONArray snapshot = loadBrowserBookmarks();
                     saveBrowserBookmarks(new JSONArray());
+                    refreshBrowserRecordsIfActive();
                     if (snapshot.length() > 0) {
-                        showSnackbar("已清空书签", "撤销",
-                                () -> saveBrowserBookmarks(snapshot), false);
+                        showSnackbar("已清空书签", "撤销", () -> {
+                            saveBrowserBookmarks(snapshot);
+                            refreshBrowserRecordsIfActive();
+                        }, false);
                     } else {
                         showSnackbar("已清空书签", null, null, false);
                     }
@@ -11222,39 +11206,7 @@ public class MainActivity extends Activity {
     }
 
     private void showBrowserHistoryGlobal() {
-        JSONArray arr = loadBrowserHistory();
-        List<String> items = new ArrayList<>();
-        List<String> urls = new ArrayList<>();
-        for (int i = 0; i < arr.length() && items.size() < 80; i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null) continue;
-            String u = o.optString("url", "").trim();
-            if (u.isEmpty()) continue;
-            String title = o.optString("title", "").trim();
-            if (title.isEmpty()) title = u;
-            if (title.length() > 34) title = title.substring(0, 34) + "…";
-            String host = u;
-            try {
-                host = new java.net.URL(u).getHost();
-            } catch (Throwable ignored) { }
-            items.add(title + "\n" + host);
-            urls.add(u);
-        }
-        if (items.isEmpty()) {
-            showSnackbar("还没有浏览历史", null, null, false);
-            return;
-        }
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("浏览历史")
-                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which < 0 || which >= urls.size()) return;
-                    if (browserView != null) browserView.loadUrl(urls.get(which));
-                })
-                .setNegativeButton("关闭", null)
-                .setNeutralButton("清空历史", (d, w) -> confirmClearBrowserHistory())
-                .create();
-        dialog.show();
-        styleDialogPanel(dialog);
+        showBrowserRecordsPage(1);
     }
 
     private void confirmClearBrowserHistory() {
@@ -11264,9 +11216,12 @@ public class MainActivity extends Activity {
                 .setPositiveButton("清空", (d, w) -> {
                     final JSONArray snapshot = loadBrowserHistory();
                     saveBrowserHistory(new JSONArray());
+                    refreshBrowserRecordsIfActive();
                     if (snapshot.length() > 0) {
-                        showSnackbar("已清空浏览历史", "撤销",
-                                () -> saveBrowserHistory(snapshot), false);
+                        showSnackbar("已清空浏览历史", "撤销", () -> {
+                            saveBrowserHistory(snapshot);
+                            refreshBrowserRecordsIfActive();
+                        }, false);
                     } else {
                         showSnackbar("已清空浏览历史", null, null, false);
                     }
@@ -11275,6 +11230,178 @@ public class MainActivity extends Activity {
                 .create();
         confirm.show();
         styleDialogPanel(confirm);
+    }
+
+    private void showBrowserRecordsPage(int mode) {
+        browserRecordsMode = mode;
+        browserRecordsQuery = "";
+        ensurePageReady(PAGE_BROWSER_RECORDS);
+        bindBrowserRecordsPageMode();
+        switchPage(PAGE_BROWSER_RECORDS);
+    }
+
+    private void refreshBrowserRecordsIfActive() {
+        if (currentPage == PAGE_BROWSER_RECORDS && browserRecordsAdapter != null) {
+            renderBrowserRecords();
+        }
+    }
+
+    private void bindBrowserRecordsPage() {
+        if (pageBrowserRecords == null) return;
+        browserRecordsTitle = pageBrowserRecords.findViewById(R.id.brc_title);
+        browserRecordsClear = pageBrowserRecords.findViewById(R.id.brc_clear);
+        browserRecordsSearch = pageBrowserRecords.findViewById(R.id.brc_search_input);
+        browserRecordsSearchClear = pageBrowserRecords.findViewById(R.id.brc_search_clear);
+        browserRecordsList = pageBrowserRecords.findViewById(R.id.brc_list);
+        browserRecordsEmptyBox = pageBrowserRecords.findViewById(R.id.brc_empty_box);
+        browserRecordsEmpty = pageBrowserRecords.findViewById(R.id.brc_empty);
+        browserRecordsEmptyAction = pageBrowserRecords.findViewById(R.id.brc_empty_action);
+        pageBrowserRecords.findViewById(R.id.brc_back).setOnClickListener(v -> goBackTo(PAGE_BROWSER));
+        browserRecordsClear.setOnClickListener(v -> {
+            hapticTick();
+            if (browserRecordsMode == 0) confirmClearBrowserBookmarks();
+            else confirmClearBrowserHistory();
+        });
+        browserRecordsEmptyAction.setOnClickListener(v -> {
+            if (!browserRecordsQuery.isEmpty()) {
+                browserRecordsQuery = "";
+                if (browserRecordsSearch != null) browserRecordsSearch.setText("");
+            } else {
+                switchPage(PAGE_BROWSER);
+            }
+        });
+        if (browserRecordsSearchClear != null) {
+            browserRecordsSearchClear.setOnClickListener(v -> {
+                if (browserRecordsSearch != null) browserRecordsSearch.setText("");
+            });
+        }
+        browserRecordsList.setLayoutManager(new LinearLayoutManager(this));
+        browserRecordsList.setHasFixedSize(false);
+        browserRecordsList.setItemAnimator(null);
+        attachThumbPause(browserRecordsList);
+        attachHideKeyboardOnScroll(browserRecordsList);
+        attachScrollTopForPage(PAGE_BROWSER_RECORDS, browserRecordsList);
+        browserRecordsAdapter = new BrowserRecordsAdapter();
+        browserRecordsList.setAdapter(browserRecordsAdapter);
+        bindSearchIme(browserRecordsSearch);
+        bindSearchHistoryChips(browserRecordsSearch,
+                pageBrowserRecords.findViewById(R.id.brc_search_chips_host),
+                pageBrowserRecords.findViewById(R.id.brc_search_chips), null);
+        browserRecordsSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                browserRecordsQuery = s.toString().trim().toLowerCase(Locale.ROOT);
+                if (browserRecordsSearchClear != null) {
+                    browserRecordsSearchClear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                }
+                refreshSearchChips(browserRecordsSearch);
+                renderBrowserRecords();
+            }
+        });
+    }
+
+    private void bindBrowserRecordsPageMode() {
+        if (pageBrowserRecords == null) return;
+        if (browserRecordsTitle != null) {
+            browserRecordsTitle.setText(browserRecordsMode == 0 ? "书签" : "浏览历史");
+        }
+        if (browserRecordsSearch != null) {
+            browserRecordsSearch.setHint(browserRecordsMode == 0 ? "搜索书签标题或网址" : "搜索历史标题或网址");
+            if (browserRecordsSearch.getText().length() > 0) browserRecordsSearch.setText("");
+        }
+        if (browserRecordsSearchClear != null) browserRecordsSearchClear.setVisibility(View.GONE);
+        renderBrowserRecords();
+    }
+
+    private void renderBrowserRecords() {
+        if (browserRecordsList == null || browserRecordsAdapter == null) return;
+        JSONArray arr = browserRecordsMode == 0 ? loadBrowserBookmarks() : loadBrowserHistory();
+        List<JSONObject> all = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String u = o.optString("url", "").trim();
+            if (u.isEmpty()) continue;
+            if (!browserRecordsQuery.isEmpty()) {
+                String t = o.optString("title", "").toLowerCase(Locale.ROOT);
+                if (!u.toLowerCase(Locale.ROOT).contains(browserRecordsQuery) && !t.contains(browserRecordsQuery)) {
+                    continue;
+                }
+            }
+            all.add(o);
+        }
+        browserRecordsData.clear();
+        browserRecordsData.addAll(all);
+        browserRecordsAdapter.notifyDataSetChanged();
+        scrollListToTop(browserRecordsList);
+        boolean empty = browserRecordsData.isEmpty();
+        if (browserRecordsEmptyBox != null) browserRecordsEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (empty) {
+            if (!browserRecordsQuery.isEmpty()) {
+                browserRecordsEmpty.setText("没有匹配的记录");
+                browserRecordsEmptyAction.setText("清除搜索");
+            } else if (browserRecordsMode == 0) {
+                browserRecordsEmpty.setText("还没有书签");
+                browserRecordsEmptyAction.setText("去浏览");
+            } else {
+                browserRecordsEmpty.setText("还没有浏览历史");
+                browserRecordsEmptyAction.setText("去浏览");
+            }
+        }
+        boolean hasAny = arr.length() > 0;
+        if (browserRecordsClear != null) {
+            browserRecordsClear.setVisibility(hasAny ? View.VISIBLE : View.INVISIBLE);
+            browserRecordsClear.setEnabled(hasAny);
+        }
+    }
+
+    private void deleteBrowserRecord(JSONObject target) {
+        if (target == null) return;
+        final String url = target.optString("url", "").trim();
+        if (url.isEmpty()) return;
+        final boolean bookmarks = browserRecordsMode == 0;
+        final JSONArray old = bookmarks ? loadBrowserBookmarks() : loadBrowserHistory();
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject o = old.optJSONObject(i);
+            if (o == null) continue;
+            if (url.equalsIgnoreCase(o.optString("url", "").trim())) continue;
+            next.put(o);
+        }
+        if (bookmarks) saveBrowserBookmarks(next);
+        else saveBrowserHistory(next);
+        renderBrowserRecords();
+        showSnackbar(bookmarks ? "已删除书签" : "已删除 1 条浏览记录", "撤销", () -> {
+            if (bookmarks) saveBrowserBookmarks(old);
+            else saveBrowserHistory(old);
+            refreshBrowserRecordsIfActive();
+        }, false);
+    }
+
+    private void onBrowserRecordAction(JSONObject o) {
+        if (o == null) return;
+        final String url = o.optString("url", "").trim();
+        if (url.isEmpty()) return;
+        String title = o.optString("title", "").trim();
+        if (title.isEmpty()) title = url;
+        final CharSequence[] actions = {"打开", "复制链接", "删除"};
+        AlertDialog d = dialogBuilder()
+                .setTitle(title)
+                .setItems(actions, (dlg, which) -> {
+                    if (which == 0) {
+                        switchPage(PAGE_BROWSER);
+                        if (browserView != null) browserView.loadUrl(url);
+                    } else if (which == 1) {
+                        copyTextToClipboard(url, "已复制链接");
+                    } else if (which == 2) {
+                        deleteBrowserRecord(o);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        styleDialogPanel(d);
     }
 
     private void showBrowserHistory() {
@@ -11642,9 +11769,9 @@ public class MainActivity extends Activity {
         boolean bookmarked = isCurrentPageBookmarked();
         TextView bookmarkToggle = lanternMenuRow(bookmarked ? "移除当前页书签" : "添加当前页书签",
                 bookmarked ? P.accent : P.text);
-        TextView bookmarks = lanternMenuRow("书签…", P.text);
+        TextView bookmarks = lanternMenuRow("书签", P.text);
         TextView findInPage = lanternMenuRow("页内查找", P.text);
-        TextView history = lanternMenuRow("浏览历史…", P.text);
+        TextView history = lanternMenuRow("浏览历史", P.text);
         TextView tabHistory = lanternMenuRow("本标签页历史…", P.text);
         TextView windows = lanternMenuRow("窗口列表（" + browserWindows.size() + "）", P.text);
         TextView desktopUa = lanternMenuRow(isBrowserDesktopUa()
@@ -19181,6 +19308,11 @@ public class MainActivity extends Activity {
             pageContent.addView(pageAbout);
             bindAbout();
             applyThemeToTree(pageAbout);
+        } else if (page == PAGE_BROWSER_RECORDS && pageBrowserRecords == null) {
+            pageBrowserRecords = getLayoutInflater().inflate(R.layout.page_browser_records, pageContent, false);
+            pageContent.addView(pageBrowserRecords);
+            bindBrowserRecordsPage();
+            applyThemeToTree(pageBrowserRecords);
         } else if (page == PAGE_PRIVACY && pagePrivacy == null) {
             pagePrivacy = getLayoutInflater().inflate(R.layout.page_privacy, pageContent, false);
             pageContent.addView(pagePrivacy);
@@ -19255,6 +19387,7 @@ public class MainActivity extends Activity {
             case PAGE_RECENT: return pageRecent;
             case PAGE_LAN_HISTORY: return pageLanHistory;
             case PAGE_ABOUT: return pageAbout;
+            case PAGE_BROWSER_RECORDS: return pageBrowserRecords;
             default: return null;
         }
     }
@@ -19393,7 +19526,7 @@ public class MainActivity extends Activity {
         if (currentPage == PAGE_FILES && page != PAGE_FILES) privacyImportFlow = false;
         if (currentPage == PAGE_PRIVACY && page != PAGE_PRIVACY) privacyUnlocked = false;
         
-        if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER) {
+        if (currentPage == PAGE_BROWSER && page != PAGE_BROWSER && page != PAGE_BROWSER_RECORDS) {
             if (browserFindBar != null && browserFindBar.getVisibility() == View.VISIBLE) {
                 closeBrowserFindBar();
             }
@@ -19459,6 +19592,7 @@ public class MainActivity extends Activity {
         if (pageRecent != null) pageRecent.setVisibility(page == PAGE_RECENT ? View.VISIBLE : View.GONE);
         if (pageLanHistory != null) pageLanHistory.setVisibility(page == PAGE_LAN_HISTORY ? View.VISIBLE : View.GONE);
         if (pageAbout != null) pageAbout.setVisibility(page == PAGE_ABOUT ? View.VISIBLE : View.GONE);
+        if (pageBrowserRecords != null) pageBrowserRecords.setVisibility(page == PAGE_BROWSER_RECORDS ? View.VISIBLE : View.GONE);
         
         if (page == PAGE_LAN) {
             refreshLanHomePanel();
@@ -19488,6 +19622,7 @@ public class MainActivity extends Activity {
         refreshTabColors();
         
         if (page == PAGE_ABOUT) refreshAboutUpdateStatus();
+        if (page == PAGE_BROWSER_RECORDS) renderBrowserRecords();
         if (page == PAGE_STORAGE) refreshStorage();
         if (page == PAGE_ME) {
             refreshMeMeta();
@@ -19657,6 +19792,15 @@ public class MainActivity extends Activity {
             return;
         }
         
+        if (currentPage == PAGE_BROWSER_RECORDS) {
+            if (browserRecordsSearch != null && browserRecordsSearch.getText().length() > 0) {
+                browserRecordsSearch.setText("");
+                dismissKeyboard();
+                return;
+            }
+            goBackTo(PAGE_BROWSER);
+            return;
+        }
         if (currentPage == PAGE_BROWSER && browserFindBar != null
                 && browserFindBar.getVisibility() == View.VISIBLE) {
             closeBrowserFindBar();
@@ -32913,6 +33057,65 @@ public class MainActivity extends Activity {
         return "失败";
     }
 
+    private class BrowserRecordsAdapter extends RecyclerView.Adapter<BrowserRecordsAdapter.VH> {
+        class VH extends RecyclerView.ViewHolder {
+            final CheckBox check;
+            final ImageView icon;
+            final TextView title;
+            final TextView meta;
+
+            VH(View itemView) {
+                super(itemView);
+                check = itemView.findViewById(R.id.record_check);
+                icon = itemView.findViewById(R.id.record_icon);
+                title = itemView.findViewById(R.id.record_title);
+                meta = itemView.findViewById(R.id.record_meta);
+            }
+        }
+
+        @Override
+        public VH onCreateViewHolder(ViewGroup parent, int viewType) {
+            return new VH(LayoutInflater.from(MainActivity.this)
+                    .inflate(R.layout.item_history_record, parent, false));
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int position) {
+            final JSONObject o = browserRecordsData.get(position);
+            roundBg(h.itemView, P.card, 16, false);
+            h.check.setVisibility(View.GONE);
+            h.icon.setImageResource(browserRecordsMode == 0 ? R.drawable.ic_link : R.drawable.ic_history);
+            h.icon.setColorFilter(P.accent);
+            h.icon.setPadding(dp(3), dp(3), dp(3), dp(3));
+            String url = o.optString("url", "").trim();
+            String title = o.optString("title", "").trim();
+            if (title.isEmpty()) title = url;
+            h.title.setText(highlightKeyword(title, browserRecordsQuery, P.accentInk));
+            h.title.setTextColor(P.text);
+            String host = url;
+            try {
+                String parsed = new java.net.URL(url).getHost();
+                if (parsed != null && !parsed.isEmpty()) host = parsed;
+            } catch (Throwable ignored) { }
+            long at = o.optLong("time", 0L);
+            h.meta.setText(at > 0 ? host + " · " + browserRecordTime(at) : host);
+            h.meta.setTextColor(P.dim);
+            h.itemView.setOnClickListener(v -> {
+                switchPage(PAGE_BROWSER);
+                if (browserView != null) browserView.loadUrl(url);
+            });
+            h.itemView.setOnLongClickListener(v -> {
+                onBrowserRecordAction(o);
+                return true;
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return browserRecordsData.size();
+        }
+    }
+
     private class LanHistoryAdapter extends RecyclerView.Adapter<LanHistoryAdapter.VH> {
         static final Object PAYLOAD_SELECTION = new Object();
 
@@ -34020,6 +34223,15 @@ public class MainActivity extends Activity {
                 Log.w("VSP", "恢复扫描结果失败", t);
             }
         }, "vsp-scan-cache").start();
+    }
+
+    private String browserRecordTime(long ts) {
+        long d = System.currentTimeMillis() - ts;
+        if (d < 60_000L) return "刚刚";
+        if (d < 3_600_000L) return (d / 60_000L) + " 分钟前";
+        if (d < 86_400_000L) return (d / 3_600_000L) + " 小时前";
+        if (d < 7 * 86_400_000L) return (d / 86_400_000L) + " 天前";
+        return shortTimeFmt.format(new java.util.Date(ts));
     }
 
     private String relativeTime(long ts) {
@@ -35584,6 +35796,13 @@ public class MainActivity extends Activity {
 
     private void refreshStorage() {
         if (pageStorage == null || stSize == null) return;
+        final int seq = ++storageLoadSeq;
+        if (!storageLoadedOnce) {
+            stSize.setText("计算中…");
+            if (stCache != null) stCache.setText("计算中…");
+            if (stTrash != null) stTrash.setText("计算中…");
+            if (stAiCache != null) stAiCache.setText("计算中…");
+        }
         new Thread(() -> {
             final List<File> files = listDownloadFiles();
             long total = 0;
@@ -35614,6 +35833,8 @@ public class MainActivity extends Activity {
             final long aiCacheCount = aiCount;
             final long aiCacheSize = aiBytes;
             ui.post(() -> {
+                if (seq != storageLoadSeq) return;
+                storageLoadedOnce = true;
                 storageFiles = files;
                 if (stSize != null) stSize.setText(humanSize(used));
                 if (stCache != null) {
@@ -35643,6 +35864,7 @@ public class MainActivity extends Activity {
         if (showLoading && filesTotal != null) filesTotal.setText("加载中…");
         if (filesLoading != null) filesLoading.setVisibility(showLoading ? View.VISIBLE : View.GONE);
         if (showLoading && filesEmpty != null) filesEmpty.setVisibility(View.GONE);
+        if (showLoading && filesEmptyBox != null) filesEmptyBox.setVisibility(View.GONE);
         new Thread(() -> {
             List<File> files;
             try {
