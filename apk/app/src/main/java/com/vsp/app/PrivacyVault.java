@@ -2,6 +2,7 @@ package com.vsp.app;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -32,6 +33,7 @@ import javax.crypto.spec.GCMParameterSpec;
  
 final class PrivacyVault {
     private static final byte[] MAGIC = "VSPV1".getBytes(StandardCharsets.US_ASCII);
+    private static final String TAG = "VSP";
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String ALIAS = "vsp_privacy_vault_key";
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
@@ -79,6 +81,7 @@ final class PrivacyVault {
             encryptFileWithKey(src, tmp, key);
             return commitTemp(tmp, dst);
         } catch (Throwable t) {
+            Log.w(TAG, "隐私文件加密失败: " + src.getName(), t);
             tmp.delete();
             return false;
         }
@@ -97,6 +100,7 @@ final class PrivacyVault {
             decryptFileWithKey(src, tmp, key);
             return commitTemp(tmp, dst);
         } catch (Throwable t) {
+            Log.w(TAG, "隐私文件解密失败: " + src.getName(), t);
             tmp.delete();
             return false;
         }
@@ -192,10 +196,13 @@ final class PrivacyVault {
     private static void writeRecord(DataOutputStream dos, SecretKey key, byte[] fileId,
                                     int index, byte[] buf, int len, boolean last)
             throws Exception {
-        byte[] iv = new byte[IV_LENGTH];
-        RANDOM.nextBytes(iv);
         Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
+        // AndroidKeyStore 默认要求随机 IV：调用方不能自带 IV，必须由 Keystore 生成后读取。
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] iv = cipher.getIV();
+        if (iv == null || iv.length != IV_LENGTH) {
+            throw new IOException("加密 IV 无效");
+        }
         cipher.updateAAD(buildAad(fileId, index, last));
         byte[] ct = cipher.doFinal(buf, 0, len);
         dos.writeInt(len);
@@ -296,6 +303,7 @@ final class PrivacyVault {
                     tmp.delete();
                 }
             } catch (Throwable t) {
+                Log.w(TAG, "隐私文件加密迁移失败: " + f.getName(), t);
                 tmp.delete();
             }
         }

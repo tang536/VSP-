@@ -107,7 +107,7 @@
             <Button
                 android:id="@+id/lan_btn_control"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_gravity="top|start"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
@@ -205,7 +205,7 @@
                         <TextView
                             android:id="@+id/lan_quality_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="44dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="画质：720p"
                             android:gravity="center"
@@ -221,7 +221,7 @@
                         <TextView
                             android:id="@+id/lan_fps_trigger"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="44dp"
                             android:layout_marginStart="5dp"
                             android:background="@drawable/lan_chip"
                             android:contentDescription="帧率：60帧"
@@ -239,8 +239,8 @@
                      
                     <ImageButton
                         android:id="@+id/lan_controls_more"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:layout_gravity="top|start"
                         android:layout_marginStart="10dp"
                         android:layout_marginTop="10dp"
@@ -252,8 +252,8 @@
 
                     <ImageButton
                         android:id="@+id/lan_fullscreen"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:layout_gravity="bottom|end"
                         android:layout_margin="6dp"
                         android:background="@drawable/lan_orb"
@@ -299,7 +299,7 @@
             <EditText
                 android:id="@+id/lan_text_input"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#f2f2ed"
                 android:hint="输入文字，发送到电脑焦点框"
@@ -313,7 +313,7 @@
 
             <TextView
                 android:id="@+id/lan_text_back"
-                android:layout_width="42dp"
+                android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
@@ -326,7 +326,7 @@
 
             <TextView
                 android:id="@+id/lan_text_enter"
-                android:layout_width="42dp"
+                android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
@@ -340,7 +340,7 @@
             <TextView
                 android:id="@+id/lan_text_send"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f5c518"
                 android:gravity="center"
@@ -392,11 +392,15 @@
                     <TextView
                         android:id="@+id/lan_dir_up"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="44dp"
+                        android:minWidth="44dp"
+                        android:gravity="center"
                         android:text="上级"
                         android:textColor="#7a5600"
+                        android:tag="accent"
                         android:textSize="12sp"
-                        android:padding="6dp" />
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -499,7 +503,7 @@
                 <TextView
                     android:id="@+id/lan_quality_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="画质：720p"
                     android:gravity="center"
@@ -515,7 +519,7 @@
                 <TextView
                     android:id="@+id/lan_fps_trigger_full"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="44dp"
                     android:layout_marginStart="5dp"
                     android:background="@drawable/lan_chip"
                     android:contentDescription="帧率：60帧"
@@ -533,8 +537,8 @@
              
             <ImageButton
                 android:id="@+id/lan_controls_more_full"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_gravity="top|start"
                 android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
@@ -581,7 +585,7 @@
             <EditText
                 android:id="@+id/lan_text_input_full"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#f2f2ed"
                 android:hint="输入文字，发送到电脑焦点框"
@@ -595,7 +599,7 @@
 
             <TextView
                 android:id="@+id/lan_text_back_full"
-                android:layout_width="42dp"
+                android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
@@ -608,7 +612,7 @@
 
             <TextView
                 android:id="@+id/lan_text_enter_full"
-                android:layout_width="42dp"
+                android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f2f2ed"
@@ -622,7 +626,7 @@
             <TextView
                 android:id="@+id/lan_text_send_full"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="4dp"
                 android:background="#f5c518"
                 android:gravity="center"

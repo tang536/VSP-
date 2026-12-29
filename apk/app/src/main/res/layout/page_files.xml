@@ -85,7 +85,7 @@
 
             <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="52dp"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:layout_marginTop="2dp"
@@ -98,7 +98,7 @@
         <TextView
             android:id="@+id/files_tab_downloads"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="已下载"
@@ -109,7 +109,7 @@
         <TextView
             android:id="@+id/files_tab_queue"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="下载队列"
@@ -148,7 +148,9 @@
             android:textColor="#1c1c1a"
             android:tag="input"
             android:textSize="13sp"
-            android:background="@null" />
+            android:background="@null"
+            android:imeOptions="actionSearch"
+        />
 
         <TextView
             android:id="@+id/files_search_clear"
@@ -196,7 +198,7 @@
         <TextView
             android:id="@+id/files_crumb"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:gravity="center_vertical"
             android:maxWidth="200dp"
             android:singleLine="true"
@@ -278,7 +280,7 @@
             <Button
                 android:id="@+id/files_empty_parse"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="14dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
@@ -292,7 +294,7 @@
             <Button
                 android:id="@+id/files_empty_folder"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="8dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"

@@ -166,7 +166,7 @@
         <TextView
             android:id="@+id/player_full_btn"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:drawableStart="@drawable/ic_fullscreen"
             android:drawablePadding="6dp"
@@ -354,7 +354,7 @@
                     <TextView
                         android:id="@+id/player_chapters"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
                         android:text="章节"
                         android:textColor="#FFFFFF"
@@ -371,7 +371,7 @@
                     <TextView
                         android:id="@+id/player_audio_track"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
                         android:text="音轨"
                         android:textColor="#FFFFFF"
@@ -417,8 +417,8 @@
                              
                             <ImageView
                                 android:id="@+id/player_volume_icon"
-                                android:layout_width="42dp"
-                                android:layout_height="42dp"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
                                 android:src="@drawable/ic_volume"
                                 android:tag="overlay_icon"
                                 android:scaleType="fitCenter"
@@ -428,8 +428,8 @@
 
                             <ImageView
                                 android:id="@+id/player_pip"
-                                android:layout_width="42dp"
-                                android:layout_height="42dp"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
                                 android:layout_marginStart="2dp"
                                 android:src="@drawable/ic_pip"
                                 android:tag="overlay_icon"
@@ -472,8 +472,8 @@
                              
                             <ImageView
                                 android:id="@+id/player_download"
-                                android:layout_width="40dp"
-                                android:layout_height="40dp"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
                                 android:layout_marginStart="6dp"
                                 android:src="@drawable/ic_download"
                                 android:tag="overlay_icon"
@@ -499,8 +499,8 @@
                              
                             <ImageView
                                 android:id="@+id/player_orient"
-                                android:layout_width="42dp"
-                                android:layout_height="42dp"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
                                 android:layout_marginStart="2dp"
                                 android:src="@drawable/ic_rotate"
                                 android:tag="overlay_icon"

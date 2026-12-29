@@ -89,7 +89,9 @@
             android:textColor="#1c1c1a"
             android:textSize="13sp"
             android:tag="input"
-            android:background="@null" />
+            android:background="@null"
+            android:imeOptions="actionSearch"
+        />
 
         <TextView
             android:id="@+id/trash_search_clear"
@@ -107,10 +109,27 @@
             android:focusable="true" />
     </LinearLayout>
 
+    <HorizontalScrollView
+        android:id="@+id/trash_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/trash_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
     <LinearLayout
         android:id="@+id/trash_type_row"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="44dp"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:layout_marginTop="2dp"
@@ -121,7 +140,7 @@
             android:id="@+id/trash_type_all"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
@@ -136,7 +155,7 @@
             android:id="@+id/trash_type_video"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="44dp"
             android:layout_marginStart="2dp"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -152,7 +171,7 @@
             android:id="@+id/trash_type_audio"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="44dp"
             android:layout_marginStart="2dp"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -168,7 +187,7 @@
             android:id="@+id/trash_type_image"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="44dp"
             android:layout_marginStart="2dp"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -184,7 +203,7 @@
             android:id="@+id/trash_type_other"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="44dp"
             android:layout_marginStart="2dp"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -199,7 +218,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="44dp"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:gravity="end|center_vertical"
@@ -328,11 +347,11 @@
             <Button
                 android:id="@+id/trash_empty_files"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="14dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
-                android:text="返回下载文件"
+                android:text="返回存储管理"
                 android:textColor="#ffffff"
                 android:tag="accent_bg"
                 android:textSize="13sp" 

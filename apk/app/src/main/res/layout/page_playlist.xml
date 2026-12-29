@@ -111,13 +111,13 @@
 
         <FrameLayout
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:layout_weight="1">
 
             <EditText
                 android:id="@+id/pl_search"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="44dp"
                 android:hint="搜索合集条目"
                 android:inputType="text"
                 android:singleLine="true"
@@ -126,12 +126,14 @@
                 android:textSize="13sp"
                 android:tag="input"
                 android:paddingStart="12dp"
-                android:paddingEnd="40dp" />
+                android:paddingEnd="46dp"
+                android:imeOptions="actionSearch"
+            />
 
             <ImageButton
                 android:id="@+id/pl_search_clear"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_gravity="end|center_vertical"
                 android:layout_marginEnd="2dp"
                 android:src="@drawable/ic_close"
@@ -146,7 +148,7 @@
         <TextView
             android:id="@+id/pl_sort"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:paddingStart="10dp"
             android:paddingEnd="4dp"
@@ -155,6 +157,23 @@
             android:tag="accent"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <HorizontalScrollView
+        android:id="@+id/pl_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/pl_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -195,7 +214,7 @@
                 android:id="@+id/pl_empty_action"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:paddingStart="16dp"
@@ -234,9 +253,10 @@
         android:layout_marginBottom="10dp">
 
         <TextView
+            android:minWidth="44dp"
             android:id="@+id/pl_toggle"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:paddingStart="4dp"
             android:paddingEnd="10dp"
@@ -248,7 +268,7 @@
         <TextView
             android:id="@+id/pl_more"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:paddingStart="6dp"
             android:paddingEnd="10dp"
@@ -266,7 +286,7 @@
         <TextView
             android:id="@+id/pl_confirm"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="44dp"
             android:gravity="center"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"

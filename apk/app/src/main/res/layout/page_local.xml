@@ -68,22 +68,24 @@
         android:paddingTop="10dp">
         <FrameLayout
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="44dp"
             android:layout_weight="1">
             <EditText
                 android:id="@+id/local_search"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:hint="搜索标题 / 文件名"
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
                 android:tag="input"
                 android:paddingStart="38dp"
-                android:paddingEnd="38dp"
+                android:paddingEnd="50dp"
                 android:textSize="13sp"
                 android:singleLine="true"
-                android:inputType="text" />
+                android:inputType="text"
+                android:imeOptions="actionSearch"
+            />
             <ImageView
                 android:layout_width="18dp"
                 android:layout_height="18dp"
@@ -95,8 +97,8 @@
                 android:contentDescription="搜索" />
             <ImageButton
                 android:id="@+id/local_search_clear"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_gravity="end|center_vertical"
                 android:layout_marginEnd="5dp"
                 android:padding="10dp"
@@ -112,7 +114,7 @@
             android:id="@+id/local_filter"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="42dp"
+            android:layout_height="44dp"
             android:layout_marginStart="10dp"
             android:minWidth="76dp"
             android:gravity="center"
@@ -131,6 +133,23 @@
             android:visibility="gone"
             android:contentDescription="筛选类型" />
     </LinearLayout>
+
+    <HorizontalScrollView
+        android:id="@+id/local_search_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/local_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <FrameLayout
         android:id="@+id/player_slot"
@@ -193,7 +212,7 @@
             <Button
                 android:id="@+id/local_scan"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingStart="22dp"

@@ -92,7 +92,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="52dp"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:layout_marginTop="2dp"
@@ -106,7 +106,7 @@
             android:id="@+id/queue_tab_downloads"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="已下载"
@@ -118,7 +118,7 @@
             android:id="@+id/queue_tab_queue"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="下载队列"
@@ -155,7 +155,9 @@
             android:textColor="#1c1c1a"
             android:textSize="13sp"
             android:tag="input"
-            android:background="@null" />
+            android:background="@null"
+            android:imeOptions="actionSearch"
+        />
 
         <TextView
             android:id="@+id/queue_search_clear"
@@ -194,7 +196,7 @@
         android:id="@+id/queue_failed_filter"
         android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
+        android:layout_height="44dp"
         android:layout_gravity="end"
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="4dp"
@@ -246,7 +248,7 @@
             <Button
                 android:id="@+id/queue_empty_action"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:layout_gravity="center"
                 android:layout_marginTop="2dp"
                 android:layout_marginBottom="34dp"

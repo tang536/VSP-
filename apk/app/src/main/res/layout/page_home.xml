@@ -42,16 +42,16 @@
                 android:imeOptions="actionGo" />
                 <ImageButton
                     android:id="@+id/btn_clear_input"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:layout_gravity="end|center_vertical"
-                    android:layout_marginEnd="6dp"
-                    android:padding="10dp"
+                    android:layout_marginEnd="4dp"
+                    android:padding="11dp"
                     android:src="@drawable/ic_close"
                     android:tag="icon"
                     android:scaleType="fitCenter"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="清空"
+                    android:contentDescription="清空输入"
                     android:visibility="gone" />
             </FrameLayout>
 
@@ -85,6 +85,8 @@
 
          
         <TextView
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
             android:id="@+id/clipboard_hint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -113,6 +115,8 @@
             android:visibility="gone" />
 
         <TextView
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
             android:id="@+id/error_text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -239,7 +243,7 @@
                 <Button
                     android:id="@+id/home_paste"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:minHeight="0dp"
                     android:minWidth="0dp"
@@ -248,21 +252,6 @@
                     android:textAllCaps="false"
                     android:textColor="#1d1b13"
                     android:tag="soft_btn"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/home_history"
-                    android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_marginStart="10dp"
-                    android:layout_weight="1"
-                    android:minHeight="0dp"
-                    android:minWidth="0dp"
-                    android:stateListAnimator="@null"
-                    android:text="解析历史"
-                    android:textAllCaps="false"
-                    android:textColor="#1d1b13"
-                    android:tag="accent_bg"
                     android:textSize="13sp" />
             </LinearLayout>
 
@@ -371,7 +360,7 @@
             <LinearLayout
                 android:id="@+id/tabs"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:background="#f1f1ee"
                 android:tag="segmented"
@@ -381,7 +370,7 @@
                     android:id="@+id/tab_videos"
                     android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
+                    android:layout_height="44dp"
                     android:text="视频"
                     android:textColor="#75756f"
                     android:tag="fmt_tab"
@@ -393,7 +382,7 @@
                     android:id="@+id/tab_audios"
                     android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
+                    android:layout_height="44dp"
                     android:text="音频"
                     android:textColor="#75756f"
                     android:tag="fmt_tab"
@@ -405,7 +394,7 @@
                     android:id="@+id/tab_images"
                     android:foreground="?android:attr/selectableItemBackground"
                     android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
+                    android:layout_height="44dp"
                     android:text="图片"
                     android:textColor="#75756f"
                     android:tag="fmt_tab"
@@ -443,7 +432,7 @@
             android:id="@+id/save_all_images"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="44dp"
             android:layout_marginTop="10dp"
             android:text="保存全部图片"
             android:textColor="#1d1b13"
@@ -454,6 +443,7 @@
             android:visibility="gone" />
 
         <TextView
+            android:minHeight="44dp"
             android:id="@+id/format_more"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="match_parent"
@@ -471,7 +461,7 @@
             android:id="@+id/action_more"
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="44dp"
             android:layout_marginTop="10dp"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"

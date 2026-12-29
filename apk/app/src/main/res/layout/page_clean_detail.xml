@@ -7,8 +7,7 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="54dp"
-        android:visibility="gone">
+        android:layout_height="54dp">
 
         <ImageButton
             android:id="@+id/clean_detail_back"
@@ -20,8 +19,7 @@
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
-            android:background="@null"
-            android:focusable="false"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回" />
 
         <LinearLayout

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
  
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sniff_sheet_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -19,12 +20,14 @@
             android:layout_height="wrap_content"
             android:layout_gravity="start|center_vertical"
             android:text="资源嗅探"
+            android:tag="text"
             android:textColor="#111111"
             android:textSize="18sp"
             android:textStyle="bold" />
 
         <ImageView
             android:id="@+id/sheet_close"
+            android:tag="icon"
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:layout_gravity="end|center_vertical"
@@ -54,6 +57,7 @@
 
         <TextView
             android:id="@+id/sheet_res_title"
+            android:tag="text"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -97,6 +101,7 @@
 
     <TextView
         android:id="@+id/sheet_play"
+        android:tag="soft_btn"
         android:foreground="?android:attr/selectableItemBackground"
         android:layout_width="match_parent"
         android:layout_height="56dp"

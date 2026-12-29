@@ -16,9 +16,8 @@
             android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:layout_marginStart="6dp"
-            android:background="@null"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
-            android:focusable="false"
             android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_back"
@@ -55,7 +54,7 @@
             android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="6dp"
-            android:background="@null"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="重新扫描"
             android:padding="12dp"
             android:scaleType="fitCenter"
@@ -88,7 +87,7 @@
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="36dp"
+            android:minHeight="44dp"
             android:gravity="center"
             android:paddingStart="10dp"
             android:paddingEnd="6dp"
@@ -114,16 +113,41 @@
             android:paddingBottom="104dp"
             android:scrollbars="none" />
 
-        <TextView
-            android:id="@+id/dup_empty"
+        <LinearLayout
+            android:id="@+id/dup_empty_box"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
-            android:text="没有发现重复文件"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/dup_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="没有发现重复文件"
+                android:textColor="#8b8b85"
+                android:tag="dim"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/dup_empty_action"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="12dp"
+                android:minWidth="120dp"
+                android:gravity="center"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="重新扫描"
+                android:tag="accent_bg"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+        </LinearLayout>
 
         <ProgressBar
             android:id="@+id/dup_loading"

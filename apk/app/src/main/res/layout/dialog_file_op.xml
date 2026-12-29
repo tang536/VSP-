@@ -26,6 +26,7 @@
 
         <TextView
             android:id="@+id/fo_title"
+            android:tag="text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="文件移动中"
@@ -35,6 +36,7 @@
 
         <TextView
             android:id="@+id/fo_count"
+            android:tag="text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="(0/0)"
@@ -56,6 +58,7 @@
 
     <TextView
         android:id="@+id/fo_file"
+        android:tag="dim"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
@@ -67,6 +70,7 @@
 
     <TextView
         android:id="@+id/fo_pct"
+        android:tag="dim"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"

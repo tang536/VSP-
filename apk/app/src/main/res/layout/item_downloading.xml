@@ -82,7 +82,7 @@
             <TextView
                 android:id="@+id/t_priority"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="44dp"
                 android:paddingStart="6dp"
                 android:paddingEnd="6dp"
                 android:gravity="center"
@@ -98,8 +98,8 @@
 
             <ImageView
                 android:id="@+id/t_link"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:padding="8dp"
                 android:src="@drawable/ic_link"
                 android:scaleType="fitCenter"
@@ -172,7 +172,7 @@
                 android:id="@+id/t_retry_now"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="44dp"
                 android:gravity="center"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
@@ -188,7 +188,7 @@
                 android:id="@+id/t_accept_validation"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="8dp"
                 android:gravity="center"
                 android:paddingStart="12dp"

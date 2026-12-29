@@ -364,7 +364,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="清理与隐私"
+                android:text="隐私与安全"
                 android:textColor="#8b8b85"
                 android:tag="dim"
                 android:textSize="11sp"
@@ -380,135 +380,6 @@
                 android:orientation="vertical"
                 android:background="#ffffff"
                 android:tag="panel">
-
-                <LinearLayout
-                    android:id="@+id/row_me_trash"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:layout_width="match_parent"
-                    android:layout_height="56dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_delete"
-                        android:tag="icon"
-                        android:scaleType="fitCenter"
-                        android:contentDescription="回收站" />
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="回收站"
-                        android:textColor="#1c1c1a"
-                        android:tag="text"
-                        android:textSize="15sp"
-                        android:layout_marginStart="12dp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="›"
-                        android:textColor="#8b8b85"
-                        android:tag="dim"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#e6e5e0"
-                    android:tag="divider" />
-
-                <LinearLayout
-                    android:id="@+id/row_me_duplicates"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:layout_width="match_parent"
-                    android:layout_height="56dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_copy"
-                        android:tag="icon"
-                        android:scaleType="fitCenter"
-                        android:contentDescription="重复文件" />
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="重复文件清理"
-                        android:textColor="#1c1c1a"
-                        android:tag="text"
-                        android:textSize="15sp"
-                        android:layout_marginStart="12dp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="›"
-                        android:textColor="#8b8b85"
-                        android:tag="dim"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#e6e5e0"
-                    android:tag="divider" />
-
-                <LinearLayout
-                    android:id="@+id/row_me_clean"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:layout_width="match_parent"
-                    android:layout_height="56dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:clickable="true"
-                    android:focusable="true">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_tune"
-                        android:tag="icon"
-                        android:scaleType="fitCenter"
-                        android:contentDescription="清理建议" />
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="清理建议"
-                        android:textColor="#1c1c1a"
-                        android:tag="text"
-                        android:textSize="15sp"
-                        android:layout_marginStart="12dp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="›"
-                        android:textColor="#8b8b85"
-                        android:tag="dim"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="46dp"
-                    android:background="#e6e5e0"
-                    android:tag="divider" />
 
                 <LinearLayout
                     android:id="@+id/row_me_privacy"

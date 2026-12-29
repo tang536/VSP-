@@ -116,7 +116,7 @@
         <EditText
             android:id="@+id/browser_find_input"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:background="#f1f1ee"
             android:tag="input"
@@ -141,31 +141,31 @@
             android:textSize="11sp" />
         <ImageButton
             android:id="@+id/browser_find_prev"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="上一个匹配"
-            android:padding="9dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_arrow_up"
             android:tag="icon" />
         <ImageButton
             android:id="@+id/browser_find_next"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="下一个匹配"
-            android:padding="9dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_arrow_down"
             android:tag="icon" />
         <ImageButton
             android:id="@+id/browser_find_close"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="关闭查找"
-            android:padding="10dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_close"
             android:tag="icon" />
@@ -192,6 +192,74 @@
             android:max="100"
             android:visibility="gone"
             style="?android:attr/progressBarStyleHorizontal" />
+
+        <LinearLayout
+            android:id="@+id/browser_error_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:paddingTop="24dp"
+            android:paddingBottom="24dp"
+            android:background="#ffffff"
+            android:tag="bg"
+            android:visibility="gone"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:src="@drawable/ic_globe"
+                android:tag="icon"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/browser_error_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="无法打开此页面"
+                android:textColor="#1c1c1a"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/browser_error_msg"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="请检查网络连接或网址后重试"
+                android:textColor="#75756f"
+                android:tag="dim"
+                android:textSize="13sp"
+                android:lineSpacingExtra="3dp"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/browser_error_retry"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="128dp"
+                android:layout_marginTop="20dp"
+                android:gravity="center"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="重新加载"
+                android:textColor="#ffffff"
+                android:tag="accent_bg"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:contentDescription="重新加载当前页面" />
+        </LinearLayout>
 
          
         <LinearLayout
@@ -239,8 +307,8 @@
 
                 <ImageButton
                     android:id="@+id/browser_res_hide"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:src="@drawable/ic_chevron"
                     android:tag="icon"
                     android:scaleType="fitCenter"
@@ -250,8 +318,8 @@
 
                 <ImageButton
                     android:id="@+id/browser_res_close"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:src="@drawable/ic_close"
                     android:tag="danger_icon"
                     android:scaleType="fitCenter"
@@ -282,6 +350,7 @@
 
          
         <TextView
+            android:minHeight="44dp"
             android:id="@+id/browser_res_fab"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
