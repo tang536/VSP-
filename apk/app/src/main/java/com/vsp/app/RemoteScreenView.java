@@ -242,10 +242,6 @@ public final class RemoteScreenView extends View {
         invalidate();
     }
 
-    public void setTouchpadMode(boolean enabled) {
-        touchpadMode = enabled;
-    }
-
     public void setListener(Listener l) {
         listener = l;
     }

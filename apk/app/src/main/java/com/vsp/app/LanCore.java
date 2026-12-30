@@ -43,12 +43,12 @@ import java.util.concurrent.Executors;
 
 import android.net.Uri;
 
- 
-                    
-                                                       
-                                      
-                              
- 
+
+
+
+
+
+
 @android.annotation.SuppressLint("AccessibilityServiceUsage")
 public final class LanCore {
 
@@ -57,7 +57,7 @@ public final class LanCore {
     public static final String TOKEN = "TBOX2026";
     private static final String TAG = "LanCore";
 
-                                               
+
     public static final String QUALITY_LOW = "480p";
     public static final String QUALITY_MEDIUM = "720p";
     public static final String QUALITY_HIGH = "1080p";
@@ -83,7 +83,7 @@ public final class LanCore {
         return FPS_30;
     }
 
-                                          
+
     public static int maxSideForQuality(String quality) {
         switch (normalizeQuality(quality)) {
             case QUALITY_LOW: return 854;
@@ -94,7 +94,7 @@ public final class LanCore {
     }
 
     public static final class Device {
-        
+
         public String id, name, kind, ip;
         public int port;
         public long lastSeen;
@@ -127,7 +127,7 @@ public final class LanCore {
         }
     }
 
-                                     
+
     public static final class ControlRequest {
         public final String cid, id, name, kind, ip;
         public final int port;
@@ -138,31 +138,31 @@ public final class LanCore {
         }
     }
 
-     
-                                                        
-     
+
+
+
         public record ControlSession(String cid, String result) {
     }
 
     public interface Callback {
         void onDevicesChanged();
         void onStatus(String text);
-                                    
+
         default void onPairRequest(PairRequest req) { }
-                                       
+
         default void onControlRequest(ControlRequest req) { }
-                                       
+
         default void onConnectionChanged() { }
-                                             
+
         default void onFileIncoming(String name, long received, long total) { }
-                                        
+
         default void onFileReceived(String name, long total) { }
-                                      
+
         default void onTextReceived(String text) { }
-         
-                                                                
-                                           
-         
+
+
+
+
         default String onSyncSnapshot(String snapshotJson) { return null; }
     }
 
@@ -184,17 +184,17 @@ public final class LanCore {
     private volatile String activeControllerId;
     private final Map<String, String> sessionKeys = new ConcurrentHashMap<>();
     private final Map<String, Long> seenNonces = new ConcurrentHashMap<>();
-    
+
     private final Map<String, String> pairAnswerIps = new ConcurrentHashMap<>();
     private final Map<String, long[]> pairRate = new ConcurrentHashMap<>();
-    
+
     private volatile boolean transferEnabled = true;
     private volatile boolean remoteEnabled = true;
     private volatile boolean transferCancelled = false;
     private final Object connLock = new Object();
     private volatile String connectedPeerId;
     private volatile Device connectedPeer;
-    
+
     private volatile long peerClaimsMeAt;
     private android.net.wifi.WifiManager.MulticastLock multicastLock;
 
@@ -203,7 +203,7 @@ public final class LanCore {
     private ServerSocket http;
     private String localIp = "";
 
-    
+
 
     private static String hex(byte[] bytes) {
         StringBuilder sb = new StringBuilder();
@@ -247,7 +247,7 @@ public final class LanCore {
     }
 
     private boolean verify(Uri uri, String method, String path, byte[] body) {
-        
+
         if (!"2".equals(nullToEmpty(uri.getQueryParameter("v")))) return false;
         String sig = uri.getQueryParameter("s"), nonce = uri.getQueryParameter("n");
         if (sig == null || nonce == null) return false;
@@ -257,7 +257,7 @@ public final class LanCore {
         if (seenNonces.putIfAbsent(nonce, now) != null) return false;
         String peer = nullToEmpty(uri.getQueryParameter("id"));
         String p = nullToEmpty(path);
-        
+
         boolean bootstrap = "/hello".equals(p) || "/pair".equals(p) || "/pair-result".equals(p)
                 || "/ping".equals(p);
         boolean hasSession = sessionKeys.containsKey(peer);
@@ -277,7 +277,7 @@ public final class LanCore {
         all.put("n", java.util.UUID.randomUUID().toString().replace("-", ""));
         all.put("v", "2");
         String p = nullToEmpty(path);
-        
+
         boolean bootstrap = "/pair".equals(p) || "/pair-result".equals(p) || "/ping".equals(p);
         all.put("s", sign(d.id, method, path, canonicalFromMap(all), body, bootstrap ? TOKEN : null));
         Uri.Builder b = Uri.parse(base(d) + path).buildUpon().appendQueryParameter("k", TOKEN);
@@ -285,8 +285,8 @@ public final class LanCore {
         return b.toString();
     }
 
-    
-    
+
+
 
     public LanCore(Context ctx, File shareDir, String deviceName, Callback callback) {
         this.ctx = ctx.getApplicationContext();
@@ -299,10 +299,10 @@ public final class LanCore {
 
     public String getLocalIp() { return localIp; }
 
-                                            
+
     public static String previewLocalIp() { return findPrivateIp(); }
 
-                                                                 
+
     @SuppressWarnings("deprecation")
     public static void fillRealDisplayMetrics(Context ctx, DisplayMetrics dm) {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -323,7 +323,7 @@ public final class LanCore {
     public Device getConnectedDevice() { return connectedPeer; }
     public boolean isConnectedTo(String id) { return id != null && id.equals(connectedPeerId); }
 
-                                        
+
     public void setFeatures(boolean transfer, boolean control) {
         transferEnabled = transfer;
         boolean wasRemote = remoteEnabled;
@@ -334,7 +334,7 @@ public final class LanCore {
         }
     }
 
-                                           
+
     public boolean sendText(String text) {
         Device d = connectedPeer;
         if (d == null || text == null || text.trim().isEmpty()) return false;
@@ -347,7 +347,7 @@ public final class LanCore {
         }
     }
 
-                                   
+
     public boolean enqueueOnDesktop(String url, String title) {
         Device d = connectedPeer;
         if (d == null || d.isAndroid()) return false;
@@ -366,30 +366,20 @@ public final class LanCore {
         }
     }
 
-                                   
+
     public boolean hasConnectedDesktop() {
         Device d = connectedPeer;
         return d != null && !d.isAndroid();
     }
 
-                                  
-    public boolean isRemoteTextFocused(Device d) {
-        if (d == null) return false;
-        try {
-            String r = nullToEmpty(httpGetRaw(signedUrl(d, "/text-focus", null, "GET", null)));
-            return "1".equals(r.trim());
-        } catch (Throwable t) {
-            return false;
-        }
-    }
 
     public void start() {
         if (running) return;
         running = true;
         localIp = findPrivateIp();
         collectLocalIps();
-        
-        
+
+
         try {
             android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
                     ctx.getSystemService(Context.WIFI_SERVICE);
@@ -401,7 +391,7 @@ public final class LanCore {
         } catch (Throwable ignored) { }
         startLanThread("lan-discover", this::discoverLoop);
         startLanThread("lan-http", this::httpLoop);
-        
+
         LanScreenService.onStopped = () -> {
             if (activeControlCid != null) {
                 clearControlState();
@@ -410,8 +400,8 @@ public final class LanCore {
         };
         LanScreenService.onError = message -> {
             status("屏幕共享失败：" + message);
-            
-            
+
+
             String cid = activeControlCid;
             String controllerId = activeControllerId;
             if (cid != null && controllerId != null) {
@@ -436,7 +426,7 @@ public final class LanCore {
         pool.shutdownNow();
     }
 
-    
+
 
     private void discoverLoop() {
         DatagramSocket sock = null;
@@ -446,8 +436,8 @@ public final class LanCore {
                     sock = new DatagramSocket(null);
                     sock.setReuseAddress(true);
                     sock.setBroadcast(true);
-                    
-                    
+
+
                     sock.bind(new InetSocketAddress(InetAddress.getByName("0.0.0.0"), UDP_PORT));
                     break;
                 } catch (Throwable t) {
@@ -456,39 +446,39 @@ public final class LanCore {
                 }
             }
             if (sock == null) { status("发现服务启动失败：端口不可用"); return; }
-            
+
             if (!running) { try { sock.close(); } catch (Throwable ignored) { } return; }
             udp = sock;
 
-            
-            
-            
+
+
+
             final java.util.List<InetAddress> broadcastTargets = broadcastAddresses();
             pool.execute(() -> {
                 int round = 0;
                 while (running) {
-                    
+
                     byte[] hello = helloJson().getBytes(StandardCharsets.UTF_8);
                     for (InetAddress target : broadcastTargets) {
                         try {
                             udp.send(new DatagramPacket(hello, hello.length, target, UDP_PORT));
                         } catch (Throwable ignored) { }
                     }
-                    
+
                     for (Device d : new ArrayList<>(devices.values())) {
                         try {
                             udp.send(new DatagramPacket(hello, hello.length,
                                     InetAddress.getByName(d.ip), UDP_PORT));
                         } catch (Throwable ignored) { }
                     }
-                    
-                    
+
+
                     if ((++round % 6 == 0) && devices.isEmpty()) sweepSubnet(hello);
                     sleep(2000);
                 }
             });
 
-            
+
             pool.execute(() -> {
                 while (running) {
                     sleep(3000);
@@ -498,7 +488,7 @@ public final class LanCore {
                     while (it.hasNext()) {
                         Map.Entry<String, Device> e = it.next();
                         if (e.getValue().lastSeen < cutoff) {
-                            
+
                             it.remove(); removed = true;
                         }
                     }
@@ -506,7 +496,7 @@ public final class LanCore {
                     if (connectedPeerId != null) {
                         long last = peerClaimsMeAt;
                         if (last == 0) peerClaimsMeAt = System.currentTimeMillis();
-                        
+
                         else if (System.currentTimeMillis() - last > 30000) {
                             status("对方已断开连接");
                             clearConnected();
@@ -521,9 +511,9 @@ public final class LanCore {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     udp.receive(p);
                     String ip = hostOf(p.getAddress());
-                    
-                    
-                    
+
+
+
                     if (isEmulator() && "10.0.2.3".equals(ip)) ip = "10.0.2.2";
                     if (!isPrivate(ip) || localIps.contains(ip)) continue;
                     JSONObject o = new JSONObject(new String(p.getData(), p.getOffset(), p.getLength(), StandardCharsets.UTF_8));
@@ -531,15 +521,15 @@ public final class LanCore {
                     String id = o.optString("id");
                     if (id.isEmpty() || id.equals(deviceId)) continue;
                     String peerConnectedTo = o.optString("c", "");
-                    
-                    
+
+
                     Device d = devices.get(id);
                     if (d == null) {
                         d = new Device(id, o.optString("n", "设备"), o.optString("t", "pc"),
                                 ip, o.optInt("p", HTTP_PORT));
                         devices.put(id, d);
-                        
-                        
+
+
                         try {
                             byte[] reply = helloJson().getBytes(StandardCharsets.UTF_8);
                             udp.send(new DatagramPacket(reply, reply.length, p.getAddress(), UDP_PORT));
@@ -552,7 +542,7 @@ public final class LanCore {
                     }
                     d.lastSeen = System.currentTimeMillis();
                     if (peerConnectedTo.equals(deviceId)) {
-                        
+
                         peerClaimsMeAt = System.currentTimeMillis();
                         if (!isConnectedTo(id)) setConnected(d);
                     }
@@ -563,14 +553,14 @@ public final class LanCore {
         } catch (Throwable t) {
             status("发现服务运行失败：" + t.getMessage());
         } finally {
-            
+
             DatagramSocket old = udp;
             udp = null;
             try { if (old != null) old.close(); } catch (Throwable ignored) { }
         }
     }
 
-                                     
+
     private java.util.List<InetAddress> broadcastAddresses() {
         java.util.List<InetAddress> list = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
@@ -589,7 +579,7 @@ public final class LanCore {
                 }
             }
         } catch (Throwable ignored) { }
-        
+
         try {
             InetAddress all = InetAddress.getByName("255.255.255.255");
             if (seen.add(hostOf(all))) list.add(all);
@@ -604,7 +594,7 @@ public final class LanCore {
         return list;
     }
 
-                                                           
+
     private void sweepSubnet(byte[] hello) {
         if (!isPrivate(localIp)) return;
         int dot = localIp.lastIndexOf('.');
@@ -630,7 +620,7 @@ public final class LanCore {
         } catch (Throwable t) { return "{}"; }
     }
 
-    
+
 
     private void httpLoop() {
         try {
@@ -642,8 +632,8 @@ public final class LanCore {
         while (running) {
             try {
                 Socket s = http.accept();
-                
-                
+
+
                 pool.execute(() -> {
                     try { handle(s); }
                     catch (Throwable t) { Log.e(TAG, "request failed", t); }
@@ -653,10 +643,10 @@ public final class LanCore {
     }
 
     private void handle(Socket s) {
-        
+
         try (Socket socket = s) {
             socket.setSoTimeout(15000);
-            
+
             socket.setTcpNoDelay(true);
             InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
@@ -709,8 +699,8 @@ public final class LanCore {
             if ("/ping".equals(path)) {
                 respond(out, 200, "text/plain; charset=utf-8", "pong".getBytes(StandardCharsets.UTF_8));
             } else if ("/hello".equals(path)) {
-                
-                
+
+
                 if ("1".equals(uri.getQueryParameter("full"))) {
                     org.json.JSONObject hello = new org.json.JSONObject();
                     try {
@@ -726,7 +716,7 @@ public final class LanCore {
                     respond(out, 200, "text/plain; charset=utf-8", (deviceName + "|android").getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/sync".equals(path)) {
-                
+
                 String requester = uri.getQueryParameter("id");
                 if (!isConnectedTo(requester)) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
@@ -754,7 +744,7 @@ public final class LanCore {
                 String dir = decode(uri.getQueryParameter("dir"));
                 JSONArray files = listFiles(dir);
                 if (files == null) {
-                    
+
                     respond(out, 500, "text/plain", "read failed".getBytes(StandardCharsets.UTF_8));
                 } else {
                     respond(out, 200, "application/json; charset=utf-8", files.toString().getBytes(StandardCharsets.UTF_8));
@@ -766,7 +756,7 @@ public final class LanCore {
                 }
                 serveDownload(out, decode(uri.getQueryParameter("path")), range);
             } else if ("/ul-stat".equals(path)) {
-                
+
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "transfer disabled".getBytes());
                     return;
@@ -785,7 +775,7 @@ public final class LanCore {
                 receiveUpload(decode(uri.getQueryParameter("name")), body, off, total, last);
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/screen".equals(path)) {
-                
+
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -802,7 +792,7 @@ public final class LanCore {
                     finally { LanScreenService.releaseFrame(); }
                 }
             } else if ("/screen-stream".equals(path)) {
-                
+
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -810,24 +800,24 @@ public final class LanCore {
                 serveScreenStream(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
                         uri.getQueryParameter("fps"));
             } else if ("/screen-h264".equals(path)) {
-                
+
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
                 }
                 if (!serveScreenH264(out, uri.getQueryParameter("id"), uri.getQueryParameter("q"),
                         uri.getQueryParameter("fps"))) {
-                    
+
                     respond(out, 503, "text/plain", "h264 unavailable".getBytes());
                 }
             } else if ("/pair".equals(path)) {
-                
-                
+
+
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 String remoteIp = hostOf(socket.getInetAddress());
                 String rip = nullToEmpty(uri.getQueryParameter("ip"));
-                
-                
+
+
                 String ip;
                 if (isPrivate(remoteIp) && !isLoopback(remoteIp)) ip = remoteIp;
                 else if (isPrivate(rip)) ip = rip;
@@ -845,7 +835,7 @@ public final class LanCore {
                 } else if (isConnectedTo(rid)) {
                     respond(out, 200, "text/plain", "ok".getBytes());
                 } else {
-                    
+
                     PairRequest old = pairRequests.get(rid);
                     if (old != null && System.currentTimeMillis() - old.time > 30000) {
                         pairRequests.remove(rid);
@@ -872,7 +862,7 @@ public final class LanCore {
                     }
                 }
             } else if ("/pair-result".equals(path)) {
-                
+
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 String remoteIp = hostOf(socket.getInetAddress());
                 String expectedIp = pairAnswerIps.get(rid);
@@ -889,13 +879,13 @@ public final class LanCore {
                     pairAnswerIps.remove(rid); pairRequests.remove(rid);
                 }
             } else if ("/unpair".equals(path)) {
-                
+
                 String rid = nullToEmpty(uri.getQueryParameter("id"));
                 if (!isConnectedTo(rid)) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
                     return;
                 }
-                
+
                 clearConnected(true);
                 respond(out, 200, "text/plain", "ok".getBytes());
             } else if ("/control-request".equals(path)) {
@@ -909,7 +899,7 @@ public final class LanCore {
                     respond(out, 403, "text/plain", "bad request".getBytes());
                 } else {
                     if (!isConnectedTo(requester)) {
-                        
+
                         Device known = devices.get(requester);
                         if (known == null || !sessionKeys.containsKey(requester)) {
                             respond(out, 403, "text/plain", "not connected".getBytes());
@@ -918,7 +908,7 @@ public final class LanCore {
                         setConnected(known);
                     }
                     if (isControlActiveFor(requester)) {
-                        
+
                         respond(out, 200, "text/plain", "ok".getBytes());
                     } else if (activeControllerId != null || !controlRequests.isEmpty()) {
                         respond(out, 200, "text/plain", "busy".getBytes());
@@ -935,8 +925,8 @@ public final class LanCore {
                         controlRequests.put(cid, req);
                         controlAnswers.remove(cid);
                         try { callback.onControlRequest(req); } catch (Throwable ignored) { }
-                        
-                        
+
+
                         respond(out, 200, "text/plain", "wait".getBytes(StandardCharsets.UTF_8));
                     }
                 }
@@ -952,7 +942,7 @@ public final class LanCore {
                     if (activeControlCid != null && requester.equals(activeControllerId)) {
                         result = "ok";
                     } else if (controlAnswers.containsKey(cid)) {
-                        
+
                         result = Boolean.TRUE.equals(controlAnswers.get(cid)) ? "wait" : "no";
                     } else if (controlRequests.containsKey(cid)) {
                         ControlRequest req = controlRequests.get(cid);
@@ -994,7 +984,7 @@ public final class LanCore {
                 boolean ok = applyInput(body);
                 respond(out, ok ? 200 : 503, "text/plain", (ok ? "ok" : "no accessibility").getBytes());
             } else if ("/clip".equals(path)) {
-                
+
                 if (!transferEnabled || !isConnectedTo(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "not connected".getBytes());
                 } else {
@@ -1015,7 +1005,7 @@ public final class LanCore {
                     respond(out, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
                 }
             } else if ("/text-focus".equals(path)) {
-                
+
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
                     respond(out, 403, "text/plain", "control not allowed".getBytes());
                     return;
@@ -1031,7 +1021,7 @@ public final class LanCore {
         }
     }
 
-                                           
+
     private JSONArray listFiles(String dir) {
         JSONArray arr = new JSONArray();
         try {
@@ -1059,7 +1049,7 @@ public final class LanCore {
     }
 
     private void serveDownload(OutputStream out, String rel, String range) throws java.io.IOException {
-        
+
         File f = serveFile(rel);
         long len = f.length();
         long start = 0;
@@ -1090,7 +1080,7 @@ public final class LanCore {
         } catch (Throwable ignored) { }
     }
 
-                                          
+
     private File serveFile(String rel) throws java.io.IOException {
         if (rel == null) throw new IllegalArgumentException("missing");
         File f = canonical(new File(shareDir, rel));
@@ -1100,7 +1090,7 @@ public final class LanCore {
         return f;
     }
 
-                                        
+
     private File uploadTarget(String rel) {
         if (rel == null) return null;
         String cleaned = rel.replace('\\', '/').trim();
@@ -1131,7 +1121,7 @@ public final class LanCore {
                 status("正在接收：" + relPath + " · " + formatBytes(received)
                         + (total > 0 ? " / " + formatBytes(total) : ""));
                 try { callback.onFileIncoming(relPath, received, total); } catch (Throwable ignored) { }
-                
+
                 if (last || (offset == 0 && body.length < 4 * 1024 * 1024)) {
                     try { callback.onFileReceived(relPath, total > 0 ? total : received); }
                     catch (Throwable ignored) { }
@@ -1146,9 +1136,9 @@ public final class LanCore {
         return String.format(Locale.CHINA, "%.1f MB", n / 1024.0 / 1024.0);
     }
 
-    
 
-                                        
+
+
     public void startPrepareService() {
         try {
             Intent i = new Intent(ctx, LanPrepareService.class);
@@ -1161,7 +1151,7 @@ public final class LanCore {
         try { ctx.stopService(new Intent(ctx, LanPrepareService.class)); } catch (Throwable ignored) { }
     }
 
-                                                                      
+
     public boolean startProjection(int resultCode, Intent data) {
         try {
             Intent i = new Intent(ctx, LanScreenService.class);
@@ -1182,17 +1172,17 @@ public final class LanCore {
         try { ctx.stopService(new Intent(ctx, LanScreenService.class)); } catch (Throwable ignored) { }
     }
 
-                                
+
     public boolean isControlActiveFor(String id) {
         return id != null && !id.isEmpty() && id.equals(activeControllerId) && activeControlCid != null;
     }
 
-                                         
+
     public boolean hasControlRequest(String cid) {
         return cid != null && controlRequests.containsKey(cid);
     }
 
-                                  
+
     public void decideControl(String cid, boolean accept) {
         ControlRequest req = controlRequests.get(cid);
         if (req == null) return;
@@ -1203,7 +1193,7 @@ public final class LanCore {
         }
     }
 
-                                 
+
     public boolean approveControl(String cid) {
         ControlRequest req = controlRequests.remove(cid);
         if (req == null) return false;
@@ -1221,7 +1211,7 @@ public final class LanCore {
         controlAnswers.clear();
     }
 
-                                    
+
     private synchronized boolean pairRateAllowed(String ip) {
         if (ip == null || ip.isEmpty()) return false;
         long now = System.currentTimeMillis();
@@ -1234,21 +1224,21 @@ public final class LanCore {
         return old[0] <= 6;
     }
 
-                                                           
+
     private void notePeerAlive(String peerId) {
         if (peerId != null && peerId.equals(connectedPeerId))
             peerClaimsMeAt = System.currentTimeMillis();
     }
 
-     
-                                                   
-                                            
-                                                                
-     
+
+
+
+
+
     private void serveScreenStream(OutputStream out, String controllerId, String quality, String fpsParam) {
         LanScreenService.beginStream();
         try {
-            
+
             int fps = LanCore.normalizeFps(parseInt(fpsParam, LanCore.FPS_60));
             LanScreenService.setProfile(quality, fps);
             String head = """
@@ -1299,10 +1289,10 @@ public final class LanCore {
         }
     }
 
-     
-                                                             
-                                                               
-     
+
+
+
+
     private boolean serveScreenH264(OutputStream out, String controllerId, String quality, String fpsParam) {
         LanScreenService.beginStream();
         LanH264Encoder encoder = null;
@@ -1361,7 +1351,7 @@ public final class LanCore {
         out.flush();
     }
 
-    
+
     private volatile float inputDownX, inputDownY;
     private volatile boolean inputDown;
 
@@ -1393,9 +1383,9 @@ public final class LanCore {
                     return true;
                 }
                 case "move" -> {
-                    
+
                     return true;
-                    
+
                 }
                 case "up" -> {
                     float x = (float) (o.getDouble("x") * dm.widthPixels);
@@ -1420,23 +1410,23 @@ public final class LanCore {
         return false;
     }
 
-    
 
-    
 
-                                    
+
+
+
     public boolean requestPair(Device d) {
         try {
             Map<String, String> p = new HashMap<>();
             p.put("dn", deviceName); p.put("t", "android");
             p.put("p", String.valueOf(HTTP_PORT));
             String myIp = preferredLocalIp();
-            
+
             if (myIp != null) p.put("ip", myIp);
             for (int i = 0; i < 3; i++) {
                 String r = nullToEmpty(httpGetRaw(signedUrl(d, "/pair", p, "GET", null))).trim();
                 if (r.startsWith("ok:")) sessionKeys.put(d.id, r.substring(3).trim());
-                
+
                 if (r.equals("ok") || r.startsWith("ok:") || r.equals("wait")) return true;
                 sleep(500);
             }
@@ -1444,7 +1434,7 @@ public final class LanCore {
         } catch (Throwable t) { return false; }
     }
 
-                                                  
+
     public String pollPair(Device d) {
         try {
             String r = nullToEmpty(httpGetRaw(signedUrl(d, "/pair-result", null, "GET", null))).trim();
@@ -1454,7 +1444,7 @@ public final class LanCore {
         } catch (Throwable t) { return "wait"; }
     }
 
-                                  
+
     public void decidePair(String reqId, boolean accept) {
         PairRequest req = pairRequests.get(reqId);
         if (req == null) return;
@@ -1478,18 +1468,18 @@ public final class LanCore {
         }
     }
 
-                            
+
     public void disconnect() {
         Device d = connectedPeer;
         final String oldId = connectedPeerId;
         if (d == null && connectedPeerId != null) d = devices.get(connectedPeerId);
-        
-        
+
+
         clearConnected();
         final Device target = d;
         pool.execute(() -> {
             if (target != null) {
-                
+
                 for (int i = 0; i < 3; i++) {
                     try {
                         httpGetRaw(signedUrl(target, "/unpair", null, "GET", null));
@@ -1510,7 +1500,7 @@ public final class LanCore {
             connectedPeerId = d.id; connectedPeer = d;
         }
         peerClaimsMeAt = System.currentTimeMillis();
-        
+
         if (peerChanged) {
             boolean wasControlling = activeControlCid != null;
             clearControlState();
@@ -1532,18 +1522,18 @@ public final class LanCore {
             connectedPeer = null;
         }
         peerClaimsMeAt = 0;
-        
-        
+
+
         if (oldPeerId != null) {
             pairAnswers.remove(oldPeerId);
             pairAnswerTimes.remove(oldPeerId);
             pairAnswerIps.remove(oldPeerId);
             pairRequests.remove(oldPeerId);
-            
-            
+
+
             if (revoke) sessionKeys.remove(oldPeerId);
         }
-        
+
         boolean wasControlling = activeControlCid != null;
         clearControlState();
         if (wasControlling) stopProjectionService();
@@ -1568,14 +1558,14 @@ public final class LanCore {
         try { callback.onDevicesChanged(); } catch (Throwable ignored) { }
     }
 
-                                                    
+
     public void cancelTransfer() { transferCancelled = true; }
 
     public void resetTransferCancel() { transferCancelled = false; }
 
     public boolean isTransferCancelled() { return transferCancelled; }
 
-                                       
+
     public long ping(Device d) {
         if (d == null) return -1;
         long start = System.nanoTime();
@@ -1588,7 +1578,7 @@ public final class LanCore {
         return -1;
     }
 
-                                         
+
     public List<FileEntry> listRemote(Device d, String dirB64) {
         try {
             List<FileEntry> list = new ArrayList<>();
@@ -1633,12 +1623,12 @@ public final class LanCore {
         finally { if (r != null) r.close(); }
     }
 
-                                       
+
     public boolean upload(Device d, File local, final ProgressListener progress) {
         return upload(d, local, null, progress);
     }
 
-                                     
+
     public boolean upload(Device d, File local, String remoteRel, final ProgressListener progress) {
         java.io.InputStream in = null;
         try {
@@ -1651,7 +1641,7 @@ public final class LanCore {
                 return true;
             }
             final int chunk = 4 * 1024 * 1024;
-            
+
             if (size == 0) {
                 byte[] empty = new byte[0];
                 Map<String, String> p = new HashMap<>();
@@ -1694,7 +1684,7 @@ public final class LanCore {
         finally { if (in != null) try { in.close(); } catch (Throwable ignored) { } }
     }
 
-                                     
+
     private static String uploadRel(String remoteRel, File local) {
         String rel = remoteRel == null ? "" : remoteRel.trim();
         if (rel.isEmpty()) return local.getName();
@@ -1704,7 +1694,7 @@ public final class LanCore {
         return rel;
     }
 
-                                         
+
     private long remoteUploaded(Device d, String rel) {
         try {
             Map<String, String> p = new HashMap<>();
@@ -1714,7 +1704,7 @@ public final class LanCore {
         } catch (Throwable t) { return 0; }
     }
 
-                                     
+
     public ControlSession requestControl(Device d) {
         try {
             String cid = java.util.UUID.randomUUID().toString().replace("-", "");
@@ -1729,7 +1719,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-                             
+
     public String pollControl(Device d, String cid) {
         try {
             Map<String, String> p = new HashMap<>();
@@ -1739,7 +1729,7 @@ public final class LanCore {
         } catch (Throwable t) { return "wait"; }
     }
 
-                             
+
     public void stopControl(Device d, String cid) {
         if (d == null || cid == null) return;
         try {
@@ -1753,7 +1743,7 @@ public final class LanCore {
         return screen(d, QUALITY_MEDIUM, FPS_60);
     }
 
-                                                   
+
     public String requestSync(Device d, String snapshotJson) {
         if (d == null || snapshotJson == null || !isConnectedTo(d.id)) return null;
         try {
@@ -1762,7 +1752,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-                              
+
     public String screens(Device d) {
         try {
             return nullToEmpty(httpGetRaw(signedUrl(d, "/screens", null, "GET", null)));
@@ -1782,7 +1772,7 @@ public final class LanCore {
         } catch (Throwable t) { return null; }
     }
 
-                                                    
+
     public static final class AudioStream {
         private final Socket socket;
         private final InputStream in;
@@ -1829,7 +1819,7 @@ public final class LanCore {
         }
     }
 
-                                             
+
     public static final class ScreenStream {
         private final Socket socket;
         private final InputStream in;
@@ -1840,7 +1830,7 @@ public final class LanCore {
             this.onFrame = onFrame;
         }
 
-                                        
+
         public byte[] readFrame() {
             try {
                 byte[] len = new byte[4];
@@ -1863,7 +1853,7 @@ public final class LanCore {
         }
     }
 
-                                                                 
+
     public static final class ScreenH264Stream {
         private final Socket socket;
         private final InputStream in;
@@ -1886,11 +1876,11 @@ public final class LanCore {
 
         public int height() { return height; }
 
-         
-                                                    
-                                           
-                                                        
-         
+
+
+
+
+
         public H264Packet readPacket() {
             try {
                 if (!readFully(in, head, 5)) return null;
@@ -1941,7 +1931,7 @@ public final class LanCore {
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);
-            
+
             try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
             s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
             s.setSoTimeout(15000);
@@ -1999,7 +1989,7 @@ public final class LanCore {
             int port = u.getPort() > 0 ? u.getPort() : 80;
             s = new Socket();
             s.setTcpNoDelay(true);
-            
+
             try { s.setReceiveBufferSize(1024 * 1024); } catch (Throwable ignored) { }
             s.connect(new java.net.InetSocketAddress(u.getHost(), port), 5000);
             s.setSoTimeout(15000);
@@ -2014,7 +2004,7 @@ public final class LanCore {
                 try { s.close(); } catch (Throwable ignored) { }
                 return null;
             }
-            
+
             while (true) {
                 String line = readLine(in);
                 if (line == null || line.isEmpty()) break;
@@ -2089,7 +2079,7 @@ public final class LanCore {
 
     public boolean input(Device d, JSONObject payload) {
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-        
+
         return httpPostUrl(signedUrl(d, "/input", null, "POST", body), body, 4000);
     }
 
@@ -2097,13 +2087,13 @@ public final class LanCore {
 
     private String base(Device d) { return "http://" + d.ip + ":" + d.port; }
 
-    
-                                
-                                                                 
-                                             
-                                                   
-                                                  
-     
+
+
+
+
+
+
+
     private static final class RawHttpResponse {
         final int code;
         final InputStream body;
@@ -2158,7 +2148,7 @@ public final class LanCore {
             }
             if (remaining <= 0) {
                 eof = true;
-                
+
                 while (true) {
                     String trailer = readLine(in);
                     if (trailer == null || trailer.isEmpty()) break;
@@ -2285,14 +2275,14 @@ public final class LanCore {
             headers.put("Content-Type", "application/octet-stream");
             r = rawHttpRequest(url, "POST", body, headers, 8000, readTimeout);
             if (r == null) return false;
-            
+
             try { readAll(r.body); } catch (Throwable ignored) { }
             return r.code == 200;
         } catch (Throwable ignored) { return false; }
         finally { if (r != null) r.close(); }
     }
 
-                                               
+
     private String httpPostRaw(String url, byte[] body) {
         RawHttpResponse r = null;
         try {
@@ -2305,15 +2295,15 @@ public final class LanCore {
         finally { if (r != null) r.close(); }
     }
 
-    
+
 
     private void status(String s) { if (callback != null) main.post(() -> callback.onStatus(s)); }
     private void changed() { if (callback != null) main.post(callback::onDevicesChanged); }
 
-     
-                                                       
-                                                  
-     
+
+
+
+
     private void startLanThread(String name, Runnable body) {
         Thread t = new Thread(() -> {
             try {
@@ -2337,10 +2327,10 @@ public final class LanCore {
             if (c == '\n') break;
             if (c != '\r') b.write(c);
         }
-        
+
         if (!any) return null;
-        
-        
+
+
         return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
@@ -2355,7 +2345,7 @@ public final class LanCore {
         respond(out, code, type, body, body.length);
     }
 
-                                                  
+
     private static void respond(OutputStream out, int code, String type, byte[] body, int length)
             throws java.io.IOException {
         String reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 503 ? "Service Unavailable" : "Not Found";
@@ -2408,7 +2398,7 @@ public final class LanCore {
         if (!"0.0.0.0".equals(localIp)) localIps.add(localIp);
     }
 
-                                                     
+
     private String preferredLocalIp() {
         for (String ip : localIps) if (isPrivate(ip)) return ip;
         if (isPrivate(nullToEmpty(localIp))) return localIp;

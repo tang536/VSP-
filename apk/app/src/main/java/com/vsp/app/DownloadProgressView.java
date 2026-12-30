@@ -54,19 +54,11 @@ public final class DownloadProgressView extends View {
         invalidate();
     }
 
-    public int getProgress() {
-        return progress;
-    }
-
                                   
     public void setPaused(boolean value) {
         if (paused == value) return;
         paused = value;
         invalidate();
-    }
-
-    public boolean isPaused() {
-        return paused;
     }
 
     @Override

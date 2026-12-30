@@ -563,7 +563,6 @@ public class MainActivity extends Activity {
     private boolean parseHasPlaylist, parseHasRecord, parseHasDanmaku, parseHasSubtitles;
     private TextView formatHint, formatMore, saveAllImages;
     private View clipPanel;
-    private EditText clipStart, clipEnd;
     private CheckBox clipSplitChapters;
     private TextView clipChaptersInfo, clipToggle;
     private View clipBody;
@@ -614,7 +613,6 @@ public class MainActivity extends Activity {
     private volatile boolean extractingAudio = false;
                                              
     private final Object galleryLock = new Object();
-    private final Set<String> galleryScanQueued = Collections.synchronizedSet(new HashSet<>());
     private volatile boolean checkingUpdate = false;
     private String latestApkUrl = "", latestVersion = "", latestNotes = "", latestDate = "",
             latestSource = "github", latestSha256 = "";
@@ -817,7 +815,6 @@ public class MainActivity extends Activity {
     private boolean filesGridMode = false;
     private LinearLayout filesRecent;
     private View filesRecentWrap;
-    private TextView filesRecentClear;
     private final List<JSONObject> recentPlayedData = new ArrayList<>();
     private final List<JSONObject> recentAllData = new ArrayList<>();
     private final Map<JSONObject, String> recentSearchIndex = new HashMap<>();
@@ -881,8 +878,6 @@ public class MainActivity extends Activity {
     
     private TextView stSize, stCache, stTrash, stAiCache;
     private TextView storageClearCacheBtn;
-    private ProgressBar clearCacheProgress, clearAllProgress;
-    private TextView btnClearCache, btnClearAll;
     private boolean storageClearingCache, storageClearingAll;
 
     
@@ -2788,7 +2783,6 @@ public class MainActivity extends Activity {
             checkUpdate();
             ui.postDelayed(this::refreshAboutUpdateStatus, 4000);
         });
-        pageAbout.findViewById(R.id.row_about_changelog).setOnClickListener(v -> showChangelogDialog());
         pageAbout.findViewById(R.id.row_about_feedback).setOnClickListener(v -> showFeedbackDialog());
         pageAbout.findViewById(R.id.row_about_diagnostics).setOnClickListener(v -> showDiagnosticsDialog());
         pageAbout.findViewById(R.id.row_about_license).setOnClickListener(v -> showLicenseDialog());
@@ -2815,30 +2809,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showChangelogDialog() {
-        String notes = "v1.9.5\n"
-                + "· 互传页全新首页：状态概览、传输记录与附近设备入口\n"
-                + "· 我的页新增存储空间卡片，清理与隐私入口集中管理\n"
-                + "· 新增关于页：检查更新、更新日志、意见反馈、开源许可\n"
-                + "· 首页空态插画与平台标签，空状态按钮去除多余阴影\n"
-                + "· 文件与历史支持左滑删除（可撤销）、下拉刷新、搜索历史\n"
-                + "· 设置新增字体大小调节，桌面新增解析快捷小组件\n\n"
-                + "v1.9.4\n"
-                + "· 列表按压反馈、空状态与回顶按钮\n"
-                + "· 弹窗键盘完成键、回车提交与输入校验\n"
-                + "· 隐私空间忘记密码入口、输入弹窗防误关闭\n"
-                + "· 下载轮询与搜索索引性能优化\n\n"
-                + "v1.9.0\n"
-                + "· 重复文件清理、相似图片识别与清理建议\n"
-                + "· 本机媒体搜索与增量刷新、图片手势缩放\n"
-                + "· 下载队列拖动排序、播放记忆续播\n\n"
-                + "更早版本可在 GitHub / Gitee 的 Releases 中查看完整更新日志。";
-        dialogBuilder()
-                .setTitle("更新日志")
-                .setMessage(notes)
-                .setPositiveButton("关闭", null)
-                .show();
-    }
 
     private String buildDiagnosticsText() {
         String crash = CrashLog.lastCrashSummary(this);
@@ -4855,43 +4825,75 @@ public class MainActivity extends Activity {
 
 
     private void showDiagnosticsDialog() {
+        if (P == null) return;
+        final View view = getLayoutInflater().inflate(R.layout.dialog_diagnostics, null);
+        applyThemeToTree(view);
+
         String crash = CrashLog.lastCrashSummary(this);
-        if (crash == null || crash.isEmpty()) crash = "暂无崩溃记录";
+        boolean hasCrash = crash != null && !crash.trim().isEmpty();
         String event = CrashLog.latestEventSummary(this);
-        StringBuilder sb = new StringBuilder();
-        sb.append("VSP ").append(versionName()).append(" · Android ")
-                .append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("\n\n");
-        sb.append("【最近崩溃】\n").append(crash).append("\n");
-        if (event != null && !event.isEmpty()) {
-            sb.append("\n【最近事件】\n").append(event).append("\n");
+        boolean hasEvent = event != null && !event.trim().isEmpty();
+
+        ((TextView) view.findViewById(R.id.diag_ver_value)).setText("v" + versionName());
+        ((TextView) view.findViewById(R.id.diag_os_value))
+                .setText("Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+        ((TextView) view.findViewById(R.id.diag_dev_value))
+                .setText(Build.MANUFACTURER + " " + Build.MODEL);
+
+        TextView crashTv = view.findViewById(R.id.diag_crash_value);
+        roundBg(view.findViewById(R.id.diag_info_card), P.bg, 12, false);
+        roundBg(view.findViewById(R.id.diag_crash_box), P.bg, 10, false);
+        crashTv.setText(hasCrash ? CrashLog.redact(crash.trim()) : "暂无崩溃记录");
+        crashTv.setTextColor(hasCrash ? P.text : P.dim);
+
+        View evLabel = view.findViewById(R.id.diag_event_label);
+        View evBox = view.findViewById(R.id.diag_event_box);
+        TextView evTv = view.findViewById(R.id.diag_event_value);
+        if (hasEvent) {
+            roundBg(evBox, P.bg, 10, false);
+            evTv.setText(CrashLog.redact(event.trim()));
+            evTv.setTextColor(P.text);
+        } else {
+            evLabel.setVisibility(View.GONE);
+            evBox.setVisibility(View.GONE);
         }
-        final String text = CrashLog.redact(sb.toString());
-        dialogBuilder()
-                .setTitle("诊断信息")
-                .setMessage(text)
-                .setPositiveButton("复制", (d, w) -> {
-                    try {
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                getSystemService(CLIPBOARD_SERVICE);
-                        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("VSP 诊断", text));
-                        Toast.makeText(this, "诊断信息已复制", Toast.LENGTH_SHORT).show();
-                    } catch (Throwable t) {
-                        Toast.makeText(this, "复制失败", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNeutralButton("分享", (d, w) -> {
-                    try {
-                        Intent send = new Intent(Intent.ACTION_SEND);
-                        send.setType("text/plain");
-                        send.putExtra(Intent.EXTRA_TEXT, text);
-                        startActivity(Intent.createChooser(send, "分享诊断信息"));
-                    } catch (Throwable t) {
-                        Toast.makeText(this, "没有可用的分享方式", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
+
+        final String fullText = buildDiagnosticsText();
+        TextView shareBtn = view.findViewById(R.id.diag_btn_share);
+        TextView copyBtn = view.findViewById(R.id.diag_btn_copy);
+        roundBg(shareBtn, P.bg, 18, true);
+        shareBtn.setTextColor(P.text);
+        roundBg(copyBtn, P.accent, 18, false);
+        copyBtn.setTextColor(P.onAccent);
+
+        final AlertDialog dialog = dialogBuilder().setView(view).create();
+        dialog.setCanceledOnTouchOutside(true);
+        view.findViewById(R.id.diag_close).setOnClickListener(v -> dialog.dismiss());
+        copyBtn.setOnClickListener(v -> {
+            try {
+                copyTextToClipboard(fullText, "诊断信息已复制");
+            } catch (Throwable t) {
+                Toast.makeText(this, "复制失败", Toast.LENGTH_SHORT).show();
+            }
+        });
+        shareBtn.setOnClickListener(v -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, fullText);
+                startActivity(Intent.createChooser(send, "分享诊断信息"));
+            } catch (Throwable t) {
+                Toast.makeText(this, "没有可用的分享方式", Toast.LENGTH_SHORT).show();
+            }
+        });
+        dialog.show();
+        styleDialogPanel(dialog);
+        if (dialog.getWindow() != null) {
+            int w = Math.min(dp(316), getResources().getDisplayMetrics().widthPixels - dp(52));
+            dialog.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
+
 
                                                       
     private void refreshNetworkSettingsSummary() {
@@ -11122,10 +11124,6 @@ public class MainActivity extends Activity {
         return dupVisibleGroups;
     }
 
-    private long duplicateSelectedBytes() {
-        ensureDuplicateSummary();
-        return dupVisibleBytes;
-    }
 
     private int duplicateSelectedCount() {
         ensureDuplicateSummary();
@@ -12708,26 +12706,24 @@ public class MainActivity extends Activity {
         box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
         box.setElevation(dp(10));
 
-        TextView home = lanternMenuRow("浏览器主页", P.text);
-        TextView refresh = lanternMenuRow("刷新页面", P.text);
-        TextView copyLink = lanternMenuRow("复制当前链接", P.text);
-        TextView sharePage = lanternMenuRow("分享当前页面", P.text);
+        TextView home = lanternMenuRow("主页", P.text);
+        TextView copyLink = lanternMenuRow("复制链接", P.text);
+        TextView sharePage = lanternMenuRow("分享页面", P.text);
         boolean bookmarked = isCurrentPageBookmarked();
-        TextView bookmarkToggle = lanternMenuRow(bookmarked ? "移除当前页书签" : "添加当前页书签",
+        TextView bookmarkToggle = lanternMenuRow(bookmarked ? "取消收藏" : "收藏本页",
                 bookmarked ? P.accent : P.text);
         TextView bookmarks = lanternMenuRow("书签", P.text);
         TextView findInPage = lanternMenuRow("页内查找", P.text);
         TextView history = lanternMenuRow("浏览历史", P.text);
-        TextView tabHistory = lanternMenuRow("本标签页历史…", P.text);
         TextView windows = lanternMenuRow("窗口列表（" + browserWindows.size() + "）", P.text);
         TextView desktopUa = lanternMenuRow(isBrowserDesktopUa()
                 ? "电脑版网页：开" : "电脑版网页：关", isBrowserDesktopUa() ? P.accent : P.text);
         boolean darkRenderOn = isBrowserDarkRenderEnabled();
         TextView darkRender = lanternMenuRow(darkRenderOn
-                ? "网页深色渲染：开" : "网页深色渲染：关", darkRenderOn ? P.accent : P.text);
+                ? "深色模式：开" : "深色模式：关", darkRenderOn ? P.accent : P.text);
         TextView incognito = lanternMenuRow(isBrowserIncognito()
                 ? "无痕模式：开" : "无痕模式：关", isBrowserIncognito() ? P.accent : P.text);
-        TextView settings = lanternMenuRow("浏览器设置", P.text);
+        TextView settings = lanternMenuRow("设置", P.text);
         int width = dp(180);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -12741,13 +12737,6 @@ public class MainActivity extends Activity {
         home.setOnClickListener(v -> {
             popup.dismiss();
             if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
-        });
-        refresh.setOnClickListener(v -> {
-            popup.dismiss();
-            if (browserView != null) {
-                browserView.reload();
-                showSnackbar("已刷新页面", null, null, false);
-            }
         });
         copyLink.setOnClickListener(v -> {
             popup.dismiss();
@@ -12790,10 +12779,6 @@ public class MainActivity extends Activity {
             popup.dismiss();
             showBrowserHistoryGlobal();
         });
-        tabHistory.setOnClickListener(v -> {
-            popup.dismiss();
-            showBrowserHistory();
-        });
         windows.setOnClickListener(v -> {
             popup.dismiss();
             showBrowserWindows();
@@ -12815,19 +12800,14 @@ public class MainActivity extends Activity {
             showBrowserSettingsDialog();
         });
         List<View> rows = new ArrayList<>();
-        rows.add(browserMenuSection("页面"));
         rows.add(home);
-        rows.add(refresh);
         rows.add(copyLink);
         rows.add(sharePage);
         rows.add(bookmarkToggle);
-        rows.add(browserMenuSection("查找与记录"));
         rows.add(findInPage);
         rows.add(bookmarks);
         rows.add(history);
-        rows.add(tabHistory);
         rows.add(windows);
-        rows.add(browserMenuSection("浏览模式"));
         rows.add(desktopUa);
         rows.add(darkRender);
         rows.add(incognito);
@@ -15045,7 +15025,6 @@ public class MainActivity extends Activity {
         boolean showTransfer = lanTransferEnabled && !lanControlling;
         TextView upload = showTransfer ? lanternMenuRow("发送文件…", P.text) : null;
         TextView text = showTransfer ? lanternMenuRow("发送文本…", P.text) : null;
-        TextView refreshFiles = !lanControlling ? lanternMenuRow("刷新共享文件", P.text) : null;
         TextView syncRow = lanternMenuRow(lanSyncing ? "正在同步…" : "同步收藏与设置", P.text);
         TextView nearby = lanternMenuRow("附近设备", P.text);
         TextView disconnect = lanternMenuRow("断开连接", P.danger);
@@ -15070,14 +15049,6 @@ public class MainActivity extends Activity {
                 showLanSendTextDialog();
             });
             box.addView(text, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        if (refreshFiles != null) {
-            refreshFiles.setOnClickListener(v -> {
-                popup.dismiss();
-                refreshLanFiles();
-            });
-            box.addView(refreshFiles, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         syncRow.setOnClickListener(v -> {
@@ -22295,11 +22266,6 @@ public class MainActivity extends Activity {
         return url.isEmpty() ? "\uffff" : url;
     }
 
-    private String historySortLabel() {
-        if (historySortMode == 1) return "最早在前";
-        if (historySortMode == 2) return "标题 A-Z";
-        return "最新在前";
-    }
 
     private static String csvField(String raw) {
         String s = raw == null ? "" : raw;
@@ -35949,10 +35915,6 @@ public class MainActivity extends Activity {
         return m.searchKey().contains(q);
     }
 
-    private static boolean containsFold(String s, String q) {
-        if (s == null || s.isEmpty()) return false;
-        return s.toLowerCase(java.util.Locale.ROOT).contains(q);
-    }
 
     private void renderLocal() {
         if (localFilterBtn != null) {
@@ -41638,7 +41600,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "去水印只支持视频文件", Toast.LENGTH_SHORT).show();
             return;
         }
-        startWatermarkJob(videos);
+        showWatermarkPickerDialog(videos);
     }
 
     private boolean isVideoForWatermark(File f) {
@@ -41647,8 +41609,299 @@ public class MainActivity extends Activity {
         return resolveMediaType(f.getAbsolutePath(), f.getName(), guessType(f.getName())) == TYPE_VIDEO;
     }
 
-    private void startWatermarkJob(List<File> videos) {
+    private float[][] watermarkNormRects;
+
+    private static float[][] copyNormRects(float[][] src) {
+        if (src == null) return new float[0][];
+        float[][] out = new float[src.length][4];
+        for (int i = 0; i < src.length; i++) {
+            if (src[i] != null && src[i].length >= 4) {
+                System.arraycopy(src[i], 0, out[i], 0, 4);
+            }
+        }
+        return out;
+    }
+
+    private void showWatermarkPickerDialog(final List<File> videos) {
+        if (videos == null || videos.isEmpty() || P == null) return;
+        final View view = getLayoutInflater().inflate(R.layout.dialog_watermark_picker, null);
+        applyThemeToTree(view);
+
+        final FrameLayout previewFrame = view.findViewById(R.id.wm_picker_frame);
+        final ImageView imageView = view.findViewById(R.id.wm_picker_image);
+        final TextView countTv = view.findViewById(R.id.wm_picker_count);
+        final TextView startBtn = view.findViewById(R.id.wm_picker_start);
+        roundBg(previewFrame, 0xff222222, 10, false);
+        final TextView[] posBtns = {
+                view.findViewById(R.id.wm_pos_lt), view.findViewById(R.id.wm_pos_rt),
+                view.findViewById(R.id.wm_pos_lb), view.findViewById(R.id.wm_pos_rb),
+                view.findViewById(R.id.wm_pos_clear)};
+        for (TextView b : posBtns) {
+            roundBg(b, P.card, 9, true);
+            b.setTextColor(P.text);
+        }
+        roundBg(startBtn, P.accent, 19, false);
+        startBtn.setTextColor(P.onAccent);
+
+        final android.widget.ProgressBar loading = new android.widget.ProgressBar(this);
+        previewFrame.addView(loading, new FrameLayout.LayoutParams(dp(36), dp(36), android.view.Gravity.CENTER));
+
+        final WatermarkOverlayView overlay = new WatermarkOverlayView(this);
+        overlay.setVisibility(View.INVISIBLE);
+        previewFrame.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final AlertDialog dialog = dialogBuilder().setView(view).create();
+        dialog.setCanceledOnTouchOutside(false);
+        view.findViewById(R.id.wm_picker_close).setOnClickListener(v -> dialog.dismiss());
+
+        final float[][] presets = {
+                {0.008f, 0.008f, 0.39f, 0.062f},
+                {0.61f, 0.008f, 0.992f, 0.062f},
+                {0.008f, 0.905f, 0.39f, 0.968f},
+                {0.595f, 0.89f, 0.992f, 0.958f}};
+
+        overlay.listener = new WatermarkOverlayView.ChangeListener() {
+            @Override
+            public void onBoxesChanged(int count) {
+                countTv.setText(count > 0 ? "已框选 " + count + " 处" : "尚未框选");
+                for (int i = 0; i < 4; i++) {
+                    boolean active = overlay.hasPresetNear(presets[i]);
+                    roundBg(posBtns[i], active ? P.accent : P.card, 9, !active);
+                    posBtns[i].setTextColor(active ? P.onAccent : P.text);
+                }
+            }
+        };
+
+        for (int i = 0; i < 4; i++) {
+            final float[] preset = presets[i];
+            posBtns[i].setOnClickListener(v -> overlay.togglePreset(preset));
+        }
+        posBtns[4].setOnClickListener(v -> overlay.clearBoxes());
+        startBtn.setOnClickListener(v -> {
+            float[][] rects = overlay.getBoxesArray();
+            if (rects.length == 0) {
+                Toast.makeText(this, "请先框选水印区域", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            startWatermarkJob(videos, rects);
+        });
+
+        dialog.show();
+        styleDialogPanel(dialog);
+        final int dialogW = Math.min(dp(336), getResources().getDisplayMetrics().widthPixels - dp(44));
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(dialogW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        final String firstPath = videos.get(0).getAbsolutePath();
+        new Thread(() -> {
+            final MediaUtil.WatermarkPreview preview =
+                    MediaUtil.analyzeWatermarkPreview(getApplicationContext(), firstPath);
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) {
+                    if (preview.frame != null) preview.frame.recycle();
+                    return;
+                }
+                previewFrame.removeView(loading);
+                if (preview.frame != null) {
+                    imageView.setImageBitmap(preview.frame);
+                    int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int availW = dialogW - dp(36);
+                    int maxH = Math.min(dp(320), Math.round(screenH * 0.40f));
+                    int ph = maxH;
+                    int pw = Math.round(ph * (float) preview.frame.getWidth() / preview.frame.getHeight());
+                    if (pw > availW) {
+                        pw = availW;
+                        ph = Math.round(pw * (float) preview.frame.getHeight() / preview.frame.getWidth());
+                    }
+                    ViewGroup.LayoutParams lp = previewFrame.getLayoutParams();
+                    lp.width = pw;
+                    lp.height = ph;
+                    previewFrame.setLayoutParams(lp);
+                    overlay.setBoxes(preview.boxes);
+                    overlay.setVisibility(View.VISIBLE);
+                    overlay.listener.onBoxesChanged(preview.boxes.length);
+                } else {
+                    countTv.setText("点画面手动框选");
+                    overlay.setBoxes(new float[0][]);
+                    overlay.setVisibility(View.VISIBLE);
+                }
+            });
+        }, "vsp-wm-preview").start();
+    }
+
+    private static final class WatermarkOverlayView extends android.view.View {
+        interface ChangeListener { void onBoxesChanged(int count); }
+
+        ChangeListener listener;
+        private final List<float[]> boxes = new ArrayList<>();
+        private int selected = -1;
+        private int touchMode = 0; // 0 none, 1 move, 2 resize
+        private float downX, downY, origX0, origY0;
+        private final android.graphics.Paint fillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint strokePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint handlePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        WatermarkOverlayView(android.content.Context ctx) {
+            super(ctx);
+            fillPaint.setStyle(android.graphics.Paint.Style.FILL);
+            strokePaint.setStyle(android.graphics.Paint.Style.STROKE);
+            handlePaint.setColor(0xffffffff);
+            handlePaint.setStyle(android.graphics.Paint.Style.FILL);
+        }
+
+        private float dpv(float v) {
+            return v * getResources().getDisplayMetrics().density;
+        }
+
+        void setBoxes(float[][] init) {
+            boxes.clear();
+            if (init != null) {
+                for (float[] r : init) {
+                    if (r != null && r.length >= 4) boxes.add(new float[]{r[0], r[1], r[2], r[3]});
+                }
+            }
+            selected = boxes.isEmpty() ? -1 : boxes.size() - 1;
+            invalidate();
+        }
+
+        void clearBoxes() {
+            boxes.clear();
+            selected = -1;
+            notifyChanged();
+            invalidate();
+        }
+
+        float[][] getBoxesArray() {
+            float[][] out = new float[boxes.size()][4];
+            for (int i = 0; i < boxes.size(); i++) System.arraycopy(boxes.get(i), 0, out[i], 0, 4);
+            return out;
+        }
+
+        boolean hasPresetNear(float[] preset) {
+            float pcx = (preset[0] + preset[2]) * 0.5f, pcy = (preset[1] + preset[3]) * 0.5f;
+            for (float[] b : boxes) {
+                if (pcx >= b[0] && pcx <= b[2] && pcy >= b[1] && pcy <= b[3]) return true;
+            }
+            return false;
+        }
+
+        void togglePreset(float[] preset) {
+            float pcx = (preset[0] + preset[2]) * 0.5f, pcy = (preset[1] + preset[3]) * 0.5f;
+            int found = -1;
+            for (int i = boxes.size() - 1; i >= 0; i--) {
+                float[] b = boxes.get(i);
+                if (pcx >= b[0] && pcx <= b[2] && pcy >= b[1] && pcy <= b[3]) { found = i; break; }
+            }
+            if (found >= 0) {
+                boxes.remove(found);
+                selected = boxes.isEmpty() ? -1 : Math.min(selected, boxes.size() - 1);
+            } else {
+                boxes.add(new float[]{preset[0], preset[1], preset[2], preset[3]});
+                selected = boxes.size() - 1;
+            }
+            notifyChanged();
+            invalidate();
+        }
+
+        private void notifyChanged() {
+            if (listener != null) listener.onBoxesChanged(boxes.size());
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            for (int i = 0; i < boxes.size(); i++) {
+                float[] b = boxes.get(i);
+                boolean sel = i == selected;
+                float l = b[0] * w, t = b[1] * h, r = b[2] * w, bt = b[3] * h;
+                fillPaint.setColor(sel ? 0x44ff3b30 : 0x44ffc400);
+                canvas.drawRect(l, t, r, bt, fillPaint);
+                strokePaint.setColor(sel ? 0xffff3b30 : 0xffffc400);
+                strokePaint.setStrokeWidth(dpv(sel ? 2.5f : 1.5f));
+                canvas.drawRect(l, t, r, bt, strokePaint);
+                if (sel) {
+                    float hs = dpv(11);
+                    canvas.drawRect(r - hs, bt - hs, r + dpv(2), bt + dpv(2), handlePaint);
+                }
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return true;
+            float x = e.getX(), y = e.getY();
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                touchMode = 0;
+                if (selected >= 0 && selected < boxes.size()) {
+                    float[] sb = boxes.get(selected);
+                    float hx = sb[2] * w, hy = sb[3] * h;
+                    if (Math.abs(x - hx) <= dpv(26) && Math.abs(y - hy) <= dpv(26)) {
+                        touchMode = 2;
+                        return true;
+                    }
+                }
+                int hit = -1;
+                for (int i = boxes.size() - 1; i >= 0; i--) {
+                    float[] b = boxes.get(i);
+                    if (x >= b[0] * w && x <= b[2] * w && y >= b[1] * h && y <= b[3] * h) { hit = i; break; }
+                }
+                if (hit >= 0) {
+                    selected = hit;
+                    float[] b = boxes.get(hit);
+                    touchMode = 1;
+                    downX = x; downY = y; origX0 = b[0]; origY0 = b[1];
+                } else {
+                    float bw = Math.min(0.30f, dpv(88) / w), bh = Math.min(0.06f, dpv(28) / h);
+                    float x0 = Math.max(0f, Math.min(1f - bw, x / w - bw * 0.5f));
+                    float y0 = Math.max(0f, Math.min(1f - bh, y / h - bh * 0.5f));
+                    boxes.add(new float[]{x0, y0, x0 + bw, y0 + bh});
+                    selected = boxes.size() - 1;
+                    touchMode = 1;
+                    downX = x; downY = y; origX0 = x0; origY0 = y0;
+                    notifyChanged();
+                }
+                invalidate();
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                if (touchMode == 1 && selected >= 0) {
+                    float[] b = boxes.get(selected);
+                    float bw = b[2] - b[0], bh = b[3] - b[1];
+                    float nx0 = Math.max(0f, Math.min(1f - bw, origX0 + (x - downX) / w));
+                    float ny0 = Math.max(0f, Math.min(1f - bh, origY0 + (y - downY) / h));
+                    b[0] = nx0; b[1] = ny0; b[2] = nx0 + bw; b[3] = ny0 + bh;
+                    invalidate();
+                } else if (touchMode == 2 && selected >= 0) {
+                    float[] b = boxes.get(selected);
+                    b[2] = Math.max(b[0] + 0.04f, Math.min(1f, x / w));
+                    b[3] = Math.max(b[1] + 0.012f, Math.min(1f, y / h));
+                    invalidate();
+                }
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (action == android.view.MotionEvent.ACTION_UP) performClick();
+                touchMode = 0;
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
+        }
+    }
+
+    private void startWatermarkJob(List<File> videos, float[][] normRects) {
         exitSelection();
+        watermarkNormRects = copyNormRects(normRects);
         mediaJobMode = JOB_WATERMARK;
         mp4Queue.clear();
         mp4BatchOkNames.clear();
@@ -41682,12 +41935,10 @@ public class MainActivity extends Activity {
         final File out = uniqueMediaFile(dir, base + " 去水印.mp4");
         convertingMp4 = true;
         showMp4Progress(label);
-        ui.post(() -> updateMp4Progress(0, "正在自动识别水印位置…"));
+        ui.post(() -> updateMp4Progress(0, "正在准备擦除…"));
         new Thread(() -> {
-            int region = MediaUtil.detectWatermarkRegion(getApplicationContext(), source);
-            android.util.Log.i("VSP-WM", "auto region=" + region + " file=" + label);
             int ok = MediaUtil.removeWatermark(getApplicationContext(), source, out.getAbsolutePath(),
-                    region, (pct, stage) -> ui.post(() -> {
+                    watermarkNormRects, (pct, stage) -> ui.post(() -> {
                         if (isFinishing() || isDestroyed() || !convertingMp4) return;
                         updateMp4Progress(pct, stage);
                     }));
@@ -43070,16 +43321,12 @@ public class MainActivity extends Activity {
                     extract = null;
                     return;
                 }
-                name = v.findViewById(R.id.l_name);
-                meta = v.findViewById(R.id.l_meta);
-                thumb = v.findViewById(R.id.l_thumb);
-                type = v.findViewById(R.id.l_type);
-                dur = v.findViewById(R.id.l_dur);
+                name = v.findViewById(R.id.v_name);
+                meta = v.findViewById(R.id.v_meta);
+                thumb = v.findViewById(R.id.v_thumb);
+                type = null;
+                dur = v.findViewById(R.id.v_dur);
                 extract = v.findViewById(R.id.v_extract);
-                if (name == null) name = v.findViewById(R.id.v_name);
-                if (meta == null) meta = v.findViewById(R.id.v_meta);
-                if (thumb == null) thumb = v.findViewById(R.id.v_thumb);
-                if (dur == null) dur = v.findViewById(R.id.v_dur);
             }
         }
 

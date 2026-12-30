@@ -152,9 +152,4 @@ public final class BrowserPolicy {
                                                    
                               
      
-    public static boolean isInterceptableDownload(String url, String hintMime) {
-        if (!isHttpUrl(url)) return false;
-        if (isAdUrl(url)) return false;
-        return mediaKind(url, hintMime) != KIND_NONE;
-    }
 }

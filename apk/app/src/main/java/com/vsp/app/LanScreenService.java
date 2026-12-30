@@ -134,10 +134,6 @@ public final class LanScreenService extends Service {
             s.main.post(s::applyQuality);
     }
 
-    public static void setQuality(String q) { setProfile(q, targetFps); }
-
-    public static void setFps(int fps) { setProfile(quality, fps); }
-
                                            
     private static int effectiveMaxSide(String q, int fps) {
         int side = LanCore.maxSideForQuality(q);

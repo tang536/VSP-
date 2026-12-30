@@ -109,10 +109,6 @@ public class DownloadService extends Service {
         }
     }
 
-    public static boolean isRunning() {
-        return running;
-    }
-
                                       
     public static void recheckConditions() {
         DownloadService s = instance;
