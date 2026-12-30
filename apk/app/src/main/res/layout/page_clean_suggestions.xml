@@ -42,6 +42,19 @@
                 android:background="#FFC400"
                 android:tag="accent_bg" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/clean_rescan"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="6dp"
+            android:src="@drawable/ic_refresh"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="重新分析" />
     </FrameLayout>
 
     <TextView
@@ -82,18 +95,60 @@
             android:layout_gravity="center"
             android:indeterminate="true"
             android:visibility="gone" />
-        <TextView
+        <LinearLayout
             android:id="@+id/clean_empty"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:drawableTop="@drawable/empty_clean"
-            android:drawablePadding="10dp"
+            android:orientation="vertical"
             android:gravity="center"
-            android:text="暂时没有可清理的内容"
-            android:textColor="#8b909a"
-            android:tag="dim"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/clean_empty_icon"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:src="@drawable/empty_clean"
+                android:tag="accent_icon"
+                android:scaleType="fitCenter"
+                android:padding="16dp"
+                android:contentDescription="清理建议" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="暂时没有可清理的内容"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="已检查大文件、30 天前的下载、临时与空文件以及回收站"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/clean_empty_rescan"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:elevation="0dp"
+                android:text="重新扫描"
+                android:textColor="#ffffff"
+                android:tag="accent_bg"
+                android:textSize="13sp" />
+        </LinearLayout>
     </FrameLayout>
 </LinearLayout>

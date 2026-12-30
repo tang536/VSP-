@@ -52,13 +52,13 @@
             android:layout_width="34dp"
             android:layout_height="34dp"
             android:src="@mipmap/ic_launcher"
+            android:visibility="gone"
             android:scaleType="fitCenter" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="12dp"
             android:text="自定义图标"
             android:textColor="#1c1c1a"
             android:tag="text"

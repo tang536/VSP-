@@ -221,6 +221,7 @@ public class MainActivity extends Activity {
     private static final int REQ_LOCAL_DELETE = 1018;
     private static final int REQ_SETTINGS_EXPORT = 1019;
     private static final int REQ_SETTINGS_IMPORT = 1020;
+    private static final int REQ_PRIVACY_DELETE = 1021;
     private static final int SCAN_MAX = 1500;
     private static final int SCAN_TOTAL_MAX = SCAN_MAX * 3;
     private static final int RECENT_MAX = 8;
@@ -335,7 +336,8 @@ public class MainActivity extends Activity {
     private final List<MediaItem> pendingLocalDeleteItems = new ArrayList<>();
     private Set<String> pendingLocalDeleteBefore = new HashSet<>();
     private LinearLayout cleanList;
-    private TextView cleanSummary, cleanEmpty;
+    private TextView cleanSummary;
+    private View cleanEmpty;
     private View cleanLoading;
     private int cleanAnalyzeSeq;
     private FrameLayout pageContent;
@@ -395,7 +397,7 @@ public class MainActivity extends Activity {
     private RecyclerView dupList;
     private DuplicateAdapter dupAdapter;
     private TextView dupSummary, dupToggleAll, dupEmpty, dupSelectedCount, dupSelectedSize, dupClean;
-    private View dupEmptyBox;
+    private View dupEmptyBox, dupFooter;
     private ProgressBar dupLoadingView;
     private final List<DuplicateGroup> duplicateGroups = new ArrayList<>();
     private int dupVisibleGroups;
@@ -609,6 +611,7 @@ public class MainActivity extends Activity {
     private boolean suppressSilentSwitch = false;
                                  
     private volatile boolean convertingMp4 = false;
+    private volatile boolean extractingAudio = false;
                                              
     private final Object galleryLock = new Object();
     private final Set<String> galleryScanQueued = Collections.synchronizedSet(new HashSet<>());
@@ -745,7 +748,10 @@ public class MainActivity extends Activity {
     private MediaAdapter localAdapter, videoAdapter;
     private FileAdapter fileAdapter, privacyAdapter;
     private RecyclerView privacyList;
-    private View privacyEmpty;
+    private View privacyEmpty, privacyTools;
+    private TextView privacySummary, privacySortBtn;
+    private String privacySortMode = "time";
+    private boolean privacySortAsc = false;
     private View privacyTop;
     private boolean privacyUnlocked = false;
     
@@ -788,8 +794,8 @@ public class MainActivity extends Activity {
     private TextView mp4ResultSheet, mp4ResultBadge, mp4ResultTitle, mp4ResultDetail, mp4ResultFailed, mp4ResultConfirm;
     private CheckBox mp4ResultDeleteCheck;
     private FormatAdapter formatAdapter;
-    private View localEmpty;
-    private TextView localSummary, localEmptyTitle, videoEmpty, filesEmpty, filesTotal, filesManage, filesSort, filesFilter;
+    private View localEmpty, videoEmpty;
+    private TextView localSummary, localEmptyTitle, filesEmpty, filesTotal, filesManage, filesSort, filesFilter;
     private ProgressBar filesLoading;
     private int filesLoadSeq;
     private View filesMore, filesSearchBar, filesEmptyBox;
@@ -855,6 +861,23 @@ public class MainActivity extends Activity {
                                            
     private int filesReturnPage = PAGE_ME;
     private boolean privacyImportFlow = false;
+    private static final class PendingPrivacyDelete {
+        final File source;
+        final File encrypted;
+        final Uri uri;
+        PendingPrivacyDelete(File source, File encrypted, Uri uri) {
+            this.source = source;
+            this.encrypted = encrypted;
+            this.uri = uri;
+        }
+    }
+    private final List<PendingPrivacyDelete> pendingPrivacyDeletes = new ArrayList<>();
+    private final List<File> pendingPrivacyImportSources = new ArrayList<>();
+    private boolean privacyDeleteAwaiting = false;
+    private int pendingPrivacyImportMoved = 0;
+    private int pendingPrivacyImportEncryptFailed = 0;
+    private boolean pendingPrivacyImportFromFlow = false;
+    private volatile boolean privacyImportEncryptAbort = false;
     
     private TextView stSize, stCache, stTrash, stAiCache;
     private TextView storageClearCacheBtn;
@@ -7157,6 +7180,19 @@ public class MainActivity extends Activity {
         videoGrid = pageVideos.findViewById(R.id.video_grid);
         attachScrollTopForPage(PAGE_VIDEOS, videoGrid);
         videoEmpty = pageVideos.findViewById(R.id.video_empty);
+        View emptyIcon = pageVideos.findViewById(R.id.video_empty_icon);
+        if (emptyIcon != null && P != null) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor((P.accent & 0x00FFFFFF) | 0x26000000);
+            emptyIcon.setBackground(circle);
+            emptyIcon.setClipToOutline(true);
+        }
+        View emptyScan = pageVideos.findViewById(R.id.video_empty_scan);
+        if (emptyScan != null) emptyScan.setOnClickListener(v -> {
+            switchPage(PAGE_SCAN);
+            startScan();
+        });
         videoGrid.setLayoutManager(new GridLayoutManager(this, 3));
         videoAdapter = new MediaAdapter(new ArrayList<>(), true);
         videoGrid.setAdapter(videoAdapter);
@@ -7309,6 +7345,10 @@ public class MainActivity extends Activity {
     }
 
     private void handleFilesBack() {
+        if (privacyImportFlow && currentPage == PAGE_FILES) {
+            cancelPrivacyImportFlow();
+            return;
+        }
         if (selectionMode && selectionOwner == PAGE_FILES) {
             exitSelection();
         } else if (filesSearchBar != null && filesSearchBar.getVisibility() == View.VISIBLE) {
@@ -7317,7 +7357,7 @@ public class MainActivity extends Activity {
             goFilesUp();
         } else if (privacyImportFlow) {
             privacyImportFlow = false;
-            privacyUnlocked = true;
+            privacyUnlocked = false;
             switchPage(PAGE_PRIVACY);
         } else if (filesTypeFilter != 0) {
             clearFilesFilters();
@@ -8687,6 +8727,24 @@ public class MainActivity extends Activity {
         privacyTop = pagePrivacy.findViewById(R.id.privacy_top);
         privacyList = pagePrivacy.findViewById(R.id.privacy_list);
         privacyEmpty = pagePrivacy.findViewById(R.id.privacy_empty);
+        privacyTools = pagePrivacy.findViewById(R.id.privacy_tools);
+        privacySummary = pagePrivacy.findViewById(R.id.privacy_summary);
+        privacySortBtn = pagePrivacy.findViewById(R.id.privacy_sort);
+        privacySortMode = prefs == null ? "time" : prefs.getString("privacy_sort", "time");
+        privacySortAsc = prefs != null && prefs.getBoolean("privacy_sort_asc", false);
+        if (!"name".equals(privacySortMode) && !"size".equals(privacySortMode)) {
+            privacySortMode = "time";
+        }
+        if (privacySortBtn != null) {
+            privacySortBtn.setOnClickListener(this::showPrivacySortMenu);
+        }
+        if (privacyEmpty != null) {
+            privacyEmpty.setOnClickListener(v -> startPrivacyImport());
+        }
+        View privacyEmptyImport = pagePrivacy.findViewById(R.id.privacy_empty_import);
+        if (privacyEmptyImport != null) {
+            privacyEmptyImport.setOnClickListener(v -> startPrivacyImport());
+        }
         View privacyMore = pagePrivacy.findViewById(R.id.privacy_more);
         if (privacyMore != null) {
             privacyMore.setOnClickListener(this::showPrivacyOverflowMenu);
@@ -9127,10 +9185,121 @@ public class MainActivity extends Activity {
             more.setVisibility(selecting ? View.GONE : View.VISIBLE);
             more.setContentDescription(selecting ? "隐私空间多选操作" : "隐私空间更多操作");
         }
+        boolean emptyVisible = privacyEmpty != null && privacyEmpty.getVisibility() == View.VISIBLE;
+        if (privacyTools != null) {
+            privacyTools.setVisibility(selecting || emptyVisible ? View.GONE : View.VISIBLE);
+        }
+        refreshPrivacySortLabel();
         View empty = pagePrivacy.findViewById(R.id.privacy_empty);
         if (empty != null) {
-            empty.setContentDescription("导入文件到隐私空间");
+            empty.setContentDescription("还没有文件，点按导入文件到隐私空间");
         }
+    }
+
+    private void cancelPrivacyImportFlow() {
+        privacyImportFlow = false;
+        if (selectionMode && selectionOwner == PAGE_FILES) exitSelection();
+        privacyUnlocked = false;
+        switchPage(PAGE_PRIVACY);
+    }
+
+    private void startPrivacyImport() {
+        if (currentPage != PAGE_PRIVACY) return;
+        privacyImportFlow = true;
+        filesRelDir = "";
+        clearFilesFilters();
+        switchPage(PAGE_FILES);
+        enterSelection(PAGE_FILES, "");
+        Toast.makeText(this, "选择要导入隐私空间的文件，然后点「导入」", Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshPrivacySortLabel() {
+        if (privacySortBtn == null) return;
+        String label;
+        if ("name".equals(privacySortMode)) label = privacySortAsc ? "名称 \u2191" : "名称 \u2193";
+        else if ("size".equals(privacySortMode)) label = privacySortAsc ? "大小 \u2191" : "大小 \u2193";
+        else label = privacySortAsc ? "最早" : "最新";
+        privacySortBtn.setText(label);
+        privacySortBtn.setContentDescription("排序方式：" + label);
+    }
+
+    private void showPrivacySortMenu(View anchor) {
+        if (P == null || anchor == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        box.setElevation(dp(10));
+        final int popupWidth = dp(160);
+        PopupWindow popup = new PopupWindow(box, popupWidth,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        box.addView(browserMenuSection("排序方式"));
+        final String[] keys = {"time", "name", "size"};
+        final String[] labels = {"按时间", "按名称", "按大小"};
+        for (int i = 0; i < keys.length; i++) {
+            final String key = keys[i];
+            final String label = labels[i];
+            boolean on = key.equals(privacySortMode);
+            TextView row = lanternMenuRow((on ? "\u2713 " : "") + label, on ? P.accent : P.text);
+            row.setTextSize(13);
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                if (key.equals(privacySortMode)) return;
+                privacySortMode = key;
+                savePrivacySort();
+                showSnackbar("排序：" + label + " \u00b7 " + (privacySortAsc ? "升序" : "降序"),
+                        null, null, false);
+            });
+            box.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        View divider = new View(this);
+        divider.setBackgroundColor(P.divider);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        dlp.topMargin = dp(4);
+        dlp.bottomMargin = dp(4);
+        box.addView(divider, dlp);
+        final boolean[] dirs = {true, false};
+        final String[] dirLabels = {"升序排列", "降序排列"};
+        for (int i = 0; i < dirs.length; i++) {
+            final boolean ascDir = dirs[i];
+            final String dirLabel = dirLabels[i];
+            boolean on = privacySortAsc == ascDir;
+            TextView row = lanternMenuRow((on ? "\u2713 " : "") + dirLabel, on ? P.accent : P.text);
+            row.setTextSize(13);
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                if (privacySortAsc == ascDir) return;
+                privacySortAsc = ascDir;
+                savePrivacySort();
+                String sortName = "name".equals(privacySortMode) ? "按名称"
+                        : "size".equals(privacySortMode) ? "按大小" : "按时间";
+                showSnackbar("排序：" + sortName + " \u00b7 " + dirLabel.replace("排列", ""),
+                        null, null, false);
+            });
+            box.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        int x = Math.max(dp(8), Math.min(loc[0] + anchor.getWidth() - popupWidth,
+                getResources().getDisplayMetrics().widthPixels - popupWidth - dp(8)));
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START,
+                x, loc[1] + anchor.getHeight() + dp(4));
+    }
+
+    private void savePrivacySort() {
+        if (prefs != null) {
+            prefs.edit().putString("privacy_sort", privacySortMode)
+                    .putBoolean("privacy_sort_asc", privacySortAsc).apply();
+        }
+        refreshPrivacySortLabel();
+        renderPrivacyFiles();
+        scrollListToTop(privacyList);
     }
 
                                        
@@ -9145,11 +9314,7 @@ public class MainActivity extends Activity {
             actions.add(this::exitSelection);
         } else {
             items.add("导入文件");
-            actions.add(() -> {
-                privacyImportFlow = true;
-                switchPage(PAGE_FILES);
-                enterSelection(PAGE_FILES, "");
-            });
+            actions.add(this::startPrivacyImport);
         }
         items.add(hasPrivacyPin() ? "修改 / 移除密码" : "添加密码");
         actions.add(this::showPrivacyPasswordDialog);
@@ -9188,14 +9353,25 @@ public class MainActivity extends Activity {
                 x, loc[1] + anchor.getHeight() + dp(4));
     }
 
-    private List<File> listPrivacyFiles() {
+    private List<File> listPrivacyFiles(String sortMode, boolean sortAsc) {
         List<File> out = new ArrayList<>();
         File[] fs = privacyDir().listFiles();
         if (fs != null) {
             for (File f : fs) {
                 if (f.isFile() && !f.getName().startsWith(".")) out.add(f);
             }
-            Collections.sort(out, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            Collections.sort(out, (a, b) -> {
+                int cmp;
+                if ("name".equals(sortMode)) {
+                    cmp = a.getName().compareToIgnoreCase(b.getName());
+                } else if ("size".equals(sortMode)) {
+                    cmp = Long.compare(a.length(), b.length());
+                } else {
+                    cmp = Long.compare(a.lastModified(), b.lastModified());
+                }
+                if (cmp == 0) cmp = a.getName().compareToIgnoreCase(b.getName());
+                return sortAsc ? cmp : -cmp;
+            });
         }
         return out;
     }
@@ -9203,13 +9379,21 @@ public class MainActivity extends Activity {
     private void renderPrivacyFiles() {
         if (privacyAdapter == null) return;
         final int seq = ++privacyRenderSeq;
+        final String sortMode = privacySortMode;
+        final boolean sortAsc = privacySortAsc;
         new Thread(() -> {
-            final List<File> list = listPrivacyFiles();
+            final List<File> list = listPrivacyFiles(sortMode, sortAsc);
+            long totalBytes = 0;
+            for (File f : list) totalBytes += f.length();
+            final long totalSize = totalBytes;
             ui.post(() -> {
                 if (isFinishing() || isDestroyed() || seq != privacyRenderSeq) return;
                 privacyFileList = list;
                 privacyAdapter.submit(list);
                 if (privacyEmpty != null) privacyEmpty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+                if (privacySummary != null) {
+                    privacySummary.setText("共 " + list.size() + " 个文件 \u00b7 " + humanSize(totalSize));
+                }
                 if (selectionMode && selectionOwner == SEL_PRIVACY) {
                     Set<String> alive = new HashSet<>();
                     for (File f : list) alive.add(f.getAbsolutePath());
@@ -9229,6 +9413,31 @@ public class MainActivity extends Activity {
             if (ids.contains(f.getAbsolutePath())) picked.add(f);
         }
         return picked;
+    }
+
+    private static final java.util.Set<String> PREVIEW_IMG_EXTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif"));
+    private static final java.util.Set<String> PREVIEW_VIDEO_EXTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "mp4", "mkv", "webm", "mov", "avi", "ts", "m3u8", "flv", "wmv"));
+    private static final java.util.Set<String> PREVIEW_AUDIO_EXTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma"));
+
+    private static boolean hasHanChar(String text) {
+        if (text == null) return false;
+        for (int i = 0, n = text.length(); i < n; i++) {
+            char c = text.charAt(i);
+            if (c >= '\u4e00' && c <= '\u9fa5') return true;
+        }
+        return false;
+    }
+
+    private static boolean hasAsciiLetter(String text) {
+        if (text == null) return false;
+        for (int i = 0, n = text.length(); i < n; i++) {
+            char c = text.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+        }
+        return false;
     }
 
     private static File uniqueFileIn(File dir, String name) {
@@ -9508,6 +9717,86 @@ public class MainActivity extends Activity {
         return !f.exists();
     }
 
+    private Uri privacyImportSourceUri(File f) {
+        if (f == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null;
+        Cursor c = null;
+        try {
+            File primary = Environment.getExternalStorageDirectory();
+            String root = primary == null ? "" : primary.getAbsolutePath();
+            String path = f.getAbsolutePath();
+            if (root.isEmpty() || !path.startsWith(root + File.separator)) return null;
+            String rel = path.substring(root.length() + 1);
+            int cut = rel.lastIndexOf('/');
+            if (cut <= 0) return null;
+            String relativePath = rel.substring(0, cut + 1);
+            c = getContentResolver().query(
+                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                    new String[]{MediaStore.MediaColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE, "is_download"},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{f.getName(), relativePath}, null);
+            if (c == null || !c.moveToFirst()) return null;
+            long id = c.getLong(0);
+            int mediaType = c.isNull(1) ? 0 : c.getInt(1);
+            boolean isDownload = !c.isNull(2) && c.getInt(2) != 0;
+            Uri collection;
+            if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE) {
+                collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+            } else if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+            } else if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO) {
+                collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+            } else if (isDownload) {
+                collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL);
+            } else {
+                return null;
+            }
+            return ContentUris.withAppendedId(collection, id);
+        } catch (Throwable t) {
+            Log.w("VSP", "查询隐私导入源 MediaStore URI 失败: " + f.getName(), t);
+            return null;
+        } finally {
+            if (c != null) {
+                try { c.close(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private boolean isDeviceInteractiveUnlocked() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return false;
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return false;
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    private boolean isAppLockPendingOnResume() {
+        try {
+            return AppLock.hasPassword(this)
+                    && AppLock.shouldLockOnResume(this, System.currentTimeMillis());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private int rollbackPendingPrivacyFiles(List<PendingPrivacyDelete> pending) {
+        if (pending == null) return 0;
+        int kept = 0;
+        for (PendingPrivacyDelete p : pending) {
+            if (p == null) continue;
+            if (p.source == null || !p.source.exists()) {
+                kept++;
+                continue;
+            }
+            if (p.encrypted != null) {
+                try { p.encrypted.delete(); } catch (Throwable ignored) { }
+            }
+        }
+        return kept;
+    }
+
     private void moveSelectedToPrivacy() {
         if (selectionOwner != PAGE_FILES) return;
         final List<File> picked = selectedFilesFromAdapter();
@@ -9516,12 +9805,14 @@ public class MainActivity extends Activity {
         exitSelection();
         final File dir = privacyDir();
         final android.app.Dialog dlg = showFileOpDialog("正在加密移入隐私空间", picked.size());
+        privacyImportEncryptAbort = false;
         new Thread(() -> {
             int moved = 0;
             int encryptFailed = 0;
-            int copiedOnly = 0;
+            List<PendingPrivacyDelete> pending = new ArrayList<>();
             int index = 0;
             for (File f : picked) {
+                if (privacyImportEncryptAbort) break;
                 index++;
                 final int idx = index;
                 final String label = f.getName();
@@ -9529,10 +9820,17 @@ public class MainActivity extends Activity {
                     File dst = uniqueFileIn(dir, f.getName());
                     if (!PrivacyVault.encryptInto(f, dst)) {
                         encryptFailed++;
-                        
                         try { dst.delete(); } catch (Throwable ignored) { }
+                    } else if (privacyImportEncryptAbort) {
+                        if (f.exists()) {
+                            try { dst.delete(); } catch (Throwable ignored) { }
+                        } else {
+                            moved++;
+                        }
+                        break;
                     } else if (!deleteSourceAfterPrivacyImport(f)) {
-                        copiedOnly++;
+                        Uri uri = privacyImportSourceUri(f);
+                        pending.add(new PendingPrivacyDelete(f, dst, uri));
                     } else {
                         moved++;
                         forgetPlaybackKey(f.getAbsolutePath());
@@ -9540,41 +9838,229 @@ public class MainActivity extends Activity {
                     }
                 } else {
                     encryptFailed++;
-                    
                 }
-                ui.post(() -> updateFileOpDialog(dlg, idx, picked.size(), label));
+                final int progress = idx;
+                ui.post(() -> updateFileOpDialog(dlg, progress, picked.size(), label));
             }
-            final int done = moved + copiedOnly;
-            final int keptOriginal = copiedOnly;
+            final int doneMoved = moved;
             final int badEncrypt = encryptFailed;
+            final List<PendingPrivacyDelete> needDelete = new ArrayList<>(pending);
+            final List<File> pickedCopy = new ArrayList<>(picked);
             ui.post(() -> {
                 dismissFileOpDialog(dlg);
-                if (isFinishing() || isDestroyed()) return;
-                refreshStorage();
-                if (badEncrypt == 0 && keptOriginal == 0) {
-                    Toast.makeText(this, "已移入 " + done + " 个到隐私空间", Toast.LENGTH_SHORT).show();
-                } else if (badEncrypt == 0) {
-                    Toast.makeText(this, "已导入 " + done + " 个到隐私空间，" + keptOriginal
-                            + " 个因权限限制保留原文件", Toast.LENGTH_LONG).show();
-                } else {
-                    Toast.makeText(this, done > 0
-                                    ? "已导入 " + done + " 个，" + badEncrypt + " 个加密失败"
-                                    : "导入失败：加密失败，请检查系统密钥库",
-                            Toast.LENGTH_LONG).show();
-                    CrashLog.logEvent(this, "privacy_import",
-                            "done=" + done + " encryptFailed=" + badEncrypt);
-                }
-                if (fromPrivacyImport && done > 0) {
-                    privacyImportFlow = false;
-                    privacyUnlocked = true;
-                    switchPage(PAGE_PRIVACY);
-                } else {
-                    privacyImportFlow = false;
-                    if (currentPage == PAGE_FILES) loadFilesListAsync();
-                    if (currentPage == PAGE_PRIVACY) renderPrivacyFiles();
-                }
+                onPrivacyImportEncrypted(fromPrivacyImport, pickedCopy, doneMoved, badEncrypt, needDelete);
             });
         }, "vsp-privacy-in").start();
+    }
+
+    private void onPrivacyImportEncrypted(boolean fromPrivacyImport, List<File> picked, int moved,
+                                          int encryptFailed, List<PendingPrivacyDelete> pending) {
+        if (pending == null) pending = new ArrayList<>();
+        if (isFinishing() || isDestroyed() || privacyImportEncryptAbort) {
+            rollbackPendingPrivacyFiles(pending);
+            return;
+        }
+        if (pending.isEmpty()) {
+            completePrivacyImport(fromPrivacyImport, false, true, picked, moved, encryptFailed, 0, 0);
+            return;
+        }
+        boolean canRequest = !appLocked && appForeground && isDeviceInteractiveUnlocked()
+                && !isAppLockPendingOnResume()
+                && currentPage == PAGE_FILES && (!fromPrivacyImport || privacyImportFlow);
+        List<Uri> uris = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 30) {
+            for (PendingPrivacyDelete p : pending) {
+                if (p != null && p.uri != null) uris.add(p.uri);
+            }
+        }
+        if (!canRequest || uris.isEmpty()) {
+            if (!canRequest) {
+                final int pendingCount = pending.size();
+                final List<PendingPrivacyDelete> pendingRollback = new ArrayList<>(pending);
+                new Thread(() -> {
+                    int kept = rollbackPendingPrivacyFiles(pendingRollback);
+                    int rolled = Math.max(0, pendingCount - kept);
+                    ui.post(() -> completePrivacyImport(fromPrivacyImport, false, false,
+                            picked, moved + kept, encryptFailed, 0, rolled));
+                }, "vsp-privacy-rollback").start();
+            } else {
+                completePrivacyImport(fromPrivacyImport, false, true, picked,
+                        moved, encryptFailed, pending.size(), 0);
+            }
+            return;
+        }
+        pendingPrivacyDeletes.clear();
+        pendingPrivacyDeletes.addAll(pending);
+        pendingPrivacyImportSources.clear();
+        if (picked != null) pendingPrivacyImportSources.addAll(picked);
+        pendingPrivacyImportMoved = moved;
+        pendingPrivacyImportEncryptFailed = encryptFailed;
+        pendingPrivacyImportFromFlow = fromPrivacyImport;
+        privacyDeleteAwaiting = true;
+        try {
+            android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
+            startIntentSenderForResult(pi.getIntentSender(), REQ_PRIVACY_DELETE, null, 0, 0, 0);
+        } catch (Throwable t) {
+            privacyDeleteAwaiting = false;
+            pendingPrivacyDeletes.clear();
+            pendingPrivacyImportSources.clear();
+            pendingPrivacyImportMoved = 0;
+            pendingPrivacyImportEncryptFailed = 0;
+            pendingPrivacyImportFromFlow = false;
+            Log.w("VSP", "请求系统删除隐私导入源文件失败", t);
+            completePrivacyImport(fromPrivacyImport, false, true, picked,
+                    moved, encryptFailed, pending.size(), 0);
+        }
+    }
+
+    private void handlePrivacyDeleteResult(int resultCode) {
+        privacyDeleteAwaiting = false;
+        final List<PendingPrivacyDelete> pending = new ArrayList<>(pendingPrivacyDeletes);
+        pendingPrivacyDeletes.clear();
+        final List<File> picked = new ArrayList<>(pendingPrivacyImportSources);
+        pendingPrivacyImportSources.clear();
+        final int movedBefore = pendingPrivacyImportMoved;
+        final int failedEncrypt = pendingPrivacyImportEncryptFailed;
+        final boolean fromFlow = pendingPrivacyImportFromFlow;
+        pendingPrivacyImportMoved = 0;
+        pendingPrivacyImportEncryptFailed = 0;
+        pendingPrivacyImportFromFlow = false;
+        if (pending.isEmpty()) return;
+        final boolean approved = resultCode == RESULT_OK;
+        new Thread(() -> {
+            int importedFromPending = 0;
+            int rolledBack = 0;
+            for (PendingPrivacyDelete p : pending) {
+                if (p == null || p.source == null) continue;
+                if (!p.source.exists()) {
+                    importedFromPending++;
+                    forgetPlaybackKey(p.source.getAbsolutePath());
+                    rescanMediaPath(p.source.getAbsolutePath());
+                    continue;
+                }
+                if (approved) {
+                    if (p.uri != null) {
+                        try { getContentResolver().delete(p.uri, null, null); } catch (Throwable ignored) { }
+                    }
+                    if (!p.source.exists() || deleteSourceAfterPrivacyImport(p.source)) {
+                        importedFromPending++;
+                        forgetPlaybackKey(p.source.getAbsolutePath());
+                        rescanMediaPath(p.source.getAbsolutePath());
+                        continue;
+                    }
+                }
+                if (p.source.exists()) {
+                    if (p.encrypted != null) {
+                        try { p.encrypted.delete(); } catch (Throwable ignored) { }
+                    }
+                    rolledBack++;
+                } else {
+                    importedFromPending++;
+                    forgetPlaybackKey(p.source.getAbsolutePath());
+                    rescanMediaPath(p.source.getAbsolutePath());
+                }
+            }
+            final int ok = importedFromPending;
+            final int bad = rolledBack;
+            ui.post(() -> completePrivacyImport(fromFlow, true, approved, picked,
+                    movedBefore + ok, failedEncrypt, 0, bad));
+        }, "vsp-privacy-delete-verify").start();
+    }
+
+    private void restoreFilesSelectionAfterPrivacyImport(List<File> picked) {
+        if (!privacyImportFlow || appLocked || isFinishing() || isDestroyed()
+                || currentPage != PAGE_FILES) return;
+        List<String> ids = new ArrayList<>();
+        if (picked != null) {
+            for (File f : picked) {
+                if (f != null && f.isFile()) ids.add(f.getAbsolutePath());
+            }
+        }
+        if (ids.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        int oldOwner = selectionOwner;
+        selectionMode = true;
+        selectionOwner = PAGE_FILES;
+        selectedIds.clear();
+        selectedIds.addAll(ids);
+        updateSelectionBar();
+        if (oldOwner != PAGE_FILES) notifySelectionChanged(oldOwner);
+        notifySelectionChanged(PAGE_FILES);
+    }
+
+    private void completePrivacyImport(boolean fromPrivacyImport, boolean consentFlow, boolean approved,
+                                       List<File> picked, int moved, int encryptFailed,
+                                       int copiedOnly, int rolledBack) {
+        if (isFinishing() || isDestroyed()) return;
+        final int totalDone = moved + copiedOnly;
+        final boolean cleanSuccess = totalDone > 0 && encryptFailed == 0 && rolledBack == 0
+                && copiedOnly == 0 && !(consentFlow && !approved);
+        String msg;
+        if (consentFlow && !approved) {
+            msg = "已取消导入，已保留原文件";
+            if (totalDone > 0) msg += "；" + totalDone + " 个已保留在隐私空间";
+        } else if (totalDone == 0) {
+            if (encryptFailed > 0 && rolledBack > 0) {
+                msg = "导入失败：加密失败 " + encryptFailed + " 个，原文件无法删除 " + rolledBack + " 个";
+            } else if (encryptFailed > 0) {
+                msg = "导入失败：加密失败，请检查系统密钥库";
+            } else if (rolledBack > 0) {
+                msg = "导入失败：原文件无法删除";
+            } else {
+                msg = "没有可导入的文件";
+            }
+        } else if (cleanSuccess) {
+            msg = "已移入 " + totalDone + " 个到隐私空间";
+        } else {
+            StringBuilder sb = new StringBuilder("已导入 ").append(totalDone).append(" 个到隐私空间");
+            if (encryptFailed > 0) sb.append("，").append(encryptFailed).append(" 个加密失败");
+            if (rolledBack > 0) sb.append("，").append(rolledBack).append(" 个原文件无法删除");
+            if (copiedOnly > 0) sb.append("，").append(copiedOnly).append(" 个因权限限制保留原文件");
+            msg = sb.toString();
+        }
+        if (consentFlow || encryptFailed > 0 || rolledBack > 0 || copiedOnly > 0) {
+            CrashLog.logEvent(this, "privacy_import", "done=" + totalDone
+                    + " encryptFailed=" + encryptFailed + " copiedOnly=" + copiedOnly
+                    + " rolledBack=" + rolledBack
+                    + (consentFlow ? (approved ? " approved=1" : " approved=0") : ""));
+        }
+        refreshStorage();
+        boolean appLockPending = isAppLockPendingOnResume();
+        boolean visible = appForeground || (consentFlow && privacyImportFlow);
+        if (visible && !appLocked && !appLockPending && isDeviceInteractiveUnlocked()) {
+            Toast.makeText(this, msg, cleanSuccess ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+        }
+        boolean canStayImportFlow = fromPrivacyImport && privacyImportFlow && !appLocked
+                && !appLockPending && isDeviceInteractiveUnlocked() && currentPage == PAGE_FILES;
+        if (canStayImportFlow && approved && totalDone > 0) {
+            privacyImportFlow = false;
+            privacyUnlocked = true;
+            switchPage(PAGE_PRIVACY);
+            return;
+        }
+        if (canStayImportFlow) {
+            if (currentPage == PAGE_FILES) loadFilesListAsync();
+            restoreFilesSelectionAfterPrivacyImport(picked);
+            if (currentPage == PAGE_PRIVACY) renderPrivacyFiles();
+            return;
+        }
+        privacyImportFlow = false;
+        if (currentPage == PAGE_FILES) loadFilesListAsync();
+        if (currentPage == PAGE_PRIVACY) renderPrivacyFiles();
+    }
+
+    private void cleanupPendingPrivacyOnDestroy() {
+        privacyImportEncryptAbort = true;
+        privacyDeleteAwaiting = false;
+        List<PendingPrivacyDelete> pending = new ArrayList<>(pendingPrivacyDeletes);
+        pendingPrivacyDeletes.clear();
+        pendingPrivacyImportSources.clear();
+        pendingPrivacyImportMoved = 0;
+        pendingPrivacyImportEncryptFailed = 0;
+        pendingPrivacyImportFromFlow = false;
+        rollbackPendingPrivacyFiles(pending);
     }
 
     private void moveSelectedOutOfPrivacy() {
@@ -9906,6 +10392,18 @@ public class MainActivity extends Activity {
         cleanSummary = pageClean.findViewById(R.id.clean_summary);
         cleanEmpty = pageClean.findViewById(R.id.clean_empty);
         cleanLoading = pageClean.findViewById(R.id.clean_loading);
+        View rescan = pageClean.findViewById(R.id.clean_rescan);
+        if (rescan != null) rescan.setOnClickListener(v -> analyzeCleanSuggestions());
+        View emptyRescan = pageClean.findViewById(R.id.clean_empty_rescan);
+        if (emptyRescan != null) emptyRescan.setOnClickListener(v -> analyzeCleanSuggestions());
+        View emptyIcon = pageClean.findViewById(R.id.clean_empty_icon);
+        if (emptyIcon != null && P != null) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor((P.accent & 0x00FFFFFF) | 0x26000000);
+            emptyIcon.setBackground(circle);
+            emptyIcon.setClipToOutline(true);
+        }
     }
 
     private void openCleanSuggestions() {
@@ -9998,7 +10496,7 @@ public class MainActivity extends Activity {
             list.add(s);
         }
         if (list.isEmpty()) {
-            cleanSummary.setText("共 0 项建议");
+            cleanSummary.setText("未发现可清理的内容");
             cleanEmpty.setVisibility(View.VISIBLE);
             return;
         }
@@ -10517,6 +11015,17 @@ public class MainActivity extends Activity {
         dupToggleAll = pageDuplicates.findViewById(R.id.dup_toggle_all);
         dupEmptyBox = pageDuplicates.findViewById(R.id.dup_empty_box);
         dupEmpty = pageDuplicates.findViewById(R.id.dup_empty);
+        dupFooter = pageDuplicates.findViewById(R.id.dup_footer);
+        View dupEmptyIcon = pageDuplicates.findViewById(R.id.dup_empty_icon);
+        if (dupEmptyIcon != null && P != null) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor((P.accent & 0x00FFFFFF) | 0x26000000);
+            dupEmptyIcon.setBackground(circle);
+            dupEmptyIcon.setClipToOutline(true);
+        }
+        View dupEmptyRescan = pageDuplicates.findViewById(R.id.dup_empty_rescan);
+        if (dupEmptyRescan != null) dupEmptyRescan.setOnClickListener(v -> scanDuplicates());
         dupLoadingView = pageDuplicates.findViewById(R.id.dup_loading);
         dupSelectedCount = pageDuplicates.findViewById(R.id.dup_selected_count);
         dupSelectedSize = pageDuplicates.findViewById(R.id.dup_selected_size);
@@ -10639,17 +11148,19 @@ public class MainActivity extends Activity {
             String text;
             if (duplicateScanning) text = "正在扫描…";
             else if (has) text = "共 " + groups + " 组 · " + files + " 个文件";
-            else text = "共 0 组";
+            else text = "未发现重复文件";
             dupSummary.setText(text);
         }
         if (dupEmptyBox != null) {
             dupEmptyBox.setVisibility(duplicateScanning || has ? View.GONE : View.VISIBLE);
         }
+        if (dupFooter != null) dupFooter.setVisibility(has ? View.VISIBLE : View.GONE);
         if (dupLoadingView != null) {
             dupLoadingView.setVisibility(duplicateScanning ? View.VISIBLE : View.GONE);
         }
         if (dupList != null) dupList.setVisibility(has ? View.VISIBLE : View.INVISIBLE);
         if (dupToggleAll != null) {
+            dupToggleAll.setVisibility(has ? View.VISIBLE : View.INVISIBLE);
             dupToggleAll.setEnabled(has);
             dupToggleAll.setAlpha(has ? 1f : 0.45f);
             dupToggleAll.setText(selected > 0 ? "全部保留" : "全选副本");
@@ -11161,6 +11672,15 @@ public class MainActivity extends Activity {
                 if (request == null || !request.isForMainFrame()) return;
                 final String failingUrl = request.getUrl() == null ? "" : request.getUrl().toString();
                 final int errorCode = error == null ? 0 : error.getErrorCode();
+                final String errDesc = error != null && error.getDescription() != null
+                        ? error.getDescription().toString() : "";
+                final boolean cleartextBlocked = errDesc.toUpperCase(java.util.Locale.ROOT)
+                        .contains("ERR_CLEARTEXT_NOT_PERMITTED");
+                if (cleartextBlocked) {
+                    ui.post(() -> handleBrowserLoadError(v, failingUrl,
+                            android.webkit.WebViewClient.ERROR_UNKNOWN + 100000));
+                    return;
+                }
                 if (errorCode == android.webkit.WebViewClient.ERROR_UNKNOWN) {
                     ui.post(() -> {
                         if (v == browserView && browserProgress != null) {
@@ -11286,6 +11806,10 @@ public class MainActivity extends Activity {
             case android.webkit.WebViewClient.ERROR_TOO_MANY_REQUESTS:
                 title = "请求过于频繁";
                 detail = "请求次数过多，请稍后再试。";
+                break;
+            case android.webkit.WebViewClient.ERROR_UNKNOWN + 100000:
+                title = "无法打开明文 HTTP 网页";
+                detail = "为保护安全，仅允许访问 HTTPS 加密网页或本机服务。";
                 break;
             default:
                 title = "无法打开此页面";
@@ -12197,12 +12721,12 @@ public class MainActivity extends Activity {
         TextView tabHistory = lanternMenuRow("本标签页历史…", P.text);
         TextView windows = lanternMenuRow("窗口列表（" + browserWindows.size() + "）", P.text);
         TextView desktopUa = lanternMenuRow(isBrowserDesktopUa()
-                ? "电脑版网页：开" : "电脑版网页：关", isBrowserDesktopUa() ? P.accent : P.dim);
+                ? "电脑版网页：开" : "电脑版网页：关", isBrowserDesktopUa() ? P.accent : P.text);
         boolean darkRenderOn = isBrowserDarkRenderEnabled();
         TextView darkRender = lanternMenuRow(darkRenderOn
-                ? "网页深色渲染：开" : "网页深色渲染：关", darkRenderOn ? P.accent : P.dim);
+                ? "网页深色渲染：开" : "网页深色渲染：关", darkRenderOn ? P.accent : P.text);
         TextView incognito = lanternMenuRow(isBrowserIncognito()
-                ? "无痕模式：开" : "无痕模式：关", isBrowserIncognito() ? P.accent : P.dim);
+                ? "无痕模式：开" : "无痕模式：关", isBrowserIncognito() ? P.accent : P.text);
         TextView settings = lanternMenuRow("浏览器设置", P.text);
         int width = dp(180);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
@@ -12307,7 +12831,6 @@ public class MainActivity extends Activity {
         rows.add(desktopUa);
         rows.add(darkRender);
         rows.add(incognito);
-        rows.add(browserMenuSection("设置"));
         rows.add(settings);
         for (View row : rows) {
             box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -12878,10 +13401,11 @@ public class MainActivity extends Activity {
 
                                                                        
     private void scanPageHtml(android.webkit.WebView view, String pageUrl) {
+        if (isBrowserIncognito()) return;
         final String tokenUrl = pageUrl;
         new Thread(() -> {
             try {
-                if (!pyReady) return;
+                if (!pyReady || isBrowserIncognito()) return;
                 String html = py.getModule("vsp").callAttr("fetch_html", tokenUrl).toString();
                 if (html == null || html.isEmpty()) return;
                 org.json.JSONArray arr = new org.json.JSONArray(
@@ -13086,7 +13610,12 @@ public class MainActivity extends Activity {
         if (s.isEmpty()) return null;
         String low = s.toLowerCase(java.util.Locale.ROOT);
         if (low.startsWith("http://") || low.startsWith("https://")) return s;
-        if (s.contains(".") && !s.contains(" ") && !s.contains(":")) return "https://" + s;
+        if (!s.contains(" ")) {
+            if (low.equals("localhost") || low.startsWith("localhost:")) return "http://" + s;
+            if (s.matches("\\d{1,3}(\\.\\d{1,3}){3}(/.*)?")) return "http://" + s;
+            if (s.matches("[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*:\\d+(/.*)?")) return "http://" + s;
+            if (s.contains(".") && !s.contains(":")) return "https://" + s;
+        }
         try {
             return "https://www.bing.com/search?q=" + java.net.URLEncoder.encode(s, "UTF-8");
         } catch (Exception e) {
@@ -13603,8 +14132,7 @@ public class MainActivity extends Activity {
                 String peer = o.optString("peer", "").trim();
                 String meta = dir + (peer.isEmpty() ? "" : " · " + peer)
                         + " · " + humanSize(o.optLong("size", 0)) + st
-                        + " · " + new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                        .format(new java.util.Date(o.optLong("time", 0)));
+                        + " · " + shortTimeFmt.format(new java.util.Date(o.optLong("time", 0)));
                 LinearLayout box = new LinearLayout(this);
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setBackground(softPill());
@@ -17988,7 +18516,10 @@ public class MainActivity extends Activity {
         View allTop = findViewById(R.id.sel_all_top);
         if (allTop != null) allTop.setOnClickListener(v -> selectAll());
         View cancelTop = findViewById(R.id.sel_cancel_top);
-        if (cancelTop != null) cancelTop.setOnClickListener(v -> exitSelection());
+        if (cancelTop != null) cancelTop.setOnClickListener(v -> {
+            if (privacyImportFlow && selectionOwner == PAGE_FILES) cancelPrivacyImportFlow();
+            else exitSelection();
+        });
         findViewById(R.id.sel_delete).setOnClickListener(v -> confirmSelected());
         View selMove = findViewById(R.id.sel_move);
         if (selMove != null) selMove.setOnClickListener(v -> moveSelectedFiles());
@@ -20132,6 +20663,7 @@ public class MainActivity extends Activity {
         }
         if (page == PAGE_AUTOMATION) refreshAutomation();
         if (page == PAGE_FILES) refreshFilesPage();
+        if (page == PAGE_QUEUE) refreshTasks();
         if (page == PAGE_PRIVACY) renderPrivacyFiles();
         if (page == PAGE_LOCAL || page == PAGE_VIDEOS || page == PAGE_SCAN) {
             loadScanCache();
@@ -20225,7 +20757,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (selectionMode) {
-            exitSelection();
+            if (privacyImportFlow && selectionOwner == PAGE_FILES) cancelPrivacyImportFlow();
+            else exitSelection();
             return;
         }
         if (currentPage == PAGE_TRASH && trashSelecting) {
@@ -20526,6 +21059,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PRIVACY_DELETE) {
+            handlePrivacyDeleteResult(resultCode);
+            return;
+        }
         if (requestCode == REQ_LOCAL_DELETE) {
             final List<MediaItem> pending = new ArrayList<>(pendingLocalDeleteItems);
             final Set<String> before = pendingLocalDeleteBefore;
@@ -24000,7 +24537,7 @@ public class MainActivity extends Activity {
         String lower = msg.toLowerCase(java.util.Locale.ROOT);
         
         
-        boolean hasChinese = msg.matches(".*[\\u4e00-\\u9fa5].*");
+        boolean hasChinese = hasHanChar(msg);
         boolean technical = lower.contains("urlerror") || lower.contains("urlopen")
                 || lower.contains("errno") || lower.contains("traceback")
                 || lower.contains(".py\", line") || lower.contains("exception")
@@ -24054,8 +24591,7 @@ public class MainActivity extends Activity {
                     : "处理时遇到异常。请重试；如果仍然失败，换一个分享链接。";
         }
         
-        if (!msg.matches(".*[\\u4e00-\\u9fa5].*")
-                && msg.matches(".*[A-Za-z].*")) {
+        if (!hasHanChar(msg) && hasAsciiLetter(msg)) {
             msg = fromParse
                     ? "解析失败，可能是网站限制、需要登录或链接已失效。请重试，或换一个分享链接。"
                     : "下载失败，可能是网络异常、需要登录或链接已失效。请重试。";
@@ -34393,7 +34929,7 @@ public class MainActivity extends Activity {
         final TextView posLabel = new TextView(this);
         posLabel.setTextColor(P.text);
         posLabel.setTextSize(13);
-        posLabel.setText("垂直位置：" + subtitleBottomPct + "%（越大越靠上）");
+        posLabel.setText("垂直位置：" + subtitleBottomPct + "%");
         panel.addView(posLabel);
         final SeekBar posBar = new SeekBar(this);
         posBar.setMax(100);
@@ -34448,7 +34984,7 @@ public class MainActivity extends Activity {
         posBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
                 subtitleBottomPct = progress;
-                posLabel.setText("垂直位置：" + subtitleBottomPct + "%（越大越靠上）");
+                posLabel.setText("垂直位置：" + subtitleBottomPct + "%");
                 if (fromUser) preview.run();
             }
             @Override public void onStartTrackingTouch(SeekBar s) { }
@@ -34480,7 +35016,7 @@ public class MainActivity extends Activity {
                     strokeBox.setChecked(subtitleStroke);
                     bgBox.setChecked(subtitleBg);
                     sizeLabel.setText("字号：" + Math.round(subtitleFontScale * 100) + "%");
-                    posLabel.setText("垂直位置：" + subtitleBottomPct + "%（越大越靠上）");
+                    posLabel.setText("垂直位置：" + subtitleBottomPct + "%");
                     saveSubtitlePrefs();
                     preview.run();
                 })
@@ -35549,27 +36085,41 @@ public class MainActivity extends Activity {
 
                                    
     private void extractAudioFrom(MediaItem m) {
+        if (m == null || m.source == null || m.source.isEmpty()) return;
+        if (extractingAudio) {
+            Toast.makeText(this, "正在提取配乐，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
         final File dir = mediaOutputDir();
         if (dir == null) {
             Toast.makeText(this, "下载目录不可用", Toast.LENGTH_SHORT).show();
             return;
         }
-        String base = m.name;
+        String base = m.name == null ? "" : m.name;
         int dot = base.lastIndexOf('.');
         if (dot > 0) base = base.substring(0, dot);
-        final File out = new File(dir, base + " 配乐.m4a");
-        if (out.exists()) out.delete();
+        if (base.trim().isEmpty()) base = "视频";
+        final File out = uniqueMediaFile(dir, base + " 配乐.m4a");
+        extractingAudio = true;
         Toast.makeText(this, "正在提取配乐…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             boolean ok = MediaUtil.extractAudio(this, m.source, out.getAbsolutePath());
             ui.post(() -> {
+                extractingAudio = false;
+                if (!ok) {
+                    try {
+                        if (out.exists()) out.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (isFinishing() || isDestroyed()) return;
                 if (ok) {
                     rescanMediaPath(out.getAbsolutePath());
                     Toast.makeText(this, "已保存到 " + out.getName(), Toast.LENGTH_LONG).show();
                     openPlayer(out.getAbsolutePath(), TYPE_AUDIO, out.getName(), true);
                     refreshStorage();
                 } else {
-                    Toast.makeText(this, "提取失败：该视频没有可用的音轨", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "提取失败：没有可用音轨或文件已损坏", Toast.LENGTH_LONG).show();
                 }
             });
         }, "vsp-extract-audio").start();
@@ -36538,13 +37088,6 @@ public class MainActivity extends Activity {
     private void refreshStorage() {
         if (pageStorage == null || stSize == null) return;
         final int seq = ++storageLoadSeq;
-        if (!engineInitDone) {
-            stSize.setText("计算中…");
-            if (stCache != null) stCache.setText("计算中…");
-            if (stTrash != null) stTrash.setText("计算中…");
-            if (stAiCache != null) stAiCache.setText("计算中…");
-            return;
-        }
         if (!storageLoadedOnce) {
             stSize.setText("计算中…");
             if (stCache != null) stCache.setText("计算中…");
@@ -36597,7 +37140,7 @@ public class MainActivity extends Activity {
                     stTrash.setText(trashSize > 0 ? humanSize(trashSize) : "");
                 }
                 if (stAiCache != null) {
-                    stAiCache.setText(aiCacheCount <= 0 ? "无缓存" : humanSize(aiCacheSize));
+                    stAiCache.setText(!pyReady ? "计算中…" : (aiCacheCount <= 0 ? "无缓存" : humanSize(aiCacheSize)));
                 }
                 if (purgedTrash > 0) {
                     showSnackbar("已自动清理 " + purgedTrash + " 个过期回收站文件", null, null, false);
@@ -36614,13 +37157,6 @@ public class MainActivity extends Activity {
     private void loadFilesListAsync() {
         final int seq = ++filesLoadSeq;
         boolean showLoading = fileAdapter == null || fileAdapter.data.isEmpty();
-        if (!engineInitDone) {
-            if (filesTotal != null) filesTotal.setText("加载中…");
-            if (filesLoading != null) filesLoading.setVisibility(View.VISIBLE);
-            if (filesEmpty != null) filesEmpty.setVisibility(View.GONE);
-            if (filesEmptyBox != null) filesEmptyBox.setVisibility(View.GONE);
-            return;
-        }
         if (showLoading && filesTotal != null) filesTotal.setText("加载中…");
         if (filesLoading != null) filesLoading.setVisibility(showLoading ? View.VISIBLE : View.GONE);
         if (showLoading && filesEmpty != null) filesEmpty.setVisibility(View.GONE);
@@ -39520,7 +40056,19 @@ public class MainActivity extends Activity {
     }
 
     private synchronized void refreshTasks() {
-        if (!pyReady) return;
+        if (!pyReady) {
+            if (currentPage == PAGE_QUEUE && queueEmpty != null) {
+                queueEmpty.setVisibility(View.VISIBLE);
+                queueEmpty.setText(!queueQuery.isEmpty() ? "没有匹配任务"
+                        : (queueFailedOnly ? "没有失败任务" : "暂无下载任务"));
+                if (queueEmptyAction != null) {
+                    queueEmptyAction.setVisibility(View.VISIBLE);
+                    queueEmptyAction.setText(!queueQuery.isEmpty() ? "清除搜索"
+                            : (queueFailedOnly ? "显示全部" : "去解析"));
+                }
+            }
+            return;
+        }
         try {
             String tasksJson = py.getModule("vsp").callAttr("get_tasks").toString();
             boolean tasksUnchanged = tasksJson.equals(lastTasksJson)
@@ -40962,9 +41510,11 @@ public class MainActivity extends Activity {
         box.setVisibility(View.GONE);
         if (f == null || !f.isFile()) return;
         String lower = f.getName().toLowerCase(Locale.ROOT);
-        final boolean isImage = lower.matches(".*\\.(jpg|jpeg|png|webp|gif|bmp|heic|heif)$");
-        final boolean isVideo = lower.matches(".*\\.(mp4|mkv|webm|mov|avi|ts|m3u8|flv|wmv)$");
-        final boolean isAudio = lower.matches(".*\\.(mp3|m4a|aac|wav|flac|ogg|opus|wma)$");
+        int dotIdx = lower.lastIndexOf('.');
+        String ext = dotIdx >= 0 ? lower.substring(dotIdx + 1) : "";
+        final boolean isImage = PREVIEW_IMG_EXTS.contains(ext);
+        final boolean isVideo = PREVIEW_VIDEO_EXTS.contains(ext);
+        final boolean isAudio = PREVIEW_AUDIO_EXTS.contains(ext);
         if (!isImage && !isVideo && !isAudio) return;
         box.setVisibility(View.VISIBLE);
         if (isVideo || isAudio) play.setVisibility(View.VISIBLE);
@@ -43330,7 +43880,7 @@ public class MainActivity extends Activity {
         super.onStop();
         appForeground = false;
         stopTaskPolling();
-        privacyImportFlow = false;
+        if (!privacyDeleteAwaiting) privacyImportFlow = false;
         
         if (currentPage == PAGE_PRIVACY) {
             privacyUnlocked = false;
@@ -43348,6 +43898,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         unregisterClipboardListener();
         unregisterScreenOffReceiver();
+        cleanupPendingPrivacyOnDestroy();
         cleanupPrivacyTempFile();
         if (appLockAuthSignal != null) {
             AppLock.cancel(appLockAuthSignal);

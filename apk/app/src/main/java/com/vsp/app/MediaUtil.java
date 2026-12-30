@@ -454,6 +454,8 @@ public final class MediaUtil {
         MediaExtractor ex = null;
         MediaMuxer muxer = null;
         boolean started = false;
+        boolean success = false;
+        boolean touchedOutput = false;
         try {
             ex = new MediaExtractor();
             if (source != null && source.startsWith("content://")) {
@@ -474,6 +476,7 @@ public final class MediaUtil {
             if (track < 0) return false;
             ex.selectTrack(track);
 
+            touchedOutput = true;
             muxer = new MediaMuxer(outPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int outTrack = muxer.addTrack(ex.getTrackFormat(track));
             muxer.start();
@@ -485,7 +488,8 @@ public final class MediaUtil {
 
             muxer.stop();
             started = false;
-            return new File(outPath).length() > 0;
+            success = new File(outPath).length() > 0;
+            return success;
         } catch (Throwable t) {
             return false;
         } finally {
@@ -502,6 +506,12 @@ public final class MediaUtil {
             if (ex != null) {
                 try {
                     ex.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!success && touchedOutput) {
+                try {
+                    new File(outPath).delete();
                 } catch (Throwable ignored) {
                 }
             }

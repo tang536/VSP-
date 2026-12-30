@@ -52,22 +52,21 @@ final class EngineRuntime {
         synchronized (LOCK) {
             if (ready) return true;
             try {
-                if (!Python.isStarted()) {
-                    Python.start(new AndroidPlatform(app));
-                }
-                Python py = Python.getInstance();
                 SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
                 File external = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
                 File base = external != null ? external : app.getFilesDir();
                 File privateDir = new File(base, "VSP解析");
                 if (!privateDir.exists()) privateDir.mkdirs();
-                
-                
                 File publicDir = GalleryExporter.publicDownloadDir();
                 boolean legacyStorageOk = Build.VERSION.SDK_INT >= 29
                         || app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         == PackageManager.PERMISSION_GRANTED;
                 boolean publicReady = legacyStorageOk && GalleryExporter.ensureWritable(publicDir);
+                saveDir = (publicReady ? publicDir : privateDir).getAbsolutePath();
+                if (!Python.isStarted()) {
+                    Python.start(new AndroidPlatform(app));
+                }
+                Python py = Python.getInstance();
                 if (publicReady && !prefs.getBoolean("gallery_direct_migrated", false)) {
                     
                     if (GalleryExporter.migrateLegacy(app, privateDir, publicDir)) {
