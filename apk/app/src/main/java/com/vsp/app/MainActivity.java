@@ -9900,8 +9900,10 @@ public class MainActivity extends Activity {
         pendingPrivacyImportFromFlow = fromPrivacyImport;
         privacyDeleteAwaiting = true;
         try {
-            android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
-            startIntentSenderForResult(pi.getIntentSender(), REQ_PRIVACY_DELETE, null, 0, 0, 0);
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
+                startIntentSenderForResult(pi.getIntentSender(), REQ_PRIVACY_DELETE, null, 0, 0, 0);
+            }
         } catch (Throwable t) {
             privacyDeleteAwaiting = false;
             pendingPrivacyDeletes.clear();
@@ -21995,6 +21997,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void writeHistoryLocked(JSONArray arr) {
+        if (historyPrefs == null || arr == null) return;
+        String raw = arr.toString();
+        historyPrefs.edit().putString("items", raw).apply();
+        historyCache = arr;
+        historyCacheRaw = raw;
+    }
+
     private static void trimHistoryArray(JSONArray arr) {
         while (arr.length() > 300) {
             int victim = -1;
@@ -22049,7 +22059,7 @@ public class MainActivity extends Activity {
                     if (o != null) out.put(o);
                 }
                 trimHistoryArray(out);
-                historyPrefs.edit().putString("items", out.toString()).apply();
+                writeHistoryLocked(out);
             } catch (Throwable ignored) { }
         }
     }
@@ -22064,7 +22074,7 @@ public class MainActivity extends Activity {
         if (historyPrefs != null) {
             synchronized (syncLock) {
                 try {
-                    JSONArray arr = readHistoryLocked();
+                    JSONArray arr = cloneHistoryArray(readHistoryLocked());
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.optJSONObject(i);
                         if (o == null) continue;
@@ -22076,7 +22086,7 @@ public class MainActivity extends Activity {
                         }
                     }
                     if (changed > 0) {
-                        historyPrefs.edit().putString("items", arr.toString()).apply();
+                        writeHistoryLocked(arr);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -22089,26 +22099,26 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
-    private boolean toggleHistoryFavorite(String url) {
-        if (historyPrefs == null || url == null) return false;
+    private Boolean toggleHistoryFavorite(String url) {
+        if (historyPrefs == null || url == null) return null;
         String u = url.trim();
-        if (u.isEmpty()) return false;
+        if (u.isEmpty()) return null;
         synchronized (syncLock) {
             try {
-                JSONArray arr = readHistoryLocked();
+                JSONArray arr = cloneHistoryArray(readHistoryLocked());
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
                     if (o == null) continue;
                     if (u.equalsIgnoreCase(o.optString("url", "").trim())) {
                         boolean next = !o.optBoolean("favorite", false);
                         o.put("favorite", next);
-                        historyPrefs.edit().putString("items", arr.toString()).apply();
+                        writeHistoryLocked(arr);
                         return next;
                     }
                 }
             } catch (Throwable ignored) { }
         }
-        return false;
+        return null;
     }
 
     private boolean removeHistoryItem(String url) {
@@ -22129,7 +22139,7 @@ public class MainActivity extends Activity {
                         out.put(o);
                     }
                 }
-                if (removed) historyPrefs.edit().putString("items", out.toString()).apply();
+                if (removed) writeHistoryLocked(out);
                 return removed;
             } catch (Throwable ignored) { }
         }
@@ -22205,7 +22215,7 @@ public class MainActivity extends Activity {
                 }
                 if (at >= arr.length()) out.put(item);
                 trimHistoryArray(out);
-                historyPrefs.edit().putString("items", out.toString()).apply();
+                writeHistoryLocked(out);
                 rebuildRecentFromHistoryLocked(out);
             } catch (Throwable ignored) { }
         }
@@ -22356,7 +22366,7 @@ public class MainActivity extends Activity {
                     else removed++;
                 }
                 if (removed > 0) {
-                    historyPrefs.edit().putString("items", keep.toString()).apply();
+                    writeHistoryLocked(keep);
                     rebuildRecentFromHistoryLocked(keep);
                 }
                 return removed;
@@ -22368,8 +22378,11 @@ public class MainActivity extends Activity {
     private void clearAllHistory() {
         synchronized (syncLock) {
             historyHayCache.clear();
-            if (historyPrefs != null)
+            if (historyPrefs != null) {
                 historyPrefs.edit().putString("items", "[]").putBoolean("seeded", true).apply();
+                historyCache = new JSONArray();
+                historyCacheRaw = "[]";
+            }
             if (recentPrefs != null) recentPrefs.edit().remove("items").apply();
         }
     }
@@ -22390,10 +22403,13 @@ public class MainActivity extends Activity {
             try {
                 historyHayCache.clear();
                 if (historyPrefs != null) {
+                    JSONArray copy = cloneHistoryArray(hist);
                     historyPrefs.edit()
-                            .putString("items", hist.toString())
+                            .putString("items", copy.toString())
                             .putBoolean("seeded", true)
                             .apply();
+                    historyCache = copy;
+                    historyCacheRaw = copy.toString();
                 }
                 if (recentPrefs != null) {
                     if (recentRaw == null) recentPrefs.edit().remove("items").apply();
@@ -23661,6 +23677,25 @@ public class MainActivity extends Activity {
             diff.dispatchUpdatesTo(this);
         }
 
+        boolean updateFavorite(String url, boolean fav) {
+            if (url == null) return false;
+            for (int i = 0; i < data.size(); i++) {
+                JSONObject o = data.get(i);
+                if (o != null && url.trim().equalsIgnoreCase(o.optString("url", "").trim())) {
+                    try {
+                        JSONObject copy = new JSONObject(o.toString());
+                        copy.put("favorite", fav);
+                        data.set(i, copy);
+                        notifyItemChanged(i);
+                        return true;
+                    } catch (Throwable t) {
+                        return false;
+                    }
+                }
+            }
+            return false;
+        }
+
         void notifySelectionChanged() {
             if (!data.isEmpty()) notifyItemRangeChanged(0, data.size(), PAYLOAD_SELECTION);
         }
@@ -23820,17 +23855,24 @@ public class MainActivity extends Activity {
             star.setTextSize(20);
             star.setTextColor(fav ? P.accentInk : P.dim);
             star.setGravity(Gravity.CENTER);
-            star.setMinWidth(dp(44));
-            star.setMinHeight(dp(44));
-            star.setPadding(dp(10), dp(10), dp(10), dp(10));
+            star.setPadding(0, 0, 0, 0);
+            star.setBackgroundColor(Color.TRANSPARENT);
             star.setTag("history_action");
             star.setContentDescription(fav ? "取消收藏" : "收藏");
             star.setOnClickListener(v -> {
-                toggleHistoryFavorite(u);
-                renderHistoryPage();
+                hapticTick();
+                Boolean nextFav = toggleHistoryFavorite(u);
+                if (nextFav == null) {
+                    renderHistoryPage();
+                    return;
+                }
+                if (historyFavOnly && !nextFav) {
+                    renderHistoryPage();
+                } else if (historyAdapter == null || !historyAdapter.updateFavorite(u, nextFav)) {
+                    renderHistoryPage();
+                }
             });
-            row.addView(star, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.addView(star, new LinearLayout.LayoutParams(dp(40), dp(44)));
 
             ImageButton del = historyIconButton(R.drawable.ic_delete, P.dim, "删除这条记录");
             del.setTag("history_action");
