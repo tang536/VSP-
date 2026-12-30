@@ -116,6 +116,13 @@ class GiteeClient:
             page += 1
         return None
 
+    def list_attach_files(self, release_id: int) -> list[dict[str, Any]] | None:
+        url = f"{self.repo_path}/releases/{release_id}/attach_files?{self._token_query()}"
+        status, items = self._request("GET", url)
+        if status == 200 and isinstance(items, list):
+            return items
+        return None
+
     def create_release(self, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.repo_path}/releases?{self._token_query()}"
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -287,6 +294,10 @@ def main() -> None:
     existing_assets = release.get("assets") or []
     if not isinstance(existing_assets, list):
         existing_assets = []
+    if assets and args.replace_asset:
+        attached = client.list_attach_files(release_id)
+        if attached is not None:
+            existing_assets = attached
     for asset in assets:
         same = [
             item for item in existing_assets

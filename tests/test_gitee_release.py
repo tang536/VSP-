@@ -101,6 +101,33 @@ class GiteeReleaseTests(unittest.TestCase):
         asset.write_bytes(b"abc" * 100)
         self.assertEqual(gitee_release.sha256_of(asset), hashlib.sha256(b"abc" * 100).hexdigest())
 
+    def test_replace_asset_fetches_attach_ids_to_delete_old(self):
+        from unittest import mock
+        asset = self.tmp / "VSP-Parse-v1.0.apk"
+        asset.write_bytes(b"NEWAPK")
+        notes = self.tmp / "notes.md"
+        notes.write_text("body", encoding="utf-8")
+        argv = [
+            "gitee_release.py", "--tag", "v1.0", "--name", "n",
+            "--notes", str(notes), "--asset", str(asset),
+            "--replace-asset", "--api", self.base,
+        ]
+        with mock.patch.object(gitee_release, "GiteeClient") as cls, \
+                mock.patch.object(gitee_release.os, "environ", {**os.environ, "GITEE_TOKEN": TOKEN}), \
+                mock.patch("sys.argv", argv):
+            inst = cls.return_value
+            inst.find_release.return_value = {"id": 7, "assets": [{"name": asset.name}]}
+            inst.update_release.return_value = {"id": 7, "assets": [{"name": asset.name}]}
+            inst.list_attach_files.return_value = [
+                {"id": 11, "name": asset.name, "size": 10},
+                {"id": 12, "name": "other.apk", "size": 5},
+            ]
+            inst.upload_asset.return_value = {"name": asset.name}
+            gitee_release.main()
+            inst.list_attach_files.assert_called_once_with(7)
+            inst.delete_asset.assert_called_once_with(7, 11)
+            inst.upload_asset.assert_called_once_with(7, asset)
+
 
 if __name__ == "__main__":
     unittest.main()
