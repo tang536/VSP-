@@ -2,8 +2,8 @@
   "version": "1.9.10",
   "versionCode": 11910,
   "apk": "dist/VSP-Parse-v1.9.10.apk",
-  "size": 15330352,
-  "sha256": "47af4615b68c10d91cfbca85dcbfcbe46b6e7208853f980fb856a5b542584640",
+  "size": 15330536,
+  "sha256": "c11d934406b4d6f6ab2e71ad31ec048b12406e0c9866ccaf51671c06aaa44d74",
   "date": "2026-12-30",
-  "notes": "v1.9.10\n\n- feat(android): 移动水印自动追踪去水印，精简弹窗与诊断排版并清理死代码\n- chore(release): publish Android v1.9.9 index"
+  "notes": "- 修复解析历史星标收藏、取消收藏与多选批量收藏不刷新的问题\n- 星标点击即时响应并支持只看收藏筛选联动\n- 包含移动水印自动追踪去水印、紧凑诊断弹窗与死代码清理"
 }
