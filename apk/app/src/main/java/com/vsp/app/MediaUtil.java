@@ -336,6 +336,15 @@ public final class MediaUtil {
 
     public static int convertToMp4(Context ctx, String source, String outPath,
                                    ProgressListener listener) {
+        int mode = convertToMp4Once(ctx, source, outPath, listener, true);
+        if (mode <= 0) {
+            mode = convertToMp4Once(ctx, source, outPath, listener, false);
+        }
+        return mode;
+    }
+
+    private static int convertToMp4Once(Context ctx, String source, String outPath,
+                                        ProgressListener listener, boolean includeAudio) {
         MediaExtractor vEx = null, aEx = null;
         MediaMuxer muxer = null;
         boolean started = false;
@@ -363,7 +372,7 @@ public final class MediaUtil {
             }
             vEx.selectTrack(vTrack);
 
-            if (aTrack >= 0) {
+            if (includeAudio && aTrack >= 0) {
                 try {
                     aEx = new MediaExtractor();
                     bindSource(aEx, ctx, source);
@@ -637,11 +646,11 @@ public final class MediaUtil {
                     }
                 } catch (Throwable ignored) {
                 }
-                int bitRate = Math.max(6_000_000, width * height * 5);
+                int bitRate = Math.max(2_000_000, Math.min(12_000_000, (int) (width * (long) height * 2)));
                 try {
                     if (vFmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
                         int b = vFmt.getInteger(MediaFormat.KEY_BIT_RATE);
-                        if (b > 0) bitRate = Math.max(b, width * height * 3);
+                        if (b > 0) bitRate = Math.max(1_200_000, Math.min(b, 16_000_000));
                     }
                 } catch (Throwable ignored) {
                 }
@@ -706,9 +715,13 @@ public final class MediaUtil {
                 if (!muxStarted) return 0;
                 notifyProgress(listener, 92, "正在封装声音…");
                 if (aOut >= 0 && aEx != null) {
-                    ByteBuffer buf = ByteBuffer.allocate(BUF_SIZE);
-                    copyTrack(aEx, aOut, buf, info, muxer, false, listener, 92, 99,
-                            audioDurUs > 0 ? audioDurUs : durUs, "正在封装声音…");
+                    try {
+                        ByteBuffer buf = ByteBuffer.allocate(BUF_SIZE);
+                        copyTrack(aEx, aOut, buf, info, muxer, false, listener, 92, 99,
+                                audioDurUs > 0 ? audioDurUs : durUs, "正在封装声音…");
+                    } catch (Throwable audioErr) {
+                        android.util.Log.w("VSP-WM", "audio mux skipped: " + audioErr);
+                    }
                 }
                 notifyProgress(listener, 99, "正在完成…");
                 muxer.stop();

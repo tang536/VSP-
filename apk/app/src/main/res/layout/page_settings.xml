@@ -360,7 +360,7 @@
                         android:id="@+id/dir_path"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="打开 ›"
+                        android:text="打开  ›"
                         android:textColor="#8b8b85"
                         android:tag="dim"
                         android:textSize="12sp" />
@@ -740,7 +740,7 @@
                         android:id="@+id/battery_status"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="去设置 ›"
+                        android:text="去设置  ›"
                         android:textColor="#8b8b85"
                         android:tag="dim"
                         android:textSize="12sp" />
@@ -787,7 +787,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="导出 / 恢复 ›"
+                        android:text="导出 / 恢复  ›"
                         android:textColor="#8b8b85"
                         android:tag="dim"
                         android:textSize="12sp" />

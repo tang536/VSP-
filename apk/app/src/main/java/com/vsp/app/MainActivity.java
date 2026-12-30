@@ -671,6 +671,7 @@ public class MainActivity extends Activity {
         String errorTitle = "";
         String errorDetail = "";
         String errorUrl = "";
+        boolean errorCleartext = false;
         BrowserWindow(android.webkit.WebView v) { view = v; }
     }
 
@@ -776,6 +777,7 @@ public class MainActivity extends Activity {
     private final List<File> mp4Queue = new ArrayList<>();
     private int mp4BatchTotal = 0;
     private int mp4BatchDone = 0;
+    private int mp4BatchMutedCount = 0;
     private final List<String> mp4BatchOkNames = new ArrayList<>();
     private final List<String> mp4BatchFailedNames = new ArrayList<>();
     private final List<File> mp4BatchSourceFiles = new ArrayList<>();
@@ -793,7 +795,7 @@ public class MainActivity extends Activity {
     private CheckBox mp4ResultDeleteCheck;
     private FormatAdapter formatAdapter;
     private View localEmpty, videoEmpty;
-    private TextView localSummary, localEmptyTitle, filesEmpty, filesTotal, filesManage, filesSort, filesFilter;
+    private TextView localSummary, localEmptyTitle, filesEmpty, filesTotal, filesSort, filesFilter;
     private ProgressBar filesLoading;
     private int filesLoadSeq;
     private View filesMore, filesSearchBar, filesEmptyBox;
@@ -2792,7 +2794,7 @@ public class MainActivity extends Activity {
         if (meAboutMeta == null) return;
         String known = prefs == null ? "" : prefs.getString("update_silent_version", "");
         boolean newer = !known.isEmpty() && compareVersion(known, versionName()) > 0;
-        meAboutMeta.setText(newer ? "发现 v" + known + " ›" : "v" + versionName() + " ›");
+        meAboutMeta.setText(newer ? "发现 v" + known + "  ›" : "v" + versionName() + "  ›");
         if (P != null) meAboutMeta.setTextColor(newer ? P.accentInk : P.dim);
     }
 
@@ -2801,10 +2803,10 @@ public class MainActivity extends Activity {
         if (aboutUpdateStatus == null) return;
         String known = prefs == null ? "" : prefs.getString("update_silent_version", "");
         if (!known.isEmpty() && compareVersion(known, versionName()) > 0) {
-            aboutUpdateStatus.setText("发现 v" + known + " ›");
+            aboutUpdateStatus.setText("发现 v" + known + "  ›");
             if (P != null) aboutUpdateStatus.setTextColor(P.accentInk);
         } else {
-            aboutUpdateStatus.setText("v" + versionName() + " ›");
+            aboutUpdateStatus.setText("v" + versionName() + "  ›");
             if (P != null) aboutUpdateStatus.setTextColor(P.dim);
         }
     }
@@ -2878,7 +2880,7 @@ public class MainActivity extends Activity {
     private void updateBatteryStatus() {
         if (batteryStatus == null) return;
         boolean ok = batteryOptimizationIgnored();
-        batteryStatus.setText(ok ? "已允许" : "去设置 ›");
+        batteryStatus.setText(ok ? "已允许" : "去设置  ›");
         if (P != null) batteryStatus.setTextColor(ok ? P.accentInk : P.dim);
     }
 
@@ -2915,7 +2917,7 @@ public class MainActivity extends Activity {
         } else {
             sb.append("不限速");
         }
-        sb.append(" ›");
+        sb.append("  ›");
         downloadSettingsSummary.setText(sb.toString());
     }
 
@@ -2926,7 +2928,7 @@ public class MainActivity extends Activity {
             dirPath.setText("›");
             return;
         }
-        dirPath.setText(compactDirLabel(d) + " ›");
+        dirPath.setText(compactDirLabel(d) + "  ›");
     }
 
     private static String compactDirLabel(String path) {
@@ -3092,6 +3094,7 @@ public class MainActivity extends Activity {
         updateAppIconLabel();
         
         pageSettings.findViewById(R.id.row_appearance).setOnClickListener(v -> showAppIconDialog());
+        styleSwitch(themeSwitch);
         themeSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressThemeSwitch) setDarkMode(checked);
         });
@@ -3100,13 +3103,7 @@ public class MainActivity extends Activity {
             suppressFollowSwitch = true;
             followThemeSwitch.setChecked(followSystemTheme);
             suppressFollowSwitch = false;
-            if (Build.VERSION.SDK_INT >= 23) {
-                try {
-                    followThemeSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                    followThemeSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                } catch (Throwable ignored) {
-                }
-            }
+            styleSwitch(followThemeSwitch);
             followThemeSwitch.setOnCheckedChangeListener((b, checked) -> {
                 if (!suppressFollowSwitch) setFollowSystemTheme(checked);
             });
@@ -3120,13 +3117,7 @@ public class MainActivity extends Activity {
         suppressSilentSwitch = true;
         silentSwitch.setChecked(silentMode);
         suppressSilentSwitch = false;
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                silentSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                silentSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-            } catch (Throwable ignored) {
-            }
-        }
+        styleSwitch(silentSwitch);
         pageSettings.findViewById(R.id.row_silent).setOnClickListener(v -> setSilentMode(!silentMode));
         silentSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressSilentSwitch) setSilentMode(checked);
@@ -3145,13 +3136,7 @@ public class MainActivity extends Activity {
         suppressSplashSwitch = true;
         splashSwitch.setChecked(prefs == null || prefs.getBoolean("splash_fullscreen", true));
         suppressSplashSwitch = false;
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                splashSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                splashSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-            } catch (Throwable ignored) {
-            }
-        }
+        styleSwitch(splashSwitch);
         pageSettings.findViewById(R.id.row_splash).setOnClickListener(v -> setSplashFullscreen(!isSplashFullscreenEnabled()));
         splashSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (!suppressSplashSwitch) setSplashFullscreen(checked);
@@ -3162,13 +3147,7 @@ public class MainActivity extends Activity {
             suppressClipPromptSwitch = true;
             clipPromptSwitch.setChecked(isClipPromptEnabled());
             suppressClipPromptSwitch = false;
-            if (Build.VERSION.SDK_INT >= 23) {
-                try {
-                    clipPromptSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                    clipPromptSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                } catch (Throwable ignored) {
-                }
-            }
+            styleSwitch(clipPromptSwitch);
         }
         View rowClip = pageSettings.findViewById(R.id.row_clip_prompt);
         if (rowClip != null) {
@@ -3538,6 +3517,23 @@ public class MainActivity extends Activity {
         EditText concurrencyInput = view.findViewById(R.id.download_concurrency);
         EditText speedInput = view.findViewById(R.id.download_speed_limit);
         bindImeSubmit(speedInput, view.findViewById(R.id.dialog_btn_save));
+        if (!queueOnly) {
+            LinearLayout qpMerge = view.findViewById(R.id.download_queue_panel);
+            View cacheRow = (View) parseCache.getParent();
+            ViewGroup cachePanel = (ViewGroup) cacheRow.getParent();
+            if (qpMerge != null && cachePanel != qpMerge) {
+                cachePanel.removeView(cacheRow);
+                View cd = new View(this);
+                cd.setBackgroundColor(P.divider);
+                qpMerge.addView(cd, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+                qpMerge.addView(cacheRow, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+                View ct = view.findViewById(R.id.parse_cache_title);
+                if (ct != null) ct.setVisibility(View.GONE);
+                cachePanel.setVisibility(View.GONE);
+            }
+        }
         styleAutoSwitch(wifiOnly);
         styleAutoSwitch(chargingOnly);
         styleAutoSwitch(lowBattery);
@@ -3645,7 +3641,7 @@ public class MainActivity extends Activity {
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(10), dp(14), dp(12));
+        box.setPadding(dp(14), dp(5), dp(14), dp(8));
         TextView title = new TextView(this);
         title.setText("效果预览");
         title.setTextColor(P.dim);
@@ -3656,13 +3652,13 @@ public class MainActivity extends Activity {
         slots.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams slotsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slotsLp.topMargin = dp(8);
-        slotsLp.bottomMargin = dp(8);
+        slotsLp.topMargin = dp(5);
+        slotsLp.bottomMargin = dp(5);
         View[] bars = new View[6];
         for (int i = 0; i < bars.length; i++) {
             bars[i] = new View(this);
             bars[i].setBackground(queuePreviewBar(P.divider));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(7), 1f);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(5), 1f);
             if (i > 0) blp.leftMargin = dp(5);
             slots.addView(bars[i], blp);
         }
@@ -3697,16 +3693,14 @@ public class MainActivity extends Activity {
                 return;
             }
             StringBuilder sb = new StringBuilder();
-            sb.append("最多同时下载 ").append(conc).append(" 个任务 · ");
             if (speed == 0) {
-                sb.append("不限总速度\n");
-                sb.append("其余任务自动排队，最多 ").append(conc).append(" 个任务并行");
+                sb.append("并发 ").append(conc).append(" 个并行下载，超出自动排队");
             } else {
                 int perTask = Math.max(1, speed / conc);
                 long eta = (102400L + speed - 1) / speed;
-                sb.append("总限速 ").append(formatSpeedLimitLabel(speed)).append("\n");
-                sb.append("每个任务约 ").append(formatSpeedLimitLabel(perTask))
-                        .append(" · 100 MB ").append(formatEtaLabel(eta));
+                sb.append("并发 ").append(conc).append(" 个 · 总限速 ").append(formatSpeedLimitLabel(speed)).append("\n");
+                sb.append("单任务约 ").append(formatSpeedLimitLabel(perTask))
+                        .append(" · 100 MB 约 ").append(formatEtaLabel(eta));
             }
             summary.setText(sb.toString());
         };
@@ -3867,17 +3861,15 @@ public class MainActivity extends Activity {
         String base = cfg.optString("baseUrl", "");
         StringBuilder sb = new StringBuilder();
         if (configured) {
-            sb.append("状态：已配置");
+        sb.append("状态：已配置");
             if (hasKey) sb.append(" · Key ").append(cfg.optString("apiKeyMasked", ""));
             else sb.append(" · 本地服务（未填 Key）");
         } else {
             sb.append("状态：未配置");
             if (base.toLowerCase(Locale.ROOT).contains("openai.com")) {
-                sb.append(" · OpenAI 官方地址需要 API Key");
+                sb.append(" · 需要填写 API Key");
             }
         }
-        sb.append("\n对话模型：").append(cfg.optString("chatModel", ""))
-                .append(" · 转写模型：").append(cfg.optString("transcribeModel", ""));
         return sb.toString();
     }
 
@@ -4901,10 +4893,10 @@ public class MainActivity extends Activity {
         boolean proxy = parseProxy != null && !parseProxy.trim().isEmpty();
         boolean cookie = parseCookiePath != null && !parseCookiePath.isEmpty();
         String text;
-        if (proxy && cookie) text = "已配代理 · 已配 Cookie ›";
-        else if (proxy) text = "已配代理 ›";
-        else if (cookie) text = "已配 Cookie ›";
-        else text = "直连 ›";
+        if (proxy && cookie) text = "已配代理 · 已配 Cookie  ›";
+        else if (proxy) text = "已配代理  ›";
+        else if (cookie) text = "已配 Cookie  ›";
+        else text = "直连  ›";
         networkSettingsSummary.setText(text);
     }
 
@@ -4912,7 +4904,7 @@ public class MainActivity extends Activity {
         aiSummaryKnown = true;
         aiSummaryConfigured = configured;
         if (aiSettingsSummary != null) {
-            aiSettingsSummary.setText(configured ? "已配置 ›" : "未配置 ›");
+            aiSettingsSummary.setText(configured ? "已配置  ›" : "未配置  ›");
         }
     }
 
@@ -4950,7 +4942,7 @@ public class MainActivity extends Activity {
         proxyInput.setText(parseProxy == null ? "" : parseProxy);
         TextView cookieValue = view.findViewById(R.id.cookie_value);
         boolean hasCookie = parseCookiePath != null && !parseCookiePath.isEmpty();
-        cookieValue.setText(hasCookie ? new File(parseCookiePath).getName() + " ›" : "选择 ›");
+        cookieValue.setText(hasCookie ? new File(parseCookiePath).getName() + "  ›" : "选择  ›");
         View clearCookie = view.findViewById(R.id.clear_cookie);
         clearCookie.setVisibility(hasCookie ? View.VISIBLE : View.GONE);
         View cookieRow = view.findViewById(R.id.row_cookie);
@@ -6718,11 +6710,21 @@ public class MainActivity extends Activity {
     }
 
     private void styleAutoSwitch(Switch sw) {
-        if (sw == null) return;
+        styleSwitch(sw);
+    }
+
+    private void styleSwitch(Switch s) {
+        if (s == null || P == null) return;
         if (Build.VERSION.SDK_INT >= 23) {
             try {
-                sw.setThumbTintList(ColorStateList.valueOf(P.accent));
-                sw.setTrackTintList(ColorStateList.valueOf(P.divider));
+                boolean lightCard = (Color.red(P.card) * 299 + Color.green(P.card) * 587
+                        + Color.blue(P.card) * 114) / 1000 >= 128;
+                int offTrack = lightCard ? 0xFFBDBBB5 : 0xFF8A8F98;
+                int offThumb = lightCard ? 0xFF757982 : 0xFFD0D3D8;
+                int onTrack = P.accent;
+                int[][] states = new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}};
+                s.setThumbTintList(new ColorStateList(states, new int[]{P.accent, offThumb}));
+                s.setTrackTintList(new ColorStateList(states, new int[]{onTrack, offTrack}));
             } catch (Throwable ignored) {
             }
         }
@@ -7224,14 +7226,12 @@ public class MainActivity extends Activity {
         filesEmpty = pageFiles.findViewById(R.id.files_empty);
         filesLoading = pageFiles.findViewById(R.id.files_loading);
         filesTotal = pageFiles.findViewById(R.id.files_total);
-        filesManage = pageFiles.findViewById(R.id.files_manage);
         filesSort = pageFiles.findViewById(R.id.files_sort);
         filesFilter = pageFiles.findViewById(R.id.files_filter);
         filesMore = pageFiles.findViewById(R.id.files_more);
         filesCrumb = pageFiles.findViewById(R.id.files_crumb);
         filesRelDir = prefs == null ? ""
                 : sanitizeFilesRelDir(prefs.getString("files_rel_dir", ""));
-        if (filesManage != null) filesManage.setVisibility(View.GONE);
         if (filesSort != null) {
             filesSort.setText(filesSortLabel());
             if (P != null) {
@@ -7323,13 +7323,6 @@ public class MainActivity extends Activity {
         if (tabDownloads != null) tabDownloads.setOnClickListener(v -> { });
         View tabQueue = pageFiles.findViewById(R.id.files_tab_queue);
         if (tabQueue != null) tabQueue.setOnClickListener(v -> switchPage(PAGE_QUEUE));
-        if (filesManage != null) {
-            filesManage.setOnClickListener(v -> {
-                
-                if (selectionMode && selectionOwner == PAGE_FILES) selectAll();
-                else enterSelection(PAGE_FILES, "");
-            });
-        }
         attachThumbPause(filesList);
     }
 
@@ -7475,16 +7468,11 @@ public class MainActivity extends Activity {
             actions.add(this::selectAll);
             items.add("完成选择");
             actions.add(this::exitSelection);
-        } else {
-            items.add("多选文件");
-            actions.add(() -> enterSelection(PAGE_FILES, ""));
         }
         items.add("新建文件夹");
         actions.add(this::promptCreateFolderInCurrent);
         items.add(filesGridMode ? "切换为列表视图" : "切换为网格视图");
         actions.add(this::toggleFilesViewMode);
-        items.add("转换视频为 MP4…");
-        actions.add(this::showConvertMp4Picker);
         showAnchoredActionMenu(anchor, items, actions, 176);
     }
 
@@ -11625,6 +11613,7 @@ public class MainActivity extends Activity {
                     win.errorUrl = "";
                     win.errorTitle = "";
                     win.errorDetail = "";
+                    win.errorCleartext = false;
                 }
                 long token = ++browserNavToken;
                 browserSeen.clear();
@@ -11809,7 +11798,7 @@ public class MainActivity extends Activity {
                 break;
             case android.webkit.WebViewClient.ERROR_UNKNOWN + 100000:
                 title = "无法打开明文 HTTP 网页";
-                detail = "为保护安全，仅允许访问 HTTPS 加密网页或本机服务。";
+                detail = "安全策略限制直接访问明文 HTTP，可改用系统浏览器打开或访问 HTTPS 网址。";
                 break;
             default:
                 title = "无法打开此页面";
@@ -11819,6 +11808,7 @@ public class MainActivity extends Activity {
         win.errorTitle = title;
         win.errorDetail = detail;
         win.errorUrl = failingUrl == null ? "" : failingUrl;
+        win.errorCleartext = errorCode == android.webkit.WebViewClient.ERROR_UNKNOWN + 100000;
         if (v != browserView) return;
         if (browserProgress != null) browserProgress.setVisibility(View.GONE);
         if (browserLoading != null) browserLoading.setVisibility(View.GONE);
@@ -11840,6 +11830,11 @@ public class MainActivity extends Activity {
             browserErrorMsg.setText(win.errorDetail == null || win.errorDetail.isEmpty()
                     ? "请检查网络或网址后重试。" : win.errorDetail);
         }
+        View retryBtn = browserErrorView.findViewById(R.id.browser_error_retry);
+        if (retryBtn instanceof TextView) {
+            ((TextView) retryBtn).setText(win.errorCleartext ? "系统浏览器打开" : "重新加载");
+            retryBtn.setContentDescription(win.errorCleartext ? "用系统浏览器打开当前网址" : "重新加载当前页面");
+        }
         browserErrorView.setVisibility(View.VISIBLE);
     }
 
@@ -11859,6 +11854,14 @@ public class MainActivity extends Activity {
         BrowserWindow win = windowOf(browserView);
         String target = "";
         if (win != null) {
+            if (win.errorCleartext && win.errorUrl != null && win.errorUrl.startsWith("http://")) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(win.errorUrl)));
+                } catch (Throwable t) {
+                    showSnackbar("未找到可用的系统浏览器", null, null, false);
+                }
+                return;
+            }
             if (win.errorUrl != null && !win.errorUrl.isEmpty()) target = win.errorUrl;
             else if (win.url != null && !win.url.isEmpty()) target = win.url;
             win.errorUrl = "";
@@ -14064,16 +14067,7 @@ public class MainActivity extends Activity {
     }
 
     private void tintLanSwitch(android.widget.Switch s) {
-        if (s == null) return;
-        int[][] states = new int[][]{
-                new int[]{android.R.attr.state_checked},
-                new int[]{}
-        };
-        s.setThumbTintList(new android.content.res.ColorStateList(states,
-                new int[]{P.accent, P.dim}));
-        s.setTrackTintList(new android.content.res.ColorStateList(states,
-                new int[]{Color.argb(90, Color.red(P.accent), Color.green(P.accent), Color.blue(P.accent)),
-                        P.divider}));
+        styleSwitch(s);
     }
 
                                      
@@ -19041,10 +19035,10 @@ public class MainActivity extends Activity {
 
     private void refreshAppearanceSummary() {
         String accent = pinkTheme ? "樱花粉" : "琥珀黄";
-        if (accentValue != null) accentValue.setText(accent + " ›");
+        if (accentValue != null) accentValue.setText(accent + "  ›");
         if (appIconValue != null) {
             String icon = customIconBitmap != null ? "自定义" : iconLabel(appIconKey);
-            appIconValue.setText(icon + " ›");
+            appIconValue.setText(icon + "  ›");
         }
     }
 
@@ -19199,7 +19193,7 @@ public class MainActivity extends Activity {
                 preview.setImageResource(iconRes(appIconKey));
                 customValue.setText("从相册选择 ›");
             }
-            nameValue.setText((customAppName.isEmpty() ? getString(R.string.app_name) : customAppName) + " ›");
+            nameValue.setText((customAppName.isEmpty() ? getString(R.string.app_name) : customAppName) + "  ›");
         };
 
         
@@ -19630,6 +19624,65 @@ public class MainActivity extends Activity {
                                       
                                  
      
+    private void wrapDialogCustomView(AlertDialog dialog) {
+        Window w = dialog.getWindow();
+        if (w == null) return;
+        ViewGroup custom = w.findViewById(android.R.id.custom);
+        if (custom == null || custom.getChildCount() != 1) return;
+        View first = custom.getChildAt(0);
+        ScrollView sourceScroll = null;
+        if (first instanceof ScrollView) {
+            sourceScroll = (ScrollView) first;
+        } else if (first instanceof ViewGroup
+                && first.getLayoutParams() != null && first.getLayoutParams().height > 0
+                && ((ViewGroup) first).getChildCount() == 1
+                && ((ViewGroup) first).getChildAt(0) instanceof ScrollView) {
+            sourceScroll = (ScrollView) ((ViewGroup) first).getChildAt(0);
+        }
+        View target;
+        int pl = 0, pt = 0, pr = 0, pb = 0;
+        if (sourceScroll != null) {
+            if (sourceScroll.getChildCount() != 1) return;
+            target = sourceScroll.getChildAt(0);
+            pl = sourceScroll.getPaddingLeft();
+            pt = sourceScroll.getPaddingTop();
+            pr = sourceScroll.getPaddingRight();
+            pb = sourceScroll.getPaddingBottom();
+            ((ViewGroup) target.getParent()).removeView(target);
+        } else {
+            if (first instanceof android.widget.AdapterView
+                    || first instanceof android.widget.ProgressBar
+                    || first instanceof android.webkit.WebView) return;
+            target = first;
+        }
+        View btnSave = target instanceof ViewGroup ? target.findViewById(R.id.dialog_btn_save) : null;
+        if (btnSave != null && btnSave.getParent() != null && btnSave.getParent().getParent() == target) {
+            ViewGroup body = (ViewGroup) target;
+            View btnRow = (View) btnSave.getParent();
+            body.removeView(btnRow);
+            ScrollView bodyScroll = scrollableDialogContent(body, 500);
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setPadding(pl, pt, pr, pb);
+            column.addView(bodyScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            btnRow.setPadding(dp(20), btnRow.getPaddingTop(), dp(20), dp(4));
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            brLp.topMargin = dp(2);
+            column.addView(btnRow, brLp);
+            custom.removeAllViews();
+            custom.addView(column, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
+        ScrollView wrapped = scrollableDialogContent(target, 520);
+        wrapped.setPadding(pl, pt, pr, pb);
+        custom.removeAllViews();
+        custom.addView(wrapped, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
     private ScrollView scrollableDialogContent(View content, int maxHeightDp) {
         final int maxHeight = Math.min(dp(maxHeightDp), dialogMaxHeightPx());
         ScrollView scroll = new ScrollView(this) {
@@ -19721,6 +19774,7 @@ public class MainActivity extends Activity {
             int screenW = getResources().getDisplayMetrics().widthPixels;
             window.setLayout(Math.min((int) (screenW * 0.9f), dp(440)),
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            wrapDialogCustomView(dialog);
         } catch (Throwable ignored) {
         }
     }
@@ -19795,25 +19849,10 @@ public class MainActivity extends Activity {
             suppressFollowSwitch = false;
             followThemeSwitch.setEnabled(true);
         }
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                themeSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                themeSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                if (silentSwitch != null) {
-                    silentSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                    silentSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                }
-                if (splashSwitch != null) {
-                    splashSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                    splashSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                }
-                if (followThemeSwitch != null) {
-                    followThemeSwitch.setThumbTintList(ColorStateList.valueOf(P.accent));
-                    followThemeSwitch.setTrackTintList(ColorStateList.valueOf(P.divider));
-                }
-            } catch (Throwable ignored) {
-            }
-        }
+        styleSwitch(themeSwitch);
+        styleSwitch(silentSwitch);
+        styleSwitch(splashSwitch);
+        styleSwitch(followThemeSwitch);
         refreshTabColors();
         refreshFormatTabColors();
         refreshBrowserNav();
@@ -20906,6 +20945,10 @@ public class MainActivity extends Activity {
             goBackTo(PAGE_ME);
             return;
         }
+        if (currentPage == PAGE_ABOUT) {
+            goBackTo(PAGE_ME);
+            return;
+        }
         if (currentPage == PAGE_HOME) {
             long now = System.currentTimeMillis();
             if (now - lastBackAt <= 2000L) {
@@ -20917,7 +20960,7 @@ public class MainActivity extends Activity {
             showSnackbar("再按一次返回桌面", null, null, false);
             return;
         }
-        finish();
+        goBackTo(PAGE_HOME);
     }
 
     private static boolean isTopLevelRootPage(int page) {
@@ -36148,13 +36191,9 @@ public class MainActivity extends Activity {
         }
         final File dir = mediaOutputDir();
         if (dir == null) {
-            if (mp4BatchTotal > 0) {
-                mp4BatchDone++;
-                mp4BatchFailedNames.add(label);
-                if (!mp4Queue.isEmpty()) runNextMp4InQueue(); else finishMp4Batch();
-            } else {
-                showMp4FailureInline(label, "下载目录不可用，无法保存转换后的视频");
-            }
+            mp4BatchDone++;
+            mp4BatchFailedNames.add(label);
+            if (!mp4Queue.isEmpty()) runNextMp4InQueue(); else finishMp4Batch();
             return;
         }
         String base = label;
@@ -36174,32 +36213,22 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 convertingMp4 = false;
-                if (mp4BatchTotal > 0) {
-                    mp4BatchDone++;
-                    if (mode > 0) {
-                        mp4BatchOkNames.add(out.getName());
-                        mp4BatchOutFiles.add(out);
-                        mp4BatchSourceFiles.add(new File(finalSource));
-                        rescanMediaPath(out.getAbsolutePath());
-                        refreshStorage();
-                        if (currentPage == PAGE_FILES) loadFilesListAsync();
-                    } else {
-                        mp4BatchFailedNames.add(label);
-                    }
-                    if (!mp4Queue.isEmpty()) {
-                        runNextMp4InQueue();
-                    } else {
-                        finishMp4Batch();
-                    }
-                    return;
-                }
+                mp4BatchDone++;
                 if (mode > 0) {
+                    mp4BatchOkNames.add(out.getName());
+                    mp4BatchOutFiles.add(out);
+                    mp4BatchSourceFiles.add(new File(finalSource));
+                    if (mode == 2) mp4BatchMutedCount++;
                     rescanMediaPath(out.getAbsolutePath());
                     refreshStorage();
                     if (currentPage == PAGE_FILES) loadFilesListAsync();
-                    showMp4SingleResult(finalSource, out, mode);
                 } else {
-                    showMp4FailureInline(label, "该视频编码无法无损封装为 MP4（可另存为 MP4 后重试）");
+                    mp4BatchFailedNames.add(label);
+                }
+                if (!mp4Queue.isEmpty()) {
+                    runNextMp4InQueue();
+                } else {
+                    finishMp4Batch();
                 }
             });
         }, "vsp-to-mp4").start();
@@ -36289,7 +36318,7 @@ public class MainActivity extends Activity {
         int startPct = mp4BatchTotal > 1 ? Math.min(100, done * 100 / total) : 0;
         mp4ProgressTitle.setText(mediaJobMode == JOB_WATERMARK
                 ? "去水印 (" + done + "/" + total + ")"
-                : "已完成 (" + done + "/" + total + ")");
+                : "转 MP4 (" + Math.min(total, done + 1) + "/" + total + ")");
         mp4ProgressFile.setText(label == null ? "" : label);
         mp4ProgressPercent.setText(startPct + "%");
         mp4ProgressStage.setText("正在准备…");
@@ -36337,7 +36366,7 @@ public class MainActivity extends Activity {
                 mp4ResultDeleteCheck.setChecked(false);
             } else {
                 mp4ResultDeleteCheck.setVisibility(View.VISIBLE);
-                mp4ResultDeleteCheck.setChecked(true);
+                mp4ResultDeleteCheck.setChecked(mediaJobMode == JOB_WATERMARK);
                 mp4ResultDeleteCheck.setText(toDelete.size() > 1 ? "批量删除原文件" : "删除原文件");
             }
         }
@@ -36386,55 +36415,6 @@ public class MainActivity extends Activity {
         }
         if (names.size() > shown) sb.append(" 等");
         return sb.toString();
-    }
-
-    private void showMp4SingleResult(final String source, final File out, int mode) {
-        if (isFinishing() || isDestroyed()) return;
-        ensureMp4Overlay();
-        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
-        mp4ProgressGroup.setVisibility(View.GONE);
-        mp4ResultGroup.setVisibility(View.VISIBLE);
-        resetMp4ResultVisuals();
-        File src = null;
-        if (source != null && !source.startsWith("content://")) {
-            File f = new File(source);
-            if (f.isFile()) src = f;
-        }
-        mp4ResultTitle.setText("MP4 转换完成");
-        StringBuilder msg = new StringBuilder();
-        msg.append("共转换 1 个文件\n已生成 ").append(out.getName()).append("（")
-                .append(humanSize(out.length())).append("）");
-        if (mode == 2) {
-            msg.append("\n原音频编码无法装入 MP4，已转为无声视频。");
-        }
-        mp4ResultDetail.setText(msg.toString());
-        List<File> sources = new ArrayList<>();
-        if (src != null) sources.add(src);
-        showMp4ResultDeleteChoice(sources);
-    }
-
-    private void showMp4FailureInline(String label, String reason) {
-        if (isFinishing() || isDestroyed()) return;
-        ensureMp4Overlay();
-        if (mp4ProgressGroup == null || mp4ResultGroup == null) return;
-        mp4ProgressGroup.setVisibility(View.GONE);
-        mp4ResultGroup.setVisibility(View.VISIBLE);
-        if (mp4ResultSheet != null) mp4ResultSheet.setText("!");
-        if (mp4ResultBadge != null) mp4ResultBadge.setVisibility(View.GONE);
-        mp4ResultTitle.setText("转换失败");
-        mp4ResultDetail.setText(label == null ? "" : label);
-        if (mp4ResultFailed != null) {
-            mp4ResultFailed.setText(reason == null ? "" : reason);
-            mp4ResultFailed.setVisibility(reason == null || reason.isEmpty() ? View.GONE : View.VISIBLE);
-        }
-        if (mp4ResultDeleteCheck != null) {
-            mp4ResultDeleteCheck.setVisibility(View.GONE);
-            mp4ResultDeleteCheck.setChecked(false);
-        }
-        if (mp4ResultConfirm != null) {
-            mp4ResultConfirm.setText("确认");
-            mp4ResultConfirm.setOnClickListener(v -> closeMp4Overlay());
-        }
     }
 
     private File mediaOutputDir() {
@@ -36726,33 +36706,30 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private void showConvertMp4Picker() {
-        final List<File> files = listFilesCurrent();
-        final List<File> candidates = new ArrayList<>();
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String n = f.getName().toLowerCase(Locale.ROOT);
-            String mime = GalleryExporter.mimeOf(n);
-            if (mime != null && mime.startsWith("video/") && !n.endsWith(".mp4") && !n.endsWith(".m4v")) {
-                candidates.add(f);
-            }
-        }
-        if (candidates.isEmpty()) {
-            Toast.makeText(this, "下载目录里没有需要转换的视频（MP4 无需转换）", Toast.LENGTH_SHORT).show();
+    private boolean isConvertibleMp4Source(File f) {
+        if (f == null || !f.isFile()) return false;
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        return !n.endsWith(".mp4") && isVideoForWatermark(f);
+    }
+
+    private void startMp4BatchJob(List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        if (convertingMp4) {
+            Toast.makeText(this, "正在转换中，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
-        CharSequence[] names = new CharSequence[candidates.size()];
-        for (int i = 0; i < candidates.size(); i++) {
-            File f = candidates.get(i);
-            names[i] = f.getName() + " · " + humanSize(f.length());
-        }
-        dialogBuilder()
-                .setTitle("选择要转换为 MP4 的视频")
-                .setItems(names, (d, which) -> {
-                    File f = candidates.get(which);
-                    convertVideoToMp4(f.getAbsolutePath(), f.getName());
-                })
-                .show();
+        exitSelection();
+        mediaJobMode = JOB_MP4;
+        mp4Queue.clear();
+        mp4BatchOkNames.clear();
+        mp4BatchFailedNames.clear();
+        mp4BatchSourceFiles.clear();
+        mp4BatchOutFiles.clear();
+        mp4BatchDone = 0;
+        mp4BatchMutedCount = 0;
+        mp4BatchTotal = files.size();
+        mp4Queue.addAll(files);
+        runNextMp4InQueue();
     }
 
                               
@@ -37972,9 +37949,13 @@ public class MainActivity extends Activity {
             else showTrashEntryPreview(e);
         });
         row.setOnLongClickListener(v -> {
-            if (!trashSelecting) trashSelecting = true;
-            trashSelected.add(e.id);
-            updateTrashSelectionUi();
+            if (trashSelecting) {
+                toggleTrashSelection(e);
+            } else {
+                trashSelecting = true;
+                trashSelected.add(e.id);
+                updateTrashSelectionUi();
+            }
             return true;
         });
         return row;
@@ -38619,6 +38600,12 @@ public class MainActivity extends Activity {
             }
         }
         if (trashSelTop != null) trashSelTop.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        View sortRow = pageTrash == null ? null : pageTrash.findViewById(R.id.trash_sort_row);
+        if (sortRow != null) sortRow.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        View chipsHost = pageTrash == null ? null : pageTrash.findViewById(R.id.trash_search_chips_host);
+        if (chipsHost != null) {
+            chipsHost.setVisibility(selecting ? View.GONE : (trashSearchOpen ? View.VISIBLE : View.GONE));
+        }
         if (trashSearchBar != null) trashSearchBar.setVisibility(selecting ? View.GONE : trashSearchOpen ? View.VISIBLE : View.GONE);
         if (trashTypeRow != null) trashTypeRow.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (trashSelBar != null) trashSelBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
@@ -40964,23 +40951,60 @@ public class MainActivity extends Activity {
             List<File> picked = selectedFilesFromAdapter();
             boolean anyVideo = false;
             boolean anyOriginal = false;
+            boolean allConvertible = !picked.isEmpty();
+            final List<File> convertList = new ArrayList<>();
             for (File f : picked) {
                 if (f == null || !f.isFile()) continue;
                 if (isVideoForWatermark(f)) anyVideo = true;
+                if (isConvertibleMp4Source(f)) convertList.add(f);
+                else allConvertible = false;
                 if (!originalPageUrlOf(f).isEmpty()) anyOriginal = true;
             }
-            if (anyVideo) {
-                items.add("去水印…");
-                actions.add(this::promptRemoveWatermark);
-            }
+            if (picked.isEmpty()) return;
+            final boolean canWm = anyVideo;
+            final boolean canMp4 = allConvertible && !convertList.isEmpty();
+            final AlertDialog[] holder = new AlertDialog[1];
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(22), dp(16), dp(22), dp(8));
+            TextView title = new TextView(this);
+            title.setText("更多操作");
+            title.setTextSize(17);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setTextColor(P.text);
+            title.setPadding(0, 0, 0, dp(6));
+            box.addView(title);
+            addStyledMenuRow(box, "去水印", canWm ? 2 : 0, v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if (canWm) promptRemoveWatermark();
+                else Toast.makeText(this, "请勾选视频文件", Toast.LENGTH_SHORT).show();
+            });
+            addStyledMenuRow(box, "转 MP4", canMp4 ? 2 : 0, v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if (canMp4) startMp4BatchJob(new ArrayList<>(convertList));
+                else Toast.makeText(this, "请勾选非 MP4 视频", Toast.LENGTH_SHORT).show();
+            });
             if (picked.size() == 1) {
-                items.add("查看详情");
-                actions.add(this::showSelectedFileDetail);
+                addStyledMenuRow(box, "查看详情", 1, v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    showSelectedFileDetail();
+                });
             }
             if (anyOriginal) {
-                items.add("打开原网页");
-                actions.add(this::openSelectedOriginalPage);
+                addStyledMenuRow(box, "打开原网页", 1, v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    openSelectedOriginalPage();
+                });
             }
+            AlertDialog dialog = dialogBuilder().setView(box).create();
+            holder[0] = dialog;
+            dialog.show();
+            styleDialogPanel(dialog);
+            if (dialog.getWindow() != null) {
+                int w = Math.min(dp(280), Math.round(getResources().getDisplayMetrics().widthPixels * 0.78f));
+                dialog.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            return;
         }
         if (items.isEmpty()) return;
         AlertDialog dialog = dialogBuilder()
@@ -40994,6 +41018,24 @@ public class MainActivity extends Activity {
     }
 
                                           
+    private void addStyledMenuRow(LinearLayout box, String label, int state, View.OnClickListener onClick) {
+        TextView row = new TextView(this);
+        row.setText(label);
+        row.setTextSize(16);
+        row.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        row.setPadding(dp(2), dp(12), dp(2), dp(12));
+        if (state == 2) {
+            row.setTextColor(P.accentInk);
+            row.setTypeface(null, android.graphics.Typeface.BOLD);
+        } else if (state == 1) {
+            row.setTextColor(P.text);
+        } else {
+            row.setTextColor(P.dim);
+        }
+        row.setOnClickListener(onClick);
+        box.addView(row);
+    }
+
     private void copySelectedHistoryLinks() {
         List<String> urls = new ArrayList<>(selectedIds);
         if (urls.isEmpty()) return;
@@ -41065,10 +41107,7 @@ public class MainActivity extends Activity {
 
                                         
     private void refreshFilesHeader() {
-        if (filesManage == null) return;
         boolean selecting = selectionMode && selectionOwner == PAGE_FILES;
-        filesManage.setText(selecting ? "全选" : "管理");
-        filesManage.setContentDescription(selecting ? "全选文件" : "管理下载文件");
         if (filesTotal != null)
             filesTotal.setVisibility(selecting ? View.GONE : View.VISIBLE);
     }
@@ -42011,12 +42050,14 @@ public class MainActivity extends Activity {
 
     private void finishMp4Batch() {
         int total = mp4BatchTotal;
+        int mutedCount = mp4BatchMutedCount;
         List<String> okNames = new ArrayList<>(mp4BatchOkNames);
         List<String> failedNames = new ArrayList<>(mp4BatchFailedNames);
         List<File> outFiles = new ArrayList<>(mp4BatchOutFiles);
         List<File> sources = new ArrayList<>(mp4BatchSourceFiles);
         mp4Queue.clear();
         mp4BatchTotal = 0;
+        mp4BatchMutedCount = 0;
         mp4BatchDone = 0;
         mp4BatchOkNames.clear();
         mp4BatchFailedNames.clear();
@@ -42065,6 +42106,9 @@ public class MainActivity extends Activity {
             File only = outFiles.get(0);
             msg.append("\n").append(only.getName()).append("（")
                     .append(humanSize(only.length())).append("）");
+        }
+        if (!wmDone && mutedCount > 0) {
+            msg.append("\n其中 ").append(mutedCount).append(" 个原音轨不兼容，已保留画面");
         }
         mp4ResultDetail.setText(msg.toString());
         if (!failedNames.isEmpty() && mp4ResultFailed != null) {
