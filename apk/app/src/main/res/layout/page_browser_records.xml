@@ -73,13 +73,22 @@
         android:layout_height="44dp"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:background="#f1f1ee"
-        android:tag="input"
-        android:paddingStart="6dp"
+        android:tag="search_box"
+        android:paddingStart="0dp"
         android:paddingEnd="4dp">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="13dp"
+            android:src="@drawable/ic_search"
+            android:tag="dim"
+            android:scaleType="fitCenter"
+            android:contentDescription="搜索" />
 
         <EditText
             android:id="@+id/brc_search_input"
@@ -90,29 +99,29 @@
             android:inputType="textUri"
             android:singleLine="true"
             android:importantForAutofill="no"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="7dp"
+            android:paddingEnd="4dp"
             android:textColor="#1c1c1a"
-            android:tag="input"
-            android:textSize="13sp"
+            android:tag="search_inline"
+            android:textSize="13.5sp"
             android:background="@null"
-            android:imeOptions="actionSearch" />
+            android:imeOptions="actionSearch"  android:textColorHint="#75756f" />
 
         <TextView
             android:id="@+id/brc_search_clear"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="清除"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
+            android:text=""
             android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="12sp"
+            android:tag="search_clear_icon"
+            android:textSize="15sp"
             android:visibility="gone"
             android:background="@android:color/transparent"
             android:clickable="true"
-            android:focusable="true" />
+            android:focusable="true"  android:layout_marginEnd="1dp"  android:layout_gravity="center_vertical" />
     </LinearLayout>
 
     <HorizontalScrollView
@@ -155,25 +164,48 @@
             android:layout_gravity="center"
             android:gravity="center"
             android:orientation="vertical"
+            android:paddingStart="28dp"
+            android:paddingEnd="28dp"
             android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/brc_empty_icon"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:contentDescription="浏览器记录"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/empty_browser"
+                android:tag="accent_icon" />
 
             <TextView
                 android:id="@+id/brc_empty"
-                android:drawableTop="@drawable/empty_browser"
-                android:drawablePadding="10dp"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
                 android:gravity="center"
                 android:text="还没有书签"
-                android:textColor="#8b8b85"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/brc_empty_desc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="在浏览器中收藏网页后，书签会显示在这里"
+                android:textColor="#8b909a"
                 android:tag="dim"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <Button
                 android:id="@+id/brc_empty_action"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="16dp"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
                 android:text="去浏览"

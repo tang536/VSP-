@@ -356,11 +356,18 @@ public final class DlnaCast {
                 if (path == null || path.isEmpty() || !new File(path).exists())
                     throw new IOException("本地文件不存在");
             }
-            contentType = !mimeHint.isEmpty() ? mimeHint : guessMime(source);
-            server = new ServerSocket(0);
             String ip = LanCore.previewLocalIp();
             if (ip == null || ip.isEmpty() || "127.0.0.1".equals(ip))
                 throw new IOException("未连接局域网");
+            contentType = !mimeHint.isEmpty() ? mimeHint : "";
+            if (contentType.isEmpty() && source.startsWith("content://")) {
+                try {
+                    String detected = ctx.getContentResolver().getType(Uri.parse(source));
+                    if (detected != null && !detected.isEmpty()) contentType = detected;
+                } catch (Throwable ignored) { }
+            }
+            if (contentType.isEmpty()) contentType = guessMime(source);
+            server = new ServerSocket(0);
             url = "http://" + ip + ":" + server.getLocalPort() + "/media";
             running = true;
             pool = Executors.newCachedThreadPool();

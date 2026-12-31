@@ -8917,6 +8917,8 @@ def _normalize_history_entry(entry):
                 "scheduleId": str(it.get("scheduleId") or "")[:80],
                 "notifyOnly": _truthy(it.get("notifyOnly")),
                 "error": str(it.get("error") or "")[:300],
+                "nameTemplate": str(it.get("nameTemplate") or "")[:200],
+                "uploader": str(it.get("uploader") or "")[:200],
             })
     e["failedJobs"] = failed_jobs
     return e
@@ -9352,7 +9354,7 @@ def upsert_subscription(req):
         else:
             entry["updatedAt"] = max(now, _as_int(entry.get("updatedAt"), 0) + 1)
             entry["kind"] = kind
-            if title or not entry.get("title"):
+            if "title" in data:
                 entry["title"] = title
             entry["saveDir"] = save_dir
             entry["intervalMinutes"] = interval
@@ -9836,7 +9838,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
                 "subscriptionId": str(sub.get("id") or ""),
                 "scheduleId": "",
                 "nameTemplate": str(sub.get("nameTemplate") or ""),
-                "uploader": str(sub.get("title") or ""),
+                "uploader": str(item.get("uploader") or item.get("channel") or sub.get("title") or ""),
                 "notifyOnly": bool(sub.get("notifyOnly")),
                 "createdAt": now,
             }
@@ -10132,6 +10134,8 @@ def _record_job_failure_locked(state, job, error):
         "scheduleId": str(job.get("scheduleId") or "").strip()[:80],
         "notifyOnly": _truthy(job.get("notifyOnly")),
         "error": str(error or "").strip()[:300],
+        "nameTemplate": str(job.get("nameTemplate") or "")[:200],
+        "uploader": str(job.get("uploader") or "")[:200],
     }
     if not failed_entry["url"]:
         return
@@ -10139,7 +10143,10 @@ def _record_job_failure_locked(state, job, error):
         if not isinstance(entry, dict):
             continue
         ids = entry.get("jobIds") or []
-        if entry.get("jobId") == jid or (isinstance(ids, list) and jid in ids):
+        retry_ids = entry.get("retryJobIds") or []
+        if (entry.get("jobId") == jid
+                or (isinstance(ids, list) and jid in ids)
+                or (isinstance(retry_ids, list) and jid in retry_ids)):
             failed = list(entry.get("failedJobs") or [])
             if not any(isinstance(x, dict) and x.get("jobId") == jid
                        and x.get("url") == failed_entry["url"] for x in failed):
@@ -10151,26 +10158,42 @@ def _record_job_failure_locked(state, job, error):
             return
 
 
-def enqueue_jobs(jobs_json):
-    """把预演 / 外部生成的 job 直接写入待处理队列（用于预演取消勾选后再入队）。"""
+def _as_list_arg(val):
     try:
-        raw = json.loads(jobs_json) if isinstance(jobs_json, str) else jobs_json
+        parsed = json.loads(val) if isinstance(val, str) else val
     except Exception:
-        raw = None
-    if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
-        raw = raw["jobs"]
-    elif isinstance(raw, dict):
-        raw = [raw]
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def enqueue_jobs(jobs_json, preview_all_jobs_json="", preview_results_json="", now_ms=0):
+    """把预演 / 外部生成的 job 直接写入待处理队列（用于预演取消勾选后再入队）。
+
+    传入预演全量任务与预演结果时执行原子确认：消费对应订阅/定时的本轮来源状态，
+    避免确认后下一轮自动检查把用户未勾选的项再次自动下载，并补写关联历史记录。
+    """
+    raw = _as_list_arg(jobs_json)
+    if not raw:
+        try:
+            single = json.loads(jobs_json) if isinstance(jobs_json, str) else jobs_json
+        except Exception:
+            single = None
+        if isinstance(single, dict):
+            raw = single.get("jobs") if isinstance(single.get("jobs"), list) else [single]
     if not isinstance(raw, list):
         return json.dumps({"added": 0, "jobs": [], "error": "任务列表格式不正确"},
                           ensure_ascii=False)
+    preview_all = _as_list_arg(preview_all_jobs_json)
+    preview_results = _as_list_arg(preview_results_json)
+    has_preview_ctx = bool(preview_results)
     added_jobs = []
+    changed = False
     with _AutomationFileLock():
         state = _load_automation_state()
         existing_ids = {str(j.get("jobId") or "") for j in state["jobs"]}
         existing_pairs = {(str(j.get("url") or ""), str(j.get("formatId") or "best"))
                           for j in state["jobs"]}
-        now = _now_ms()
+        now = _as_int(now_ms, 0) or _now_ms()
         for item in raw[:200]:
             if not isinstance(item, dict):
                 continue
@@ -10193,7 +10216,70 @@ def enqueue_jobs(jobs_json):
             existing_ids.add(job["jobId"])
             existing_pairs.add(pair)
             added_jobs.append(job)
-        if added_jobs:
+        if has_preview_ctx:
+            history = list(state.get("history") or [])
+            for pr in preview_results[:50]:
+                if not isinstance(pr, dict):
+                    continue
+                ptype = pr.get("type")
+                pid = str(pr.get("id") or "").strip()
+                if not pid:
+                    continue
+                if ptype == "subscription":
+                    fresh = next((s for s in state["subscriptions"]
+                                  if str(s.get("id")) == pid), None)
+                    if fresh is None:
+                        continue
+                    added_sub = [j for j in added_jobs if j.get("subscriptionId") == pid]
+                    interval = _normalize_interval(fresh.get("intervalMinutes"))
+                    enabled = bool(fresh.get("enabled"))
+                    fresh["lastRunAt"] = now
+                    fresh["lastStatus"] = "error" if pr.get("status") == "error" else ("ok" if added_sub else "idle")
+                    fresh["lastError"] = str(pr.get("error") or "")[:300]
+                    fresh["lastAdded"] = len(added_sub)
+                    fresh["nextRunAt"] = now + interval * 60000 if enabled else 0
+                    seen = list(fresh.get("seenUrls") or [])
+                    seen_lower = {str(u).strip().lower() for u in seen if str(u).strip()}
+                    for pj in preview_all:
+                        if isinstance(pj, dict) and str(pj.get("subscriptionId") or "") == pid:
+                            pu = str(pj.get("url") or "").strip()
+                            if pu and pu.lower() not in seen_lower:
+                                seen_lower.add(pu.lower())
+                                seen.append(pu)
+                    fresh["seenUrls"] = seen[-_SUBSCRIPTION_MAX_SEEN:]
+                    if added_sub or pr.get("status") == "error":
+                        merged = dict(pr)
+                        merged["added"] = len(added_sub)
+                        merged["jobIds"] = [j["jobId"] for j in added_sub]
+                        merged["jobId"] = merged["jobIds"][0] if merged["jobIds"] else ""
+                        merged["status"] = "error" if pr.get("status") == "error" else "ok"
+                        entry = _history_entry_from_result(merged, now, True)
+                        if entry is not None:
+                            history.append(entry)
+                    changed = True
+                elif ptype == "schedule":
+                    fresh = next((s for s in state["schedules"]
+                                  if str(s.get("id")) == pid), None)
+                    if fresh is None:
+                        continue
+                    if fresh.get("status") == "pending":
+                        added_sched = [j for j in added_jobs if j.get("scheduleId") == pid]
+                        fresh.update(_finish_schedule_update(
+                            fresh, now, "done", added_sched[0]["jobId"] if added_sched else "", "",
+                            still_queued=bool(added_sched)))
+                        changed = True
+                        if added_sched or pr.get("status") == "error":
+                            merged = dict(pr)
+                            merged["added"] = len(added_sched)
+                            merged["jobIds"] = [j["jobId"] for j in added_sched]
+                            merged["jobId"] = merged["jobIds"][0] if merged["jobIds"] else ""
+                            merged["status"] = "queued" if added_sched else "idle"
+                            entry = _history_entry_from_result(merged, now, True)
+                            if entry is not None:
+                                history.append(entry)
+            if changed:
+                state["history"] = history[-_AUTOMATION_HISTORY_MAX:]
+        if added_jobs or changed:
             _save_automation_state(state)
     return json.dumps({"added": len(added_jobs), "jobs": added_jobs}, ensure_ascii=False)
 
@@ -10248,6 +10334,8 @@ def retry_failed_automation_history(run_id):
                 "notifyOnly": item.get("notifyOnly"),
                 "retryOf": str(item.get("jobId") or ""),
                 "createdAt": now,
+                "nameTemplate": item.get("nameTemplate") or "",
+                "uploader": item.get("uploader") or "",
             })
             if job is None:
                 remaining_failed.append(item)

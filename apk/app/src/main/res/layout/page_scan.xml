@@ -96,6 +96,20 @@
             android:layout_marginTop="8dp"
             android:lineSpacingExtra="3dp" />
 
+        <TextView
+            android:id="@+id/scan_scope"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:text="扫描范围：手机全部媒体 · 视频 / 音频 / 图片"
+            android:textColor="#75756f"
+            android:tag="dim"
+            android:textSize="11sp" />
+
         <ProgressBar
             android:id="@+id/scan_progress"
             style="?android:attr/progressBarStyleHorizontal"

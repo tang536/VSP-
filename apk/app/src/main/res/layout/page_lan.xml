@@ -42,19 +42,10 @@
                     android:tag="panel"
                     android:padding="16dp">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="局域网互传与远控"
-                        android:textColor="#1c1c1a"
-                        android:tag="text"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
@@ -133,17 +124,8 @@
                 android:id="@+id/lan_home_recent_wrap"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="12dp"
                 android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="最近传输"
-                    android:textColor="#1c1c1a"
-                    android:tag="text"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
 
                 <LinearLayout
                     android:id="@+id/lan_home_recent_items"
@@ -156,11 +138,15 @@
                     android:id="@+id/lan_home_recent_empty"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
+                    android:background="#ffffff"
+                    android:tag="panel"
+                    android:gravity="center"
+                    android:paddingTop="22dp"
+                    android:paddingBottom="22dp"
                     android:text="还没有传输记录"
                     android:textColor="#75756f"
-                    android:tag="dim"
-                    android:textSize="12sp" />
+                    android:textSize="12.5sp" />
             </LinearLayout>
 
             <LinearLayout

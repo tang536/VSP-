@@ -196,12 +196,18 @@ public final class SubtitleUtil {
 
     private static List<Cue> parse(byte[] data, String fileName) {
         if (data == null || data.length == 0) return Collections.emptyList();
-        String text = new String(data, StandardCharsets.UTF_8);
-        
-        if (text.indexOf('\uFFFD') >= 0) {
-            try {
-                text = new String(data, Charset.forName("GB18030"));
-            } catch (Throwable ignored) {
+        String text;
+        if (data.length >= 2 && (data[0] & 0xff) == 0xff && (data[1] & 0xff) == 0xfe) {
+            text = new String(data, 2, data.length - 2, StandardCharsets.UTF_16LE);
+        } else if (data.length >= 2 && (data[0] & 0xff) == 0xfe && (data[1] & 0xff) == 0xff) {
+            text = new String(data, 2, data.length - 2, StandardCharsets.UTF_16BE);
+        } else {
+            text = new String(data, StandardCharsets.UTF_8);
+            if (text.indexOf('\uFFFD') >= 0) {
+                try {
+                    text = new String(data, Charset.forName("GB18030"));
+                } catch (Throwable ignored) {
+                }
             }
         }
         if (text.startsWith("\uFEFF")) text = text.substring(1);
@@ -280,7 +286,7 @@ public final class SubtitleUtil {
             }
             if (!line.regionMatches(true, 0, "Dialogue:", 0, 9)) continue;
             String body = line.substring(9).trim();
-            String[] fields = body.split(",", textIndex + 2);
+            String[] fields = body.split(",", textIndex + 1);
             if (fields.length <= textIndex) continue;
             long start = parseTime(fields[1]);
             long end = parseTime(fields[2]);

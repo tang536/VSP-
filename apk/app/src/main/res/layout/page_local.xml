@@ -29,6 +29,7 @@
             android:gravity="center"
             android:paddingTop="7dp">
             <TextView
+                android:id="@+id/local_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="本机媒体"
@@ -49,17 +50,18 @@
             android:layout_height="48dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="4dp"
-            android:src="@drawable/ic_more"
+            android:src="@drawable/ic_scan"
             android:tag="icon"
             android:scaleType="fitCenter"
             android:padding="12dp"
             android:background="@android:color/transparent"
-            android:visibility="gone"
-            android:contentDescription="更多" />
+            android:visibility="visible"
+            android:contentDescription="扫描" />
     </FrameLayout>
 
      
     <LinearLayout
+        android:id="@+id/local_search_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -79,10 +81,10 @@
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
-                android:tag="input"
+                android:tag="search_input"
                 android:paddingStart="38dp"
-                android:paddingEnd="50dp"
-                android:textSize="13sp"
+                android:paddingEnd="48dp"
+                android:textSize="13.5sp"
                 android:singleLine="true"
                 android:inputType="text"
                 android:imeOptions="actionSearch"
@@ -104,7 +106,7 @@
                 android:layout_marginEnd="5dp"
                 android:padding="10dp"
                 android:src="@drawable/ic_close"
-                android:tag="icon"
+                android:tag="dim"
                 android:scaleType="fitCenter"
                 android:background="@android:color/transparent"
                 android:visibility="gone"
@@ -116,11 +118,11 @@
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
-            android:minWidth="76dp"
+            android:minWidth="0dp"
             android:gravity="center"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
-            android:text="全部"
+            android:text="排序"
             android:textColor="#1c1c1a"
             android:tag="soft_btn"
             android:textSize="13sp"
@@ -183,8 +185,10 @@
             android:paddingStart="32dp"
             android:paddingEnd="32dp">
             <ImageView
-                android:layout_width="56dp"
-                android:layout_height="56dp"
+                android:id="@+id/local_empty_icon"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:padding="16dp"
                 android:src="@drawable/ic_scan"
                 android:tag="accent_icon"
                 android:scaleType="fitCenter"
@@ -198,7 +202,17 @@
                 android:tag="text"
                 android:textSize="15sp"
                 android:textStyle="bold"
-                android:layout_marginTop="14dp" />
+                android:layout_marginTop="16dp" />
+            <TextView
+                android:id="@+id/local_empty_desc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="扫描手机中的视频、音频和图片，开始整理本地媒体"
+                android:textColor="#8b909a"
+                android:tag="dim"
+                android:textSize="12sp" />
             <Button
                 android:id="@+id/local_scan"
                 android:layout_width="wrap_content"

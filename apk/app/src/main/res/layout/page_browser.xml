@@ -61,12 +61,12 @@
             android:id="@+id/browser_go"
             android:layout_width="46dp"
             android:layout_height="46dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="2dp"
             android:src="@drawable/ic_search"
             android:scaleType="fitCenter"
-            android:padding="10dp"
-            android:background="#f97316"
-            android:tag="accent_circle"
+            android:padding="12dp"
+            android:background="@android:color/transparent"
+            android:tag="icon"
             android:contentDescription="搜索" />
 
         <FrameLayout
@@ -88,9 +88,11 @@
             <TextView
                 android:id="@+id/browser_tab_badge"
                 android:layout_width="wrap_content"
-                android:layout_height="16dp"
+                android:layout_height="15dp"
                 android:layout_gravity="top|end"
-                android:minWidth="16dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="6dp"
+                android:minWidth="15dp"
                 android:gravity="center"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"

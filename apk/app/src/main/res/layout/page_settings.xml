@@ -68,10 +68,10 @@
                 android:textColorHint="#8b8b85"
                 android:textColor="#1c1c1a"
                 android:background="#f1f1ee"
-                android:tag="input"
+                android:tag="search_input"
                 android:paddingStart="38dp"
-                android:paddingEnd="50dp"
-                android:textSize="13sp"
+                android:paddingEnd="48dp"
+                android:textSize="13.5sp"
                 android:singleLine="true"
                 android:inputType="text"
                 android:imeOptions="actionSearch"
@@ -93,7 +93,7 @@
                 android:layout_marginEnd="5dp"
                 android:padding="10dp"
                 android:src="@drawable/ic_close"
-                android:tag="icon"
+                android:tag="dim"
                 android:scaleType="fitCenter"
                 android:background="@android:color/transparent"
                 android:visibility="gone"
@@ -131,7 +131,7 @@
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:paddingTop="10dp"
-            android:paddingBottom="24dp">
+            android:paddingBottom="36dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -202,7 +202,7 @@
                     <ImageView
                         android:layout_width="22dp"
                         android:layout_height="22dp"
-                        android:src="@drawable/ic_theme"
+                        android:src="@drawable/ic_contrast"
                         android:tag="icon"
                         android:scaleType="fitCenter" />
                     <TextView
@@ -241,7 +241,7 @@
                     <ImageView
                         android:layout_width="22dp"
                         android:layout_height="22dp"
-                        android:src="@drawable/ic_video"
+                        android:src="@drawable/ic_image"
                         android:tag="icon"
                         android:scaleType="fitCenter" />
                     <LinearLayout
@@ -284,7 +284,7 @@
                     <ImageView
                         android:layout_width="22dp"
                         android:layout_height="22dp"
-                        android:src="@drawable/ic_theme"
+                        android:src="@drawable/ic_tune"
                         android:tag="icon"
                         android:scaleType="fitCenter" />
                     <LinearLayout
@@ -399,7 +399,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="下载时设置片段 / 章节"
+                            android:text="下载时设置片段"
                             android:textColor="#1c1c1a"
                             android:tag="text"
                             android:textSize="15sp" />

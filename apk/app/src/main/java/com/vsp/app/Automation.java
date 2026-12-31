@@ -649,9 +649,12 @@ final class Automation {
                 }
                 String source = job.optString("source", "").trim();
                 if (source.isEmpty()) source = "automation";
+                String jobTemplate = job.optString("nameTemplate", "").trim();
+                if (jobTemplate.isEmpty()) jobTemplate = nameTemplate;
+                String jobUploader = job.optString("uploader", "");
                 try {
                     String taskId = String.valueOf(vsp.callAttr("start_download",
-                            url, fmt, title, "", false, "", "", source, nameTemplate));
+                            url, fmt, title, "", false, "", jobUploader, source, jobTemplate));
                     if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
                         throw new Exception("下载引擎没有返回任务编号");
                     }
@@ -789,10 +792,18 @@ final class Automation {
 
                                                     
     static JSONObject enqueueJobs(Context context, JSONArray jobs) throws Exception {
+        return enqueueJobs(context, jobs, null, null);
+    }
+
+    static JSONObject enqueueJobs(Context context, JSONArray jobs, JSONArray allPreviewJobs,
+                                  JSONArray previewResults) throws Exception {
         Context app = appContext(context);
         PyObject vsp = ensureEngine(app);
         JSONArray arr = jobs == null ? new JSONArray() : jobs;
-        JSONObject out = new JSONObject(vsp.callAttr("enqueue_jobs", arr.toString()).toString());
+        JSONObject out = new JSONObject(vsp.callAttr("enqueue_jobs", arr.toString(),
+                allPreviewJobs == null ? "" : allPreviewJobs.toString(),
+                previewResults == null ? "" : previewResults.toString(),
+                System.currentTimeMillis()).toString());
         if (out.optInt("added", 0) > 0) {
             try {
                 scheduleNextAlarm(app);
@@ -800,6 +811,10 @@ final class Automation {
             }
             try {
                 DownloadService.ensureStarted(app);
+            } catch (Throwable ignored) {
+            }
+            try {
+                requestCheck(app);
             } catch (Throwable ignored) {
             }
         }

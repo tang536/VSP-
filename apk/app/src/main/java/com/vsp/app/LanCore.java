@@ -772,8 +772,11 @@ public final class LanCore {
                 long off = parseLong(uri.getQueryParameter("off"));
                 long total = parseLong(uri.getQueryParameter("size"));
                 boolean last = "1".equals(uri.getQueryParameter("last"));
-                receiveUpload(decode(uri.getQueryParameter("name")), body, off, total, last);
-                respond(out, 200, "text/plain", "ok".getBytes());
+                if (receiveUpload(decode(uri.getQueryParameter("name")), body, off, total, last)) {
+                    respond(out, 200, "text/plain", "ok".getBytes());
+                } else {
+                    respond(out, 500, "text/plain", "write failed".getBytes());
+                }
             } else if ("/screen".equals(path)) {
 
                 if (!remoteEnabled || !isControlActiveFor(uri.getQueryParameter("id"))) {
@@ -871,8 +874,20 @@ public final class LanCore {
                     return;
                 }
                 Boolean ans = pairAnswers.get(rid);
-                String result = isConnectedTo(rid) ? "ok" : (ans == null ? "wait" : (ans ? "ok" : "no"));
-                if ("ok".equals(result) && sessionKeys.containsKey(rid)) result += ":" + sessionKeys.get(rid);
+                Long ansAt = pairAnswerTimes.get(rid);
+                long nowMs = System.currentTimeMillis();
+                boolean freshAccept = ans != null && ans && ansAt != null && nowMs - ansAt <= 60000L;
+                String sKey = sessionKeys.get(rid);
+                String result;
+                if (isConnectedTo(rid) && freshAccept && sKey != null && expectedIp != null) {
+                    result = "ok:" + sKey;
+                } else if (isConnectedTo(rid)) {
+                    result = "ok";
+                } else if (expectedIp == null) {
+                    result = "wait";
+                } else {
+                    result = ans == null ? "wait" : (ans ? "ok" : "no");
+                }
                 respond(out, 200, "text/plain", result.getBytes(StandardCharsets.UTF_8));
                 if (!"wait".equals(result) && !isConnectedTo(rid)) {
                     pairAnswers.remove(rid); pairAnswerTimes.remove(rid);
@@ -1106,15 +1121,17 @@ public final class LanCore {
         }
     }
 
-    private void receiveUpload(String rel, byte[] body, long offset, long total, boolean last) {
+    private boolean receiveUpload(String rel, byte[] body, long offset, long total, boolean last) {
         try {
             File f = uploadTarget(rel);
-            if (f == null) return;
+            if (f == null || offset < 0) return false;
             File parent = f.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            boolean append = offset > 0 && f.exists();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+            if (offset > 0 && (!f.isFile() || f.length() != offset)) return false;
+            boolean append = offset > 0;
             try (FileOutputStream fos = new FileOutputStream(f, append)) { fos.write(body); }
             final long received = f.length();
+            if (received != offset + body.length) return false;
             final String fileName = f.getName();
             final String relPath = rel == null ? fileName : rel.replace('\\', '/');
             main.post(() -> {
@@ -1127,7 +1144,8 @@ public final class LanCore {
                     catch (Throwable ignored) { }
                 }
             });
-        } catch (Throwable ignored) { }
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
 
     private static String formatBytes(long n) {

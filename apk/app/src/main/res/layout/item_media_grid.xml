@@ -21,13 +21,12 @@
 
         <ImageView
             android:id="@+id/grid_type"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:layout_gravity="top|start"
-            android:layout_margin="5dp"
-            android:padding="3dp"
+            android:layout_margin="6dp"
+            android:padding="4dp"
             android:src="@drawable/ic_video"
-            android:background="#8a000000"
             android:scaleType="fitCenter"
             android:contentDescription="类型" />
 
@@ -37,7 +36,6 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_margin="5dp"
-            android:background="#99000000"
             android:paddingStart="5dp"
             android:paddingEnd="5dp"
             android:paddingTop="1dp"

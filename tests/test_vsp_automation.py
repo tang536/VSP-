@@ -778,6 +778,103 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(s1["id"], s1["id"])
         self.assertEqual(s2["id"], s2["id"])
 
+    def test_subscription_title_clear_and_template_retry_chain(self):
+        now = 150_000_000
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLtitle",
+            "title": "原标题",
+            "nameTemplate": "{uploader}-{title}",
+            "intervalMinutes": 30,
+            "runNow": True,
+            "nowMs": now,
+        }))
+        kept = json.loads(vsp.upsert_subscription({
+            "url": sub["url"], "kind": "video", "nowMs": now + 100,
+        }))
+        self.assertEqual(kept["title"], "原标题")
+        cleared = json.loads(vsp.upsert_subscription({
+            "url": sub["url"], "title": "", "nowMs": now + 200,
+        }))
+        self.assertEqual(cleared["title"], "")
+
+        def fetch(url, limit):
+            return [{"url": "https://example.com/t1", "title": "视频1", "uploader": "测试UP主"}]
+
+        out = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now + 1000, fetch_playlist=fetch))
+        job = out["jobs"][0]
+        self.assertEqual(job.get("nameTemplate"), "{uploader}-{title}")
+        self.assertEqual(job.get("uploader"), "测试UP主")
+        self.assertTrue(json.loads(vsp.ack_job(job["jobId"], "", "error", "网络中断"))["acked"])
+        history = json.loads(vsp.get_automation_history())
+        entry = next(h for h in history if h.get("failedJobs"))
+        self.assertEqual(entry["failedJobs"][0]["nameTemplate"], "{uploader}-{title}")
+        self.assertEqual(entry["failedJobs"][0]["uploader"], "测试UP主")
+
+        retry = json.loads(vsp.retry_failed_automation_history(entry["runId"]))
+        self.assertEqual(retry["added"], 1)
+        rjob = retry["jobs"][0]
+        self.assertEqual(rjob.get("nameTemplate"), "{uploader}-{title}")
+        self.assertEqual(rjob.get("uploader"), "测试UP主")
+        self.assertTrue(json.loads(vsp.ack_job(rjob["jobId"], "", "error", "再次失败"))["acked"])
+        entry2 = next(h for h in json.loads(vsp.get_automation_history())
+                      if h["runId"] == entry["runId"])
+        self.assertEqual(len(entry2["failedJobs"]), 1)
+        self.assertEqual(entry2["failedJobs"][0]["error"], "再次失败")
+
+    def test_preview_commit_consumes_sources_and_tracks_failures(self):
+        now = 160_000_000
+        s1 = json.loads(vsp.add_schedule({
+            "url": "https://example.com/pc-1", "title": "定时1", "runAt": now, "nowMs": now,
+        }))
+        s2 = json.loads(vsp.add_schedule({
+            "url": "https://example.com/pc-2", "title": "定时2", "runAt": now, "nowMs": now,
+        }))
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLpreviewcommit",
+            "title": "预演确认订阅", "intervalMinutes": 60, "runNow": True, "nowMs": now,
+        }))
+
+        def fetch(url, limit):
+            return [
+                {"url": "https://example.com/pc-a", "title": "A"},
+                {"url": "https://example.com/pc-b", "title": "B"},
+            ]
+
+        preview = json.loads(vsp.preview_due_jobs(
+            default_dir=self.download_dir, now_ms=now, fetch_playlist=fetch))
+        all_pj = preview["previewJobs"]
+        chosen = [
+            j for j in all_pj
+            if j.get("scheduleId") == s1["id"] or j.get("url") == "https://example.com/pc-a"
+        ]
+        self.assertEqual(len(chosen), 2)
+
+        committed = json.loads(vsp.enqueue_jobs(
+            json.dumps(chosen), json.dumps(all_pj), json.dumps(preview["results"]), now))
+        self.assertEqual(committed["added"], 2)
+        self.assertEqual(len(self._jobs()), 2)
+
+        sub_after = next(s for s in self._subs() if s["id"] == sub["id"])
+        self.assertEqual(sub_after["nextRunAt"], now + 60 * 60000)
+        self.assertIn("https://example.com/pc-b", sub_after["seenUrls"])
+        s2_after = next(s for s in self._schedules() if s["id"] == s2["id"])
+        self.assertNotEqual(s2_after["status"], "pending")
+
+        followup = json.loads(vsp.collect_due_jobs(
+            default_dir=self.download_dir, now_ms=now + 2000, fetch_playlist=fetch))
+        self.assertEqual(followup["results"], [])
+        self.assertEqual(len(followup["jobs"]), 2)
+
+        target_jid = chosen[0]["jobId"]
+        self.assertTrue(json.loads(vsp.ack_job(target_jid, "", "error", "预演任务失败"))["acked"])
+        history = json.loads(vsp.get_automation_history())
+        match = [h for h in history
+                 if target_jid in (h.get("jobIds") or []) and h.get("failedJobs")]
+        self.assertEqual(len(match), 1)
+        self.assertEqual(match[0]["failedJobs"][0]["error"], "预演任务失败")
+        self.assertEqual(match[0]["trigger"], "manual")
+
     def test_legacy_state_without_history_loads_safely(self):
         path = os.path.join(self.state_dir, "vsp_automation.json")
         with open(path, "w", encoding="utf-8") as f:

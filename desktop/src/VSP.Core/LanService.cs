@@ -937,19 +937,27 @@ public sealed class LanService : IDisposable
                         
                         var rid = qs.GetValueOrDefault("id") ?? "";
                         var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
-                        
-                        
-                        if (_pairAnswerIps.TryGetValue(rid, out var answerIp)
-                            && !string.IsNullOrEmpty(answerIp) && answerIp != remoteIp)
+
+                        _pairAnswerIps.TryGetValue(rid, out var answerIp);
+                        if (!string.IsNullOrEmpty(answerIp) && answerIp != remoteIp)
                         {
                             Respond(stream, 403, "wrong peer");
                             break;
                         }
-                        var answer = IsConnectedTo(rid) ? "ok"
-                            : _pairAnswers.TryGetValue(rid, out var a) ? (a ? "ok" : "no") : "wait";
-                        
-                        if (answer == "ok" && _sessionKeys.TryGetValue(rid, out var sessionKey))
-                            answer += ":" + sessionKey;
+                        var hasFreshAccept = _pairAnswers.TryGetValue(rid, out var acceptFlag) && acceptFlag
+                            && _pairAnswerTimes.TryGetValue(rid, out var ansAt)
+                            && (DateTime.Now - ansAt) <= TimeSpan.FromSeconds(60);
+                        var connected = IsConnectedTo(rid);
+                        var hasKey = _sessionKeys.TryGetValue(rid, out var sessionKey);
+                        string answer;
+                        if (connected && hasFreshAccept && hasKey && !string.IsNullOrEmpty(answerIp))
+                            answer = "ok:" + sessionKey;
+                        else if (connected)
+                            answer = "ok";
+                        else if (string.IsNullOrEmpty(answerIp))
+                            answer = "wait";
+                        else
+                            answer = _pairAnswers.TryGetValue(rid, out var a2) ? (a2 ? "ok" : "no") : "wait";
                         Respond(stream, 200, answer);
                         if (answer != "wait" && !IsConnectedTo(rid))
                         {
@@ -1191,11 +1199,23 @@ public sealed class LanService : IDisposable
         name = Path.GetFileName(name);
         try
         {
+            if (offset < 0) { Respond(stream, 500, "invalid offset"); return; }
             var full = Path.Combine(_shareRoot, name);
-            var mode = offset > 0 && File.Exists(full) ? FileMode.Append : FileMode.Create;
+            if (offset > 0 && (!File.Exists(full) || new FileInfo(full).Length != offset))
+            {
+                Respond(stream, 500, "offset mismatch");
+                return;
+            }
+            var mode = offset > 0 ? FileMode.Append : FileMode.Create;
             await using var fs = new FileStream(full, mode, FileAccess.Write, FileShare.None, 81920, true);
             await fs.WriteAsync(body.AsMemory());
+            await fs.FlushAsync();
             var received = fs.Length;
+            if (received != offset + body.Length)
+            {
+                Respond(stream, 500, "size mismatch");
+                return;
+            }
             Respond(stream, 200, "ok");
             try { FileIncoming?.Invoke(name, received, total); } catch { }
             

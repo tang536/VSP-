@@ -406,14 +406,23 @@
                 <LinearLayout
                     android:id="@+id/lan_file_search_bar"
                     android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="2dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="#f1f1ee"
-                    android:tag="input"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="2dp">
+                    android:tag="search_box"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="4dp" android:layout_marginStart="16dp" android:layout_marginEnd="16dp">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="13dp"
+                        android:src="@drawable/ic_search"
+                        android:tag="dim"
+                        android:scaleType="fitCenter"
+                        android:contentDescription="搜索" />
 
                     <EditText
                         android:id="@+id/lan_file_search"
@@ -424,28 +433,28 @@
                         android:inputType="text"
                         android:singleLine="true"
                         android:importantForAutofill="no"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="4dp"
                         android:textColor="#1c1c1a"
-                        android:tag="input"
-                        android:textSize="12sp"
+                        android:tag="search_inline"
+                        android:textSize="13.5sp"
                         android:background="@null"
-                        android:imeOptions="actionSearch" />
+                        android:imeOptions="actionSearch"  android:textColorHint="#75756f" />
 
                     <TextView
                         android:id="@+id/lan_file_search_clear"
-                        android:layout_width="wrap_content"
-                        android:layout_height="match_parent"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
-                        android:text="清除"
+                        android:paddingStart="0dp"
+                        android:paddingEnd="0dp"
+                        android:text=""
                         android:textColor="#8b8b85"
-                        android:tag="dim"
-                        android:textSize="11sp"
+                        android:tag="search_clear_icon"
+                        android:textSize="15sp"
                         android:visibility="gone"
                         android:clickable="true"
-                        android:focusable="true" />
+                        android:focusable="true"  android:background="@android:color/transparent"  android:layout_marginEnd="1dp"  android:layout_gravity="center_vertical" />
                 </LinearLayout>
 
                 <LinearLayout
