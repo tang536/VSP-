@@ -707,6 +707,59 @@ class AutomationEngineTests(unittest.TestCase):
         self.assertEqual(len(history[0]["filteredItems"]), 4)
         self.assertEqual(history[0]["filteredItems"][0]["reason"], "exclude")
 
+    def test_subscription_conditions_roundtrip_and_clamp(self):
+        now = 140_000_000
+        sub = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLcond",
+            "title": "条件订阅",
+            "wifiOnly": True,
+            "quietEnabled": True,
+            "quietStart": 1380,
+            "quietEnd": 420,
+            "runNow": True,
+            "nowMs": now,
+        }))
+        self.assertTrue(sub["wifiOnly"])
+        self.assertFalse(sub["chargingOnly"])
+        self.assertTrue(sub["quietEnabled"])
+        self.assertEqual(sub["quietStart"], 1380)
+        self.assertEqual(sub["quietEnd"], 420)
+
+        # 只改其他字段时，已保存的执行条件原样保留
+        upd = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLcond",
+            "title": "条件订阅",
+            "intervalMinutes": 120,
+            "nowMs": now + 60_000,
+        }))
+        self.assertTrue(upd["wifiOnly"])
+        self.assertTrue(upd["quietEnabled"])
+        self.assertFalse(upd["chargingOnly"])
+        self.assertEqual(upd["quietStart"], 1380)
+        self.assertEqual(upd["quietEnd"], 420)
+
+        # 非法时段被夹取到 0..1439
+        clamped = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLcond",
+            "title": "条件订阅",
+            "quietStart": 99999,
+            "quietEnd": -5,
+            "nowMs": now + 120_000,
+        }))
+        self.assertEqual(clamped["quietStart"], 1439)
+        self.assertEqual(clamped["quietEnd"], 0)
+
+        # 关闭条件后回落为全不设置
+        cleared = json.loads(vsp.upsert_subscription({
+            "url": "https://www.youtube.com/playlist?list=PLcond",
+            "title": "条件订阅",
+            "wifiOnly": False,
+            "quietEnabled": False,
+            "nowMs": now + 180_000,
+        }))
+        self.assertFalse(cleared["wifiOnly"])
+        self.assertFalse(cleared["quietEnabled"])
+
     def test_preview_selection_enqueue_and_retry_failed_history(self):
         now = 130_000_000
         s1 = json.loads(vsp.add_schedule({

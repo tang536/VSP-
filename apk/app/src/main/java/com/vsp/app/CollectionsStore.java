@@ -6,14 +6,19 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+
 /** 自定义片单 / 稍后观看的本地存储（独立 SharedPreferences，不进云同步）。 */
 final class CollectionsStore {
     private static final String PREFS = "vsp_collections";
     private static final String KEY = "data";
+    private static final String KEY_INIT = "initialized";
     private static final String DEFAULT_NAME = "稍后观看";
     private static final int MAX_COLLECTIONS = 50;
     private static final int MAX_ITEMS = 500;
-    private static final int MAX_NAME = 24;
+    static final int MAX_NAME = 24;
     private static final Object LOCK = new Object();
 
     private CollectionsStore() {
@@ -66,17 +71,28 @@ final class CollectionsStore {
         return o;
     }
 
+    /**
+     * 返回片单列表。仅在首次初始化（从未使用过）时自动创建默认「稍后观看」，
+     * 用户主动删空后不再自动补回，避免删除最后一个片单后又立即出现。
+     */
     static JSONArray list(Context ctx) {
         if (ctx == null) return new JSONArray();
         synchronized (LOCK) {
             JSONArray arr = readLocked(ctx);
-            if (arr.length() == 0) {
-                arr = new JSONArray();
+            boolean initialized = sp(ctx).getBoolean(KEY_INIT, false);
+            if (!initialized) {
+                if (arr.length() == 0) {
+                    arr = new JSONArray();
+                    try {
+                        arr.put(defaultCollection());
+                    } catch (Throwable ignored) {
+                    }
+                    writeLocked(ctx, arr);
+                }
                 try {
-                    arr.put(defaultCollection());
+                    sp(ctx).edit().putBoolean(KEY_INIT, true).apply();
                 } catch (Throwable ignored) {
                 }
-                writeLocked(ctx, arr);
             }
             return arr;
         }
@@ -94,9 +110,33 @@ final class CollectionsStore {
         }
     }
 
+    /** 校验片单名称，返回空串表示可用，否则返回中文错误提示。 */
+    static String validateName(Context ctx, String name, String excludeId) {
+        String raw = name == null ? "" : name.trim();
+        if (raw.isEmpty()) return "请输入片单名称";
+        if (raw.length() > MAX_NAME) return "片单名称不能超过 " + MAX_NAME + " 个字";
+        String clean = cleanName(raw);
+        if (clean.isEmpty()) return "请输入片单名称";
+        if (ctx != null) {
+            String exclude = excludeId == null ? "" : excludeId;
+            synchronized (LOCK) {
+                JSONArray arr = readLocked(ctx);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (!exclude.isEmpty() && exclude.equals(o.optString("id", ""))) continue;
+                    if (clean.equals(o.optString("name", "").trim())) return "已有同名片单";
+                }
+            }
+        }
+        return "";
+    }
+
     static JSONObject addCollection(Context ctx, String name) {
         if (ctx == null) return null;
-        String clean = cleanName(name);
+        String raw = name == null ? "" : name.trim();
+        if (raw.isEmpty() || raw.length() > MAX_NAME) return null;
+        String clean = cleanName(raw);
         if (clean.isEmpty()) return null;
         synchronized (LOCK) {
             JSONArray arr = list(ctx);
@@ -122,23 +162,33 @@ final class CollectionsStore {
     }
 
     static boolean renameCollection(Context ctx, String id, String name) {
-        String clean = cleanName(name);
-        if (ctx == null || id == null || clean.isEmpty()) return false;
+        String raw = name == null ? "" : name.trim();
+        if (ctx == null || id == null || raw.isEmpty() || raw.length() > MAX_NAME) return false;
+        String clean = cleanName(raw);
+        if (clean.isEmpty()) return false;
         synchronized (LOCK) {
             JSONArray arr = readLocked(ctx);
-            boolean changed = false;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null || !id.equals(o.optString("id", ""))) continue;
+                // 不能与其他片单重名
+                for (int j = 0; j < arr.length(); j++) {
+                    if (j == i) continue;
+                    JSONObject other = arr.optJSONObject(j);
+                    if (other != null && clean.equals(other.optString("name", "").trim())) {
+                        return false;
+                    }
+                }
                 if (clean.equals(o.optString("name", "").trim())) return true;
                 try {
                     o.put("name", clean);
-                    changed = true;
+                    writeLocked(ctx, arr);
+                    return true;
                 } catch (Throwable ignored) {
+                    return false;
                 }
             }
-            if (changed) writeLocked(ctx, arr);
-            return changed;
+            return false;
         }
     }
 
@@ -237,6 +287,132 @@ final class CollectionsStore {
         }
     }
 
+    /**
+     * 批量移除条目并返回可撤销的快照（每项 {"index": 原下标, "item": 原条目}），
+     * 配合 restoreItems 使用。未移除任何条目时返回空数组。
+     */
+    static JSONArray removeItems(Context ctx, String collectionId, Collection<String> urls) {
+        JSONArray removed = new JSONArray();
+        if (ctx == null || collectionId == null || urls == null || urls.isEmpty()) return removed;
+        Set<String> targets = new HashSet<>(urls);
+        synchronized (LOCK) {
+            JSONArray arr = readLocked(ctx);
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.optJSONObject(i);
+                if (c == null || !collectionId.equals(c.optString("id", ""))) continue;
+                JSONArray items = c.optJSONArray("items");
+                if (items == null) continue;
+                JSONArray next = new JSONArray();
+                boolean colChanged = false;
+                for (int j = 0; j < items.length(); j++) {
+                    JSONObject o = items.optJSONObject(j);
+                    if (o == null) continue;
+                    if (targets.contains(o.optString("url", ""))) {
+                        colChanged = true;
+                        try {
+                            JSONObject snap = new JSONObject();
+                            snap.put("index", j);
+                            snap.put("item", o);
+                            removed.put(snap);
+                        } catch (Throwable ignored) {
+                        }
+                        continue;
+                    }
+                    next.put(o);
+                }
+                if (colChanged) {
+                    changed = true;
+                    try {
+                        c.put("items", next);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (changed) writeLocked(ctx, arr);
+        }
+        return removed;
+    }
+
+    /** 撤销批量移除：按快照里的原下标插回，已存在（同链接）的条目会跳过。 */
+    static int restoreItems(Context ctx, String collectionId, JSONArray snapshots) {
+        if (ctx == null || collectionId == null || snapshots == null
+                || snapshots.length() == 0) {
+            return 0;
+        }
+        int restored = 0;
+        synchronized (LOCK) {
+            JSONArray arr = readLocked(ctx);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.optJSONObject(i);
+                if (c == null || !collectionId.equals(c.optString("id", ""))) continue;
+                JSONArray items = c.optJSONArray("items");
+                if (items == null) {
+                    items = new JSONArray();
+                    try {
+                        c.put("items", items);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                for (int k = 0; k < snapshots.length(); k++) {
+                    JSONObject snap = snapshots.optJSONObject(k);
+                    if (snap == null) continue;
+                    JSONObject item = snap.optJSONObject("item");
+                    if (item == null) continue;
+                    String url = item.optString("url", "").trim();
+                    if (url.isEmpty()) continue;
+                    boolean exists = false;
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject cur = items.optJSONObject(j);
+                        if (cur != null && url.equals(cur.optString("url", ""))) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (exists || items.length() >= MAX_ITEMS) continue;
+                    int index = snap.optInt("index", -1);
+                    if (index < 0 || index > items.length()) index = items.length();
+                    try {
+                        items.put(index, item);
+                        restored++;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    c.put("items", items);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (restored > 0) writeLocked(ctx, arr);
+        }
+        return restored;
+    }
+
+    /** 撤销删除片单：把原片单（含条目）放回列表头部，若同名/同 id 已存在则忽略。 */
+    static boolean restoreCollection(Context ctx, JSONObject collection) {
+        if (ctx == null || collection == null) return false;
+        String id = collection.optString("id", "");
+        String name = collection.optString("name", "").trim();
+        if (name.isEmpty()) return false;
+        synchronized (LOCK) {
+            JSONArray arr = readLocked(ctx);
+            if (arr.length() >= MAX_COLLECTIONS) return false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if ((!id.isEmpty() && id.equals(o.optString("id", "")))
+                        || name.equals(o.optString("name", "").trim())) {
+                    return false;
+                }
+            }
+            JSONArray next = new JSONArray();
+            next.put(collection);
+            for (int i = 0; i < arr.length(); i++) next.put(arr.opt(i));
+            writeLocked(ctx, next);
+            return true;
+        }
+    }
+
     static int totalItems(Context ctx) {
         if (ctx == null) return 0;
         synchronized (LOCK) {
@@ -250,5 +426,112 @@ final class CollectionsStore {
             }
             return n;
         }
+    }
+
+    /** 导出全部片单（供备份使用）。 */
+    static JSONArray exportArray(Context ctx) {
+        if (ctx == null) return new JSONArray();
+        synchronized (LOCK) {
+            return readLocked(ctx);
+        }
+    }
+
+    /**
+     * 从备份合并片单：同名（或同 id）片单复用，缺失条目补入，已存在的跳过。
+     * 返回 {新增片单数, 新增条目数, 跳过条目数}。
+     */
+    static int[] mergeFromBackup(Context ctx, JSONArray incoming) {
+        int[] out = new int[]{0, 0, 0};
+        if (ctx == null || incoming == null || incoming.length() == 0) return out;
+        synchronized (LOCK) {
+            JSONArray arr = list(ctx);
+            for (int i = 0; i < incoming.length(); i++) {
+                JSONObject src = incoming.optJSONObject(i);
+                if (src == null) continue;
+                String name = cleanName(src.optString("name", ""));
+                if (name.isEmpty()) name = "导入片单";
+                String srcId = src.optString("id", "");
+                JSONObject target = null;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject c = arr.optJSONObject(j);
+                    if (c == null) continue;
+                    if ((!srcId.isEmpty() && srcId.equals(c.optString("id", "")))
+                            || name.equals(c.optString("name", "").trim())) {
+                        target = c;
+                        break;
+                    }
+                }
+                if (target == null) {
+                    if (arr.length() >= MAX_COLLECTIONS) {
+                        out[2] += src.optJSONArray("items") == null
+                                ? 0 : src.optJSONArray("items").length();
+                        continue;
+                    }
+                    try {
+                        target = new JSONObject();
+                        target.put("id", newId());
+                        target.put("name", name);
+                        target.put("createdAt", System.currentTimeMillis());
+                        target.put("items", new JSONArray());
+                        arr.put(target);
+                        out[0]++;
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                }
+                JSONArray items = target.optJSONArray("items");
+                if (items == null) {
+                    items = new JSONArray();
+                    try {
+                        target.put("items", items);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                JSONArray srcItems = src.optJSONArray("items");
+                if (srcItems == null) continue;
+                for (int k = 0; k < srcItems.length(); k++) {
+                    JSONObject it = srcItems.optJSONObject(k);
+                    if (it == null) continue;
+                    String url = it.optString("url", "").trim();
+                    if (url.isEmpty()) continue;
+                    boolean exists = false;
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject cur = items.optJSONObject(j);
+                        if (cur != null && url.equals(cur.optString("url", ""))) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (exists) {
+                        out[2]++;
+                        continue;
+                    }
+                    if (items.length() >= MAX_ITEMS) {
+                        out[2]++;
+                        continue;
+                    }
+                    try {
+                        JSONObject copy = new JSONObject();
+                        copy.put("url", url);
+                        copy.put("title", it.optString("title", "").trim());
+                        copy.put("source", it.optString("source", ""));
+                        copy.put("uploader", it.optString("uploader", ""));
+                        copy.put("formatId", it.optString("formatId", "best"));
+                        long added = it.optLong("addedAt", 0L);
+                        copy.put("addedAt", added > 0 ? added : System.currentTimeMillis());
+                        items.put(copy);
+                        out[1]++;
+                    } catch (Throwable ignored) {
+                        out[2]++;
+                    }
+                }
+                try {
+                    target.put("items", items);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (out[0] > 0 || out[1] > 0) writeLocked(ctx, arr);
+        }
+        return out;
     }
 }

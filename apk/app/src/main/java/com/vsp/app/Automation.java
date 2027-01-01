@@ -19,6 +19,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +91,12 @@ final class Automation {
         int maxPerRun = 50;
         String nameTemplate = "";
         boolean notifyOnly = false;
+        // 每个订阅自己的执行条件（仅 Wi-Fi / 仅充电 / 夜间静默）
+        boolean wifiOnly = false;
+        boolean chargingOnly = false;
+        boolean quietEnabled = false;
+        int quietStart = 23 * 60;
+        int quietEnd = 7 * 60;
 
         static Sub from(JSONObject o) {
             Sub s = new Sub();
@@ -117,6 +124,11 @@ final class Automation {
             s.maxPerRun = max <= 0 ? 50 : Math.min(200, max);
             s.nameTemplate = o.optString("nameTemplate", "");
             s.notifyOnly = o.optBoolean("notifyOnly", false);
+            s.wifiOnly = o.optBoolean("wifiOnly", false);
+            s.chargingOnly = o.optBoolean("chargingOnly", false);
+            s.quietEnabled = o.optBoolean("quietEnabled", false);
+            s.quietStart = clampQuietMinutes(o.optInt("quietStart", 23 * 60));
+            s.quietEnd = clampQuietMinutes(o.optInt("quietEnd", 7 * 60));
             return s;
         }
 
@@ -197,9 +209,160 @@ final class Automation {
         boolean dryRun;
         int previewCount;
         int notified;
+        int conditionSkipped;
+        String blockedReason = "";
         JSONArray previewJobs = new JSONArray();
         JSONArray previewResults = new JSONArray();
         final List<String> previewTitles = new ArrayList<>();
+    }
+
+    /** 订阅周期任务执行条件：仅 Wi-Fi / 仅充电 / 夜间静默。返回阻断原因，空串表示可执行。 */
+    static String automationCycleBlockReason(Context context) {
+        Context app = appContext(context);
+        if (app == null) return "";
+        SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
+        if (prefs.getBoolean("sub_wifi_only", false)
+                && !DownloadPolicy.isOnUnmeteredWifi(app)) {
+            return "当前为移动网络（订阅已设置仅 Wi-Fi 时执行）";
+        }
+        if (prefs.getBoolean("sub_charging_only", false)
+                && !DownloadPolicy.isCharging(app)) {
+            return "设备未在充电（订阅已设置仅充电时执行）";
+        }
+        if (prefs.getBoolean("sub_quiet_enabled", false)) {
+            int start = prefs.getInt("sub_quiet_start", 23 * 60);
+            int end = prefs.getInt("sub_quiet_end", 7 * 60);
+            if (inQuietHours(start, end)) {
+                return "夜间静默时段（" + quietHourLabel(start) + " - " + quietHourLabel(end) + "）";
+            }
+        }
+        return "";
+    }
+
+    private static int clampQuietMinutes(int minutes) {
+        return Math.max(0, Math.min(24 * 60 - 1, minutes));
+    }
+
+    /** 单个订阅自己的执行条件判断；sub 为 null 或未设置任何条件时返回空串（可执行）。 */
+    static String subscriptionConditionBlockReason(Context context, Sub sub) {
+        if (sub == null) return "";
+        if (!sub.wifiOnly && !sub.chargingOnly && !sub.quietEnabled) return "";
+        Context app = appContext(context);
+        if (app == null) return "";
+        if (sub.wifiOnly && !DownloadPolicy.isOnUnmeteredWifi(app)) {
+            return "当前为移动网络（该订阅设置了仅 Wi-Fi 时执行）";
+        }
+        if (sub.chargingOnly && !DownloadPolicy.isCharging(app)) {
+            return "设备未在充电（该订阅设置了仅充电时执行）";
+        }
+        if (sub.quietEnabled && inQuietHours(sub.quietStart, sub.quietEnd)) {
+            return "夜间静默时段（" + quietHourLabel(sub.quietStart) + " - "
+                    + quietHourLabel(sub.quietEnd) + "）";
+        }
+        return "";
+    }
+
+    /**
+     * 旧版全局执行条件（sub_wifi_only 等）一次性迁移到每个订阅。
+     * 迁移完成后写入 sub_cond_migrated 标记；任何异常都静默处理，不阻塞订阅检查。
+     */
+    static void migrateLegacyGlobalConditions(Context context) {
+        Context app = appContext(context);
+        if (app == null) return;
+        SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
+        if (prefs.getBoolean("sub_cond_migrated", false)) return;
+        try {
+            prefs.edit().putBoolean("sub_cond_migrated", true).apply();
+            boolean wifi = prefs.getBoolean("sub_wifi_only", false);
+            boolean charging = prefs.getBoolean("sub_charging_only", false);
+            boolean quiet = prefs.getBoolean("sub_quiet_enabled", false);
+            if (!wifi && !charging && !quiet) return;
+            int start = prefs.getInt("sub_quiet_start", 23 * 60);
+            int end = prefs.getInt("sub_quiet_end", 7 * 60);
+            for (Sub s : listSubscriptions(app)) {
+                if (s == null || s.id.isEmpty()) continue;
+                try {
+                    setSubscriptionConditions(app, s, wifi, charging, quiet, start, end);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 只更新订阅的执行条件，其余字段保持不变。 */
+    static Sub setSubscriptionConditions(Context context, Sub sub, boolean wifiOnly,
+                                         boolean chargingOnly, boolean quietEnabled,
+                                         int quietStart, int quietEnd) throws Exception {
+        PyObject vsp = ensureEngine(context);
+        JSONObject req = new JSONObject();
+        req.put("url", sub.url);
+        req.put("title", sub.title);
+        req.put("kind", sub.kind);
+        req.put("saveDir", sub.saveDir);
+        req.put("intervalMinutes", sub.intervalMinutes);
+        req.put("enabled", sub.enabled);
+        req.put("runNow", false);
+        req.put("nowMs", System.currentTimeMillis());
+        req.put("includeKeywords", new JSONArray(sub.includeKeywords));
+        req.put("excludeKeywords", new JSONArray(sub.excludeKeywords));
+        req.put("minDurationSec", sub.minDurationSec);
+        req.put("maxDurationSec", sub.maxDurationSec);
+        req.put("skipShorts", sub.skipShorts);
+        req.put("skipLiveReplay", sub.skipLiveReplay);
+        req.put("maxPerRun", sub.maxPerRun);
+        req.put("nameTemplate", sub.nameTemplate == null ? "" : sub.nameTemplate);
+        req.put("notifyOnly", sub.notifyOnly);
+        req.put("wifiOnly", wifiOnly);
+        req.put("chargingOnly", chargingOnly);
+        req.put("quietEnabled", quietEnabled);
+        req.put("quietStart", clampQuietMinutes(quietStart));
+        req.put("quietEnd", clampQuietMinutes(quietEnd));
+        return Sub.from(new JSONObject(
+                vsp.callAttr("upsert_subscription", req.toString()).toString()));
+    }
+
+    static String quietHourLabel(int minutes) {
+        int m = Math.max(0, Math.min(24 * 60 - 1, minutes));
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", m / 60, m % 60);
+    }
+
+    /** 解析 "HH:mm" 为当天分钟数；非法输入返回 -1。 */
+    static int quietMinutesFromText(String text) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty()) return -1;
+        if (t.matches("\\d{1,2}:\\d{2}")) {
+            String[] parts = t.split(":");
+            try {
+                int h = Integer.parseInt(parts[0]);
+                int m = Integer.parseInt(parts[1]);
+                if (h >= 0 && h < 24 && m >= 0 && m < 60) return h * 60 + m;
+            } catch (Throwable ignored) {
+            }
+            return -1;
+        }
+        if (t.matches("\\d{3,4}")) {
+            try {
+                int v = Integer.parseInt(t);
+                int h = v / 100;
+                int m = v % 100;
+                if (h >= 0 && h < 24 && m >= 0 && m < 60) return h * 60 + m;
+            } catch (Throwable ignored) {
+            }
+            return -1;
+        }
+        return -1;
+    }
+
+    static boolean inQuietHours(int startMinutes, int endMinutes) {
+        int start = Math.max(0, Math.min(24 * 60 - 1, startMinutes));
+        int end = Math.max(0, Math.min(24 * 60 - 1, endMinutes));
+        if (start == end) return false;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int cur = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                + cal.get(java.util.Calendar.MINUTE);
+        if (start < end) return cur >= start && cur < end;
+        return cur >= start || cur < end;
     }
 
     
@@ -583,6 +746,13 @@ final class Automation {
         final CheckSummary summary = new CheckSummary();
         summary.dryRun = dryRun;
         final String forced = forceSubId == null ? "" : forceSubId.trim();
+        if (!dryRun && forced.isEmpty()) {
+            // 旧版全局执行条件一次性迁移到各订阅（幂等，内部有标记）
+            try {
+                migrateLegacyGlobalConditions(app);
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             PyObject vsp = ensureEngine(app);
             String tasksJson = vsp.callAttr("get_tasks").toString();
@@ -622,6 +792,14 @@ final class Automation {
             SharedPreferences prefs = app.getSharedPreferences("vsp_prefs", Context.MODE_PRIVATE);
             String nameTemplate = prefs.getString("name_template", "{title} [{quality}]");
 
+            Map<String, Sub> condSubs = new LinkedHashMap<>();
+            try {
+                for (Sub s : listSubscriptions(app)) {
+                    if (s != null && !s.id.isEmpty()) condSubs.put(s.id, s);
+                }
+            } catch (Throwable ignored) {
+            }
+
             if (!dryRun) {
                 for (int i = 0; i < jobs.length(); i++) {
                 JSONObject job = jobs.optJSONObject(i);
@@ -631,6 +809,15 @@ final class Automation {
                 String fmt = job.optString("formatId", "best").trim();
                 if (fmt.isEmpty()) fmt = "best";
                 if (jobId.isEmpty() || url.isEmpty()) continue;
+                // 订阅自身执行条件不满足：不确认、不入库，job 留在待处理队列，
+                // 条件恢复后的下一轮自动重试（与旧版整轮阻断的语义一致）
+                if (forced.isEmpty()) {
+                    Sub condSub = condSubs.get(job.optString("subscriptionId", "").trim());
+                    if (!subscriptionConditionBlockReason(app, condSub).isEmpty()) {
+                        summary.conditionSkipped++;
+                        continue;
+                    }
+                }
                 String title = job.optString("title", "").trim();
                 if (title.isEmpty()) title = "自动化下载";
                 if (job.optBoolean("notifyOnly", false)) {
@@ -659,12 +846,12 @@ final class Automation {
                         throw new Exception("下载引擎没有返回任务编号");
                     }
                     activeMap.put(key, taskId);
-                    addInboxItem(app, job, "downloaded");
+                    addInboxItem(app, job, "queued", taskId);
                     ackJob(vsp, jobId, taskId, "done", "");
                     summary.started++;
                 } catch (Throwable t) {
                     String msg = friendlyError(t);
-                    addInboxItem(app, job, "unread");
+                    addInboxItem(app, job, "failed");
                     summary.failed++;
                     ackJob(vsp, jobId, "", "error", msg);
                 }
@@ -720,7 +907,12 @@ final class Automation {
                     if (summary.notified > summary.previewTitles.size()) {
                         body.append(" 等");
                     }
-                    notifyEvent(app, "订阅更新提醒", body.toString(), true);
+                    if (summary.conditionSkipped > 0) {
+                        body.append("；另有 ").append(summary.conditionSkipped)
+                                .append(" 条因订阅执行条件未满足而暂缓");
+                    }
+                    notifyEvent(app, "订阅更新提醒", body.toString(), true, true,
+                            inboxUnreadCount(app));
                 }
                 if (summary.failed > 0 || summary.dueErrors > 0) {
                     StringBuilder body = new StringBuilder();
@@ -730,7 +922,7 @@ final class Automation {
                         body.append(summary.dueErrors).append(" 个订阅/定时检查失败");
                         if (!summary.dueError.isEmpty()) body.append("：").append(summary.dueError);
                     }
-                    notifyEvent(app, "自动化下载异常", body.toString(), false);
+                    notifyEvent(app, "自动化下载异常", body.toString(), false, false, 0);
                 }
             }
         } finally {
@@ -750,7 +942,8 @@ final class Automation {
         return summary;
     }
 
-    private static void notifyEvent(Context context, String title, String body, boolean success) {
+    private static void notifyEvent(Context context, String title, String body, boolean success,
+                                    boolean openInbox, int badgeCount) {
         if (context == null || body == null) return;
         try {
             if (Build.VERSION.SDK_INT >= 33
@@ -761,22 +954,31 @@ final class Automation {
             NotificationManager nm = (NotificationManager) context.getSystemService(
                     Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            String channelId = "vsp_download_done";
+            String channelId = openInbox ? "vsp_inbox_updates" : "vsp_download_done";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel ch = new NotificationChannel(channelId,
-                        "下载完成与自动化提醒", NotificationManager.IMPORTANCE_DEFAULT);
-                ch.setDescription("下载完成、错误以及自动化订阅提醒");
-                ch.setShowBadge(false);
-                nm.createNotificationChannel(ch);
+                if (openInbox) {
+                    NotificationChannel ch = new NotificationChannel(channelId,
+                            "订阅更新提醒", NotificationManager.IMPORTANCE_DEFAULT);
+                    ch.setDescription("订阅发现新内容时提醒，点击直达更新收件箱");
+                    ch.setShowBadge(true);
+                    nm.createNotificationChannel(ch);
+                } else {
+                    NotificationChannel ch = new NotificationChannel(channelId,
+                            "下载完成与自动化提醒", NotificationManager.IMPORTANCE_DEFAULT);
+                    ch.setDescription("下载完成、错误以及自动化订阅提醒");
+                    ch.setShowBadge(false);
+                    nm.createNotificationChannel(ch);
+                }
             }
             Intent open = new Intent(context, MainActivity.class);
             open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            open.putExtra("open_automation", true);
+            if (openInbox) open.putExtra("open_inbox", true);
+            else open.putExtra("open_automation", true);
             int flags = Build.VERSION.SDK_INT >= 31
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(context,
-                    success ? 0x56530001 : 0x56530002, open, flags);
+                    openInbox ? 0x56530003 : (success ? 0x56530001 : 0x56530002), open, flags);
             androidx.core.app.NotificationCompat.Builder b =
                     new androidx.core.app.NotificationCompat.Builder(context, channelId);
             b.setSmallIcon(R.drawable.ic_stat_vsp)
@@ -787,7 +989,11 @@ final class Automation {
                     .setAutoCancel(true)
                     .setWhen(System.currentTimeMillis())
                     .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STATUS);
-            nm.notify(success ? 0x1203 : 0x1204, b.build());
+            if (openInbox && badgeCount > 0) {
+                b.setNumber(badgeCount)
+                        .setBadgeIconType(androidx.core.app.NotificationCompat.BADGE_ICON_SMALL);
+            }
+            nm.notify(openInbox ? 0x1205 : (success ? 0x1203 : 0x1204), b.build());
         } catch (Throwable ignored) {
         }
     }
@@ -900,7 +1106,55 @@ final class Automation {
         return "inbox-" + Integer.toHexString(key.hashCode());
     }
 
+    private static boolean isQueuedStatus(String status) {
+        return "queued".equals(status) || "downloading".equals(status) || "pending".equals(status);
+    }
+
+    private static String normalizeNewInboxStatus(String status) {
+        if (isQueuedStatus(status)) return "queued";
+        if ("downloaded".equals(status) || "failed".equals(status)
+                || "ignored".equals(status) || "read".equals(status)) {
+            return status;
+        }
+        return "unread";
+    }
+
+    /** 按新状态更新收件箱条目状态；unread 不会覆盖已下载/已忽略/下载中。 */
+    private static void applyInboxStatus(JSONObject o, String status, String taskId, long now) {
+        if (o == null) return;
+        String oldStatus = o.optString("status", "");
+        try {
+            if (isQueuedStatus(status)) {
+                o.put("status", "queued");
+                o.put("queuedAt", now);
+                o.put("lastError", "");
+                if (taskId != null && !taskId.isEmpty()) o.put("taskId", taskId);
+            } else if ("downloaded".equals(status)) {
+                o.put("status", "downloaded");
+                o.put("lastError", "");
+                if (taskId != null && !taskId.isEmpty()) o.put("taskId", taskId);
+            } else if ("failed".equals(status)) {
+                o.put("status", "failed");
+                if (!o.has("lastError") || o.optString("lastError", "").isEmpty()) {
+                    o.put("lastError", "下载失败");
+                }
+            } else if ("unread".equals(status)) {
+                if (!"downloaded".equals(oldStatus) && !"ignored".equals(oldStatus)
+                        && !"queued".equals(oldStatus)) {
+                    o.put("status", "unread");
+                }
+            } else if ("ignored".equals(status) || "read".equals(status)) {
+                o.put("status", status);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void addInboxItem(Context context, JSONObject job, String status) {
+        addInboxItem(context, job, status, "");
+    }
+
+    private static void addInboxItem(Context context, JSONObject job, String status, String taskId) {
         Context app = appContext(context);
         if (app == null || job == null) return;
         String url = job.optString("url", "").trim();
@@ -911,41 +1165,41 @@ final class Automation {
         String jobId = job.optString("jobId", "").trim();
         String title = job.optString("title", "").trim();
         if (title.isEmpty()) title = "订阅更新";
+        String tid = taskId == null ? "" : taskId.trim();
+        long now = System.currentTimeMillis();
         synchronized (INBOX_LOCK) {
             JSONArray arr = readInboxLocked(app);
             String id = inboxItemId(jobId, subId, url, fmt);
             String dedupeKey = url + "\n" + fmt + "\n" + subId;
             JSONArray next = new JSONArray();
-            boolean updated = false;
+            JSONObject merged = null;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 String key = o.optString("url", "") + "\n"
                         + o.optString("formatId", "") + "\n"
                         + o.optString("subscriptionId", "");
-                if (key.equals(dedupeKey)) {
-                    if (!updated) {
-                        try {
-                            o.put("title", title);
-                            o.put("uploader", job.optString("uploader", o.optString("uploader", "")));
-                            o.put("source", job.optString("source", o.optString("source", "")));
-                            o.put("kind", job.optString("kind", o.optString("kind", "video")));
-                            o.put("notifyOnly", job.optBoolean("notifyOnly", o.optBoolean("notifyOnly", false)));
-                            String oldStatus = o.optString("status", "");
-                            if ("downloaded".equals(status)) o.put("status", "downloaded");
-                            else if ("unread".equals(status) && !"downloaded".equals(oldStatus)
-                                    && !"ignored".equals(oldStatus)) o.put("status", "unread");
-                            if (o.optLong("time", 0L) <= 0L) o.put("time", System.currentTimeMillis());
-                        } catch (Throwable ignored) {
-                        }
-                        next.put(o);
-                        updated = true;
+                if (merged == null && key.equals(dedupeKey)) {
+                    try {
+                        o.put("title", title);
+                        o.put("uploader", job.optString("uploader", o.optString("uploader", "")));
+                        o.put("source", job.optString("source", o.optString("source", "")));
+                        o.put("kind", job.optString("kind", o.optString("kind", "video")));
+                        o.put("notifyOnly", job.optBoolean("notifyOnly", o.optBoolean("notifyOnly", false)));
+                        String subTitle = job.optString("subscriptionTitle", "");
+                        if (!subTitle.isEmpty()) o.put("subscriptionTitle", subTitle);
+                        if (!jobId.isEmpty()) o.put("jobId", jobId);
+                        applyInboxStatus(o, status, tid, now);
+                        // 再次更新时刷新时间并置顶，避免新动态沉在列表原位置
+                        o.put("time", now);
+                    } catch (Throwable ignored) {
                     }
+                    merged = o;
                     continue;
                 }
                 next.put(o);
             }
-            if (!updated) {
+            if (merged == null) {
                 try {
                     JSONObject item = new JSONObject();
                     item.put("id", id);
@@ -955,16 +1209,31 @@ final class Automation {
                     item.put("formatId", fmt);
                     item.put("source", job.optString("source", ""));
                     item.put("subscriptionId", subId);
+                    item.put("subscriptionTitle", job.optString("subscriptionTitle", ""));
                     item.put("uploader", job.optString("uploader", ""));
                     item.put("kind", job.optString("kind", "video"));
                     item.put("notifyOnly", job.optBoolean("notifyOnly", false));
-                    item.put("time", System.currentTimeMillis());
-                    item.put("status", "downloaded".equals(status) ? "downloaded" : "unread");
-                    JSONArray inserted = new JSONArray();
-                    inserted.put(item);
-                    for (int i = 0; i < next.length(); i++) inserted.put(next.get(i));
-                    next = inserted;
+                    item.put("time", now);
+                    item.put("status", normalizeNewInboxStatus(status));
+                    if (isQueuedStatus(status)) {
+                        item.put("queuedAt", now);
+                        if (!tid.isEmpty()) item.put("taskId", tid);
+                    }
+                    if ("failed".equals(item.optString("status", ""))) {
+                        item.put("lastError", "下载失败");
+                    }
+                    merged = item;
                 } catch (Throwable ignored) {
+                }
+            }
+            if (merged != null) {
+                JSONArray head = new JSONArray();
+                try {
+                    head.put(merged);
+                    for (int i = 0; i < next.length(); i++) head.put(next.get(i));
+                    next = head;
+                } catch (Throwable ignored) {
+                    next.put(merged);
                 }
             }
             while (next.length() > INBOX_LIMIT) next.remove(next.length() - 1);
@@ -1036,6 +1305,174 @@ final class Automation {
         }
     }
 
+    /** 撤销删除：把条目按原下标放回收件箱，已存在同 id 的条目会跳过。 */
+    static boolean restoreInboxItem(Context context, JSONObject item, int index) {
+        Context app = appContext(context);
+        if (app == null || item == null) return false;
+        String id = item.optString("id", "");
+        if (id.isEmpty()) return false;
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id", ""))) return false;
+            }
+            int pos = Math.max(0, Math.min(index, arr.length()));
+            try {
+                arr.put(pos, item);
+            } catch (Throwable ignored) {
+                return false;
+            }
+            while (arr.length() > INBOX_LIMIT) arr.remove(arr.length() - 1);
+            writeInboxLocked(app, arr);
+            return true;
+        }
+    }
+
+    /** 整体替换收件箱（用于清空后的撤销恢复）。 */
+    static void replaceInbox(Context context, JSONArray items) {
+        Context app = appContext(context);
+        if (app == null) return;
+        JSONArray clean = new JSONArray();
+        if (items != null) {
+            for (int i = 0; i < items.length() && clean.length() < INBOX_LIMIT; i++) {
+                JSONObject o = items.optJSONObject(i);
+                if (o != null) clean.put(o);
+            }
+        }
+        synchronized (INBOX_LOCK) {
+            writeInboxLocked(app, clean);
+        }
+    }
+
+    /** 从备份合并收件箱条目：按 id 去重，保留现有条目，返回新增条数。 */
+    static int mergeInboxFromBackup(Context context, JSONArray incoming) {
+        Context app = appContext(context);
+        if (app == null || incoming == null || incoming.length() == 0) return 0;
+        int added = 0;
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            java.util.HashSet<String> ids = new java.util.HashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) ids.add(o.optString("id", ""));
+            }
+            for (int i = 0; i < incoming.length() && arr.length() < INBOX_LIMIT; i++) {
+                JSONObject o = incoming.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                if (id.isEmpty() || !ids.add(id)) continue;
+                String url = o.optString("url", "").trim();
+                if (url.isEmpty()) continue;
+                if (o.optString("status", "").isEmpty()) {
+                    try {
+                        o.put("status", "unread");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                arr.put(o);
+                added++;
+            }
+            if (added > 0) writeInboxLocked(app, arr);
+        }
+        return added;
+    }
+
+    /** 更新收件箱条目的下载状态（taskId/错误信息/入队时间）。 */
+    static boolean setInboxDownloadState(Context context, String id, String status,
+                                         String taskId, String error) {
+        Context app = appContext(context);
+        if (app == null || id == null || id.trim().isEmpty()) return false;
+        String target = id.trim();
+        long now = System.currentTimeMillis();
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || !target.equals(o.optString("id", ""))) continue;
+                try {
+                    o.put("status", status);
+                    if (taskId != null && !taskId.isEmpty()) o.put("taskId", taskId);
+                    if (isQueuedStatus(status)) {
+                        o.put("queuedAt", now);
+                        o.put("lastError", "");
+                    } else if ("failed".equals(status)) {
+                        o.put("lastError", error == null || error.isEmpty() ? "下载失败" : error);
+                    } else {
+                        o.put("lastError", "");
+                    }
+                    changed = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (changed) writeInboxLocked(app, arr);
+            return changed;
+        }
+    }
+
+    /**
+     * 根据下载任务状态对账收件箱里「下载中」的条目：
+     * done → downloaded，error → failed，仍在进行则保持 queued。
+     * 找不到对应任务且排队超过 10 分钟视为失败，避免状态永远停在下载中。
+     * 返回状态发生变化的条目数。
+     */
+    static int reconcileInboxWithTasks(Context context, JSONArray tasks) {
+        Context app = appContext(context);
+        if (app == null) return 0;
+        Map<String, String[]> taskInfo = new HashMap<>();
+        if (tasks != null) {
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null) continue;
+                String tid = t.optString("taskId", "").trim();
+                if (tid.isEmpty()) continue;
+                taskInfo.put(tid, new String[]{
+                        t.optString("status", ""), t.optString("error", "")});
+            }
+        }
+        long now = System.currentTimeMillis();
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            int changed = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String st = o.optString("status", "");
+                if (!"queued".equals(st) && !"downloading".equals(st)) continue;
+                String taskId = o.optString("taskId", "").trim();
+                String[] info = taskId.isEmpty() ? null : taskInfo.get(taskId);
+                try {
+                    if (info != null) {
+                        String ts = info[0] == null ? "" : info[0];
+                        if ("done".equals(ts)) {
+                            o.put("status", "downloaded");
+                            o.put("lastError", "");
+                            changed++;
+                        } else if ("error".equals(ts) || "cancelled".equals(ts)) {
+                            String err = info[1] == null ? "" : info[1].trim();
+                            o.put("status", "failed");
+                            o.put("lastError", err.isEmpty() ? "下载失败" : err);
+                            changed++;
+                        }
+                    } else {
+                        long queuedAt = o.optLong("queuedAt", 0L);
+                        if (queuedAt <= 0L) {
+                            o.put("queuedAt", now);
+                        } else if (now - queuedAt > 10 * 60 * 1000L) {
+                            o.put("status", "failed");
+                            o.put("lastError", "下载任务已结束或不存在");
+                            changed++;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (changed > 0) writeInboxLocked(app, arr);
+            return changed;
+        }
+    }
+
     static String startInboxDownload(Context context, String id, String nameTemplate) throws Exception {
         Context app = appContext(context);
         if (app == null) throw new Exception("应用上下文不可用");
@@ -1062,18 +1499,25 @@ final class Automation {
         if (source.isEmpty()) source = "automation";
         String uploader = item.optString("uploader", "");
         String tpl = nameTemplate == null ? "" : nameTemplate.trim();
-        PyObject vsp = ensureEngine(app);
-        String taskId = String.valueOf(vsp.callAttr("start_download",
-                url, fmt, title, "", false, "", uploader, source, tpl));
-        if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
-            throw new Exception("下载引擎没有返回任务编号");
-        }
-        updateInboxStatus(app, target, "downloaded", false);
         try {
-            DownloadService.ensureStarted(app);
-        } catch (Throwable ignored) {
+            PyObject vsp = ensureEngine(app);
+            String taskId = String.valueOf(vsp.callAttr("start_download",
+                    url, fmt, title, "", false, "", uploader, source, tpl));
+            if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
+                throw new Exception("下载引擎没有返回任务编号");
+            }
+            setInboxDownloadState(app, target, "queued", taskId.trim(), "");
+            try {
+                DownloadService.ensureStarted(app);
+            } catch (Throwable ignored) {
+            }
+            return taskId.trim();
+        } catch (Throwable t) {
+            String msg = friendlyError(t);
+            setInboxDownloadState(app, target, "failed", "", msg);
+            if (t instanceof Exception) throw (Exception) t;
+            throw new Exception(msg);
         }
-        return taskId;
     }
 
 

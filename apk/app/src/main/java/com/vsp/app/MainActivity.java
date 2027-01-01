@@ -345,6 +345,8 @@ public class MainActivity extends Activity {
     private View historyTop;
     private RecyclerView historyList;
     private HistoryAdapter historyAdapter;
+    /** 「加入订阅」快捷入口预填的链接；showSubscriptionDialog 消费后清空。 */
+    private String pendingSubscribeUrl = "";
     private ProgressBar historyLoading;
     private int historyLoadSeq;
     private final Map<String, String> historyThumbs = new HashMap<>();
@@ -589,15 +591,33 @@ public class MainActivity extends Activity {
     private TextView collectionsEmptyAction;
     private LinearLayout collectionsChips;
     private JSONArray collectionItems = new JSONArray();
+    private JSONArray collectionViewItems = new JSONArray();
     private CollectionEntryAdapter collectionAdapter;
     private String currentCollectionId = "";
+    private TextView collectionsManage, collectionsSort, collectionsSelSummary;
+    private EditText collectionsSearch;
+    private View collectionsSelBar;
+    private TextView collectionsSelAll, collectionsSelDownload, collectionsSelRemove;
+    private boolean collectionSelectionMode = false;
+    private final java.util.LinkedHashSet<String> collectionSelectedUrls =
+            new java.util.LinkedHashSet<>();
+    private String collectionQuery = "";
+    private String collectionSortMode = "time_desc";
     private View pageInbox;
     private RecyclerView inboxList;
     private View inboxEmptyBox;
     private TextView inboxEmpty, inboxEmptyDesc, inboxSummary;
+    private TextView inboxFilterBtn, inboxDownloadAll;
+    private LinearLayout inboxSelBar;
+    private TextView inboxSelSummary, inboxSelAll, inboxSelRead, inboxSelIgnore, inboxSelDelete;
+    private boolean inboxSelectionMode = false;
+    private final java.util.LinkedHashSet<String> inboxSelectedIds =
+            new java.util.LinkedHashSet<>();
     private View inboxEmptyAction;
     private final List<JSONObject> inboxItems = new ArrayList<>();
+    private final List<JSONObject> inboxViewItems = new ArrayList<>();
     private InboxAdapter inboxAdapter;
+    private String inboxFilter = "";
     private TextView meCollectionsMeta;
     private String localFolderFilter = "";
     private RecyclerView browserRecordsList;
@@ -1867,6 +1887,10 @@ public class MainActivity extends Activity {
             switchPage(PAGE_QUEUE);
             return;
         }
+        if (intent.getBooleanExtra("open_inbox", false)) {
+            switchPage(PAGE_INBOX);
+            return;
+        }
         if (intent.getBooleanExtra("open_automation", false)) {
             switchPage(PAGE_AUTOMATION);
             return;
@@ -2769,6 +2793,8 @@ public class MainActivity extends Activity {
         if (rowBrowser != null) rowBrowser.setOnClickListener(v -> switchPage(PAGE_BROWSER));
         View rowCollections = pageMe.findViewById(R.id.row_collections);
         if (rowCollections != null) rowCollections.setOnClickListener(v -> switchPage(PAGE_COLLECTIONS));
+        View rowGlobalSearch = pageMe.findViewById(R.id.row_global_search);
+        if (rowGlobalSearch != null) rowGlobalSearch.setOnClickListener(v -> showGlobalSearchDialog());
         avatar.setOnClickListener(v -> showAvatarViewer());
         
         avatar.setOnLongClickListener(v -> {
@@ -3391,6 +3417,9 @@ public class MainActivity extends Activity {
             case "pp_write_nfo":
             case "pp_write_m3u":
             case "pp_cleanup_temp":
+            case "sub_wifi_only":
+            case "sub_charging_only":
+            case "sub_quiet_enabled":
                 return BACKUP_TYPE_BOOL;
             case "accent_theme":
             case "name_template":
@@ -3407,6 +3436,7 @@ public class MainActivity extends Activity {
             case "app_language":
             case "scan_ignore_dirs":
             case "scan_only_dirs":
+            case "collections_sort":
                 return BACKUP_TYPE_STRING;
             case "auto_tab":
             case "parse_ttl":
@@ -3419,6 +3449,8 @@ public class MainActivity extends Activity {
             case "local_grid_cols":
             case "pp_cleanup_age_hours":
             case "player_speed":
+            case "sub_quiet_start":
+            case "sub_quiet_end":
                 return BACKUP_TYPE_INT;
             case "player_volume":
             case "subtitle_font_scale":
@@ -3441,7 +3473,36 @@ public class MainActivity extends Activity {
         styleDialogPanel(dialog);
     }
 
+    private boolean backupIncludeSettings = true;
+    private boolean backupIncludeCollections = false;
+    private boolean backupIncludeInbox = false;
+
     private void exportSettingsBackup() {
+        if (prefs == null) return;
+        final boolean[] checked = {true, false, false};
+        String[] labels = {"设置项（主题、下载、扫描等）", "我的片单", "更新收件箱"};
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("导出备份")
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> {
+                    if (which >= 0 && which < checked.length) checked[which] = isChecked;
+                })
+                .setPositiveButton("选择保存位置", (d, w) -> {
+                    if (!checked[0] && !checked[1] && !checked[2]) {
+                        showSnackbar("请至少选择一项要备份的内容", null, null, false);
+                        return;
+                    }
+                    backupIncludeSettings = checked[0];
+                    backupIncludeCollections = checked[1];
+                    backupIncludeInbox = checked[2];
+                    launchSettingsBackupDocument();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+    }
+
+    private void launchSettingsBackupDocument() {
         if (prefs == null) return;
         try {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -3469,7 +3530,7 @@ public class MainActivity extends Activity {
 
     private JSONObject buildSettingsBackup() throws Exception {
         JSONObject settings = new JSONObject();
-        if (prefs != null) {
+        if (backupIncludeSettings && prefs != null) {
             for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String key = e.getKey();
                 int type = backupSettingType(key);
@@ -3481,7 +3542,7 @@ public class MainActivity extends Activity {
                 else if (type == BACKUP_TYPE_FLOAT && v instanceof Number) settings.put(key, ((Number) v).floatValue());
             }
         }
-        return new JSONObject()
+        JSONObject doc = new JSONObject()
                 .put("app", "VSP")
                 .put("kind", "settings-backup")
                 .put("format", 1)
@@ -3489,6 +3550,13 @@ public class MainActivity extends Activity {
                         .format(new java.util.Date()))
                 .put("appVersion", versionName())
                 .put("settings", settings);
+        if (backupIncludeCollections) {
+            doc.put("collections", CollectionsStore.exportArray(this));
+        }
+        if (backupIncludeInbox) {
+            doc.put("inbox", Automation.listInbox(this));
+        }
+        return doc;
     }
 
     private void writeSettingsBackup(Uri uri) {
@@ -3506,7 +3574,12 @@ public class MainActivity extends Activity {
             }
             JSONObject saved = doc.optJSONObject("settings");
             int count = saved == null ? 0 : saved.length();
-            showSnackbar("设置备份已导出（共 " + count + " 项）", null, null, false);
+            JSONArray cols = doc.optJSONArray("collections");
+            JSONArray inb = doc.optJSONArray("inbox");
+            StringBuilder msg = new StringBuilder("备份已导出：设置 " + count + " 项");
+            if (cols != null) msg.append("，片单 ").append(cols.length()).append(" 个");
+            if (inb != null) msg.append("，收件箱 ").append(inb.length()).append(" 条");
+            showSnackbar(msg.toString(), null, null, false);
         } catch (Throwable t) {
             showSnackbar("导出失败：" + friendlyError(t), null, null, true);
         }
@@ -3547,8 +3620,13 @@ public class MainActivity extends Activity {
             return;
         }
         JSONObject settings = doc.optJSONObject("settings");
-        if (settings == null) {
-            showSnackbar("备份文件中没有设置项", null, null, true);
+        if (settings == null) settings = new JSONObject();
+        final JSONArray backupCollections = doc.optJSONArray("collections");
+        final JSONArray backupInbox = doc.optJSONArray("inbox");
+        if (settings.length() == 0
+                && (backupCollections == null || backupCollections.length() == 0)
+                && (backupInbox == null || backupInbox.length() == 0)) {
+            showSnackbar("备份文件中没有可恢复的内容", null, null, true);
             return;
         }
         final Map<String, Object> accepted = new LinkedHashMap<>();
@@ -3574,8 +3652,10 @@ public class MainActivity extends Activity {
                 ignored++;
             }
         }
-        if (accepted.isEmpty()) {
-            showSnackbar("备份中没有可恢复的设置项", null, null, true);
+        if (accepted.isEmpty()
+                && (backupCollections == null || backupCollections.length() == 0)
+                && (backupInbox == null || backupInbox.length() == 0)) {
+            showSnackbar("备份中没有可恢复的内容", null, null, true);
             return;
         }
         String created = doc.optString("createdAt", "");
@@ -3583,49 +3663,79 @@ public class MainActivity extends Activity {
         msg.append("备份时间：").append(created.isEmpty() ? "未知" : created);
         msg.append("\n备份版本：").append(doc.optString("appVersion", "未知"));
         msg.append("\n可恢复设置：").append(accepted.size()).append(" 项");
-        if (ignored > 0) msg.append("\n已忽略不支持的项：").append(ignored).append(" 项");
+        if (backupCollections != null && backupCollections.length() > 0) {
+            msg.append("\n片单：").append(backupCollections.length())
+                    .append(" 个（与现有片单按名称合并，条目去重）");
+        }
+        if (backupInbox != null && backupInbox.length() > 0) {
+            msg.append("\n收件箱：").append(backupInbox.length())
+                    .append(" 条（与现有收件箱合并，保留现有条目）");
+        }
+        if (ignored > 0) msg.append("\n已忽略不支持的设置项：").append(ignored).append(" 项");
         msg.append("\n\n恢复后将覆盖当前对应的设置，确定继续吗？");
         final String message = msg.toString();
         AlertDialog dialog = dialogBuilder()
-                .setTitle("从备份恢复设置")
+                .setTitle("从备份恢复")
                 .setMessage(message)
-                .setPositiveButton("恢复", (d, w) -> applySettingsBackup(accepted))
+                .setPositiveButton("恢复", (d, w) ->
+                        applySettingsBackup(accepted, backupCollections, backupInbox))
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
     }
 
-    private void applySettingsBackup(Map<String, Object> values) {
-        if (prefs == null || values == null || values.isEmpty()) return;
-        android.content.SharedPreferences.Editor ed = prefs.edit();
+    private void applySettingsBackup(Map<String, Object> values, JSONArray backupCollections,
+                                     JSONArray backupInbox) {
+        if (values == null) values = new LinkedHashMap<>();
         int count = 0;
-        for (Map.Entry<String, Object> e : values.entrySet()) {
-            String key = e.getKey();
-            int type = backupSettingType(key);
-            Object v = e.getValue();
-            if (type == BACKUP_TYPE_BOOL && v instanceof Boolean) {
-                ed.putBoolean(key, (Boolean) v);
-                count++;
-            } else if (type == BACKUP_TYPE_STRING && v instanceof String) {
-                ed.putString(key, (String) v);
-                count++;
-            } else if (type == BACKUP_TYPE_INT && v instanceof Number) {
-                ed.putInt(key, ((Number) v).intValue());
-                count++;
-            } else if (type == BACKUP_TYPE_FLOAT && v instanceof Number) {
-                ed.putFloat(key, ((Number) v).floatValue());
-                count++;
+        if (prefs != null && !values.isEmpty()) {
+            android.content.SharedPreferences.Editor ed = prefs.edit();
+            for (Map.Entry<String, Object> e : values.entrySet()) {
+                String key = e.getKey();
+                int type = backupSettingType(key);
+                Object v = e.getValue();
+                if (type == BACKUP_TYPE_BOOL && v instanceof Boolean) {
+                    ed.putBoolean(key, (Boolean) v);
+                    count++;
+                } else if (type == BACKUP_TYPE_STRING && v instanceof String) {
+                    ed.putString(key, (String) v);
+                    count++;
+                } else if (type == BACKUP_TYPE_INT && v instanceof Number) {
+                    ed.putInt(key, ((Number) v).intValue());
+                    count++;
+                } else if (type == BACKUP_TYPE_FLOAT && v instanceof Number) {
+                    ed.putFloat(key, ((Number) v).floatValue());
+                    count++;
+                }
             }
+            if (!ed.commit()) {
+                showSnackbar("写入设置失败，请检查存储空间后重试", null, null, true);
+                return;
+            }
+            applyParseTtlToPython(prefs.getInt("parse_ttl", 600));
         }
-        if (!ed.commit()) {
-            showSnackbar("写入设置失败，请检查存储空间后重试", null, null, true);
-            return;
+        StringBuilder extra = new StringBuilder();
+        if (backupCollections != null && backupCollections.length() > 0) {
+            int[] cc = CollectionsStore.mergeFromBackup(this, backupCollections);
+            extra.append("\n片单：新增 ").append(cc[0]).append(" 个，条目 +").append(cc[1]);
+            if (cc[2] > 0) extra.append("（跳过已存在 ").append(cc[2]).append(" 条）");
         }
-        applyParseTtlToPython(prefs.getInt("parse_ttl", 600));
+        if (backupInbox != null && backupInbox.length() > 0) {
+            int added = Automation.mergeInboxFromBackup(this, backupInbox);
+            extra.append("\n收件箱：新增 ").append(added).append(" 条");
+        }
+        try {
+            refreshMeMeta();
+            refreshInboxMeta();
+            if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+            if (currentPage == PAGE_INBOX) renderInboxPage();
+        } catch (Throwable ignored) {
+        }
         AlertDialog dialog = dialogBuilder()
-                .setTitle("设置已恢复")
-                .setMessage("已恢复 " + count + " 项设置。\n主题、字体、下载等部分设置需要重启应用后生效。")
+                .setTitle("已从备份恢复")
+                .setMessage("已恢复 " + count + " 项设置。" + extra
+                        + "\n主题、字体、下载等部分设置需要重启应用后生效。")
                 .setPositiveButton("立即重启", (d, w) -> {
                     try { recreate(); } catch (Throwable ignored) { }
                 })
@@ -4318,6 +4428,7 @@ public class MainActivity extends Activity {
         if ("translate".equals(a)) return "字幕翻译";
         if ("summarize".equals(a)) return "内容摘要";
         if ("transcribe".equals(a)) return "字幕生成";
+        if ("chapters".equals(a)) return "智能章节";
         return a.isEmpty() ? "AI 缓存" : a;
     }
 
@@ -4491,7 +4602,8 @@ public class MainActivity extends Activity {
         aglp.topMargin = dp(6);
         String[][] actions = {
                 {"生成字幕", AiBatchQueue.ACTION_TRANSCRIBE},
-                {"总结摘要", AiBatchQueue.ACTION_SUMMARIZE}
+                {"总结摘要", AiBatchQueue.ACTION_SUMMARIZE},
+                {"智能章节", AiBatchQueue.ACTION_CHAPTERS}
         };
         for (int i = 0; i < actions.length; i++) {
             RadioButton rb = new RadioButton(this);
@@ -4817,7 +4929,8 @@ public class MainActivity extends Activity {
                 if (!AiBatchQueue.STATUS_DONE.equals(j.status)) continue;
                 try {
                     JSONObject res = new JSONObject(j.resultJson == null ? "{}" : j.resultJson);
-                    if (AiBatchQueue.ACTION_SUMMARIZE.equals(j.action)) {
+                    if (AiBatchQueue.ACTION_SUMMARIZE.equals(j.action)
+                            || AiBatchQueue.ACTION_CHAPTERS.equals(j.action)) {
                         JSONObject payload = new JSONObject();
                         payload.put("result", res);
                         payload.put("title", j.title);
@@ -4903,6 +5016,16 @@ public class MainActivity extends Activity {
                 if (!sum.isEmpty()) sb.append("：").append(sum);
             } catch (Throwable ignored) {
             }
+        } else if (AiBatchQueue.STATUS_DONE.equals(job.status)
+                && AiBatchQueue.ACTION_CHAPTERS.equals(job.action)) {
+            try {
+                JSONObject res = new JSONObject(job.resultJson == null ? "{}" : job.resultJson);
+                JSONArray chs = res.optJSONArray("chapters");
+                if (chs != null && chs.length() > 0) {
+                    sb.append("：").append(chs.length()).append(" 个章节");
+                }
+            } catch (Throwable ignored) {
+            }
         }
         row.setText(sb.toString());
         row.setTextColor(AiBatchQueue.STATUS_ERROR.equals(job.status) ? 0xFFF04744
@@ -4929,7 +5052,9 @@ public class MainActivity extends Activity {
             } else if (AiBatchQueue.STATUS_DONE.equals(job.status)) {
                 try {
                     JSONObject res = new JSONObject(job.resultJson == null ? "{}" : job.resultJson);
-                    if (AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
+                    if (AiBatchQueue.ACTION_CHAPTERS.equals(job.action)) {
+                        showAiChaptersDialog(res, job.title, "", null);
+                    } else if (AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
                         showAiSummaryDialog(res, job.title, "");
                     } else {
                         String saved = res.optString("savedPath", "");
@@ -5653,9 +5778,10 @@ public class MainActivity extends Activity {
     private void showAutoSubActions(View anchor, final Automation.Sub sub) {
         if (sub == null) return;
         showAutomationActionMenu(anchor,
-                new String[]{"立即运行", "编辑", "删除"},
+                new String[]{"立即运行", "编辑", "执行条件", "删除"},
                 new Runnable[]{() -> runSubscriptionNow(sub),
                         () -> showSubscriptionDialog(sub),
+                        () -> showSubscriptionConditionsDialog(sub),
                         () -> deleteSubscriptionWithUndo(sub)});
     }
 
@@ -5726,6 +5852,464 @@ public class MainActivity extends Activity {
         int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
         int y = loc[1] + anchor.getHeight() + dp(4);
         popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+    }
+
+    private void showSubscriptionConditionsDialog(final Automation.Sub sub) {
+        if (P == null || sub == null) return;
+        boolean wifiOnly = sub.wifiOnly;
+        boolean chargingOnly = sub.chargingOnly;
+        boolean quietEnabled = sub.quietEnabled;
+        int quietStart = sub.quietStart;
+        int quietEnd = sub.quietEnd;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(4));
+
+        TextView tip = new TextView(this);
+        tip.setText("该订阅在条件满足时才会自动执行下载与入库；条件不满足时该订阅的更新会暂缓（不丢失），条件恢复后下一轮继续。手动「立即运行」不受限制。");
+        tip.setTextSize(12);
+        tip.setTextColor(P.dim);
+        tip.setLineSpacing(dp(2), 1f);
+        box.addView(tip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        CheckBox swWifi = new CheckBox(this);
+        swWifi.setText("仅 Wi-Fi 网络时执行");
+        swWifi.setTextSize(14);
+        swWifi.setTextColor(P.text);
+        swWifi.setChecked(wifiOnly);
+        box.addView(swWifi, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        CheckBox swCharging = new CheckBox(this);
+        swCharging.setText("仅充电时执行");
+        swCharging.setTextSize(14);
+        swCharging.setTextColor(P.text);
+        swCharging.setChecked(chargingOnly);
+        box.addView(swCharging, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        CheckBox swQuiet = new CheckBox(this);
+        swQuiet.setText("夜间静默（时段内不执行）");
+        swQuiet.setTextSize(14);
+        swQuiet.setTextColor(P.text);
+        swQuiet.setChecked(quietEnabled);
+        box.addView(swQuiet, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView fromLabel = new TextView(this);
+        fromLabel.setText("静默开始");
+        fromLabel.setTextSize(13);
+        fromLabel.setTextColor(P.text);
+        timeRow.addView(fromLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final EditText startBox = new EditText(this);
+        startBox.setSingleLine(true);
+        startBox.setTextSize(14);
+        startBox.setTextColor(P.text);
+        startBox.setHintTextColor(P.dim);
+        startBox.setHint("23:00");
+        startBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        startBox.setBackground(updateRoundRect(P.input, dp(10), dp(1), P.divider));
+        startBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+        startBox.setText(Automation.quietHourLabel(quietStart));
+        LinearLayout.LayoutParams startLp = new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT);
+        startLp.leftMargin = dp(10);
+        timeRow.addView(startBox, startLp);
+        TextView toLabel = new TextView(this);
+        toLabel.setText("结束");
+        toLabel.setTextSize(13);
+        toLabel.setTextColor(P.text);
+        toLabel.setPadding(dp(14), 0, 0, 0);
+        timeRow.addView(toLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final EditText endBox = new EditText(this);
+        endBox.setSingleLine(true);
+        endBox.setTextSize(14);
+        endBox.setTextColor(P.text);
+        endBox.setHintTextColor(P.dim);
+        endBox.setHint("07:00");
+        endBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        endBox.setBackground(updateRoundRect(P.input, dp(10), dp(1), P.divider));
+        endBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+        endBox.setText(Automation.quietHourLabel(quietEnd));
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT);
+        endLp.leftMargin = dp(10);
+        timeRow.addView(endBox, endLp);
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        timeLp.topMargin = dp(10);
+        box.addView(timeRow, timeLp);
+
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("执行条件 · " + sub.displayTitle())
+                .setView(box)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int start = Automation.quietMinutesFromText(startBox.getText() == null ? "" : startBox.getText().toString());
+            int end = Automation.quietMinutesFromText(endBox.getText() == null ? "" : endBox.getText().toString());
+            if (start < 0) { startBox.setError("格式应为 HH:mm，例如 23:00"); return; }
+            if (end < 0) { endBox.setError("格式应为 HH:mm，例如 07:00"); return; }
+            final boolean fWifi = swWifi.isChecked();
+            final boolean fCharging = swCharging.isChecked();
+            final boolean fQuiet = swQuiet.isChecked();
+            final int fStart = start;
+            final int fEnd = end;
+            final AlertDialog dlg = dialog;
+            new Thread(() -> {
+                try {
+                    Automation.setSubscriptionConditions(this, sub,
+                            fWifi, fCharging, fQuiet, fStart, fEnd);
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, "执行条件已保存", Toast.LENGTH_SHORT).show();
+                        renderAutomation();
+                        dialogDismiss(dlg);
+                    });
+                } catch (Throwable t) {
+                    final String msg = friendlyError(t);
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        showSnackbar("保存失败：" + msg, null, null, true);
+                    });
+                }
+            }, "sub-cond-save").start();
+        });
+    }
+
+    // ==================== 全局搜索 ====================
+
+    private void showGlobalSearchDialog() {
+        if (P == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(14);
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        input.setHint("搜索历史、收藏、片单、订阅、下载记录");
+        input.setBackground(updateRoundRect(P.input, dp(12), dp(1), P.divider));
+        int pad = dp(12);
+        input.setPadding(pad, pad, pad, pad);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        final LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        results.setPadding(dp(4), dp(8), dp(4), dp(8));
+        sv.addView(results, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView hint = new TextView(this);
+        hint.setText("输入关键词后自动搜索，点击结果直接跳转。");
+        hint.setTextSize(12);
+        hint.setTextColor(P.dim);
+        results.addView(hint);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
+        svLp.topMargin = dp(8);
+        box.addView(sv, svLp);
+
+        final AlertDialog dialog = dialogBuilder()
+                .setTitle("全局搜索")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        focusDialogInput(dialog, input);
+        final Handler searchHandler = new Handler(Looper.getMainLooper());
+        final Runnable[] searchPending = {null};
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (!dialog.isShowing() || isFinishing() || isDestroyed()) return;
+                // 拼音输入法组词过程中（文本带 composing span）不搜索，
+                // 否则临时字母（s/su/sui...）会把所有 URL/标题都匹配出来
+                if (s != null && s.length() > 0 && hasComposingSpan(s)) {
+                    return;
+                }
+                if (searchPending[0] != null) searchHandler.removeCallbacks(searchPending[0]);
+                final String text = s == null ? "" : s.toString();
+                Runnable r = () -> {
+                    if (dialog.isShowing() && !isFinishing() && !isDestroyed()) {
+                        renderGlobalSearchResults(results, text, dialog);
+                    }
+                };
+                searchPending[0] = r;
+                searchHandler.postDelayed(r, 180);
+            }
+        });
+    }
+
+    /** 检查文本中是否有输入法组词中的 composing span（拼音逐字上屏前的临时文本）。 */
+    private static boolean hasComposingSpan(android.text.Editable s) {
+        Object[] spans = s.getSpans(0, s.length(), Object.class);
+        for (Object sp : spans) {
+            if ((s.getSpanFlags(sp) & android.text.Spanned.SPAN_COMPOSING) != 0) return true;
+        }
+        return false;
+    }
+
+    private void addGlobalSearchSection(LinearLayout results, String title) {
+        TextView head = new TextView(this);
+        head.setText(title);
+        head.setTextSize(11);
+        head.setTextColor(P.dim);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = results.getChildCount() == 0 ? 0 : dp(12);
+        lp.bottomMargin = dp(4);
+        results.addView(head, lp);
+    }
+
+    private void addGlobalSearchRow(LinearLayout results, String tag, String main, String sub, Runnable action) {
+        TextView row = new TextView(this);
+        row.setText(main);
+        row.setTextSize(13.5f);
+        row.setTextColor(P.text);
+        row.setSingleLine(true);
+        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.setPadding(dp(10), dp(8), dp(10), dp(2));
+        row.setClickable(true);
+        row.setFocusable(true);
+        applyPressRipple(row);
+        row.setOnClickListener(v -> action.run());
+        results.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 副行：级别标签（高亮）+ 说明
+        LinearLayout subLine = new LinearLayout(this);
+        subLine.setOrientation(LinearLayout.HORIZONTAL);
+        subLine.setPadding(dp(10), 0, dp(10), dp(8));
+        TextView tagView = new TextView(this);
+        tagView.setText("【" + (tag == null ? "" : tag) + "】");
+        tagView.setTextSize(10.5f);
+        tagView.setTextColor(P.accent);
+        tagView.setSingleLine(true);
+        subLine.addView(tagView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView subRow = new TextView(this);
+        subRow.setText(sub == null || sub.isEmpty() ? " " : sub);
+        subRow.setTextSize(11);
+        subRow.setTextColor(P.dim);
+        subRow.setSingleLine(true);
+        subRow.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        subLp.leftMargin = dp(2);
+        subLine.addView(subRow, subLp);
+        results.addView(subLine, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void renderGlobalSearchResults(LinearLayout results, String query, AlertDialog dialog) {
+        results.removeAllViews();
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) {
+            TextView hint = new TextView(this);
+            hint.setText("输入关键词后自动搜索，点击结果直接跳转。");
+            hint.setTextSize(12);
+            hint.setTextColor(P.dim);
+            results.addView(hint);
+            return;
+        }
+        int total = 0;
+        final String qf = q;
+        final AlertDialog dlg = dialog;
+
+        // 1. 解析历史与收藏
+        try {
+            JSONArray hist = readHistoryLocked();
+            int shown = 0;
+            boolean more = false;
+            for (int i = 0; i < hist.length(); i++) {
+                JSONObject o = hist.optJSONObject(i);
+                if (o == null) continue;
+                String hay = (o.optString("title", "") + " " + o.optString("url", "") + " "
+                        + o.optString("uploader", "") + " " + o.optString("source", ""))
+                        .toLowerCase(Locale.ROOT);
+                if (!hay.contains(qf)) continue;
+                if (shown >= 8) { more = true; break; }
+                final String url = o.optString("url", "");
+                if (url.isEmpty()) continue;
+                if (shown == 0) addGlobalSearchSection(results, "解析历史 / 收藏");
+                String title = o.optString("title", "").trim();
+                if (title.isEmpty()) title = url;
+                String meta = o.optString("uploader", "");
+                addGlobalSearchRow(results, o.optBoolean("favorite", false) ? "收藏" : "历史",
+                        title, meta, () -> {
+                    dialogDismiss(dlg);
+                    goHomeAndParse(url);
+                });
+                shown++;
+                total++;
+            }
+            if (more) {
+                addGlobalSearchMoreRow(results, "解析历史结果较多，仅显示前 8 条");
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2. 我的片单
+        try {
+            JSONArray colls = CollectionsStore.list(this);
+            int shown = 0;
+            boolean more = false;
+            outer:
+            for (int i = 0; i < colls.length(); i++) {
+                JSONObject c = colls.optJSONObject(i);
+                if (c == null) continue;
+                JSONArray items = c.optJSONArray("items");
+                int n = items == null ? 0 : items.length();
+                for (int j = 0; j < n; j++) {
+                    JSONObject it = items.optJSONObject(j);
+                    if (it == null) continue;
+                    String hay = (it.optString("title", "") + " " + it.optString("url", "") + " "
+                            + it.optString("uploader", "") + " " + c.optString("name", ""))
+                            .toLowerCase(Locale.ROOT);
+                    if (!hay.contains(qf)) continue;
+                    if (shown >= 8) { more = true; break outer; }
+                    if (shown == 0) addGlobalSearchSection(results, "我的片单");
+                    final String url = it.optString("url", "");
+                    String title = it.optString("title", "").trim();
+                    if (title.isEmpty()) title = url;
+                    addGlobalSearchRow(results, "片单", title,
+                            "「" + c.optString("name", "") + "」",
+                            () -> {
+                                dialogDismiss(dlg);
+                                goHomeAndParse(url);
+                            });
+                    shown++;
+                    total++;
+                }
+            }
+            if (more) {
+                addGlobalSearchMoreRow(results, "片单结果较多，仅显示前 8 条");
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. 订阅
+        try {
+            List<Automation.Sub> subs = Automation.listSubscriptions(this);
+            int shown = 0;
+            for (Automation.Sub s : subs) {
+                if (s == null) continue;
+                String hay = (s.title + " " + s.url).toLowerCase(Locale.ROOT);
+                if (!hay.contains(qf)) continue;
+                if (shown == 0) addGlobalSearchSection(results, "订阅");
+                addGlobalSearchRow(results, "订阅",
+                        s.title.isEmpty() ? s.url : s.title,
+                        (s.enabled ? "已启用" : "已暂停") + " · 每 "
+                                + s.intervalMinutes + " 分钟检查",
+                        () -> {
+                            dialogDismiss(dlg);
+                            switchPage(PAGE_AUTOMATION);
+                        });
+                shown++;
+                total++;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 4. 收件箱
+        try {
+            JSONArray inbox = Automation.listInbox(this);
+            int shown = 0;
+            boolean more = false;
+            for (int i = 0; i < inbox.length(); i++) {
+                JSONObject o = inbox.optJSONObject(i);
+                if (o == null) continue;
+                String hay = (o.optString("title", "") + " " + o.optString("url", "") + " "
+                        + o.optString("uploader", "") + " "
+                        + o.optString("subscriptionTitle", ""))
+                        .toLowerCase(Locale.ROOT);
+                if (!hay.contains(qf)) continue;
+                if (shown >= 8) { more = true; break; }
+                if (shown == 0) addGlobalSearchSection(results, "收件箱");
+                String title = o.optString("title", "").trim();
+                if (title.isEmpty()) title = o.optString("url", "");
+                String sub = o.optString("subscriptionTitle", "").trim();
+                String meta = inboxStatusLabel(o.optString("status", ""))
+                        + (sub.isEmpty() ? "" : " · " + sub);
+                addGlobalSearchRow(results, "收件箱", title, meta, () -> {
+                    dialogDismiss(dlg);
+                    switchPage(PAGE_INBOX);
+                });
+                shown++;
+                total++;
+            }
+            if (more) {
+                addGlobalSearchMoreRow(results, "收件箱结果较多，仅显示前 8 条");
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 5. 下载记录
+        try {
+            int shown = 0;
+            boolean more = false;
+            for (JSONObject t : finishedTasks) {
+                if (t == null) continue;
+                String hay = (t.optString("title", "") + " " + t.optString("url", "") + " "
+                        + t.optString("filename", "")).toLowerCase(Locale.ROOT);
+                if (!hay.contains(qf)) continue;
+                if (shown >= 8) { more = true; break; }
+                if (shown == 0) addGlobalSearchSection(results, "下载记录");
+                String title = t.optString("title", "").trim();
+                if (title.isEmpty()) title = t.optString("filename", "");
+                addGlobalSearchRow(results, "下载", title, "已完成下载",
+                        () -> {
+                            dialogDismiss(dlg);
+                            switchPage(PAGE_QUEUE);
+                        });
+                shown++;
+                total++;
+            }
+            if (more) {
+                addGlobalSearchMoreRow(results, "下载记录结果较多，仅显示前 8 条");
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (total == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("没有匹配的结果");
+            empty.setTextSize(13);
+            empty.setTextColor(P.dim);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(24), 0, dp(24));
+            results.addView(empty);
+        }
+    }
+
+    private void addGlobalSearchMoreRow(LinearLayout results, String text) {
+        TextView row = new TextView(this);
+        row.setText(text);
+        row.setTextSize(11);
+        row.setTextColor(P.dim);
+        row.setPadding(dp(10), 0, dp(10), dp(4));
+        results.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void dialogDismiss(AlertDialog d) {
+        if (d != null && d.isShowing()) {
+            try { d.dismiss(); } catch (Throwable ignored) { }
+        }
     }
 
     private void selectAutoTab(int tab) {
@@ -6624,6 +7208,10 @@ public class MainActivity extends Activity {
             styleDialogTabs(kindTabs, 1);
         });
         final boolean wasEdit = editing != null;
+        if (!wasEdit && pendingSubscribeUrl != null && !pendingSubscribeUrl.isEmpty()) {
+            urlBox.setText(pendingSubscribeUrl);
+            pendingSubscribeUrl = "";
+        }
         if (wasEdit) {
             if (dialogTitle != null) dialogTitle.setText("编辑订阅");
             urlBox.setText(editing.url == null ? "" : editing.url);
@@ -7162,6 +7750,18 @@ public class MainActivity extends Activity {
             f.append("每次最多 ").append(s.maxPerRun).append(" 条");
         }
         if (f.length() > 0) sb.append("\n筛选：").append(f);
+        StringBuilder cond = new StringBuilder();
+        if (s.wifiOnly) cond.append("仅 Wi-Fi");
+        if (s.chargingOnly) {
+            if (cond.length() > 0) cond.append(" + ");
+            cond.append("仅充电");
+        }
+        if (s.quietEnabled) {
+            if (cond.length() > 0) cond.append(" + ");
+            cond.append("静默 ").append(Automation.quietHourLabel(s.quietStart))
+                    .append("-").append(Automation.quietHourLabel(s.quietEnd));
+        }
+        if (cond.length() > 0) sb.append("\n条件：").append(cond);
         if (s.nameTemplate != null && !s.nameTemplate.trim().isEmpty()) {
             sb.append("\n命名：").append(s.nameTemplate.trim());
         }
@@ -25079,7 +25679,34 @@ private void accentBg(View v, int radiusDp) {
             }
         });
         row.setOnLongClickListener(v -> {
-            if (!(selectionMode && selectionOwner == SEL_HISTORY)) enterSelection(SEL_HISTORY, u);
+            if (selectionMode && selectionOwner == SEL_HISTORY) {
+                toggleSelect(u);
+                return true;
+            }
+            hapticTick();
+            JSONObject item = new JSONObject();
+            try {
+                item.put("url", u);
+                item.put("title", o.optString("title", ""));
+                item.put("source", o.optString("source", ""));
+                item.put("uploader", o.optString("uploader", ""));
+                item.put("formatId", "best");
+            } catch (Throwable ignored) {
+            }
+            String menuTitle = label.length() > 24 ? label.substring(0, 24) + "…" : label;
+            dialogBuilder()
+                    .setTitle(menuTitle)
+                    .setItems(new CharSequence[]{"加入片单", "加入订阅", "批量选择"}, (d, which) -> {
+                        if (which == 0) {
+                            showAddToCollectionDialog(item);
+                        } else if (which == 1) {
+                            pendingSubscribeUrl = u;
+                            showSubscriptionDialog(null);
+                        } else if (which == 2) {
+                            enterSelection(SEL_HISTORY, u);
+                        }
+                    })
+                    .show();
             return true;
         });
         return row;
@@ -28055,6 +28682,9 @@ private void accentBg(View v, int radiusDp) {
         }
         final AlertDialog dialog = dialogBuilder()
                 .setTitle(l10n("界面语言", "Interface language"))
+                .setMessage(l10n(
+                        "说明：English 目前仅覆盖设置页与部分弹窗，其余界面仍为中文。",
+                        "Note: English currently covers only the settings page and a few dialogs; the rest of the UI stays in Chinese."))
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     if (which < 0 || which >= values.length) return;
                     String picked = values[which];
@@ -31064,7 +31694,9 @@ private void accentBg(View v, int radiusDp) {
                     if (!loaded) msg.append("\n未能加载字幕文件");
                     Toast.makeText(MainActivity.this, msg.toString(), Toast.LENGTH_LONG).show();
                 } else if (isChapters) {
-                    showAiChaptersDialog(res);
+                    applyAiChapters(res);
+                    showAiChaptersDialog(res, title, network ? src : "",
+                            () -> startAiOperation("chapters", "", false, "original", false, true));
                 } else {
                     showAiSummaryDialog(res, title, network ? src : "");
                 }
@@ -31332,13 +31964,75 @@ private void accentBg(View v, int radiusDp) {
                 .show();
     }
 
+    /** 把 AI 生成的章节写回当前观看数据，播放器章节按钮与按章节拆分下载即可直接使用。 */
+    private void applyAiChapters(JSONObject res) {
+        if (res == null) return;
+        JSONArray chapters = res.optJSONArray("chapters");
+        if (chapters == null || chapters.length() == 0) return;
+        JSONArray copy;
+        try {
+            copy = new JSONArray(chapters.toString());
+        } catch (Throwable t) {
+            copy = chapters;
+        }
+        try {
+            if (watchFmtJson != null) {
+                watchFmtJson.put("chapters", copy);
+                watchChapters = parseChapterList(watchFmtJson);
+                if (playerChaptersBtn != null && playerType == TYPE_VIDEO
+                        && !watchChapters.isEmpty()) {
+                    playerChaptersBtn.setVisibility(View.VISIBLE);
+                }
+            }
+            if (!playQueue.isEmpty() && playQueueIndex >= 0 && playQueueIndex < playQueue.size()) {
+                PlayQueueItem qi = playQueue.get(playQueueIndex);
+                if (qi != null && qi.fmt != null) qi.fmt.put("chapters", copy);
+            }
+            if (!watchLocal && parsedData != null && previewPageUrl != null
+                    && previewPageUrl.equals(currentUrl)) {
+                parsedData.put("chapters", copy);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void copyChaptersToClipboard(JSONArray chapters) {
+        if (chapters == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < chapters.length(); i++) {
+            JSONObject c = chapters.optJSONObject(i);
+            if (c == null) continue;
+            String t = c.optString("title", "").trim();
+            if (t.isEmpty()) continue;
+            int startMs = (int) Math.max(0L, Math.round(c.optDouble("start", 0) * 1000.0));
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(fmtTime(startMs)).append(' ').append(t);
+        }
+        if (sb.length() == 0) return;
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("智能章节", sb.toString()));
+                Toast.makeText(this, "已复制章节列表", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void showAiChaptersDialog(final JSONObject res) {
+        showAiChaptersDialog(res, "", "", null);
+    }
+
+    private void showAiChaptersDialog(final JSONObject res, final String title,
+                                      final String sourceUrl, final Runnable onRegenerate) {
         if (res == null || P == null) return;
         JSONArray chapters = res.optJSONArray("chapters");
         if (chapters == null || chapters.length() == 0) {
             showMessageDialog("智能章节", "AI 没有返回有效章节");
             return;
         }
+        final JSONArray chaptersRef = chapters;
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(12), dp(6), dp(12), dp(6));
@@ -31347,8 +32041,8 @@ private void accentBg(View v, int radiusDp) {
         for (int i = 0; i < chapters.length(); i++) {
             JSONObject c = chapters.optJSONObject(i);
             if (c == null) continue;
-            String title = c.optString("title", "").trim();
-            if (title.isEmpty()) continue;
+            String chapTitle = c.optString("title", "").trim();
+            if (chapTitle.isEmpty()) continue;
             final int startMs = (int) Math.max(0L,
                     Math.round(c.optDouble("start", 0) * 1000.0));
             LinearLayout row = new LinearLayout(this);
@@ -31366,7 +32060,7 @@ private void accentBg(View v, int radiusDp) {
             time.setMinWidth(dp(58));
             row.addView(time);
             TextView label = new TextView(this);
-            label.setText(title);
+            label.setText(chapTitle);
             label.setTextColor(P.text);
             label.setTextSize(14);
             label.setLineSpacing(dp(2), 1f);
@@ -31393,6 +32087,28 @@ private void accentBg(View v, int radiusDp) {
         root.setOrientation(LinearLayout.VERTICAL);
         root.addView(sv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), h)));
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.END);
+        actionRow.setPadding(dp(16), 0, dp(16), dp(4));
+        actionRow.addView(makeAiExportButton("复制", v -> copyChaptersToClipboard(chaptersRef)));
+        actionRow.addView(makeAiExportButton("导出", v -> {
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("chapters", chaptersRef);
+            } catch (Throwable ignored) {
+            }
+            showAiSummaryExportPicker(payload, title == null ? "" : title,
+                    sourceUrl == null ? "" : sourceUrl);
+        }));
+        if (onRegenerate != null) {
+            actionRow.addView(makeAiExportButton("重新生成", v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                onRegenerate.run();
+            }));
+        }
+        root.addView(actionRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         String titleText = "智能章节" + (res.optBoolean("cached", false) ? "（缓存）" : "");
         AlertDialog dialog = dialogBuilder()
                 .setTitle(titleText)
@@ -41529,6 +42245,13 @@ private void accentBg(View v, int radiusDp) {
             }
             lastTasksJson = tasksJson;
             JSONArray arr = new JSONArray(tasksJson);
+            int inboxReconciled = 0;
+            try {
+                inboxReconciled = Automation.reconcileInboxWithTasks(
+                        getApplicationContext(), arr);
+            } catch (Throwable ignored) {
+            }
+            final int inboxChanged = inboxReconciled;
             List<JSONObject> active = new ArrayList<>();
             List<JSONObject> finished = new ArrayList<>();
             for (int i = 0; i < arr.length(); i++) {
@@ -41558,6 +42281,13 @@ private void accentBg(View v, int radiusDp) {
                 ui.post(this::ensureNotificationPermission);
             }
             ui.post(() -> renderTasks(active, finished));
+            if (inboxChanged > 0) {
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshInboxMeta();
+                    if (currentPage == PAGE_INBOX) renderInboxPage();
+                });
+            }
             
             String finishedSig = finishedMediaSignature(finished);
             if (!finishedSig.equals(lastFinishedMediaSig)) {
@@ -45752,9 +46482,71 @@ private void accentBg(View v, int radiusDp) {
         collectionsEmptyDesc = pageCollections.findViewById(R.id.collections_empty_desc);
         collectionsEmptyAction = pageCollections.findViewById(R.id.collections_empty_action);
         collectionsChips = pageCollections.findViewById(R.id.collections_chips);
+        collectionsManage = pageCollections.findViewById(R.id.collections_manage);
+        collectionsSort = pageCollections.findViewById(R.id.collections_sort);
+        collectionsSearch = pageCollections.findViewById(R.id.collections_search);
+        collectionsSelBar = pageCollections.findViewById(R.id.collections_sel_bar);
+        collectionsSelSummary = pageCollections.findViewById(R.id.collections_sel_summary);
+        collectionsSelAll = pageCollections.findViewById(R.id.collections_sel_all);
+        collectionsSelDownload = pageCollections.findViewById(R.id.collections_sel_download);
+        collectionsSelRemove = pageCollections.findViewById(R.id.collections_sel_remove);
         styleEmptyIcon(pageCollections.findViewById(R.id.collections_empty_icon));
         pageCollections.findViewById(R.id.collections_back).setOnClickListener(v -> goBackTo(PAGE_ME));
         pageCollections.findViewById(R.id.collections_add).setOnClickListener(v -> showNewCollectionDialog(null));
+        if (collectionsManage != null) {
+            collectionsManage.setOnClickListener(v -> {
+                collectionSelectionMode = !collectionSelectionMode;
+                if (!collectionSelectionMode) collectionSelectedUrls.clear();
+                refreshCollectionSelectionUi();
+                if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+            });
+        }
+        if (collectionsSort != null) {
+            collectionsSort.setOnClickListener(v -> showCollectionSortDialog());
+        }
+        if (collectionsSearch != null) {
+            collectionsSearch.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    String q = s == null ? "" : s.toString();
+                    if (q.equals(collectionQuery)) return;
+                    collectionQuery = q;
+                    if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+                }
+            });
+        }
+        if (collectionsSelAll != null) {
+            collectionsSelAll.setOnClickListener(v -> {
+                boolean allSelected = collectionViewItems.length() > 0
+                        && collectionSelectedUrls.size() >= collectionViewItems.length();
+                if (allSelected) {
+                    for (int i = 0; i < collectionViewItems.length(); i++) {
+                        JSONObject o = collectionViewItems.optJSONObject(i);
+                        if (o != null) collectionSelectedUrls.remove(o.optString("url", ""));
+                    }
+                } else {
+                    for (int i = 0; i < collectionViewItems.length(); i++) {
+                        JSONObject o = collectionViewItems.optJSONObject(i);
+                        if (o != null) collectionSelectedUrls.add(o.optString("url", ""));
+                    }
+                }
+                refreshCollectionSelectionUi();
+                if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+            });
+        }
+        if (collectionsSelDownload != null) {
+            collectionsSelDownload.setOnClickListener(v -> downloadSelectedCollectionItems());
+        }
+        if (collectionsSelRemove != null) {
+            collectionsSelRemove.setOnClickListener(v -> {
+                if (collectionSelectedUrls.isEmpty()) {
+                    showSnackbar("请先选择要移除的条目", null, null, false);
+                    return;
+                }
+                removeCollectionItems(new ArrayList<>(collectionSelectedUrls));
+            });
+        }
         collectionsList.setLayoutManager(new LinearLayoutManager(this));
         collectionsList.setHasFixedSize(false);
         collectionsList.setItemAnimator(null);
@@ -45762,43 +46554,69 @@ private void accentBg(View v, int radiusDp) {
         collectionsList.setAdapter(collectionAdapter);
         attachScrollTopForPage(PAGE_COLLECTIONS, collectionsList);
         if (collectionsEmptyAction != null) {
-            collectionsEmptyAction.setOnClickListener(v -> switchPage(PAGE_HOME));
+            collectionsEmptyAction.setOnClickListener(v -> {
+                if (CollectionsStore.list(this).length() == 0) {
+                    showNewCollectionDialog(null);
+                } else {
+                    switchPage(PAGE_HOME);
+                }
+            });
         }
+        if (prefs != null) {
+            String sort = prefs.getString("collections_sort", "time_desc");
+            if ("time_asc".equals(sort) || "title".equals(sort) || "time_desc".equals(sort)) {
+                collectionSortMode = sort;
+            }
+        }
+        refreshCollectionSelectionUi();
     }
 
     private void renderCollectionsPage() {
         if (pageCollections == null) return;
         JSONArray arr = CollectionsStore.list(this);
-        if (currentCollectionId == null || currentCollectionId.isEmpty()
+        if (arr.length() == 0) {
+            currentCollectionId = "";
+        } else if (currentCollectionId == null || currentCollectionId.isEmpty()
                 || CollectionsStore.findCollection(this, currentCollectionId) == null) {
             JSONObject first = arr.optJSONObject(0);
             currentCollectionId = first == null ? "" : first.optString("id", "");
         }
         renderCollectionChips(arr);
-        collectionItems = new JSONArray();
         JSONObject cur = null;
         for (int i = 0; i < arr.length(); i++) {
             JSONObject c = arr.optJSONObject(i);
-            if (c != null && currentCollectionId.equals(c.optString("id", ""))) {
+            if (c != null && !currentCollectionId.isEmpty()
+                    && currentCollectionId.equals(c.optString("id", ""))) {
                 cur = c;
                 break;
             }
         }
-        if (cur != null) {
-            JSONArray items = cur.optJSONArray("items");
-            if (items != null) collectionItems = items;
-        }
-        if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
-        boolean empty = collectionItems.length() == 0;
+        JSONArray items = cur == null ? null : cur.optJSONArray("items");
+        collectionItems = items == null ? new JSONArray() : items;
+        pruneCollectionSelection();
+        rebuildCollectionView();
+        boolean noCollection = arr.length() == 0;
+        boolean noItems = collectionItems.length() == 0;
+        boolean searching = collectionQuery != null && !collectionQuery.trim().isEmpty();
+        boolean empty = noCollection || noItems || collectionViewItems.length() == 0;
         if (collectionsEmptyBox != null) {
             collectionsEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         }
         if (collectionsList != null) collectionsList.setVisibility(empty ? View.GONE : View.VISIBLE);
-        if (collectionsEmpty != null && empty) collectionsEmpty.setText("片单里还没有内容");
-        if (collectionsEmptyDesc != null) {
-            collectionsEmptyDesc.setText("在解析结果「更多操作」中选择「加入片单」，或从解析历史添加");
+        if (collectionsEmpty != null) {
+            collectionsEmpty.setText(noCollection ? "还没有片单"
+                    : (noItems ? "片单里还没有内容" : "没有匹配的内容"));
         }
-        if (collectionsEmptyAction != null) collectionsEmptyAction.setText("去解析");
+        if (collectionsEmptyDesc != null) {
+            collectionsEmptyDesc.setText(noCollection
+                    ? "点击右上角 + 新建片单，把想看的链接收集到一起"
+                    : (noItems ? "在解析结果「更多操作」中选择「加入片单」，或从解析历史添加"
+                    : "换个关键词或清除搜索后再试"));
+        }
+        if (collectionsEmptyAction != null) {
+            collectionsEmptyAction.setText(noCollection ? "新建片单" : "去解析");
+        }
+        refreshCollectionSelectionUi();
         refreshMeMeta();
     }
 
@@ -45835,6 +46653,7 @@ private void accentBg(View v, int radiusDp) {
             chip.setLayoutParams(lp);
             chip.setOnClickListener(v -> {
                 currentCollectionId = id;
+                collectionSelectedUrls.clear();
                 renderCollectionsPage();
             });
             chip.setOnLongClickListener(v -> {
@@ -45843,6 +46662,212 @@ private void accentBg(View v, int radiusDp) {
             });
             collectionsChips.addView(chip);
         }
+    }
+
+    private void pruneCollectionSelection() {
+        if (collectionSelectedUrls.isEmpty()) return;
+        java.util.HashSet<String> exist = new java.util.HashSet<>();
+        for (int i = 0; i < collectionItems.length(); i++) {
+            JSONObject o = collectionItems.optJSONObject(i);
+            if (o != null) exist.add(o.optString("url", ""));
+        }
+        collectionSelectedUrls.retainAll(exist);
+    }
+
+    private void rebuildCollectionView() {
+        JSONArray src = collectionItems == null ? new JSONArray() : collectionItems;
+        String q = collectionQuery == null ? "" : collectionQuery.trim().toLowerCase(Locale.ROOT);
+        List<JSONObject> list = new ArrayList<>();
+        for (int i = 0; i < src.length(); i++) {
+            JSONObject o = src.optJSONObject(i);
+            if (o == null) continue;
+            if (!q.isEmpty()) {
+                String hay = (o.optString("title", "") + " " + o.optString("url", "") + " "
+                        + o.optString("uploader", "") + " " + o.optString("source", ""))
+                        .toLowerCase(Locale.ROOT);
+                if (!hay.contains(q)) continue;
+            }
+            list.add(o);
+        }
+        if ("time_asc".equals(collectionSortMode)) {
+            java.util.Collections.sort(list, (a, b) ->
+                    Long.compare(a.optLong("addedAt", 0L), b.optLong("addedAt", 0L)));
+        } else if ("title".equals(collectionSortMode)) {
+            java.util.Collections.sort(list, (a, b) -> {
+                String ta = a.optString("title", "").trim();
+                String tb = b.optString("title", "").trim();
+                if (ta.isEmpty()) ta = a.optString("url", "");
+                if (tb.isEmpty()) tb = b.optString("url", "");
+                return ta.compareToIgnoreCase(tb);
+            });
+        } else {
+            java.util.Collections.sort(list, (a, b) ->
+                    Long.compare(b.optLong("addedAt", 0L), a.optLong("addedAt", 0L)));
+        }
+        collectionViewItems = new JSONArray();
+        for (JSONObject o : list) collectionViewItems.put(o);
+        if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+    }
+
+    private void showCollectionSortDialog() {
+        final String[] modes = {"time_desc", "time_asc", "title"};
+        final String[] labels = {"按加入时间（最新在前）", "按加入时间（最早在前）", "按标题"};
+        int checked = 0;
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i].equals(collectionSortMode)) {
+                checked = i;
+                break;
+            }
+        }
+        dialogBuilder()
+                .setTitle("片单排序")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    if (which < 0 || which >= modes.length) return;
+                    collectionSortMode = modes[which];
+                    if (prefs != null) prefs.edit().putString("collections_sort", collectionSortMode).apply();
+                    d.dismiss();
+                    if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshCollectionSelectionUi() {
+        if (collectionsSelBar != null) {
+            collectionsSelBar.setVisibility(collectionSelectionMode ? View.VISIBLE : View.GONE);
+        }
+        if (collectionsManage != null) {
+            collectionsManage.setText(collectionSelectionMode ? "完成" : "管理");
+            collectionsManage.setTextColor(collectionSelectionMode ? P.accentInk : P.dim);
+        }
+        if (collectionSelectionMode && collectionSelectedUrls.isEmpty()
+                && collectionItems.length() == 0) {
+            collectionSelectionMode = false;
+            if (collectionsSelBar != null) collectionsSelBar.setVisibility(View.GONE);
+            if (collectionsManage != null) {
+                collectionsManage.setText("管理");
+                collectionsManage.setTextColor(P.dim);
+            }
+        }
+        int selected = collectionSelectedUrls.size();
+        if (collectionsSelSummary != null) collectionsSelSummary.setText("已选 " + selected + " 项");
+        boolean allSelected = collectionViewItems.length() > 0
+                && selected >= collectionViewItems.length();
+        if (collectionsSelAll != null) collectionsSelAll.setText(allSelected ? "全不选" : "全选");
+        if (collectionsSelDownload != null) {
+            collectionsSelDownload.setEnabled(selected > 0);
+            collectionsSelDownload.setAlpha(selected > 0 ? 1f : 0.4f);
+        }
+        if (collectionsSelRemove != null) {
+            collectionsSelRemove.setEnabled(selected > 0);
+            collectionsSelRemove.setAlpha(selected > 0 ? 1f : 0.4f);
+        }
+    }
+
+    private void toggleCollectionSelection(String url) {
+        if (url == null || url.isEmpty()) return;
+        if (collectionSelectedUrls.contains(url)) collectionSelectedUrls.remove(url);
+        else collectionSelectedUrls.add(url);
+        if (collectionSelectedUrls.isEmpty()) {
+            // 保留多选模式，方便继续点选
+        }
+        refreshCollectionSelectionUi();
+        if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+    }
+
+    private void removeCollectionItems(java.util.Collection<String> urls) {
+        if (urls == null || urls.isEmpty()) return;
+        final String collId = currentCollectionId;
+        if (collId == null || collId.isEmpty()) return;
+        final JSONArray removed = CollectionsStore.removeItems(this, collId, urls);
+        if (removed == null || removed.length() == 0) {
+            showSnackbar("没有可移除的条目", null, null, false);
+            return;
+        }
+        for (int i = 0; i < removed.length(); i++) {
+            JSONObject snap = removed.optJSONObject(i);
+            JSONObject it = snap == null ? null : snap.optJSONObject("item");
+            if (it != null) collectionSelectedUrls.remove(it.optString("url", ""));
+        }
+        renderCollectionsPage();
+        final int count = removed.length();
+        showSnackbar("已移除 " + count + " 条", "撤销", () -> {
+            int restored = CollectionsStore.restoreItems(MainActivity.this, collId, removed);
+            if (restored > 0) showSnackbar("已恢复 " + restored + " 条", null, null, false);
+            if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+        }, false);
+    }
+
+    private void downloadSelectedCollectionItems() {
+        if (collectionSelectedUrls.isEmpty()) {
+            showSnackbar("请先选择要下载的条目", null, null, false);
+            return;
+        }
+        List<JSONObject> targets = new ArrayList<>();
+        for (int i = 0; i < collectionItems.length(); i++) {
+            JSONObject o = collectionItems.optJSONObject(i);
+            if (o == null) continue;
+            if (collectionSelectedUrls.contains(o.optString("url", ""))) targets.add(o);
+        }
+        batchDownloadCollectionItems(targets);
+    }
+
+    private void downloadCollectionItem(JSONObject item) {
+        if (item == null) return;
+        List<JSONObject> one = new ArrayList<>();
+        one.add(item);
+        batchDownloadCollectionItems(one);
+    }
+
+    private void batchDownloadCollectionItems(final List<JSONObject> items) {
+        if (items == null || items.isEmpty()) return;
+        if (!pyReady || py == null) {
+            showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
+            return;
+        }
+        new Thread(() -> {
+            int ok = 0, failed = 0;
+            String firstError = "";
+            for (JSONObject it : items) {
+                if (it == null) continue;
+                String url = it.optString("url", "").trim();
+                if (url.isEmpty()) {
+                    failed++;
+                    continue;
+                }
+                String fmt = it.optString("formatId", "best").trim();
+                if (fmt.isEmpty()) fmt = "best";
+                String title = it.optString("title", "").trim();
+                try {
+                    py.getModule("vsp").callAttr("start_download", url, fmt, title,
+                            "", false, "", it.optString("uploader", ""),
+                            it.optString("source", ""), nameTemplate());
+                    ok++;
+                } catch (Throwable t) {
+                    failed++;
+                    if (firstError.isEmpty()) firstError = friendlyError(t);
+                }
+            }
+            final int okCount = ok;
+            final int failCount = failed;
+            final String errText = firstError;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (okCount > 0) {
+                    lastTasksJson = "";
+                    refreshTasks();
+                    keepDownloadServiceAlive();
+                }
+                if (okCount == 0) {
+                    showSnackbar("加入下载失败：" + (errText.isEmpty() ? "未知错误" : errText),
+                            null, null, true);
+                    return;
+                }
+                String msg = "已加入下载队列 " + okCount + " 项"
+                        + (failCount > 0 ? "，失败 " + failCount + " 项" : "");
+                showSnackbar(msg, "查看队列", () -> switchPage(PAGE_QUEUE), false);
+            });
+        }, "vsp-collection-download").start();
     }
 
     private void showNewCollectionDialog() {
@@ -45868,7 +46893,7 @@ private void accentBg(View v, int radiusDp) {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(4));
         TextView tip = new TextView(this);
-        tip.setText("最多 50 个片单，名称不超过 24 个字");
+        tip.setText("最多 50 个片单，名称不超过 " + CollectionsStore.MAX_NAME + " 个字");
         tip.setTextColor(P.dim);
         tip.setTextSize(11);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
@@ -45888,26 +46913,30 @@ private void accentBg(View v, int radiusDp) {
         focusDialogInput(dialog, input);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = input.getText() == null ? "" : input.getText().toString().trim();
-            if (name.isEmpty()) {
-                input.setError("请输入片单名称");
+            String invalid = CollectionsStore.validateName(this, name, null);
+            if (!invalid.isEmpty()) {
+                input.setError(invalid);
                 return;
             }
             JSONObject c = CollectionsStore.addCollection(this, name);
             if (c == null) {
-                input.setError("名称重复、过长或片单数量已达上限");
+                input.setError("片单数量已达上限（最多 50 个）或名称重复");
                 return;
             }
             dialog.dismiss();
             String id = c.optString("id", "");
             currentCollectionId = id;
             if (pendingItems != null && !pendingItems.isEmpty()) {
-                int added = 0, existed = 0;
+                int added = 0, existed = 0, failed = 0;
                 for (JSONObject it : pendingItems) {
                     int r = CollectionsStore.addItem(this, id, it);
                     if (r == 0) added++;
                     else if (r == 1) existed++;
+                    else failed++;
                 }
-                showSnackbar("已加入 " + added + " 条" + (existed > 0 ? "，" + existed + " 条已存在" : ""),
+                showSnackbar("已加入 " + added + " 条"
+                                + (existed > 0 ? "，" + existed + " 条已存在" : "")
+                                + (failed > 0 ? "，" + failed + " 条失败（超过上限或链接为空）" : ""),
                         null, null, false);
             } else if (pendingItem != null) {
                 int r = CollectionsStore.addItem(this, id, pendingItem);
@@ -45915,6 +46944,8 @@ private void accentBg(View v, int radiusDp) {
                     showSnackbar("已加入片单「" + c.optString("name", "") + "」", null, null, false);
                 } else if (r == 1) {
                     showSnackbar("已在片单「" + c.optString("name", "") + "」中", null, null, false);
+                } else {
+                    showSnackbar("加入片单失败：链接为空或片单数量已达上限", null, null, true);
                 }
             } else {
                 showSnackbar("已创建片单「" + c.optString("name", "") + "」", null, null, false);
@@ -45929,11 +46960,134 @@ private void accentBg(View v, int radiusDp) {
         String name = c.optString("name", "");
         dialogBuilder()
                 .setTitle("片单「" + name + "」")
-                .setItems(new CharSequence[]{"重命名", "删除片单"}, (d, which) -> {
-                    if (which == 0) showRenameCollectionDialog(c);
-                    else if (which == 1) confirmDeleteCollection(c);
-                })
+                .setItems(new CharSequence[]{"重命名", "导出 / 分享", "导入到此片单", "删除片单"},
+                        (d, which) -> {
+                            if (which == 0) showRenameCollectionDialog(c);
+                            else if (which == 1) shareCollection(c);
+                            else if (which == 2) showCollectionImportDialog(c);
+                            else if (which == 3) confirmDeleteCollection(c);
+                        })
                 .show();
+    }
+
+    /** 片单分享文本格式：每行 "标题 | 链接"，导入时可兼容只贴链接。 */
+    private String buildCollectionShareText(JSONObject c) {
+        if (c == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String name = c.optString("name", "片单");
+        JSONArray items = c.optJSONArray("items");
+        int n = items == null ? 0 : items.length();
+        sb.append("VSP 片单「").append(name).append("」共 ").append(n).append(" 项\n\n");
+        for (int i = 0; i < n; i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String url = it.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            String title = it.optString("title", "").trim();
+            if (!title.isEmpty()) sb.append(title).append(" | ");
+            sb.append(url).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private void shareCollection(JSONObject c) {
+        if (c == null) return;
+        String text = buildCollectionShareText(c);
+        JSONArray items = c.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            showSnackbar("片单是空的，没有可分享的内容", null, null, false);
+            return;
+        }
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "VSP 片单「" + c.optString("name", "") + "」");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(send, "分享片单"));
+        } catch (Throwable t) {
+            showSnackbar("无法分享：" + friendlyError(t), null, null, true);
+        }
+    }
+
+    private void showCollectionImportDialog(JSONObject c) {
+        if (c == null || P == null) return;
+        final String collId = c.optString("id", "");
+        String name = c.optString("name", "");
+        final EditText input = new EditText(this);
+        input.setHint("每行一条：标题 | 链接（只贴链接也可以）");
+        input.setTextSize(13);
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        input.setBackground(updateRoundRect(P.input, dp(12), dp(1), P.divider));
+        input.setMinLines(4);
+        input.setGravity(Gravity.TOP);
+        int pad = dp(12);
+        input.setPadding(pad, pad, pad, pad);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText("将导入到片单「" + name + "」，超过上限（500 项）或链接为空的行会跳过。");
+        tip.setTextSize(11);
+        tip.setTextColor(P.dim);
+        box.addView(tip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams tipLp = (LinearLayout.LayoutParams) tip.getLayoutParams();
+        tipLp.bottomMargin = dp(8);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("导入到片单")
+                .setView(box)
+                .setPositiveButton("导入", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText() == null ? "" : input.getText().toString();
+            int added = 0, existed = 0, failed = 0;
+            java.util.regex.Pattern urlPattern =
+                    java.util.regex.Pattern.compile("https?://\\S+");
+            for (String line : raw.split("\n")) {
+                String ln = line.trim();
+                if (ln.isEmpty()) continue;
+                java.util.regex.Matcher m = urlPattern.matcher(ln);
+                if (!m.find()) {
+                    failed++;
+                    continue;
+                }
+                String url = m.group().replaceAll("[\\])\\}>,，。；;」』\"']+$", "");
+                String title = ln.substring(0, m.start()).trim();
+                title = title.replaceAll("[|｜｜]\\s*$", "").trim();
+                if (title.length() > 200) title = title.substring(0, 200);
+                JSONObject item = new JSONObject();
+                try {
+                    item.put("url", url);
+                    item.put("title", title);
+                    item.put("formatId", "best");
+                    item.put("source", "import");
+                } catch (Throwable ignored) {
+                    failed++;
+                    continue;
+                }
+                int r = CollectionsStore.addItem(this, collId, item);
+                if (r == 0) added++;
+                else if (r == 1) existed++;
+                else failed++;
+            }
+            dialog.dismiss();
+            if (added == 0 && existed == 0) {
+                showSnackbar("没有可导入的内容（需包含 http/https 链接）", null, null, true);
+            } else {
+                showSnackbar("已导入 " + added + " 条"
+                                + (existed > 0 ? "，" + existed + " 条已存在" : "")
+                                + (failed > 0 ? "，" + failed + " 条跳过" : ""),
+                        null, null, false);
+            }
+            if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+            refreshMeMeta();
+        });
     }
 
     private void showRenameCollectionDialog(final JSONObject c) {
@@ -45965,8 +47119,9 @@ private void accentBg(View v, int radiusDp) {
         focusDialogInput(dialog, input);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = input.getText() == null ? "" : input.getText().toString().trim();
-            if (name.isEmpty()) {
-                input.setError("请输入片单名称");
+            String invalid = CollectionsStore.validateName(this, name, id);
+            if (!invalid.isEmpty()) {
+                input.setError(invalid);
                 return;
             }
             if (CollectionsStore.renameCollection(this, id, name)) {
@@ -45974,7 +47129,7 @@ private void accentBg(View v, int radiusDp) {
                 showSnackbar("片单已重命名", null, null, false);
                 if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
             } else {
-                input.setError("名称重复、过长或片单不存在");
+                input.setError("名称重复或片单不存在");
             }
         });
     }
@@ -45988,15 +47143,35 @@ private void accentBg(View v, int radiusDp) {
         String msg = n > 0
                 ? "将删除片单「" + name + "」及其中的 " + n + " 条记录（不会删除已下载的文件）。"
                 : "将删除片单「" + name + "」。";
+        final JSONObject snapshot;
+        try {
+            snapshot = new JSONObject(c.toString());
+        } catch (Throwable t) {
+            showSnackbar("删除失败：片单数据异常", null, null, true);
+            return;
+        }
         AlertDialog dlg = dialogBuilder()
                 .setTitle("删除片单")
                 .setMessage(msg)
                 .setPositiveButton("删除", (d, w) -> {
-                    CollectionsStore.deleteCollection(this, id);
+                    if (!CollectionsStore.deleteCollection(this, id)) {
+                        showSnackbar("片单不存在或已删除", null, null, false);
+                        return;
+                    }
                     if (id.equals(currentCollectionId)) currentCollectionId = "";
-                    showSnackbar("片单已删除", null, null, false);
-                    if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
-                    refreshMeMeta();
+                    collectionSelectionMode = false;
+                    collectionSelectedUrls.clear();
+                    renderCollectionsPage();
+                    showSnackbar("片单已删除", "撤销", () -> {
+                        boolean ok = CollectionsStore.restoreCollection(MainActivity.this, snapshot);
+                        if (ok) {
+                            currentCollectionId = snapshot.optString("id", "");
+                            if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
+                            showSnackbar("已恢复片单「" + name + "」", null, null, false);
+                        } else {
+                            showSnackbar("无法恢复：已有同名或同 id 的片单", null, null, true);
+                        }
+                    }, false);
                 })
                 .setNegativeButton("取消", null)
                 .create();
@@ -46138,6 +47313,39 @@ private void accentBg(View v, int radiusDp) {
         goHomeAndParse(url);
     }
 
+    private void showCollectionItemActionsDialog(final JSONObject item) {
+        if (item == null) return;
+        String title = item.optString("title", "").trim();
+        if (title.isEmpty()) title = item.optString("url", "");
+        if (title.length() > 32) title = title.substring(0, 32) + "…";
+        dialogBuilder()
+                .setTitle(title)
+                .setItems(new CharSequence[]{"直接下载", "解析并播放", "复制链接", "从片单移除"},
+                        (d, which) -> {
+                            if (which == 0) {
+                                downloadCollectionItem(item);
+                            } else if (which == 1) {
+                                openCollectionItem(item);
+                            } else if (which == 2) {
+                                String url = item.optString("url", "").trim();
+                                if (url.isEmpty()) return;
+                                try {
+                                    android.content.ClipboardManager cm =
+                                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                    if (cm != null) {
+                                        cm.setPrimaryClip(ClipData.newPlainText("链接", url));
+                                        showSnackbar("已复制链接", null, null, false);
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            } else if (which == 3) {
+                                removeCollectionItems(
+                                        java.util.Collections.singletonList(item.optString("url", "")));
+                            }
+                        })
+                .show();
+    }
+
     private void goHomeAndParse(String url) {
         if (url == null) return;
         String u = url.trim();
@@ -46164,12 +47372,14 @@ private void accentBg(View v, int radiusDp) {
         class VH extends RecyclerView.ViewHolder {
             final TextView title, meta;
             final View remove;
+            final CheckBox check;
 
             VH(View v) {
                 super(v);
                 title = v.findViewById(R.id.collection_entry_title);
                 meta = v.findViewById(R.id.collection_entry_meta);
                 remove = v.findViewById(R.id.collection_entry_remove);
+                check = v.findViewById(R.id.collection_entry_check);
             }
         }
 
@@ -46180,11 +47390,12 @@ private void accentBg(View v, int radiusDp) {
         }
 
         @Override public void onBindViewHolder(VH h, int position) {
-            if (position < 0 || position >= collectionItems.length()) return;
-            final JSONObject item = collectionItems.optJSONObject(position);
+            if (position < 0 || position >= collectionViewItems.length()) return;
+            final JSONObject item = collectionViewItems.optJSONObject(position);
             if (item == null) return;
+            final String url = item.optString("url", "");
             String title = item.optString("title", "").trim();
-            if (title.isEmpty()) title = item.optString("url", "");
+            if (title.isEmpty()) title = url;
             h.title.setText(title);
             StringBuilder meta = new StringBuilder();
             String src = item.optString("source", "").trim();
@@ -46201,21 +47412,41 @@ private void accentBg(View v, int radiusDp) {
             }
             if (meta.length() == 0) meta.append("已加入片单");
             h.meta.setText(meta.toString());
-            h.itemView.setOnClickListener(v -> openCollectionItem(item));
-            h.remove.setOnClickListener(v -> {
-                String url = item.optString("url", "");
-                if (CollectionsStore.removeItem(MainActivity.this, currentCollectionId, url)) {
-                    showSnackbar("已从片单移除", null, null, false);
-                    renderCollectionsPage();
+            boolean selecting = collectionSelectionMode;
+            if (h.check != null) {
+                h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
+                h.check.setChecked(selecting && collectionSelectedUrls.contains(url));
+                try {
+                    h.check.setButtonTintList(ColorStateList.valueOf(P.accentInk));
+                } catch (Throwable ignored) {
                 }
+            }
+            if (h.remove != null) h.remove.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            h.itemView.setActivated(selecting && collectionSelectedUrls.contains(url));
+            h.itemView.setOnClickListener(v -> {
+                if (collectionSelectionMode) toggleCollectionSelection(url);
+                else showCollectionItemActionsDialog(item);
             });
+            h.itemView.setOnLongClickListener(v -> {
+                if (!collectionSelectionMode) {
+                    collectionSelectionMode = true;
+                    collectionSelectedUrls.clear();
+                    if (!url.isEmpty()) collectionSelectedUrls.add(url);
+                    refreshCollectionSelectionUi();
+                    if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+                } else {
+                    toggleCollectionSelection(url);
+                }
+                return true;
+            });
+            h.remove.setOnClickListener(v -> removeCollectionItems(
+                    java.util.Collections.singletonList(item.optString("url", ""))));
         }
 
         @Override public int getItemCount() {
-            return collectionItems == null ? 0 : collectionItems.length();
+            return collectionViewItems == null ? 0 : collectionViewItems.length();
         }
     }
-
     // ==================== 订阅更新收件箱 ====================
 
     private void bindInboxPage() {
@@ -46226,10 +47457,38 @@ private void accentBg(View v, int radiusDp) {
         inboxEmptyDesc = pageInbox.findViewById(R.id.inbox_empty_desc);
         inboxSummary = pageInbox.findViewById(R.id.inbox_summary);
         inboxEmptyAction = pageInbox.findViewById(R.id.inbox_empty_action);
+        inboxFilterBtn = pageInbox.findViewById(R.id.inbox_filter);
+        inboxDownloadAll = pageInbox.findViewById(R.id.inbox_download_all);
         styleEmptyIcon(pageInbox.findViewById(R.id.inbox_empty_icon));
         pageInbox.findViewById(R.id.inbox_back).setOnClickListener(v -> goBackTo(PAGE_AUTOMATION));
         pageInbox.findViewById(R.id.inbox_read_all).setOnClickListener(v -> markAllInboxRead());
         pageInbox.findViewById(R.id.inbox_clear).setOnClickListener(v -> confirmClearInbox());
+        if (inboxFilterBtn != null) {
+            inboxFilterBtn.setOnClickListener(v -> showInboxFilterDialog());
+        }
+        inboxSelBar = pageInbox.findViewById(R.id.inbox_sel_bar);
+        inboxSelSummary = pageInbox.findViewById(R.id.inbox_sel_summary);
+        inboxSelAll = pageInbox.findViewById(R.id.inbox_sel_all);
+        inboxSelRead = pageInbox.findViewById(R.id.inbox_sel_read);
+        inboxSelIgnore = pageInbox.findViewById(R.id.inbox_sel_ignore);
+        inboxSelDelete = pageInbox.findViewById(R.id.inbox_sel_delete);
+        if (inboxSelAll != null) {
+            inboxSelAll.setOnClickListener(v -> toggleInboxSelectAll());
+        }
+        if (inboxSelRead != null) {
+            inboxSelRead.setOnClickListener(v -> batchMarkInboxRead());
+        }
+        if (inboxSelIgnore != null) {
+            inboxSelIgnore.setOnClickListener(v -> batchIgnoreInboxItems());
+        }
+        if (inboxSelDelete != null) {
+            inboxSelDelete.setOnClickListener(v -> batchDeleteInboxItems());
+        }
+        if (inboxDownloadAll != null) {
+            inboxDownloadAll.setTextColor(P.accentInk);
+            inboxDownloadAll.setTypeface(Typeface.DEFAULT_BOLD);
+            inboxDownloadAll.setOnClickListener(v -> downloadAllInboxItems());
+        }
         if (inboxEmptyAction != null) {
             inboxEmptyAction.setOnClickListener(v -> goBackTo(PAGE_AUTOMATION));
         }
@@ -46239,6 +47498,45 @@ private void accentBg(View v, int radiusDp) {
         inboxAdapter = new InboxAdapter();
         inboxList.setAdapter(inboxAdapter);
         attachScrollTopForPage(PAGE_INBOX, inboxList);
+    }
+
+    private static String inboxStatusLabel(String status) {
+        if (status == null) return "";
+        switch (status) {
+            case "unread": return "未读";
+            case "queued": return "排队中";
+            case "downloading": return "下载中";
+            case "downloaded": return "已下载";
+            case "failed": return "下载失败";
+            case "ignored": return "已忽略";
+            default: return status;
+        }
+    }
+
+    private static String inboxFilterKey(JSONObject o) {
+        if (o == null) return "";
+        String sub = o.optString("subscriptionId", "").trim();
+        if (!sub.isEmpty()) return "sub:" + sub;
+        String src = o.optString("source", "").trim();
+        return src.isEmpty() ? "src:unknown" : "src:" + src;
+    }
+
+    private static String inboxFilterLabel(JSONObject o) {
+        if (o == null) return "其他";
+        String t = o.optString("subscriptionTitle", "").trim();
+        if (!t.isEmpty()) return t;
+        String up = o.optString("uploader", "").trim();
+        if (!up.isEmpty()) return up;
+        String src = o.optString("source", "").trim();
+        return src.isEmpty() ? "其他" : src;
+    }
+
+    private String inboxFilterDisplayName(String key) {
+        if (key == null || key.isEmpty()) return "";
+        for (JSONObject o : inboxItems) {
+            if (o != null && key.equals(inboxFilterKey(o))) return inboxFilterLabel(o);
+        }
+        return "";
     }
 
     private void renderInboxPage() {
@@ -46252,14 +47550,134 @@ private void accentBg(View v, int radiusDp) {
             inboxItems.add(o);
             if ("unread".equals(o.optString("status", ""))) unread++;
         }
+        if (inboxFilter != null && !inboxFilter.isEmpty()) {
+            boolean stillExists = false;
+            for (JSONObject o : inboxItems) {
+                if (o != null && inboxFilter.equals(inboxFilterKey(o))) {
+                    stillExists = true;
+                    break;
+                }
+            }
+            if (!stillExists) inboxFilter = "";
+        }
+        inboxViewItems.clear();
+        for (JSONObject o : inboxItems) {
+            if (o == null) continue;
+            if (inboxFilter != null && !inboxFilter.isEmpty()
+                    && !inboxFilter.equals(inboxFilterKey(o))) {
+                continue;
+            }
+            inboxViewItems.add(o);
+        }
         if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
-        boolean empty = inboxItems.isEmpty();
+        boolean noData = inboxItems.isEmpty();
+        boolean empty = inboxViewItems.isEmpty();
         if (inboxEmptyBox != null) inboxEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (inboxList != null) inboxList.setVisibility(empty ? View.GONE : View.VISIBLE);
-        if (inboxSummary != null) {
-            inboxSummary.setText(empty ? "" : ("未读 " + unread + " · 共 " + inboxItems.size() + " 条"));
+        if (inboxEmpty != null) {
+            inboxEmpty.setText(noData ? "收件箱是空的" : "没有匹配的更新");
         }
+        if (inboxEmptyDesc != null) {
+            inboxEmptyDesc.setText(noData
+                    ? "订阅任务发现新内容后，会自动收进这里"
+                    : "当前筛选条件下没有内容，可点击「筛选」切换范围");
+        }
+        if (inboxEmptyAction != null) {
+            if (inboxEmptyAction instanceof TextView) {
+                ((TextView) inboxEmptyAction).setText(noData ? "查看订阅" : "清除筛选");
+            }
+            inboxEmptyAction.setOnClickListener(v -> {
+                if (noData) {
+                    goBackTo(PAGE_AUTOMATION);
+                } else {
+                    inboxFilter = "";
+                    renderInboxPage();
+                }
+            });
+        }
+        if (inboxSummary != null) {
+            if (noData) {
+                inboxSummary.setText("");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                sb.append("未读 ").append(unread).append(" · 共 ").append(inboxItems.size()).append(" 条");
+                if (inboxFilter != null && !inboxFilter.isEmpty()) {
+                    String label = inboxFilterDisplayName(inboxFilter);
+                    sb.append(" · ").append(label.isEmpty() ? "已筛选" : label)
+                            .append(" ").append(inboxViewItems.size()).append(" 条");
+                }
+                inboxSummary.setText(sb.toString());
+            }
+        }
+        if (inboxFilterBtn != null) {
+            inboxFilterBtn.setText((inboxFilter == null || inboxFilter.isEmpty()) ? "筛选" : "筛选中");
+            inboxFilterBtn.setTextColor((inboxFilter == null || inboxFilter.isEmpty())
+                    ? P.dim : P.accentInk);
+        }
+        if (inboxDownloadAll != null) {
+            boolean hasDownloadable = false;
+            for (JSONObject o : inboxViewItems) {
+                if (o == null) continue;
+                String st = o.optString("status", "");
+                // 与 downloadAllInboxItems 的过滤条件保持一致
+                if ("queued".equals(st) || "downloading".equals(st)
+                        || "downloaded".equals(st) || "ignored".equals(st)) continue;
+                hasDownloadable = true;
+                break;
+            }
+            inboxDownloadAll.setVisibility(hasDownloadable ? View.VISIBLE : View.GONE);
+        }
+        // 多选模式：剔除已消失的条目，全部取消时自动退出选择模式
+        pruneInboxSelection();
+        if (inboxItems.isEmpty()) {
+            inboxSelectionMode = false;
+            inboxSelectedIds.clear();
+        }
+        updateInboxSelBar();
         refreshInboxMeta();
+    }
+
+    private void showInboxFilterDialog() {
+        if (inboxItems.isEmpty()) {
+            showSnackbar("收件箱里还没有内容", null, null, false);
+            return;
+        }
+        final List<String> keys = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        keys.add("");
+        labels.add("全部（" + inboxItems.size() + " 条）");
+        for (JSONObject o : inboxItems) {
+            if (o == null) continue;
+            String k = inboxFilterKey(o);
+            if (k.isEmpty() || keys.contains(k)) continue;
+            int count = 0;
+            for (JSONObject x : inboxItems) {
+                if (x != null && k.equals(inboxFilterKey(x))) count++;
+            }
+            keys.add(k);
+            labels.add(inboxFilterLabel(o) + "（" + count + " 条）");
+        }
+        if (keys.size() <= 1) {
+            showSnackbar("所有内容来自同一个来源，无需筛选", null, null, false);
+            return;
+        }
+        int checked = 0;
+        for (int i = 0; i < keys.size(); i++) {
+            if (keys.get(i).equals(inboxFilter == null ? "" : inboxFilter)) {
+                checked = i;
+                break;
+            }
+        }
+        dialogBuilder()
+                .setTitle("按订阅筛选")
+                .setSingleChoiceItems(labels.toArray(new CharSequence[0]), checked, (d, which) -> {
+                    if (which < 0 || which >= keys.size()) return;
+                    inboxFilter = keys.get(which);
+                    d.dismiss();
+                    renderInboxPage();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void refreshInboxMeta() {
@@ -46290,13 +47708,19 @@ private void accentBg(View v, int radiusDp) {
             showSnackbar("收件箱已经是空的", null, null, false);
             return;
         }
+        final JSONArray snapshot = Automation.listInbox(this);
         AlertDialog dlg = dialogBuilder()
                 .setTitle("清空收件箱")
                 .setMessage("将移除全部 " + inboxItems.size() + " 条更新记录，不影响已下载文件和订阅。")
                 .setPositiveButton("清空", (d, w) -> {
                     Automation.clearInbox(this);
                     renderInboxPage();
-                    showSnackbar("收件箱已清空", null, null, false);
+                    showSnackbar("收件箱已清空", "撤销", () -> {
+                        Automation.replaceInbox(MainActivity.this, snapshot);
+                        if (currentPage == PAGE_INBOX) renderInboxPage();
+                        else refreshInboxMeta();
+                        showSnackbar("已恢复收件箱内容", null, null, false);
+                    }, false);
                 })
                 .setNegativeButton("取消", null)
                 .create();
@@ -46306,6 +47730,11 @@ private void accentBg(View v, int radiusDp) {
 
     private void downloadInboxItem(final JSONObject item) {
         if (item == null) return;
+        String st = item.optString("status", "");
+        if ("queued".equals(st) || "downloading".equals(st)) {
+            showSnackbar("该条目正在下载中", "查看队列", () -> switchPage(PAGE_QUEUE), false);
+            return;
+        }
         if (!pyReady || py == null) {
             showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
             return;
@@ -46324,6 +47753,7 @@ private void accentBg(View v, int radiusDp) {
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (!error.isEmpty()) {
+                    renderInboxPage();
                     showSnackbar("加入下载失败：" + error, null, null, true);
                     return;
                 }
@@ -46334,6 +47764,60 @@ private void accentBg(View v, int radiusDp) {
                         () -> switchPage(PAGE_QUEUE), false);
             });
         }, "vsp-inbox-download").start();
+    }
+
+    private void downloadAllInboxItems() {
+        if (!pyReady || py == null) {
+            showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
+            return;
+        }
+        final List<String> ids = new ArrayList<>();
+        final List<String> titles = new ArrayList<>();
+        for (JSONObject o : inboxViewItems) {
+            if (o == null) continue;
+            String st = o.optString("status", "");
+            if ("queued".equals(st) || "downloading".equals(st)
+                    || "downloaded".equals(st) || "ignored".equals(st)) continue;
+            String id = o.optString("id", "");
+            if (id.isEmpty()) continue;
+            ids.add(id);
+            titles.add(o.optString("title", ""));
+        }
+        if (ids.isEmpty()) {
+            showSnackbar("没有可下载的条目", null, null, false);
+            return;
+        }
+        final String tpl = prefs == null ? "" : prefs.getString("name_template", "");
+        new Thread(() -> {
+            int ok = 0, failed = 0;
+            String firstErr = "";
+            for (int i = 0; i < ids.size(); i++) {
+                try {
+                    Automation.startInboxDownload(MainActivity.this, ids.get(i), tpl);
+                    ok++;
+                } catch (Throwable t) {
+                    failed++;
+                    if (firstErr.isEmpty()) firstErr = friendlyError(t);
+                }
+            }
+            final int okCount = ok;
+            final int failCount = failed;
+            final String errText = firstErr;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                lastTasksJson = "";
+                refreshTasks();
+                renderInboxPage();
+                if (okCount == 0) {
+                    showSnackbar("加入下载失败：" + (errText.isEmpty() ? "未知错误" : errText),
+                            null, null, true);
+                    return;
+                }
+                showSnackbar("已加入下载队列 " + okCount + " 项"
+                                + (failCount > 0 ? "，失败 " + failCount + " 项" : ""),
+                        "查看队列", () -> switchPage(PAGE_QUEUE), false);
+            });
+        }, "vsp-inbox-download-all").start();
     }
 
     private void toggleInboxIgnore(JSONObject item) {
@@ -46347,13 +47831,230 @@ private void accentBg(View v, int radiusDp) {
 
     private void deleteInboxItem(JSONObject item) {
         if (item == null) return;
+        final JSONObject snapshot;
+        try {
+            snapshot = new JSONObject(item.toString());
+        } catch (Throwable t) {
+            return;
+        }
+        final int index = Math.max(0, inboxItems.indexOf(item));
         Automation.removeInboxItem(this, item.optString("id", ""));
         renderInboxPage();
+        showSnackbar("已删除 1 条", "撤销", () -> {
+            boolean ok = Automation.restoreInboxItem(MainActivity.this, snapshot, index);
+            if (currentPage == PAGE_INBOX) renderInboxPage();
+            else refreshInboxMeta();
+            if (!ok) showSnackbar("条目已存在，无需恢复", null, null, false);
+        }, false);
+    }
+
+    // ==================== 收件箱多选批量操作 ====================
+
+    private void exitInboxSelectionMode(boolean rerender) {
+        inboxSelectionMode = false;
+        inboxSelectedIds.clear();
+        if (rerender) renderInboxPage();
+        else if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
+    }
+
+    private void toggleInboxSelection(String id) {
+        if (id == null || id.isEmpty()) return;
+        if (inboxSelectedIds.contains(id)) inboxSelectedIds.remove(id);
+        else inboxSelectedIds.add(id);
+        if (inboxSelectedIds.isEmpty()) {
+            inboxSelectionMode = false;
+            renderInboxPage();
+        } else {
+            updateInboxSelBar();
+            if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void toggleInboxSelectAll() {
+        if (inboxViewItems.isEmpty()) return;
+        boolean allSelected = true;
+        for (JSONObject o : inboxViewItems) {
+            if (o == null) continue;
+            if (!inboxSelectedIds.contains(o.optString("id", ""))) {
+                allSelected = false;
+                break;
+            }
+        }
+        inboxSelectedIds.clear();
+        if (!allSelected) {
+            for (JSONObject o : inboxViewItems) {
+                if (o != null) inboxSelectedIds.add(o.optString("id", ""));
+            }
+        } else {
+            inboxSelectionMode = false;
+        }
+        renderInboxPage();
+    }
+
+    private void updateInboxSelBar() {
+        if (inboxSelBar == null) return;
+        inboxSelBar.setVisibility(inboxSelectionMode ? View.VISIBLE : View.GONE);
+        if (inboxSelSummary != null) {
+            inboxSelSummary.setText(inboxSelectionMode
+                    ? "已选 " + inboxSelectedIds.size() + " 项" : "已选 0 项");
+        }
+        if (inboxSelAll != null) {
+            boolean allSelected = !inboxViewItems.isEmpty();
+            for (JSONObject o : inboxViewItems) {
+                if (o == null) continue;
+                if (!inboxSelectedIds.contains(o.optString("id", ""))) {
+                    allSelected = false;
+                    break;
+                }
+            }
+            inboxSelAll.setText(allSelected ? "取消全选" : "全选");
+            inboxSelAll.setTextColor(allSelected ? P.accentInk : P.dim);
+        }
+        if (inboxSelRead != null) inboxSelRead.setTextColor(P.dim);
+        if (inboxSelIgnore != null) inboxSelIgnore.setTextColor(P.dim);
+        if (inboxSelDelete != null) inboxSelDelete.setTextColor(P.danger);
+    }
+
+    /** 选中 id 里已不存在的剔除，避免批量操作作用到已消失的条目。 */
+    private void pruneInboxSelection() {
+        if (inboxSelectedIds.isEmpty()) return;
+        java.util.HashSet<String> exist = new java.util.HashSet<>();
+        for (JSONObject o : inboxItems) {
+            if (o != null) exist.add(o.optString("id", ""));
+        }
+        inboxSelectedIds.retainAll(exist);
+        if (inboxSelectionMode && inboxSelectedIds.isEmpty()) {
+            inboxSelectionMode = false;
+        }
+    }
+
+    private void batchMarkInboxRead() {
+        if (inboxSelectedIds.isEmpty()) {
+            showSnackbar("先勾选要标记的条目", null, null, false);
+            return;
+        }
+        int n = 0;
+        for (JSONObject o : inboxItems) {
+            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
+            if (!"unread".equals(o.optString("status", ""))) continue;
+            if (Automation.markInboxRead(this, o.optString("id", ""))) n++;
+        }
+        if (n == 0) {
+            showSnackbar("选中的条目没有未读的", null, null, false);
+        } else {
+            showSnackbar("已将 " + n + " 条标为已读", null, null, false);
+        }
+        exitInboxSelectionMode(true);
+    }
+
+    private void batchIgnoreInboxItems() {
+        if (inboxSelectedIds.isEmpty()) {
+            showSnackbar("先勾选要忽略的条目", null, null, false);
+            return;
+        }
+        int n = 0;
+        for (JSONObject o : inboxItems) {
+            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
+            if ("ignored".equals(o.optString("status", ""))
+                    || "downloaded".equals(o.optString("status", ""))
+                    || "queued".equals(o.optString("status", ""))
+                    || "downloading".equals(o.optString("status", ""))) continue;
+            if (Automation.markInboxIgnored(this, o.optString("id", ""))) n++;
+        }
+        if (n == 0) {
+            showSnackbar("选中的条目无需忽略", null, null, false);
+        } else {
+            showSnackbar("已忽略 " + n + " 条（可单独点「取消忽略」恢复）", null, null, false);
+        }
+        exitInboxSelectionMode(true);
+    }
+
+    private void batchDeleteInboxItems() {
+        if (inboxSelectedIds.isEmpty()) {
+            showSnackbar("先勾选要删除的条目", null, null, false);
+            return;
+        }
+        // 按完整列表顺序收集快照（含原下标），便于撤销时按原位放回
+        JSONArray snapshots = new JSONArray();
+        int idx = 0;
+        for (JSONObject o : inboxItems) {
+            if (o == null) continue;
+            if (inboxSelectedIds.contains(o.optString("id", ""))) {
+                try {
+                    JSONObject snap = new JSONObject();
+                    snap.put("index", idx);
+                    snap.put("item", new JSONObject(o.toString()));
+                    snapshots.put(snap);
+                } catch (Throwable ignored) {
+                }
+            }
+            idx++;
+        }
+        int n = 0;
+        for (JSONObject o : inboxItems) {
+            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
+            if (Automation.removeInboxItem(this, o.optString("id", ""))) n++;
+        }
+        if (n == 0) {
+            showSnackbar("没有可删除的条目", null, null, false);
+            exitInboxSelectionMode(true);
+            return;
+        }
+        final int count = n;
+        exitInboxSelectionMode(true);
+        showUndoSnackbar("已删除 " + count + " 条", () -> {
+            int restored = 0;
+            for (int i = 0; i < snapshots.length(); i++) {
+                JSONObject snap = snapshots.optJSONObject(i);
+                if (snap == null) continue;
+                if (Automation.restoreInboxItem(MainActivity.this,
+                        snap.optJSONObject("item"), snap.optInt("index", 0))) {
+                    restored++;
+                }
+            }
+            if (currentPage == PAGE_INBOX) renderInboxPage();
+            else refreshInboxMeta();
+            if (restored == 0) showSnackbar("条目已存在，无需恢复", null, null, false);
+        });
+    }
+
+    private void showInboxItemActionsDialog(final JSONObject item) {
+        if (item == null) return;
+        String title = item.optString("title", "").trim();
+        if (title.isEmpty()) title = item.optString("url", "");
+        if (title.length() > 32) title = title.substring(0, 32) + "…";
+        String url = item.optString("url", "").trim();
+        List<String> labels = new ArrayList<>();
+        labels.add("直接下载");
+        labels.add("解析并播放");
+        labels.add("复制链接");
+        dialogBuilder()
+                .setTitle(title)
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which == 0) {
+                        downloadInboxItem(item);
+                    } else if (which == 1) {
+                        if (!url.isEmpty()) goHomeAndParse(url);
+                    } else if (which == 2) {
+                        if (url.isEmpty()) return;
+                        try {
+                            android.content.ClipboardManager cm =
+                                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(ClipData.newPlainText("链接", url));
+                                showSnackbar("已复制链接", null, null, false);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                })
+                .show();
     }
 
     private class InboxAdapter extends RecyclerView.Adapter<InboxAdapter.VH> {
         class VH extends RecyclerView.ViewHolder {
             final TextView title, status, meta, download, ignore, delete;
+            final android.widget.CheckBox check;
 
             VH(View v) {
                 super(v);
@@ -46363,6 +48064,7 @@ private void accentBg(View v, int radiusDp) {
                 download = v.findViewById(R.id.inbox_item_download);
                 ignore = v.findViewById(R.id.inbox_item_ignore);
                 delete = v.findViewById(R.id.inbox_item_delete);
+                check = v.findViewById(R.id.inbox_item_check);
             }
         }
 
@@ -46373,8 +48075,8 @@ private void accentBg(View v, int radiusDp) {
         }
 
         @Override public void onBindViewHolder(VH h, int position) {
-            if (position < 0 || position >= inboxItems.size()) return;
-            final JSONObject item = inboxItems.get(position);
+            if (position < 0 || position >= inboxViewItems.size()) return;
+            final JSONObject item = inboxViewItems.get(position);
             if (item == null) return;
             String title = item.optString("title", "").trim();
             if (title.isEmpty()) title = item.optString("url", "");
@@ -46382,9 +48084,21 @@ private void accentBg(View v, int radiusDp) {
             String st = item.optString("status", "unread");
             String label;
             int statusColor;
-            if ("downloaded".equals(st)) {
+            if ("queued".equals(st) || "downloading".equals(st)) {
+                label = "下载中";
+                statusColor = P.accentInk;
+            } else if ("downloaded".equals(st)) {
                 label = "已下载";
                 statusColor = P.accentInk;
+            } else if ("failed".equals(st)) {
+                String err = item.optString("lastError", "").trim();
+                if ("已取消".equals(err)) {
+                    label = "已取消";
+                    statusColor = P.dim;
+                } else {
+                    label = "下载失败";
+                    statusColor = P.danger;
+                }
             } else if ("ignored".equals(st)) {
                 label = "已忽略";
                 statusColor = P.dim;
@@ -46410,20 +48124,58 @@ private void accentBg(View v, int radiusDp) {
                 if (meta.length() > 0) meta.append(" · ");
                 meta.append(formatShortTime(t));
             }
-            h.meta.setText(meta.toString());
-            h.itemView.setOnClickListener(v -> {
-                String id = item.optString("id", "");
-                if ("unread".equals(item.optString("status", ""))) {
-                    Automation.markInboxRead(MainActivity.this, id);
+            if ("failed".equals(st)) {
+                String err = item.optString("lastError", "").trim();
+                if (!err.isEmpty()) {
+                    if (meta.length() > 0) meta.append(" · ");
+                    meta.append(err);
                 }
-                String url = item.optString("url", "").trim();
-                if (!url.isEmpty()) goHomeAndParse(url);
+            }
+            h.meta.setText(meta.toString());
+            // 多选模式：显示勾选框、隐藏单条操作按钮
+            String itemId = item.optString("id", "");
+            boolean selecting = inboxSelectionMode;
+            if (h.check != null) {
+                h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
+                h.check.setChecked(selecting && inboxSelectedIds.contains(itemId));
+            }
+            h.download.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            h.ignore.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            h.delete.setVisibility(selecting ? View.GONE : View.VISIBLE);
+            h.itemView.setOnClickListener(v -> {
+                if (inboxSelectionMode) {
+                    toggleInboxSelection(itemId);
+                    return;
+                }
+                if ("unread".equals(item.optString("status", ""))) {
+                    Automation.markInboxRead(MainActivity.this, itemId);
+                }
+                showInboxItemActionsDialog(item);
             });
-            h.download.setTextColor(P.onAccent);
-            h.download.setBackground(updateRoundRect(P.accent, dp(99), 0, 0));
+            h.itemView.setOnLongClickListener(v -> {
+                if (!inboxSelectionMode) {
+                    inboxSelectionMode = true;
+                    inboxSelectedIds.clear();
+                    if (!itemId.isEmpty()) inboxSelectedIds.add(itemId);
+                    renderInboxPage();
+                    return true;
+                }
+                return false;
+            });
+            boolean queued = "queued".equals(st) || "downloading".equals(st);
+            h.download.setText(queued ? "下载中" : ("failed".equals(st) ? "重试下载"
+                    : ("downloaded".equals(st) ? "再次下载" : "下载")));
+            h.download.setTextColor(queued ? P.dim : P.onAccent);
+            h.download.setBackground(updateRoundRect(queued ? P.soft : P.accent, dp(99), 0, 0));
             h.download.setMinHeight(dp(36));
             applyPressRipple(h.download);
-            h.download.setOnClickListener(v -> downloadInboxItem(item));
+            h.download.setOnClickListener(v -> {
+                if (queued) {
+                    showSnackbar("该条目正在下载中", "查看队列", () -> switchPage(PAGE_QUEUE), false);
+                } else {
+                    downloadInboxItem(item);
+                }
+            });
             h.ignore.setText("ignored".equals(st) ? "取消忽略" : "忽略");
             h.ignore.setTextColor(P.text);
             h.ignore.setBackground(updateRoundRect(P.soft, dp(99), dp(1), P.divider));
@@ -46435,7 +48187,7 @@ private void accentBg(View v, int radiusDp) {
         }
 
         @Override public int getItemCount() {
-            return inboxItems.size();
+            return inboxViewItems.size();
         }
     }
 
@@ -46487,12 +48239,15 @@ private void accentBg(View v, int radiusDp) {
                 .setTitle("下载后处理")
                 .setView(view)
                 .setPositiveButton("保存", null)
+                .setNeutralButton("对已下载执行一次", null)
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
         guardInputDialog(dialog);
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        final boolean[] savedOk = {false};
+        final Runnable applySettings = () -> {
+            savedOk[0] = false;
             String dir = archive.getText() == null ? "" : archive.getText().toString().trim();
             int hours = 24;
             try {
@@ -46516,9 +48271,85 @@ private void accentBg(View v, int radiusDp) {
                     .apply();
             syncPostprocessOptions();
             refreshPostprocessSummary();
+            savedOk[0] = true;
+        };
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            applySettings.run();
+            if (!savedOk[0]) return;
             Toast.makeText(this, "下载后处理设置已保存", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
+        Button neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (neutral != null) {
+            neutral.setOnClickListener(v -> {
+                applySettings.run();
+                if (!savedOk[0]) return;
+                dialog.dismiss();
+                runPostprocessExisting();
+            });
+        }
+    }
+
+    /** 对下载目录里已有的媒体文件补跑一次后处理（转音频、封面、NFO、M3U、归档等）。 */
+    private void runPostprocessExisting() {
+        if (!pyReady || py == null) {
+            showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
+            return;
+        }
+        final AlertDialog progress = dialogBuilder()
+                .setTitle("后处理")
+                .setMessage("正在对已下载文件执行后处理…")
+                .setCancelable(false)
+                .create();
+        progress.show();
+        styleDialogPanel(progress);
+        new Thread(() -> {
+            String raw = "";
+            String err = "";
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("saveDir", "");
+                raw = py.getModule("vsp").callAttr("run_postprocess_existing",
+                        payload.toString()).toString();
+            } catch (Throwable t) {
+                err = friendlyError(t);
+            }
+            final String result = raw;
+            final String error = err;
+            ui.post(() -> {
+                try { progress.dismiss(); } catch (Throwable ignored) { }
+                if (isFinishing() || isDestroyed()) return;
+                if (!error.isEmpty()) {
+                    showMessageDialog("后处理失败", error);
+                    return;
+                }
+                try {
+                    JSONObject out = new JSONObject(result);
+                    if (!out.optBoolean("ok", false)) {
+                        showMessageDialog("后处理失败",
+                                friendlyErrorText(out.optString("error", "未知错误")));
+                        return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("目录：").append(out.optString("root", "")).append("\n")
+                            .append("发现 ").append(out.optInt("total", 0)).append(" 个媒体文件，处理 ")
+                            .append(out.optInt("processed", 0)).append(" 个，失败 ")
+                            .append(out.optInt("failed", 0)).append(" 个，执行动作 ")
+                            .append(out.optInt("actions", 0)).append(" 次。");
+                    JSONArray notes = out.optJSONArray("notes");
+                    if (notes != null && notes.length() > 0) {
+                        sb.append("\n\n说明：");
+                        for (int i = 0; i < notes.length(); i++) {
+                            String n = notes.optString(i, "").trim();
+                            if (!n.isEmpty()) sb.append("\n· ").append(n);
+                        }
+                    }
+                    showMessageDialog("后处理完成", sb.toString());
+                } catch (Throwable t) {
+                    showMessageDialog("后处理失败", errorMessage(t));
+                }
+            });
+        }, "vsp-postprocess-existing").start();
     }
 
     // ==================== 本机媒体文件夹视图与扫描规则 ====================
@@ -47085,6 +48916,42 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         final String url = currentBrowserPageUrl();
+        final String t = browserView.getTitle();
+        final String pageTitle = (t == null || t.trim().isEmpty()) ? url : t.trim();
+        final File dir;
+        final File out;
+        try {
+            dir = new File(getFilesDir(), "offline_pages");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建离线目录");
+            out = new File(dir, "offline_" + System.currentTimeMillis() + ".mht");
+        } catch (Throwable e) {
+            showSnackbar("保存失败：" + friendlyError(e), null, null, true);
+            return;
+        }
+        try {
+            // saveWebArchive 会把 HTML、CSS、图片等资源打包成单个 MHTML 文件
+            browserView.saveWebArchive(out.getAbsolutePath(), false, value -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (value != null && out.isFile() && out.length() > 0) {
+                    addOfflinePageMeta(pageTitle, url, out.getAbsolutePath());
+                    showSnackbar("已保存离线网页（含图片与样式）", "查看",
+                            this::showBrowserOfflinePages, false);
+                } else {
+                    try {
+                        if (out.exists()) out.delete();
+                    } catch (Throwable ignored) {
+                    }
+                    saveBrowserOfflinePageLegacy(url, pageTitle);
+                }
+            });
+        } catch (Throwable e) {
+            saveBrowserOfflinePageLegacy(url, pageTitle);
+        }
+    }
+
+    /** 旧版单 HTML 兜底：WebView 不支持 WebArchive 时只保存页面 DOM。 */
+    private void saveBrowserOfflinePageLegacy(final String url, final String pageTitle) {
+        if (browserView == null) return;
         browserView.evaluateJavascript(
                 "(function(){try{return document.documentElement?document.documentElement.outerHTML:'';}"
                         + "catch(e){return '';}})()",
@@ -47110,12 +48977,10 @@ private void accentBg(View v, int radiusDp) {
                         try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
                             fos.write(html.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         }
-                        String title = browserView.getTitle();
-                        if (title == null || title.trim().isEmpty()) title = url;
-                        addOfflinePageMeta(title, url, out.getAbsolutePath());
+                        addOfflinePageMeta(pageTitle, url, out.getAbsolutePath());
                         showSnackbar("已保存离线网页", "查看", this::showBrowserOfflinePages, false);
-                    } catch (Throwable t) {
-                        showSnackbar("保存失败：" + friendlyError(t), null, null, true);
+                    } catch (Throwable t2) {
+                        showSnackbar("保存失败：" + friendlyError(t2), null, null, true);
                     }
                 });
     }
@@ -47142,6 +49007,19 @@ private void accentBg(View v, int radiusDp) {
             for (int i = 0; i < arr.length() && i < 29; i++) {
                 JSONObject old = arr.optJSONObject(i);
                 if (old != null) next.put(old);
+            }
+            // 超出上限被挤出的旧条目，其离线文件一并删除，避免残留占用存储
+            for (int i = 29; i < arr.length(); i++) {
+                JSONObject dropped = arr.optJSONObject(i);
+                if (dropped == null) continue;
+                try {
+                    String fp = dropped.optString("file", "");
+                    if (!fp.isEmpty()) {
+                        File f = new File(fp);
+                        if (f.isFile()) f.delete();
+                    }
+                } catch (Throwable ignored) {
+                }
             }
             prefs.edit().putString(KEY_BROWSER_OFFLINE, next.toString()).apply();
         } catch (Throwable ignored) { }
@@ -47197,6 +49075,18 @@ private void accentBg(View v, int radiusDp) {
                             if (f.isFile()) f.delete();
                         } catch (Throwable ignored) { }
                     }
+                    // 目录里可能还有之前被挤出列表、已无元数据的残留文件，一并清掉
+                    try {
+                        File dir = new File(getFilesDir(), "offline_pages");
+                        File[] leftovers = dir.listFiles();
+                        if (leftovers != null) {
+                            for (File f : leftovers) {
+                                try {
+                                    if (f != null && f.isFile()) f.delete();
+                                } catch (Throwable ignored) { }
+                            }
+                        }
+                    } catch (Throwable ignored) { }
                     if (prefs != null) prefs.edit().remove(KEY_BROWSER_OFFLINE).apply();
                     showSnackbar("已清空离线网页", null, null, false);
                 })
@@ -47214,6 +49104,17 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         try {
+            String lowerName = f.getName().toLowerCase(Locale.ROOT);
+            if (lowerName.endsWith(".mht") || lowerName.endsWith(".mhtml")) {
+                if (currentPage != PAGE_BROWSER) switchPage(PAGE_BROWSER);
+                if (browserView != null) {
+                    // MHTML 归档直接作为本地文件加载，样式和图片都在归档内
+                    browserView.loadUrl(Uri.fromFile(f).toString());
+                } else {
+                    showSnackbar("浏览器尚未就绪", null, null, true);
+                }
+                return;
+            }
             if (f.length() > 6L * 1024L * 1024L) {
                 showSnackbar("离线文件过大，无法打开", null, null, true);
                 return;
@@ -47431,7 +49332,12 @@ private void accentBg(View v, int radiusDp) {
                 android.content.ClipDescription desc = cm.getPrimaryClipDescription();
                 if (desc != null) {
                     long stamp = desc.getTimestamp();
-                    if (stamp == lastClipboardStamp) return;
+                    // 提示仍然显示时相同内容不重复处理；提示被清掉（清空输入框/点击提示）后，
+                    // 同一段剪贴板链接回到前台时应该能再次提示
+                    if (stamp == lastClipboardStamp
+                            && clipboardHint.getVisibility() == View.VISIBLE) {
+                        return;
+                    }
                     lastClipboardStamp = stamp;
                 }
             }
@@ -47444,9 +49350,12 @@ private void accentBg(View v, int radiusDp) {
             CharSequence cs = clip.getItemAt(0).coerceToText(this);
             String text = cs == null ? "" : cs.toString();
             final String url = extractLinkFromText(text);
-            if (url.isEmpty() || url.equals(lastClipboardUrl)) {
-                if (url.isEmpty()) lastClipboardUrl = "";
-                if (url.isEmpty()) clipboardHint.setVisibility(View.GONE);
+            if (url.isEmpty()) {
+                lastClipboardUrl = "";
+                clipboardHint.setVisibility(View.GONE);
+                return;
+            }
+            if (url.equals(lastClipboardUrl) && clipboardHint.getVisibility() == View.VISIBLE) {
                 return;
             }
             lastClipboardUrl = url;

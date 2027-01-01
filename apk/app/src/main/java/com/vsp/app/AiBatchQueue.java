@@ -17,6 +17,7 @@ public class AiBatchQueue {
 
     public static final String ACTION_TRANSCRIBE = "transcribe";
     public static final String ACTION_SUMMARIZE = "summarize";
+    public static final String ACTION_CHAPTERS = "chapters";
 
     public static class Job {
         public final String id;
@@ -55,7 +56,8 @@ public class AiBatchQueue {
     private Job current = null;
 
     public static boolean isSupportedAction(String action) {
-        return ACTION_TRANSCRIBE.equals(action) || ACTION_SUMMARIZE.equals(action);
+        return ACTION_TRANSCRIBE.equals(action) || ACTION_SUMMARIZE.equals(action)
+                || ACTION_CHAPTERS.equals(action);
     }
 
     public synchronized Job addJob(String path, String title, String action) {

@@ -464,6 +464,7 @@ public class DownloadService extends Service {
         int runningCount = 0, pausedCount = 0, failedCount = 0;
         long total = 0, downloaded = 0;
         String speed = "";
+        boolean inboxTaskFinished = false;
         try {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
@@ -473,6 +474,7 @@ public class DownloadService extends Service {
                         ? effectiveStatus.get(id) : o.optString("status", "running");
                 if (status == null) status = "running";
                 String error = o.optString("error", "");
+
                 if (!id.isEmpty()) {
                     String prev = lastStatus.put(id, status);
                     
@@ -480,11 +482,16 @@ public class DownloadService extends Service {
                     boolean wasActive = prev != null
                             ? ("running".equals(prev) || "paused".equals(prev))
                             : ("running".equals(status) || "paused".equals(status));
+                    if (wasActive && ("done".equals(status) || "error".equals(status))) {
+                        inboxTaskFinished = true;
+                    }
                     if (wasActive && "done".equals(status)) {
                         sessionDone++;
                         lastDoneFilename = o.optString("filename", "");
                     }
-                    if (wasActive && "error".equals(status) && !"已取消".equals(error)) sessionFailed++;
+                    if (wasActive && "error".equals(status) && !"已取消".equals(error)) {
+                        sessionFailed++;
+                    }
                 }
                 if ("running".equals(status)) {
                     runningCount++;
@@ -503,6 +510,12 @@ public class DownloadService extends Service {
             }
         } catch (Throwable ignored) {
             return;
+        }
+        if (inboxTaskFinished) {
+            try {
+                Automation.reconcileInboxWithTasks(getApplicationContext(), arr);
+            } catch (Throwable ignored) {
+            }
         }
         if (!lastStatus.isEmpty()) lastStatus.keySet().retainAll(present);
 

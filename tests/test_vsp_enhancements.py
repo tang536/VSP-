@@ -454,6 +454,42 @@ class PostprocessTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("文件不存在", result["error"])
 
+    def test_run_postprocess_existing_scans_download_dir(self):
+        save_dir = os.path.join(self.base, "existing")
+        os.makedirs(os.path.join(save_dir, "nested"))
+        for rel in ("a.mp4", "nested/b.mkv"):
+            with open(os.path.join(save_dir, rel), "wb") as f:
+                f.write(b"x")
+        with open(os.path.join(save_dir, "note.txt"), "w", encoding="utf-8") as f:
+            f.write("skip")
+        out = json.loads(vsp.run_postprocess_existing({
+            "saveDir": save_dir,
+            "options": {"writeNfo": True, "writeM3u": True, "convertAudio": False},
+        }))
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["total"], 2)
+        self.assertEqual(out["processed"], 2)
+        self.assertEqual(out["failed"], 0)
+        self.assertTrue(os.path.isfile(os.path.join(save_dir, "a.nfo")))
+        self.assertTrue(os.path.isfile(os.path.join(save_dir, "nested", "b.nfo")))
+        m3u = os.path.join(save_dir, "播放列表.m3u")
+        self.assertTrue(os.path.isfile(m3u))
+        with open(m3u, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("a.mp4", content)
+        self.assertIn("b.mkv", content)
+
+        bad = json.loads(vsp.run_postprocess_existing({
+            "saveDir": save_dir,
+            "options": {"writeNfo": False},
+        }))
+        self.assertFalse(bad["ok"])
+        missing = json.loads(vsp.run_postprocess_existing({
+            "saveDir": os.path.join(self.base, "no_such_dir"),
+            "options": {"writeNfo": True},
+        }))
+        self.assertFalse(missing["ok"])
+
 
 class SubscriptionFilterTests(unittest.TestCase):
     def setUp(self):
@@ -1191,6 +1227,48 @@ class AiEnhancementTests(unittest.TestCase):
         empty = json.loads(vsp.ai_operation({"action": "chapters", "srt": ""}))
         self.assertFalse(empty["ok"])
 
+    def test_ai_chapters_clamped_to_media_duration(self):
+        cfg = self.cfg
+        srt = ("1\n00:00:00,000 --> 00:00:10,000\n开场\n\n"
+               "2\n00:01:00,000 --> 00:01:10,000\n结尾\n")
+
+        def fake_chat(c, messages, temperature=0.2, timeout=180):
+            return json.dumps({"chapters": [
+                {"start": 0, "title": "开场"},
+                {"start": 45, "title": "中段"},
+                {"start": 900, "title": "超出时长"},
+            ]}, ensure_ascii=False)
+
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            res = json.loads(vsp.ai_operation({
+                "action": "chapters", "srt": srt, "language": "zh-CN",
+            }))
+        self.assertTrue(res["ok"])
+        self.assertEqual([c["title"] for c in res["chapters"]], ["开场", "中段"])
+        self.assertEqual(res["chapters"][1]["start"], 45.0)
+        self.assertEqual(res["chapters"][1]["end"], 70.0)
+
+    def test_ai_ask_long_context_segments_instead_of_truncating(self):
+        cfg = self.cfg
+        context = "\n".join("第%d行 %s" % (i, "内容" * 100) for i in range(80))
+        self.assertGreater(len(context), 12000)
+        calls = []
+
+        def fake_chat(c, messages, temperature=0.2, timeout=180):
+            calls.append(messages)
+            if "内容片段" in messages[1]["content"]:
+                return "要点：" + messages[1]["content"][:10]
+            return "最终回答"
+
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            res = json.loads(vsp.ai_ask({"question": "讲了什么", "context": context}))
+        self.assertTrue(res["ok"])
+        self.assertTrue(res.get("segmented"))
+        self.assertGreaterEqual(res["segments"], 2)
+        self.assertEqual(res["answer"], "最终回答")
+        self.assertEqual(len(calls), res["segments"] + 1)
+        self.assertIn("分段提取的相关信息", calls[-1][1]["content"])
+
 
 class GenericParseTests(unittest.TestCase):
     HTML = ('<meta property="og:title" content="标题">'
@@ -1222,6 +1300,28 @@ class GenericParseTests(unittest.TestCase):
             data = json.loads(vsp.parse("https://unknown-site.example/archives/1/"))
             vsp._parse_cache.clear()
         self.assertEqual(data["videos"][0]["url"], "https://cdn.example/a.m3u8")
+
+    def test_parse_cache_put_evicts_oldest_when_full(self):
+        vsp._parse_cache.clear()
+        old_ttl = vsp._parse_ttl[0]
+        try:
+            vsp._parse_ttl[0] = 600
+            for i in range(vsp._PARSE_CACHE_MAX):
+                vsp._parse_cache_put(f"https://u.example/{i}", f'{{"i":{i}}}')
+            self.assertEqual(len(vsp._parse_cache), vsp._PARSE_CACHE_MAX)
+            # 再写一条：总数仍受限，且最旧的一条被淘汰、最新一条命中
+            vsp._parse_cache_put("https://u.example/new", '{"i":"new"}')
+            self.assertEqual(len(vsp._parse_cache), vsp._PARSE_CACHE_MAX)
+            self.assertNotIn("https://u.example/0", vsp._parse_cache)
+            self.assertIn("https://u.example/new", vsp._parse_cache)
+            # 过期项优先淘汰
+            url = "https://u.example/expired"
+            vsp._parse_cache[url] = (time.time() - vsp._parse_ttl[0] - 1, "{}")
+            vsp._parse_cache_put("https://u.example/another", "{}")
+            self.assertNotIn(url, vsp._parse_cache)
+        finally:
+            vsp._parse_ttl[0] = old_ttl
+            vsp._parse_cache.clear()
 
 
 if __name__ == "__main__":

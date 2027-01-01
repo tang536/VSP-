@@ -2725,6 +2725,23 @@ def _bilibili_parse(url):
 _SITE_RULES = []
 _parse_cache = {}
 _parse_ttl = [600]
+_PARSE_CACHE_MAX = 200
+
+
+def _parse_cache_put(url, text):
+    """写入解析缓存并限制容量：超过上限时先淘汰过期项，再淘汰最旧项。"""
+    if _parse_ttl[0] <= 0:
+        return
+    now = time.time()
+    if len(_parse_cache) >= _PARSE_CACHE_MAX:
+        expired = [k for k, (ts, _) in _parse_cache.items()
+                   if now - ts >= _parse_ttl[0]]
+        for k in expired:
+            _parse_cache.pop(k, None)
+        while len(_parse_cache) >= _PARSE_CACHE_MAX:
+            oldest = min(_parse_cache, key=lambda k: _parse_cache[k][0])
+            _parse_cache.pop(oldest, None)
+    _parse_cache[url] = (now, text)
 
 
 def register_site(name, hosts, parser):
@@ -3801,6 +3818,97 @@ def _apply_postprocess_to_task(tid, file_abs, rel_final, save_dir, meta=None):
             pass
 
 
+def run_postprocess_existing(payload):
+    """对下载目录里已有的媒体文件补跑一次后处理，返回 JSON 字符串。
+
+    参数：saveDir（默认取当前下载目录）、options（缺省用已设置的后处理选项）、
+    limit（最多处理多少个文件，默认 300）。转音频生成的新文件不会被重复处理。
+    """
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload) if payload.strip() else {}
+        except Exception:
+            return json.dumps({"ok": False, "error": "后处理参数不是有效 JSON"},
+                              ensure_ascii=False)
+    if not isinstance(payload, dict):
+        payload = {}
+    opts_in = payload.get("options")
+    if isinstance(opts_in, str):
+        try:
+            opts_in = json.loads(opts_in)
+        except Exception:
+            opts_in = None
+    if isinstance(opts_in, dict):
+        opts = _normalize_postprocess_options(opts_in)
+    else:
+        with _postprocess_lock:
+            opts = _normalize_postprocess_options(dict(_postprocess_options))
+    if not _postprocess_enabled(opts):
+        return json.dumps({"ok": False, "error": "还没有开启任何后处理选项"},
+                          ensure_ascii=False)
+    root = str(payload.get("saveDir") or payload.get("save_dir") or "").strip()
+    if not root:
+        try:
+            root = get_download_dir()
+        except Exception:
+            root = ""
+    root = os.path.abspath(root) if root else ""
+    if not root or not os.path.isdir(root):
+        return json.dumps({"ok": False, "error": "下载目录不存在"}, ensure_ascii=False)
+    try:
+        limit = int(payload.get("limit") or 300)
+    except Exception:
+        limit = 300
+    limit = max(1, min(2000, limit))
+    archive_abs = str(opts.get("archiveDir") or "").strip()
+    archive_abs = os.path.abspath(archive_abs) if archive_abs else ""
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames
+                             if not d.startswith(".") and d != ".thumbnails")
+        if archive_abs and os.path.abspath(dirpath) == archive_abs:
+            # 归档目录里的文件已在目标位置，避免反复搬移
+            dirnames[:] = []
+            continue
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in VIDEO_AUDIO_EXTS:
+                continue
+            files.append(os.path.join(dirpath, name))
+            if len(files) >= limit:
+                break
+        if len(files) >= limit:
+            break
+    processed = 0
+    failed = 0
+    action_count = 0
+    notes = []
+    for fp in files:
+        try:
+            res = json.loads(postprocess_media(
+                fp, root, opts, {"title": os.path.splitext(os.path.basename(fp))[0]}))
+        except Exception as exc:
+            failed += 1
+            if len(notes) < 20:
+                notes.append("处理失败：" + os.path.basename(fp) + " · " + str(exc)[:120])
+            continue
+        if res.get("ok"):
+            processed += 1
+            action_count += len(res.get("actions") or [])
+        else:
+            failed += 1
+        for note in res.get("notes") or []:
+            if note and note not in notes and len(notes) < 20:
+                notes.append(str(note)[:160])
+    return json.dumps({
+        "ok": True, "root": root, "total": len(files), "processed": processed,
+        "failed": failed, "actions": action_count, "notes": notes,
+        "archived": opts["archiveDir"],
+    }, ensure_ascii=False)
+
+
 def _srt_timestamp(seconds):
     ms = int(round(max(0.0, float(seconds)) * 1000))
     h, ms = divmod(ms, 3600000)
@@ -4385,7 +4493,7 @@ def parse(url):
             "isLive": True, "playlistCount": 0, "pageCount": 0,
         }, ensure_ascii=False)
         if _parse_ttl[0] > 0:
-            _parse_cache[url] = (time.time(), text)
+            _parse_cache_put(url, text)
         return text
 
     def finish(text):
@@ -4403,8 +4511,7 @@ def parse(url):
                     text = json.dumps(data, ensure_ascii=False)
         except Exception:
             pass
-        if _parse_ttl[0] > 0:
-            _parse_cache[url] = (time.time(), text)
+        _parse_cache_put(url, text)
         return text
 
     errors = {}
@@ -4430,7 +4537,7 @@ def parse(url):
                     data["playlistCount"] = len(items)
                 out = json.dumps(data, ensure_ascii=False)
                 if _parse_ttl[0] > 0:
-                    _parse_cache[url] = (time.time(), out)
+                    _parse_cache_put(url, out)
                 return out
         except Exception as e:
             errors["channel"] = str(e)
@@ -7397,6 +7504,9 @@ def _start_worker(tid, url, format_id, title, needs_merge, worker_token):
             'outtmpl': outtmpl,
             'progress_hooks': [make_hook(base_from, base_to)],
             'retries': 3,
+            # HLS/DASH 分片并行下载：解析路径保持 1（避免多余请求），
+            # 下载路径开 6 路，m3u8 等分片流速度可提升数倍
+            'concurrent_fragment_downloads': 6,
         })
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl_instances[tid] = ydl
@@ -8723,6 +8833,20 @@ def _normalize_subscription_filters(entry, source=None, only_present=False):
     if present("notifyOnly"):
         v = src.get("notifyOnly")
         entry["notifyOnly"] = v if isinstance(v, bool) else _truthy(v)
+    # 执行条件（仅 Wi-Fi / 仅充电 / 夜间静默）；设备状态由宿主判断，这里只存配置
+    if present("wifiOnly"):
+        v = src.get("wifiOnly")
+        entry["wifiOnly"] = v if isinstance(v, bool) else _truthy(v)
+    if present("chargingOnly"):
+        v = src.get("chargingOnly")
+        entry["chargingOnly"] = v if isinstance(v, bool) else _truthy(v)
+    if present("quietEnabled"):
+        v = src.get("quietEnabled")
+        entry["quietEnabled"] = v if isinstance(v, bool) else _truthy(v)
+    if present("quietStart"):
+        entry["quietStart"] = max(0, min(24 * 60 - 1, _as_int(src.get("quietStart"), 23 * 60)))
+    if present("quietEnd"):
+        entry["quietEnd"] = max(0, min(24 * 60 - 1, _as_int(src.get("quietEnd"), 7 * 60)))
     return entry
 
 
@@ -9836,6 +9960,7 @@ def _process_subscription_snapshot(sub, now, default_dir, active, fetch_playlist
                 "saveDir": save_dir,
                 "source": source,
                 "subscriptionId": str(sub.get("id") or ""),
+                "subscriptionTitle": str(sub.get("title") or "").strip()[:200],
                 "scheduleId": "",
                 "nameTemplate": str(sub.get("nameTemplate") or ""),
                 "uploader": str(item.get("uploader") or item.get("channel") or sub.get("title") or ""),
@@ -11233,7 +11358,8 @@ def _ai_download_remote_media(url, tmpdir):
             outtmpl = os.path.join(tmpdir, "source.%(ext)s")
             opts = _ydl_opts(url, noplaylist=True, skip_download=False,
                              format="bestaudio[ext=m4a]/bestaudio/best",
-                             outtmpl=outtmpl, quiet=True, no_warnings=True, noprogress=True)
+                             outtmpl=outtmpl, quiet=True, no_warnings=True, noprogress=True,
+                             concurrent_fragment_downloads=6)
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
             files = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir)]
@@ -12435,6 +12561,10 @@ def _ai_dedupe_strings(items, limit=8):
 
 
 def _ai_merge_chapters(chapters, total_end):
+    try:
+        limit = max(0.0, float(total_end or 0))
+    except Exception:
+        limit = 0.0
     clean = []
     seen = set()
     for ch in chapters or []:
@@ -12447,6 +12577,11 @@ def _ai_merge_chapters(chapters, total_end):
             start = max(0.0, float(ch.get("start") or 0))
         except Exception:
             start = 0.0
+        if limit > 0.0:
+            # 章节起点不能超出媒体时长，否则点击后会跳到播放器之外
+            if start > limit:
+                continue
+            start = min(start, limit)
         key = (round(start, 1), title.lower())
         if key in seen:
             continue
@@ -12455,7 +12590,10 @@ def _ai_merge_chapters(chapters, total_end):
     clean.sort(key=lambda c: c["start"])
     clean = clean[:12]
     for i, ch in enumerate(clean):
-        ch["end"] = round(clean[i + 1]["start"] if i + 1 < len(clean) else total_end, 3)
+        end = clean[i + 1]["start"] if i + 1 < len(clean) else limit
+        if limit > 0.0 and end < ch["start"]:
+            end = ch["start"]
+        ch["end"] = round(end, 3)
     return clean
 
 
@@ -12845,6 +12983,36 @@ def _ai_text_task(payload, default_system=""):
     try:
         cfg = _ai_read_config_raw()
         _ai_ready_or_raise(cfg)
+        # 长字幕不再直接截断：先按段提取与问题相关的要点，再合并回答
+        if context and len(context) > 12000:
+            chunks = _ai_split_transcript(context, 10000)[:16]
+            if len(chunks) > 1:
+                notes = []
+                total = len(chunks)
+                for idx, chunk in enumerate(chunks):
+                    note = _ai_chat(cfg, [
+                        {"role": "system",
+                         "content": "你是长内容问答助手。请从第 %d/%d 段内容中提取与问题相关的"
+                                    "要点，保留关键事实与时间点；若本段与问题无关，只回复：无。"
+                                    % (idx + 1, total)},
+                        {"role": "user",
+                         "content": "问题：" + question + "\n\n内容片段：\n" + chunk},
+                    ], temperature=0.2, timeout=180)
+                    note = (note or "").strip()
+                    if note and note not in ("无", "无。", "None"):
+                        notes.append("【第%d段】%s" % (idx + 1, note))
+                notes_text = "\n".join(notes)
+                if len(notes_text) > 16000:
+                    notes_text = notes_text[:16000] + "\n…"
+                messages = [{"role": "system", "content": system}]
+                if notes_text:
+                    messages.append({"role": "user",
+                                     "content": "以下是从完整内容中分段提取的相关信息：\n"
+                                                + notes_text})
+                messages.append({"role": "user", "content": question})
+                answer = _ai_chat(cfg, messages, temperature=0.3, timeout=180)
+                return {"ok": True, "answer": answer, "segmented": True,
+                        "segments": total}
         messages = [{"role": "system", "content": system}]
         if context:
             if len(context) > 12000:
