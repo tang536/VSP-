@@ -1,9 +1,9 @@
 {
-  "version": "1.9.11",
-  "versionCode": 11911,
-  "apk": "dist/VSP-Parse-v1.9.11.apk",
-  "size": 15356265,
-  "sha256": "9494cc5935dabd0ca2c1ff5b995d15d866ac33f1da94e5823237a862cf08e2e2",
-  "date": "2026-12-31",
-  "notes": "v1.9.11\n\n- fix(android): 统一纯搜索态与多选衔接、修复状态残留并清理死代码\n- chore(release): publish Android v1.9.11 index\n- feat(android): 发布 1.9.11 媒体工具与多选交互优化\n- fix(ci): 修复 Gitee 覆盖资产时无法删除同名旧附件的问题\n- chore(release): publish Android v1.9.10 index"
+  "version": "1.9.14",
+  "versionCode": 11914,
+  "apk": "dist/VSP-Parse-v1.9.14.apk",
+  "size": 15428823,
+  "sha256": "ed97e5061ccb5d7e7eee3828821b62e8c450a40ff0ea2745c276d0b2b13e8d3b",
+  "date": "2027-01-01",
+  "notes": "- 订阅执行条件下沉到单个订阅（Wi-Fi/充电/夜间静默，旧全局设置自动迁移）\n- 全局搜索新增收件箱分区与彩色级别标签，修复拼音组词误匹配，加 180ms 防抖\n- 收件箱多选批量操作（长按进入，批量已读/忽略/删除带撤销）\n- 修复收件箱全部下载按钮显隐、搜索溢出提示误报\n- HLS/DASH 分片下载并发提升到 6 路，解析缓存加容量上限\n- 片单导入导出/分享、备份纳入片单与收件箱"
 }
