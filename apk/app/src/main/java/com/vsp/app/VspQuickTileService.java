@@ -23,6 +23,7 @@ public class VspQuickTileService extends TileService {
 
     @Override
     @SuppressWarnings("deprecation")
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     public void onClick() {
         super.onClick();
         try {
