@@ -12824,6 +12824,141 @@ def ai_summarize(payload):
     return ai_operation(dict(payload or {}, action="summarize") if isinstance(payload, dict) else payload)
 
 
+def _ai_text_task(payload, default_system=""):
+    """通用文本问答底层实现，返回 {ok, answer} 或 {ok: False, error}。"""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload) if payload.strip() else {}
+        except Exception:
+            return {"ok": False, "error": "AI 请求参数不是有效 JSON"}
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "AI 请求参数格式不正确"}
+    question = str(payload.get("question") or payload.get("prompt")
+                   or payload.get("instruction") or "").strip()
+    if not question:
+        return {"ok": False, "error": "问题不能为空"}
+    context = str(payload.get("context") or payload.get("text")
+                  or payload.get("content") or "").strip()
+    system = str(payload.get("system") or "").strip()
+    if not system:
+        system = default_system or "你是视频内容助手。请使用简体中文，简洁准确地回答。"
+    try:
+        cfg = _ai_read_config_raw()
+        _ai_ready_or_raise(cfg)
+        messages = [{"role": "system", "content": system}]
+        if context:
+            if len(context) > 12000:
+                context = context[:12000] + "\n…"
+            messages.append({"role": "user", "content": "背景资料：\n" + context})
+        messages.append({"role": "user", "content": question})
+        answer = _ai_chat(cfg, messages, temperature=0.3, timeout=180)
+        return {"ok": True, "answer": answer}
+    except _AiError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc) or "AI 请求失败"}
+
+
+def ai_ask(payload):
+    """通用 AI 问答/文本任务：payload = {question, context, system}。"""
+    return json.dumps(_ai_text_task(payload), ensure_ascii=False)
+
+
+def _ai_chapters_operation(payload, tmpdir):
+    """根据字幕（缺失时自动转写）生成可点击的智能章节。"""
+    payload = payload if isinstance(payload, dict) else {}
+    cfg = _ai_read_config_raw()
+    _ai_ready_or_raise(cfg)
+    request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
+    _ai_check_cancel(request_id)
+    text_source = ""
+    for key in ("transcript", "subtitle", "srt", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            text_source = value
+            break
+    if not text_source:
+        text_source = _ai_read_subtitle_payload(payload, tmpdir)
+    if not text_source:
+        _ai_progress_update(request_id, "transcribe", 0, 0,
+                            "未加载字幕，正在提取音频并转写，可能需要几分钟…")
+        _ai_check_cancel(request_id)
+        trans_result = _ai_transcribe_core(payload, tmpdir)
+        text_source = trans_result["srt"]
+    transcript, cues = _ai_subtitle_to_transcript(text_source)
+    if not transcript.strip():
+        raise _AiError("没有可用于生成章节的字幕或文本内容")
+    language = str(payload.get("language") or "zh-CN").strip() or "zh-CN"
+    lang_label = _language_label(language)
+    total_end = cues[-1]["end"] if cues else 0.0
+    title = str(payload.get("title") or "").strip()
+    force_regenerate = _truthy(payload.get("forceRegenerate")
+                               or payload.get("force_regenerate")
+                               or payload.get("noCache"))
+    cache_key = _ai_cache_key(cfg, "chapters", transcript, {"language": language})
+    if force_regenerate:
+        clear_ai_cache(cache_key)
+    cached = None if force_regenerate else _ai_cache_get(cache_key)
+    if cached and isinstance(cached.get("chapters"), list) and cached.get("chapters"):
+        result = {
+            "ok": True, "action": "chapters",
+            "chapters": list(cached.get("chapters") or []),
+            "language": cached.get("language") or language,
+            "model": cached.get("model", cfg.get("chatModel", "")),
+            "cached": True,
+        }
+        _ai_progress_update(request_id, "chapters", 1, 1, "章节生成完成（命中缓存）")
+        return result
+    model = str(cfg.get("chatModel") or "").strip()
+    system_prompt = (
+        "你是视频章节分析助手。请根据带时间标记的字幕，用%s生成 3-12 个清晰章节。"
+        "只输出 JSON 对象，字段 chapters 为数组，每项 "
+        "{\"start\": 起始秒数数字, \"title\": 章节标题字符串}。"
+        "第一个章节从 0 开始，按时间升序排列。不要输出 Markdown 代码块或额外解释。"
+        % lang_label)
+    user_text = ("标题：" + title + "\n" if title else "") + "字幕：\n" + transcript[:60000]
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_text},
+    ]
+    _ai_progress_update(request_id, "chapters", 0, 1, "正在生成章节…")
+    _ai_check_cancel(request_id)
+    reply = _ai_chat(cfg, messages, temperature=0.2, timeout=180)
+    _ai_check_cancel(request_id)
+    parsed = _extract_json_value(reply, dict)
+    raw_chapters = []
+    if isinstance(parsed, dict) and isinstance(parsed.get("chapters"), list):
+        raw_chapters = parsed.get("chapters")
+    else:
+        parsed_list = _extract_json_value(reply, list)
+        if isinstance(parsed_list, list):
+            raw_chapters = parsed_list
+    normalized = []
+    for ch in raw_chapters:
+        if not isinstance(ch, dict):
+            continue
+        start_val = ch.get("start", ch.get("startTime", ch.get("time", 0)))
+        try:
+            if isinstance(start_val, str) and ":" in start_val:
+                start_val = _coerce_optional_seconds(start_val) or 0
+            start_val = max(0.0, float(start_val or 0))
+        except Exception:
+            start_val = 0.0
+        chapter_title = str(ch.get("title") or ch.get("name") or "").strip()[:120]
+        if chapter_title:
+            normalized.append({"start": round(start_val, 3), "title": chapter_title})
+    chapters = _ai_merge_chapters(normalized, total_end)
+    if not chapters:
+        raise _AiError("AI 没有返回有效章节")
+    result = {
+        "ok": True, "action": "chapters", "chapters": chapters,
+        "language": language, "model": model, "cached": False,
+    }
+    _ai_cache_put(cache_key, {"chapters": chapters, "language": language, "model": model})
+    _ai_progress_update(request_id, "chapters", 1, 1, "章节生成完成")
+    return result
+
+
 def ai_operation(payload):
     """统一 AI 操作入口：action = transcribe | translate | summarize | test。"""
     if isinstance(payload, str):
@@ -12841,6 +12976,11 @@ def ai_operation(payload):
         "generate_subtitle": "transcribe", "translate": "translate",
         "translate_subtitle": "translate", "translation": "translate",
         "summarize": "summarize", "summary": "summarize", "test": "test",
+        "chapters": "chapters", "smart_chapters": "chapters",
+        "generate_chapters": "chapters",
+        "qa": "qa", "video_qa": "qa", "ask": "qa",
+        "web_translate": "web_translate", "translate_web": "web_translate",
+        "translate_page": "web_translate",
     }
     action = action_alias.get(action, action)
     request_id = _ai_normalize_request_id(payload.get("requestId") or payload.get("request_id"))
@@ -12854,6 +12994,38 @@ def ai_operation(payload):
             result = _ai_translate_operation(payload, tmpdir)
         elif action == "summarize":
             result = _ai_summarize_operation(payload, tmpdir)
+        elif action == "chapters":
+            result = _ai_chapters_operation(payload, tmpdir)
+        elif action == "qa":
+            qresult = _ai_text_task(payload)
+            if not qresult.get("ok"):
+                raise _AiError(qresult.get("error") or "AI 请求失败")
+            result = {"ok": True, "action": "qa", "answer": qresult.get("answer", "")}
+        elif action == "web_translate":
+            content = ""
+            for key in ("text", "html", "content", "context", "body"):
+                value = payload.get(key)
+                if isinstance(value, str) and value.strip():
+                    content = value
+                    break
+            if not content:
+                url = str(payload.get("url") or "").strip()
+                if url.lower().startswith(("http://", "https://")):
+                    content = _ai_fetch_url_text(url)
+            if not content.strip():
+                raise _AiError("没有可翻译的网页内容")
+            tpayload = {
+                "question": "请把下面的网页正文翻译为简体中文，保留段落与要点，直接输出译文。",
+                "context": content,
+                "system": str(payload.get("system") or "").strip()
+                or "你是网页翻译助手。请把用户提供的网页正文翻译为简体中文，保留段落与要点，直接输出译文，不要解释。",
+            }
+            tresult = _ai_text_task(tpayload)
+            if not tresult.get("ok"):
+                raise _AiError(tresult.get("error") or "翻译失败")
+            answer = tresult.get("answer", "")
+            result = {"ok": True, "action": "web_translate", "answer": answer,
+                      "translation": answer, "text": answer}
         elif action == "test":
             result = _ai_test_operation(payload)
         else:

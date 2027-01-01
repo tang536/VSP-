@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:tag="bg">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="54dp">
+
+        <ImageButton
+            android:id="@+id/inbox_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="6dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="返回"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_back"
+            android:tag="icon" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="7dp">
+
+            <TextView
+                android:id="@+id/inbox_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="更新收件箱"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="#ffc400"
+                android:tag="accent_bg" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/inbox_read_all"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="46dp"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="全部已读"
+            android:textColor="#8b8b85"
+            android:textSize="12sp"
+            android:tag="dim" />
+
+        <ImageButton
+            android:id="@+id/inbox_clear"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="6dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="清空收件箱"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_delete"
+            android:tag="danger_icon" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/inbox_summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="6dp"
+        android:textColor="#8b8b85"
+        android:tag="dim"
+        android:textSize="12sp" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/inbox_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="18dp"
+            android:scrollbars="none" />
+
+        <LinearLayout
+            android:id="@+id/inbox_empty_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/inbox_empty_icon"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:contentDescription="收件箱"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_automation"
+                android:tag="accent_icon" />
+
+            <TextView
+                android:id="@+id/inbox_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:text="收件箱是空的"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/inbox_empty_desc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center"
+                android:text="订阅任务发现新内容后，会自动收进这里"
+                android:textColor="#8b8b85"
+                android:tag="dim"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/inbox_empty_action"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:stateListAnimator="@null"
+                android:tag="accent_bg"
+                android:text="查看订阅"
+                android:textAllCaps="false"
+                android:textColor="#1d1b13"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

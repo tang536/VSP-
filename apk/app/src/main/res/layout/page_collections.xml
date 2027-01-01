@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:tag="bg">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="54dp">
+        <ImageButton
+            android:id="@+id/collections_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="6dp"
+            android:src="@drawable/ic_back"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="返回" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingTop="7dp">
+            <TextView
+                android:id="@+id/collections_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="我的片单"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <View
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="#FFC400"
+                android:tag="accent_bg" />
+        </LinearLayout>
+        <ImageButton
+            android:id="@+id/collections_add"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="6dp"
+            android:src="@drawable/ic_add"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="新建片单" />
+    </FrameLayout>
+
+    <HorizontalScrollView
+        android:id="@+id/collections_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/collections_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/collections_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="18dp"
+            android:clipToPadding="false"
+            android:scrollbars="none" />
+
+        <LinearLayout
+            android:id="@+id/collections_empty_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/collections_empty_icon"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:padding="12dp"
+                android:src="@drawable/empty_playlist"
+                android:scaleType="fitCenter"
+                android:tag="accent_icon"
+                android:contentDescription="片单" />
+
+            <TextView
+                android:id="@+id/collections_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:text="片单里还没有内容"
+                android:textColor="#e8eaed"
+                android:tag="text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/collections_empty_desc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center"
+                android:text="在解析结果「更多操作」中选择「加入片单」，或从解析历史添加"
+                android:textColor="#8b8b85"
+                android:tag="dim"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/collections_empty_action"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:stateListAnimator="@null"
+                android:text="去解析"
+                android:textAllCaps="false"
+                android:textColor="#1d1b13"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:tag="accent_bg" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

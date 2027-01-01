@@ -1127,6 +1127,70 @@ class AiEnhancementTests(unittest.TestCase):
         self.assertTrue(vsp.clear_ai_cache())
         self.assertEqual(vsp._ai_cache_load(), {})
 
+    def test_ai_ask_qa_and_web_translate_actions(self):
+        cfg = self.cfg
+        seen = []
+
+        def fake_chat(c, messages, temperature=0.2, timeout=180):
+            seen.append(messages)
+            return "AI回答"
+
+        payload = json.dumps({"question": "总结一下", "context": "字幕正文"})
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            ask = json.loads(vsp.ai_ask(payload))
+            self.assertTrue(ask["ok"])
+            self.assertEqual(ask["answer"], "AI回答")
+            qa = json.loads(vsp.ai_operation({
+                "action": "video_qa", "question": "核心观点？", "context": "字幕正文",
+            }))
+            self.assertTrue(qa["ok"])
+            self.assertEqual(qa["action"], "qa")
+            self.assertEqual(qa["answer"], "AI回答")
+            translated = json.loads(vsp.ai_operation({
+                "action": "translate_page", "text": "Hello world",
+            }))
+            self.assertTrue(translated["ok"])
+            self.assertEqual(translated["action"], "web_translate")
+            self.assertEqual(translated["translation"], "AI回答")
+        self.assertEqual(len(seen), 3)
+        bad = json.loads(vsp.ai_ask({"question": "  "}))
+        self.assertFalse(bad["ok"])
+
+    def test_ai_chapters_action_parses_caches_and_sorts(self):
+        cfg = self.cfg
+        calls = []
+
+        def fake_chat(c, messages, temperature=0.2, timeout=180):
+            calls.append(messages)
+            return json.dumps({"chapters": [
+                {"start": "00:30", "title": "重点"},
+                {"start": 0, "title": "开场"},
+                {"start": 10, "title": ""},
+            ]}, ensure_ascii=False)
+
+        srt = ("1\n00:00:00,000 --> 00:00:20,000\n开场字幕\n\n"
+               "2\n00:00:30,000 --> 00:00:50,000\n重点字幕\n")
+        with patched(vsp, _ai_read_config_raw=lambda: dict(cfg), _ai_chat=fake_chat):
+            first = json.loads(vsp.ai_operation({
+                "action": "smart_chapters", "srt": srt, "language": "zh-CN",
+            }))
+            self.assertTrue(first["ok"])
+            self.assertEqual(first["action"], "chapters")
+            self.assertEqual([c["title"] for c in first["chapters"]], ["开场", "重点"])
+            self.assertEqual(first["chapters"][0]["start"], 0.0)
+            self.assertEqual(first["chapters"][1]["start"], 30.0)
+            self.assertAlmostEqual(first["chapters"][0]["end"], 30.0)
+            self.assertFalse(first["cached"])
+            second = json.loads(vsp.ai_operation({
+                "action": "generate_chapters", "srt": srt, "language": "zh-CN",
+            }))
+            self.assertTrue(second["ok"])
+            self.assertTrue(second["cached"])
+            self.assertEqual(len(second["chapters"]), 2)
+        self.assertEqual(len(calls), 1)
+        empty = json.loads(vsp.ai_operation({"action": "chapters", "srt": ""}))
+        self.assertFalse(empty["ok"])
+
 
 class GenericParseTests(unittest.TestCase):
     HTML = ('<meta property="og:title" content="标题">'

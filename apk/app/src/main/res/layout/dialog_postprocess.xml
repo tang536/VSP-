@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="下载完成后自动执行的整理动作，对所有新完成的下载任务生效。"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="归档目录（留空不归档）"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/pp_archive_dir_input"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="6dp"
+            android:background="#f1f1ee"
+            android:hint="例如 /storage/emulated/0/Movies/VSP"
+            android:imeOptions="actionNext"
+            android:inputType="textUri"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:tag="input"
+            android:textColor="#1c1c1a"
+            android:textColorHint="#8b8b85"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="清理临时文件保留时长（小时）"
+            android:textColor="#1c1c1a"
+            android:tag="text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/pp_cleanup_age_input"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="6dp"
+            android:background="#f1f1ee"
+            android:hint="24"
+            android:imeOptions="actionDone"
+            android:inputType="number"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:tag="input"
+            android:textColor="#1c1c1a"
+            android:textColorHint="#8b8b85"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#ffffff"
+            android:orientation="vertical"
+            android:tag="panel">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="提取音频"
+                    android:textColor="#1c1c1a"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <Switch
+                    android:id="@+id/pp_convert_audio_sw"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#e6e5e0"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="提取封面"
+                    android:textColor="#1c1c1a"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <Switch
+                    android:id="@+id/pp_extract_cover_sw"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#e6e5e0"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="生成 NFO 媒体信息"
+                    android:textColor="#1c1c1a"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <Switch
+                    android:id="@+id/pp_write_nfo_sw"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#e6e5e0"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="追加到 M3U 播放列表"
+                    android:textColor="#1c1c1a"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <Switch
+                    android:id="@+id/pp_write_m3u_sw"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1px"
+                android:layout_marginStart="14dp"
+                android:background="#e6e5e0"
+                android:tag="divider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="清理临时文件"
+                    android:textColor="#1c1c1a"
+                    android:tag="text"
+                    android:textSize="13sp" />
+
+                <Switch
+                    android:id="@+id/pp_cleanup_temp_sw"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="归档目录必须是可写的本地路径；不存在的目录会自动创建。"
+            android:textColor="#8b8b85"
+            android:tag="dim"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VSP Toolbox</string>
+    <string name="widget_desc">Home widget: paste a shared link to parse and download</string>
+    <string name="lan_accessibility_desc">Allow VSP Toolbox to simulate taps and swipes during LAN remote control; only used while you actively enable remote control.</string>
+    <string name="tile_parse_clipboard">Parse clipboard</string>
+    <string name="tile_queue">Download queue</string>
+</resources>

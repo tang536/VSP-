@@ -634,7 +634,7 @@ final class Automation {
                 String title = job.optString("title", "").trim();
                 if (title.isEmpty()) title = "自动化下载";
                 if (job.optBoolean("notifyOnly", false)) {
-                    
+                    addInboxItem(app, job, "unread");
                     ackJob(vsp, jobId, "", "done", "");
                     summary.notified++;
                     if (summary.previewTitles.size() < 5) summary.previewTitles.add(title);
@@ -659,10 +659,12 @@ final class Automation {
                         throw new Exception("下载引擎没有返回任务编号");
                     }
                     activeMap.put(key, taskId);
+                    addInboxItem(app, job, "downloaded");
                     ackJob(vsp, jobId, taskId, "done", "");
                     summary.started++;
                 } catch (Throwable t) {
                     String msg = friendlyError(t);
+                    addInboxItem(app, job, "unread");
                     summary.failed++;
                     ackJob(vsp, jobId, "", "error", msg);
                 }
@@ -857,6 +859,223 @@ final class Automation {
     }
 
     
+
+    private static final String INBOX_PREFS = "vsp_automation_inbox";
+    private static final String INBOX_KEY = "items";
+    private static final int INBOX_LIMIT = 200;
+    private static final Object INBOX_LOCK = new Object();
+
+    private static JSONArray readInboxLocked(Context app) {
+        if (app == null) return new JSONArray();
+        try {
+            SharedPreferences sp = app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE);
+            String raw = sp.getString(INBOX_KEY, "");
+            if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+            JSONArray arr = new JSONArray(raw);
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) out.put(o);
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static void writeInboxLocked(Context app, JSONArray arr) {
+        if (app == null) return;
+        try {
+            SharedPreferences sp = app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE);
+            sp.edit().putString(INBOX_KEY, arr == null ? "[]" : arr.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String inboxItemId(String jobId, String subId, String url, String fmt) {
+        String jid = jobId == null ? "" : jobId.trim();
+        if (!jid.isEmpty()) return jid;
+        String key = (subId == null ? "" : subId.trim()) + "|"
+                + (url == null ? "" : url.trim()) + "|" + (fmt == null ? "" : fmt.trim());
+        return "inbox-" + Integer.toHexString(key.hashCode());
+    }
+
+    private static void addInboxItem(Context context, JSONObject job, String status) {
+        Context app = appContext(context);
+        if (app == null || job == null) return;
+        String url = job.optString("url", "").trim();
+        if (url.isEmpty()) return;
+        String fmt = job.optString("formatId", "best").trim();
+        if (fmt.isEmpty()) fmt = "best";
+        String subId = job.optString("subscriptionId", "").trim();
+        String jobId = job.optString("jobId", "").trim();
+        String title = job.optString("title", "").trim();
+        if (title.isEmpty()) title = "订阅更新";
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            String id = inboxItemId(jobId, subId, url, fmt);
+            String dedupeKey = url + "\n" + fmt + "\n" + subId;
+            JSONArray next = new JSONArray();
+            boolean updated = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String key = o.optString("url", "") + "\n"
+                        + o.optString("formatId", "") + "\n"
+                        + o.optString("subscriptionId", "");
+                if (key.equals(dedupeKey)) {
+                    if (!updated) {
+                        try {
+                            o.put("title", title);
+                            o.put("uploader", job.optString("uploader", o.optString("uploader", "")));
+                            o.put("source", job.optString("source", o.optString("source", "")));
+                            o.put("kind", job.optString("kind", o.optString("kind", "video")));
+                            o.put("notifyOnly", job.optBoolean("notifyOnly", o.optBoolean("notifyOnly", false)));
+                            String oldStatus = o.optString("status", "");
+                            if ("downloaded".equals(status)) o.put("status", "downloaded");
+                            else if ("unread".equals(status) && !"downloaded".equals(oldStatus)
+                                    && !"ignored".equals(oldStatus)) o.put("status", "unread");
+                            if (o.optLong("time", 0L) <= 0L) o.put("time", System.currentTimeMillis());
+                        } catch (Throwable ignored) {
+                        }
+                        next.put(o);
+                        updated = true;
+                    }
+                    continue;
+                }
+                next.put(o);
+            }
+            if (!updated) {
+                try {
+                    JSONObject item = new JSONObject();
+                    item.put("id", id);
+                    item.put("jobId", jobId);
+                    item.put("title", title);
+                    item.put("url", url);
+                    item.put("formatId", fmt);
+                    item.put("source", job.optString("source", ""));
+                    item.put("subscriptionId", subId);
+                    item.put("uploader", job.optString("uploader", ""));
+                    item.put("kind", job.optString("kind", "video"));
+                    item.put("notifyOnly", job.optBoolean("notifyOnly", false));
+                    item.put("time", System.currentTimeMillis());
+                    item.put("status", "downloaded".equals(status) ? "downloaded" : "unread");
+                    JSONArray inserted = new JSONArray();
+                    inserted.put(item);
+                    for (int i = 0; i < next.length(); i++) inserted.put(next.get(i));
+                    next = inserted;
+                } catch (Throwable ignored) {
+                }
+            }
+            while (next.length() > INBOX_LIMIT) next.remove(next.length() - 1);
+            writeInboxLocked(app, next);
+        }
+    }
+
+    static JSONArray listInbox(Context context) {
+        Context app = appContext(context);
+        synchronized (INBOX_LOCK) {
+            return readInboxLocked(app);
+        }
+    }
+
+    static int inboxUnreadCount(Context context) {
+        JSONArray arr = listInbox(context);
+        int n = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && "unread".equals(o.optString("status", ""))) n++;
+        }
+        return n;
+    }
+
+    private static boolean updateInboxStatus(Context context, String id, String status, boolean remove) {
+        Context app = appContext(context);
+        if (app == null || id == null || id.trim().isEmpty()) return false;
+        String target = id.trim();
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            JSONArray next = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (target.equals(o.optString("id", ""))) {
+                    changed = true;
+                    if (remove) continue;
+                    try {
+                        o.put("status", status);
+                    } catch (Throwable ignored) {
+                    }
+                    next.put(o);
+                    continue;
+                }
+                next.put(o);
+            }
+            if (changed) writeInboxLocked(app, next);
+            return changed;
+        }
+    }
+
+    static boolean markInboxRead(Context context, String id) {
+        return updateInboxStatus(context, id, "read", false);
+    }
+
+    static boolean markInboxIgnored(Context context, String id) {
+        return updateInboxStatus(context, id, "ignored", false);
+    }
+
+    static boolean removeInboxItem(Context context, String id) {
+        return updateInboxStatus(context, id, "", true);
+    }
+
+    static void clearInbox(Context context) {
+        Context app = appContext(context);
+        synchronized (INBOX_LOCK) {
+            writeInboxLocked(app, new JSONArray());
+        }
+    }
+
+    static String startInboxDownload(Context context, String id, String nameTemplate) throws Exception {
+        Context app = appContext(context);
+        if (app == null) throw new Exception("应用上下文不可用");
+        String target = id == null ? "" : id.trim();
+        JSONObject item = null;
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && target.equals(o.optString("id", ""))) {
+                    item = o;
+                    break;
+                }
+            }
+        }
+        if (item == null) throw new Exception("收件箱条目不存在");
+        String url = item.optString("url", "").trim();
+        if (url.isEmpty()) throw new Exception("链接为空");
+        String fmt = item.optString("formatId", "best").trim();
+        if (fmt.isEmpty()) fmt = "best";
+        String title = item.optString("title", "").trim();
+        if (title.isEmpty()) title = "自动化下载";
+        String source = item.optString("source", "").trim();
+        if (source.isEmpty()) source = "automation";
+        String uploader = item.optString("uploader", "");
+        String tpl = nameTemplate == null ? "" : nameTemplate.trim();
+        PyObject vsp = ensureEngine(app);
+        String taskId = String.valueOf(vsp.callAttr("start_download",
+                url, fmt, title, "", false, "", uploader, source, tpl));
+        if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
+            throw new Exception("下载引擎没有返回任务编号");
+        }
+        updateInboxStatus(app, target, "downloaded", false);
+        try {
+            DownloadService.ensureStarted(app);
+        } catch (Throwable ignored) {
+        }
+        return taskId;
+    }
+
 
     private static PendingIntent alarmPendingIntent(Context app) {
         Intent intent = new Intent(app, AutomationReceiver.class);

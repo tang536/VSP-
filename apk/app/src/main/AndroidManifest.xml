@@ -211,6 +211,28 @@
         </receiver>
 
         <service
+            android:name=".VspQuickTileService"
+            android:exported="true"
+            android:label="@string/tile_parse_clipboard"
+            android:icon="@drawable/ic_scan"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".VspQueueTileService"
+            android:exported="true"
+            android:label="@string/tile_queue"
+            android:icon="@drawable/ic_queue"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".LanAccessibilityService"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
