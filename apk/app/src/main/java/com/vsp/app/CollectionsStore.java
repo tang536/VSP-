@@ -28,10 +28,24 @@ final class CollectionsStore {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    private static SharedPreferences cacheSp;
+    private static String cacheRaw;
+    private static JSONArray cacheArr;
+
     private static JSONArray readLocked(Context ctx) {
         try {
-            String raw = sp(ctx).getString(KEY, "");
-            if (raw != null && raw.trim().startsWith("[")) return new JSONArray(raw);
+            SharedPreferences p = sp(ctx);
+            String raw = p.getString(KEY, "");
+            if (raw != null && cacheArr != null && cacheSp == p && raw.equals(cacheRaw)) {
+                return cacheArr;
+            }
+            if (raw != null && raw.trim().startsWith("[")) {
+                JSONArray arr = new JSONArray(raw);
+                cacheSp = p;
+                cacheRaw = raw;
+                cacheArr = arr;
+                return arr;
+            }
         } catch (Throwable ignored) {
         }
         return new JSONArray();
@@ -39,7 +53,12 @@ final class CollectionsStore {
 
     private static void writeLocked(Context ctx, JSONArray arr) {
         try {
-            sp(ctx).edit().putString(KEY, arr == null ? "[]" : arr.toString()).apply();
+            String raw = arr == null ? "[]" : arr.toString();
+            SharedPreferences p = sp(ctx);
+            p.edit().putString(KEY, raw).apply();
+            cacheSp = p;
+            cacheRaw = raw;
+            cacheArr = arr == null ? new JSONArray() : arr;
         } catch (Throwable ignored) {
         }
     }
@@ -373,7 +392,15 @@ final class CollectionsStore {
                     int index = snap.optInt("index", -1);
                     if (index < 0 || index > items.length()) index = items.length();
                     try {
-                        items.put(index, item);
+                        // org.json.JSONArray.put(index, value) 会覆盖该位置已有元素，
+                        // 撤销恢复必须插入并保留后续条目。
+                        JSONArray rebuilt = new JSONArray();
+                        for (int j = 0; j < items.length(); j++) {
+                            if (j == index) rebuilt.put(item);
+                            rebuilt.put(items.opt(j));
+                        }
+                        if (index >= items.length()) rebuilt.put(item);
+                        items = rebuilt;
                         restored++;
                     } catch (Throwable ignored) {
                     }
@@ -432,7 +459,11 @@ final class CollectionsStore {
     static JSONArray exportArray(Context ctx) {
         if (ctx == null) return new JSONArray();
         synchronized (LOCK) {
-            return readLocked(ctx);
+            try {
+                return new JSONArray(readLocked(ctx).toString());
+            } catch (Throwable ignored) {
+                return new JSONArray();
+            }
         }
     }
 

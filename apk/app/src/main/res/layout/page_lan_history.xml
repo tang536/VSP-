@@ -48,22 +48,6 @@
                 android:tag="accent_bg" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/lan_hist_clear"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="14dp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="清空"
-            android:textColor="#d14b45"
-            android:tag="dim"
-            android:textSize="13sp"
-            android:background="@android:color/transparent"
-            android:clickable="true"
-            android:focusable="true" />
     </FrameLayout>
 
     <LinearLayout
@@ -144,86 +128,85 @@
     <LinearLayout
         android:id="@+id/lan_hist_filter_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginTop="3dp"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="6dp">
 
         <TextView
             android:id="@+id/lan_hist_filter_all"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="30dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="全部"
-            android:textColor="#8b8b85"
-            android:tag="dim"
             android:textSize="12sp"
+            android:tag="dim"
             android:clickable="true"
             android:focusable="true" />
 
         <TextView
             android:id="@+id/lan_hist_filter_send"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="2dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="发送"
-            android:textColor="#8b8b85"
-            android:tag="dim"
             android:textSize="12sp"
+            android:tag="dim"
             android:clickable="true"
             android:focusable="true" />
 
         <TextView
             android:id="@+id/lan_hist_filter_receive"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="2dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="接收"
-            android:textColor="#8b8b85"
-            android:tag="dim"
             android:textSize="12sp"
+            android:tag="dim"
             android:clickable="true"
             android:focusable="true" />
 
         <TextView
             android:id="@+id/lan_hist_filter_fail"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="2dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
             android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="失败"
-            android:textColor="#8b8b85"
-            android:tag="dim"
             android:textSize="12sp"
+            android:tag="dim"
             android:clickable="true"
             android:focusable="true" />
 
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
         <TextView
             android:id="@+id/lan_hist_sort"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="end|center_vertical"
-            android:paddingEnd="4dp"
-            android:text="按时间"
-            android:textColor="#8b8b85"
-            android:tag="dim"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="8dp"
+            android:gravity="center"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            android:text="筛选排序"
             android:textSize="12sp"
-            android:drawableEnd="@drawable/ic_chevron_down"
-            android:drawableTint="#8b8b85"
-            android:drawablePadding="2dp"
+            android:tag="dim"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
@@ -237,9 +220,9 @@
             android:id="@+id/lan_hist_list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="6dp"
             android:paddingBottom="12dp"
             android:clipToPadding="false"
             android:scrollbars="none" />
@@ -283,7 +266,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="局域网互传发送或接收文件后，记录会显示在这里"
+                android:text=""
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp" />

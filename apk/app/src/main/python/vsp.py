@@ -5111,6 +5111,9 @@ _PERSIST_KEYS = ("taskId", "title", "status", "progress", "speed", "filename",
                  "retryCount", "retryMax", "retryWaiting", "validationStatus",
                  "validationNote", "expectedDuration", "mergeOccurred")
 _last_save = [0.0]
+_TASKS_SAVE_INTERVAL = 2.0
+# get_tasks 序列化缓存：按任务字段签名校验，任何路径改动字段都会使缓存失效
+_task_frag_cache = {}  # tid -> (字段签名元组, json 片段)
 
 tasks = {}
 task_lock = threading.Lock()
@@ -5411,7 +5414,11 @@ def _set_task(tid, **fields):
         if t is None:
             return False
         t.update(fields)
-        _write_tasks(_task_snapshot_locked())
+        # 进度回调非常密，节流窗口内不重建快照；完成/失败/暂停等关键状态立即落盘
+        status = fields.get("status")
+        force = status in ("done", "error", "paused")
+        if force or time.time() - _last_save[0] >= _TASKS_SAVE_INTERVAL:
+            _write_tasks(_task_snapshot_locked(), force)
         return True
 
 
@@ -5455,7 +5462,7 @@ def _task_snapshot_locked():
 
 def _write_tasks(snapshot, force=False):
     now = time.time()
-    if not force and now - _last_save[0] < 2.0:
+    if not force and now - _last_save[0] < _TASKS_SAVE_INTERVAL:
         return
     _last_save[0] = now
     path = _tasks_file()
@@ -5860,6 +5867,7 @@ def start_download(url, format_id, title, thumb="", needs_merge=False,
         cancel_flags[tid] = False
         pause_flags[tid] = False
         pause_conds[tid] = threading.Condition()
+        _task_frag_cache.pop(tid, None)
         _write_tasks(_task_snapshot_locked(), True)
     _start_worker(tid, url, format_id, title, needs_merge, worker_token)
     return str(tid)
@@ -6817,6 +6825,7 @@ def start_record(url, title="直播录制", format_id="", seconds=0):
         cancel_flags[tid] = False
         pause_flags[tid] = False
         pause_conds[tid] = threading.Condition()
+        _task_frag_cache.pop(tid, None)
         _write_tasks(_task_snapshot_locked(), True)
     threading.Thread(target=_record_worker,
                      args=(tid, url, format_id or "", title, max(0, int(seconds or 0)), token),
@@ -8064,6 +8073,7 @@ def delete_task(task_id):
         _notify_queue()
         with task_lock:
             t = tasks.pop(tid, None)
+            _task_frag_cache.pop(tid, None)
             fn = (t or {}).get("filename", "")
             task_copy = dict(t or {})
             status = (t or {}).get("status", "")
@@ -8108,18 +8118,14 @@ def clear_finished():
             for tid, t in tasks.items():
                 status = t.get("status", "")
                 canceled = status == "error" and t.get("error") == "已取消"
-                if status == "done":
-
+                if status == "done" or canceled:
                     cancel_flags.pop(tid, None)
                     pause_flags.pop(tid, None)
                     pause_conds.pop(tid, None)
                     abort_flags.pop(tid, None)
                     last_activity.pop(tid, None)
                     ydl_instances.pop(tid, None)
-                    continue
-                if canceled:
-
-
+                    _task_frag_cache.pop(tid, None)
                     continue
                 keep[tid] = t
             tasks.clear()
@@ -8143,6 +8149,7 @@ def clear_failed():
                     abort_flags.pop(tid, None)
                     last_activity.pop(tid, None)
                     ydl_instances.pop(tid, None)
+                    _task_frag_cache.pop(tid, None)
                     continue
                 keep[tid] = t
             tasks.clear()
@@ -8155,9 +8162,32 @@ def clear_failed():
 
 def get_tasks():
     with task_lock:
-        result = []
+        frags = []
         for tid, t in tasks.items():
-            result.append({
+            # 签名覆盖 get_tasks 输出中所有会变化的字段；任何代码路径直接改字段都能被捕获
+            sig = (
+                t.get("title", ""), t.get("status", "running"),
+                t.get("progress", 0), t.get("speed", ""),
+                t.get("error", ""), t.get("filename", ""), t.get("thumb", ""),
+                t.get("url", ""), t.get("formatId", ""),
+                t.get("total") or 0, t.get("downloaded") or 0,
+                t.get("postNotes", ""), t.get("postError", ""),
+                t.get("startSec"), t.get("endSec"),
+                bool(t.get("splitChapters")), repr(t.get("chapters")),
+                _normalize_priority(t.get("priority", 0)),
+                t.get("outputKind", "file"), repr(t.get("outputFiles")),
+                t.get("failureKind", ""), t.get("failureTitle", ""),
+                t.get("failureAction", ""), bool(t.get("retryWaiting")),
+                t.get("retryCount") or 0, t.get("retryMax") or 0,
+                t.get("nextRetryAt") or 0,
+                t.get("validationStatus", ""), t.get("validationNote", ""),
+                bool(t.get("mergeOccurred")),
+            )
+            cached = _task_frag_cache.get(tid)
+            if cached is not None and cached[0] == sig:
+                frags.append(cached[1])
+                continue
+            item = {
                 "taskId": str(tid), "title": t.get("title", ""),
                 "status": t.get("status", "running"), "progress": t.get("progress", 0),
                 "speed": t.get("speed", ""), "filename": t.get("filename", ""),
@@ -8189,8 +8219,13 @@ def get_tasks():
                 "validationStatus": t.get("validationStatus", ""),
                 "validationNote": t.get("validationNote", ""),
                 "mergeOccurred": bool(t.get("mergeOccurred")),
-            })
-    return json.dumps(result, ensure_ascii=False)
+            }
+            frag = json.dumps(item, ensure_ascii=False)
+            if len(_task_frag_cache) > 256:
+                _task_frag_cache.clear()
+            _task_frag_cache[tid] = (sig, frag)
+            frags.append(frag)
+    return "[" + ",".join(frags) + "]"
 
 
 def get_save_dir():
@@ -9071,17 +9106,36 @@ def _history_entry_from_result(result, now, manual=False):
     })
 
 
+# 自动化状态文件原始 JSON 缓存：按 (路径, mtime_ns, size) 校验，读写都在 _AutomationFileLock 内
+_automation_raw_cache = None
+
+
 def _load_automation_state():
+    global _automation_raw_cache
     path = _automation_state_file()
-    raw = {}
+    raw = None
+    cache_key = None
     try:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                raw = data
-    except Exception:
+        st = os.stat(path)
+        cache_key = (str(path), st.st_mtime_ns, st.st_size)
+        c = _automation_raw_cache
+        if c is not None and c[0] == cache_key:
+            raw = c[1]
+    except OSError:
+        cache_key = None
+        _automation_raw_cache = None
+    if raw is None:
         raw = {}
+        try:
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    raw = data
+        except Exception:
+            raw = {}
+        if cache_key is not None:
+            _automation_raw_cache = (cache_key, raw)
     state = {"version": 1, "subscriptions": [], "schedules": [], "jobs": [],
              "history": []}
     for key, normalizer in (("subscriptions", _normalize_subscription),
@@ -9101,6 +9155,7 @@ def _load_automation_state():
 
 
 def _save_automation_state(state):
+    global _automation_raw_cache
     if isinstance(state, dict) and isinstance(state.get("history"), list):
         state["history"] = state["history"][-_AUTOMATION_HISTORY_MAX:]
     path = _automation_state_file()
@@ -9113,12 +9168,8 @@ def _save_automation_state(state):
             json.dump(state, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
-            f.flush()
-            try:
-                os.fsync(f.fileno())
-            except Exception:
-                pass
         os.replace(tmp, path)
+        _automation_raw_cache = None
     finally:
         try:
             if os.path.exists(tmp):

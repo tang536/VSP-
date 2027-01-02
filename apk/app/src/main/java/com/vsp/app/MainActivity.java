@@ -190,7 +190,8 @@ public class MainActivity extends Activity {
     private static final int PAGE_BROWSER_RECORDS = 26;
     private static final int PAGE_COLLECTIONS = 27;
     private static final int PAGE_INBOX = 28;
-    private static final int PAGE_COUNT = 29;
+    private static final int PAGE_GLOBAL_SEARCH = 29;
+    private static final int PAGE_COUNT = 30;
 
     
     private static final int SEL_ACTIVE = 10;
@@ -202,6 +203,8 @@ public class MainActivity extends Activity {
     private static final int SEL_PLAYLIST = 31;
     private static final int SEL_RECENT = 32;
     private static final int SEL_LAN_HISTORY = 33;
+    private static final int SEL_INBOX = 34;
+private static final int SEL_COLLECTION = 35;
 
     private static final int TYPE_VIDEO = 0;
     private static final int TYPE_AUDIO = 1;
@@ -286,6 +289,42 @@ public class MainActivity extends Activity {
 
     private Python py;
     private volatile boolean pyReady = false;
+    /** 缓存的 vsp 模块引用：getModule 每次都要走一遍 Python 导入，轮询与绑定路径上很浪费。 */
+    private volatile com.chaquo.python.PyObject vspModule;
+
+    private com.chaquo.python.PyObject vsp() {
+        com.chaquo.python.PyObject m = vspModule;
+        if (m != null) return m;
+        Python p = py;
+        if (p == null) throw new IllegalStateException("Python 引擎尚未就绪");
+        m = p.getModule("vsp");
+        vspModule = m;
+        return m;
+    }
+
+    /** 单线程执行器：历史记录加载串行化，避免每次搜索都新起线程造成堆积。 */
+    private final java.util.concurrent.ExecutorService historyLoader =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "vsp-history-load");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** 文件列表加载同样串行化，重复刷新时跳过过期请求。 */
+    private final java.util.concurrent.ExecutorService filesLoader =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "vsp-files-load");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** 全局搜索索引构建：后台一次性收集数据并预生成检索串，输入时只做内存过滤。 */
+    private final java.util.concurrent.ExecutorService searchIndexLoader =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "vsp-search-index");
+                t.setDaemon(true);
+                return t;
+            });
     private volatile String lastTasksJson = "";
     private volatile int lastRunningCount;
     private boolean notifPermissionPrompted;
@@ -320,6 +359,8 @@ public class MainActivity extends Activity {
     private boolean pageStackReady = false;
     private Palette P;
     private int themeGeneration = 0;
+    /** 缓存屏幕密度，避免每次 dp() 都走一遍 Resources 查询。 */
+    private float density = 0f;
                                   
     private boolean keyboardVisible;
 
@@ -364,6 +405,10 @@ public class MainActivity extends Activity {
     private boolean historyLastFavOnly;
     private int historySortMode = 0;
     private int historyLastSortMode = -1;
+    private int historyTimeFilter = 0;          // 0 全部 1 今天 2 近7天 3 近30天
+    private String historySourceFilter = "";    // 空 = 全部来源
+    private int historyLastTimeFilter = -1;
+    private String historyLastSourceFilter = "";
     private Runnable historySearchRunnable;
     private Runnable autoHistorySearchRunnable;
     private Runnable queueSearchRunnable;
@@ -559,8 +604,7 @@ public class MainActivity extends Activity {
     private View homeEmptyBox, homeRecentWrap;
     private LinearLayout homeRecentItems;
     private View actionRow;
-    private TextView actionAudio;
-    private boolean parseHasPlaylist, parseHasRecord, parseHasDanmaku, parseHasSubtitles;
+        private boolean parseHasPlaylist, parseHasRecord, parseHasDanmaku, parseHasSubtitles;
     private TextView formatHint, formatMore, saveAllImages;
     private View clipPanel;
     private CheckBox clipSplitChapters;
@@ -594,30 +638,34 @@ public class MainActivity extends Activity {
     private JSONArray collectionViewItems = new JSONArray();
     private CollectionEntryAdapter collectionAdapter;
     private String currentCollectionId = "";
-    private TextView collectionsManage, collectionsSort, collectionsSelSummary;
+    private View collectionsSort;
     private EditText collectionsSearch;
-    private View collectionsSelBar;
-    private TextView collectionsSelAll, collectionsSelDownload, collectionsSelRemove;
-    private boolean collectionSelectionMode = false;
-    private final java.util.LinkedHashSet<String> collectionSelectedUrls =
-            new java.util.LinkedHashSet<>();
+
+    private View pageGlobalSearch;
+private EditText globalSearchInput;
+private TextView globalSearchClear;
+private LinearLayout globalSearchResults;
+private int globalSearchReturnPage = PAGE_HOME;
+private List<GlobalSearchEntry> globalSearchIndex;
+private String globalSearchQuery = "";
+private final Handler globalSearchHandler = new Handler(Looper.getMainLooper());
+private Runnable globalSearchPending;
+private Runnable globalSearchToggleClear;
     private String collectionQuery = "";
     private String collectionSortMode = "time_desc";
     private View pageInbox;
     private RecyclerView inboxList;
     private View inboxEmptyBox;
     private TextView inboxEmpty, inboxEmptyDesc, inboxSummary;
-    private TextView inboxFilterBtn, inboxDownloadAll;
-    private LinearLayout inboxSelBar;
-    private TextView inboxSelSummary, inboxSelAll, inboxSelRead, inboxSelIgnore, inboxSelDelete;
-    private boolean inboxSelectionMode = false;
-    private final java.util.LinkedHashSet<String> inboxSelectedIds =
-            new java.util.LinkedHashSet<>();
+    private TextView inboxDownloadAll;
+    private LinearLayout inboxToolsRow;
+    private View inboxMore;
     private View inboxEmptyAction;
     private final List<JSONObject> inboxItems = new ArrayList<>();
     private final List<JSONObject> inboxViewItems = new ArrayList<>();
     private InboxAdapter inboxAdapter;
     private String inboxFilter = "";
+    private int inboxSort = -1;
     private TextView meCollectionsMeta;
     private String localFolderFilter = "";
     private RecyclerView browserRecordsList;
@@ -691,8 +739,8 @@ public class MainActivity extends Activity {
     private static final int BROWSER_BOOKMARK_MAX = 100;
                                        
     private android.widget.FrameLayout browserViewHost;
-    private android.widget.ImageButton browserNavBack, browserNavForward;
-    private android.widget.ImageButton browserSettingsBtn;
+    private View browserNavBack, browserNavForward;
+    private View browserSettingsBtn;
     private TextView browserTabBadge;
     private final java.util.List<BrowserWindow> browserWindows = new java.util.ArrayList<>();
     private int browserWindowIndex = 0;
@@ -764,6 +812,8 @@ public class MainActivity extends Activity {
     private View autoHistoryHeader, autoHistoryEmptyBox;
     private TextView autoHistoryEmpty, autoHistoryClear;
     private boolean autoLoading, autoRefreshPending;
+    private int autoReadyRetryCount;
+    private View queueRenderedForPage;
     private int autoPendingJobs = 0;
 
     
@@ -859,7 +909,7 @@ public class MainActivity extends Activity {
     private boolean recentLoaded = false;
     private RecyclerView recentPlayedList;
     private View recentPlayedHeader, recentPlayedEmptyBox;
-    private TextView recentPlayedEmpty, recentPlayedEmptyDesc, recentPlayedClear;
+    private TextView recentPlayedEmpty, recentPlayedEmptyDesc;
     private EditText recentPlayedSearch;
     private TextView recentPlayedSearchClear, recentFilterAll, recentFilterLocal, recentFilterOnline, recentCount;
     private String recentQuery = "";
@@ -876,12 +926,13 @@ public class MainActivity extends Activity {
     private boolean lanHistoryLoaded = false;
     private RecyclerView lanHistoryList;
     private View lanHistoryHeader, lanHistoryEmptyBox;
-    private TextView lanHistoryEmpty, lanHistoryEmptyDesc, lanHistoryClear;
+    private TextView lanHistoryEmpty, lanHistoryEmptyDesc;
     private EditText lanHistorySearch;
     private TextView lanHistorySearchClear, lanFilterAll, lanFilterSend, lanFilterReceive, lanFilterFail, lanHistorySort;
     private String lanHistoryQuery = "";
     private int lanHistoryFilter = 0;
     private int lanHistorySortMode = 0;
+    private int lanHistoryTimeFilter = 0;
     private boolean lanHistoryHasAny = false;
     private LanHistoryAdapter lanHistoryAdapter;
     private TextView scanStatus, scanCount, scanScope, btnScanStart;
@@ -1202,6 +1253,57 @@ public class MainActivity extends Activity {
                                                   
     private volatile boolean thumbLoadingPaused;
     private int thumbPausedSkips;
+    // 缩略图负缓存（加载失败的 key）与在途去重：避免滚动反复 bind 同一项时重复解码/网络请求
+    private static final int THUMB_FAIL_MAX = 512;
+    private static final long THUMB_FAIL_RETRY_MS = 30_000L;
+    private final Map<String, Long> thumbFailedAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> thumbInFlight =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final Object thumbWaitLock = new Object();
+    private final Map<String, java.util.List<ImageView>> thumbWaiters = new HashMap<>();
+
+    private boolean isThumbFailed(String key) {
+        Long at = thumbFailedAt.get(key);
+        if (at == null) return false;
+        if (System.currentTimeMillis() - at < THUMB_FAIL_RETRY_MS) return true;
+        thumbFailedAt.remove(key, at);
+        return false;
+    }
+
+    private void markThumbFailed(String key) {
+        if (key == null || key.isEmpty()) return;
+        if (thumbFailedAt.size() >= THUMB_FAIL_MAX) thumbFailedAt.clear();
+        thumbFailedAt.put(key, System.currentTimeMillis());
+    }
+
+    private boolean joinOrStartThumb(String key, ImageView iv) {
+        synchronized (thumbWaitLock) {
+            if (thumbInFlight.contains(key)) {
+                java.util.List<ImageView> list = thumbWaiters.get(key);
+                if (list == null) {
+                    list = new java.util.ArrayList<>();
+                    thumbWaiters.put(key, list);
+                }
+                list.add(iv);
+                return false;
+            }
+            thumbInFlight.add(key);
+            return true;
+        }
+    }
+
+    private java.util.List<ImageView> collectThumbTargets(String key, ImageView first) {
+        java.util.List<ImageView> out = new java.util.ArrayList<>();
+        synchronized (thumbWaitLock) {
+            thumbInFlight.remove(key);
+            java.util.List<ImageView> list = thumbWaiters.remove(key);
+            if (list != null) out.addAll(list);
+        }
+        if (first != null && !out.contains(first)) out.add(first);
+        return out;
+    }
+
     private volatile Map<String, Integer> folderCountCache = new HashMap<>();
     private boolean scanCacheLoadStarted;
     private int scanCacheSeq;
@@ -1745,21 +1847,7 @@ public class MainActivity extends Activity {
             FrameLayout content = findViewById(R.id.content);
             pageContent = content;
             pageHome = getLayoutInflater().inflate(R.layout.page_home, content, false);
-            pageMe = getLayoutInflater().inflate(R.layout.page_me, content, false);
-            pageQueue = getLayoutInflater().inflate(R.layout.page_queue, content, false);
-            pageLocal = getLayoutInflater().inflate(R.layout.page_local, content, false);
-            pageBrowser = getLayoutInflater().inflate(R.layout.page_browser, content, false);
-            pageLan = getLayoutInflater().inflate(R.layout.page_lan, content, false);
-            pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, content, false);
-            pageSettings = getLayoutInflater().inflate(R.layout.page_settings, content, false);
             content.addView(pageHome);
-            content.addView(pageMe);
-            content.addView(pageQueue);
-            content.addView(pageLocal);
-            content.addView(pageBrowser);
-            content.addView(pageLan);
-            content.addView(pageLanDevice);
-            content.addView(pageSettings);
             ensureScrollTopButton();
             topBar = findViewById(R.id.top_bar);
             btnHistory = findViewById(R.id.btn_history);
@@ -1774,10 +1862,6 @@ public class MainActivity extends Activity {
             playerPanel = getLayoutInflater().inflate(R.layout.player_panel, content, false);
 
             bindHome();
-            bindMe();
-            bindQueue();
-            bindLocal();
-            bindLan();
             bindPlayer();
             bindGlobal();
             PlaybackService.bindController(playbackController);
@@ -1800,6 +1884,7 @@ public class MainActivity extends Activity {
                         throw new RuntimeException(err.isEmpty() ? "Python 引擎初始化失败" : err);
                     }
                     py = Python.getInstance();
+                    vspModule = null;
                     
                     
                     cleanupLegacyEngineFiles();
@@ -1807,7 +1892,7 @@ public class MainActivity extends Activity {
                     engineInitDone = true;
                     
                     try {
-                        py.getModule("vsp").callAttr("warm_proxy");
+                        vsp().callAttr("warm_proxy");
                     } catch (Throwable ignored) {
                     }
                     pyReady = true;
@@ -2711,15 +2796,46 @@ public class MainActivity extends Activity {
             String meta = source;
             if (!uploader.isEmpty()) meta = meta.isEmpty() ? uploader : meta + " · " + uploader;
             if (meta.isEmpty()) meta = "解析历史";
-            TextView row = new TextView(this);
-            row.setText(title + "\n" + meta);
-            row.setTextSize(12.5f);
-            row.setTextColor(P == null ? 0xff1c1c1a : P.text);
-            row.setBackground(softPill());
-            row.setPadding(dp(12), dp(8), dp(12), dp(8));
-            row.setMaxLines(2);
-            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.setTag("text");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+            row.setTag("card");
+            row.setClickable(true);
+            row.setFocusable(true);
+            applyPressRipple(row);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.drawable.ic_play);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon.setColorFilter(P.accentInk);
+            icon.setPadding(dp(7), dp(7), dp(7), dp(7));
+            icon.setBackground(updateRoundRect(P.soft, dp(10), 0, 0));
+            row.addView(icon, new LinearLayout.LayoutParams(dp(32), dp(32)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMarginStart(dp(11));
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(title);
+            tvTitle.setTextSize(13.5f);
+            tvTitle.setTypeface(null, Typeface.BOLD);
+            tvTitle.setTextColor(P.text);
+            tvTitle.setSingleLine(true);
+            tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(tvTitle);
+            TextView tvMeta = new TextView(this);
+            tvMeta.setText(meta);
+            tvMeta.setTextSize(11.5f);
+            tvMeta.setTextColor(P.dim);
+            tvMeta.setSingleLine(true);
+            tvMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(3);
+            texts.addView(tvMeta, mlp);
+            row.addView(texts, tlp);
             row.setOnClickListener(v -> {
                 if (urlInput == null) return;
                 urlInput.setText(url);
@@ -2729,7 +2845,7 @@ public class MainActivity extends Activity {
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(7);
+            lp.bottomMargin = dp(8);
             homeRecentItems.addView(row, lp);
             shown++;
         }
@@ -2789,12 +2905,16 @@ public class MainActivity extends Activity {
         if (rowRecent != null) rowRecent.setOnClickListener(v -> showRecentPlayedPage());
         View rowAutomation = pageMe.findViewById(R.id.row_automation);
         if (rowAutomation != null) rowAutomation.setOnClickListener(v -> switchPage(PAGE_AUTOMATION));
+        View rowInbox = pageMe.findViewById(R.id.row_inbox);
+        if (rowInbox != null) rowInbox.setOnClickListener(v -> switchPage(PAGE_INBOX));
         View rowBrowser = pageMe.findViewById(R.id.row_browser);
         if (rowBrowser != null) rowBrowser.setOnClickListener(v -> switchPage(PAGE_BROWSER));
         View rowCollections = pageMe.findViewById(R.id.row_collections);
         if (rowCollections != null) rowCollections.setOnClickListener(v -> switchPage(PAGE_COLLECTIONS));
         View rowGlobalSearch = pageMe.findViewById(R.id.row_global_search);
-        if (rowGlobalSearch != null) rowGlobalSearch.setOnClickListener(v -> showGlobalSearchDialog());
+        if (rowGlobalSearch != null) rowGlobalSearch.setOnClickListener(v -> openGlobalSearchPage());
+        View btnGsEntry = findViewById(R.id.btn_global_search);
+        if (btnGsEntry != null) btnGsEntry.setOnClickListener(v -> openGlobalSearchPage());
         avatar.setOnClickListener(v -> showAvatarViewer());
         
         avatar.setOnLongClickListener(v -> {
@@ -2816,7 +2936,7 @@ public class MainActivity extends Activity {
         View rowMeAbout = pageMe.findViewById(R.id.row_me_about);
         if (rowMeAbout != null) rowMeAbout.setOnClickListener(v -> switchPage(PAGE_ABOUT));
         refreshMeStorageCardAsync();
-        bindSettings();
+        loadAvatar();
     }
 
     private void refreshMeStorageCardAsync() {
@@ -2929,7 +3049,7 @@ public class MainActivity extends Activity {
         Runnable refreshChips = () -> {
             for (int i = 0; i < chips.length; i++) {
                 boolean on = i == selectedCat[0];
-                chips[i].setTextColor(on ? P.accentInk : P.text);
+                chips[i].setTextColor(on ? P.accent : P.text);
                 chips[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
                 android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
                 g.setColor(on ? P.soft : P.input);
@@ -2965,8 +3085,9 @@ public class MainActivity extends Activity {
         desc.setPadding(dp(12), dp(10), dp(12), dp(10));
         desc.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        desc.setTag("password_input");
-        applyTag(desc, "password_input");
+        desc.setTag("input");
+        applyTag(desc, "input");
+        desc.setHintTextColor(P.dim);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(104));
         dlp.topMargin = dp(12);
@@ -2989,10 +3110,10 @@ public class MainActivity extends Activity {
         copyChip.setGravity(Gravity.CENTER);
         copyChip.setPadding(dp(13), 0, dp(13), 0);
         android.graphics.drawable.GradientDrawable cpBg = new android.graphics.drawable.GradientDrawable();
-        cpBg.setColor(P.input);
-        cpBg.setCornerRadius(dp(15));
+        cpBg.setColor(P.soft);
+        cpBg.setCornerRadius(dp(16));
         copyChip.setBackground(cpBg);
-        copyChip.setTextColor(P.accentInk);
+        copyChip.setTextColor(P.text);
         LinearLayout.LayoutParams clpCopy = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         clpCopy.setMarginStart(dp(10));
@@ -3042,21 +3163,65 @@ public class MainActivity extends Activity {
         });
     }
 
+                                          
     private void showLicenseDialog() {
-        String text = "本应用使用了以下开源组件：\n\n"
-                + "· AndroidX RecyclerView — Apache License 2.0\n"
-                + "· AndroidX Media3 / ExoPlayer — Apache License 2.0\n"
-                + "· Android SDK — Apache License 2.0\n"
-                + "· Python 运行时与 Chaquopy — PSF / MIT 许可\n\n"
-                + "各组件版权归其各自作者所有，许可全文可在对应项目主页查看。";
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(8));
+        String[][] items = {
+                {"AndroidX RecyclerView", "Apache-2.0", "列表与卡片展示组件"},
+                {"AndroidX Media3 / ExoPlayer", "Apache-2.0", "音视频播放内核"},
+                {"Android SDK", "Apache-2.0", "系统开发框架接口"},
+                {"Python 与 Chaquopy", "PSF / MIT", "解析脚本运行环境"}
+        };
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), dp(11), dp(14), dp(11));
+            card.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(items[i][0]);
+            name.setTextSize(13.5f);
+            name.setTypeface(null, Typeface.BOLD);
+            name.setTextColor(P.text);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView lic = new TextView(this);
+            lic.setText(items[i][1]);
+            lic.setTextSize(10.5f);
+            lic.setTextColor(P.accentInk);
+            lic.setGravity(Gravity.CENTER);
+            lic.setPadding(dp(8), dp(2), dp(8), dp(2));
+            lic.setBackground(updateRoundRect(P.soft, dp(8), 0, 0));
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.setMarginStart(dp(8));
+            row.addView(lic, llp);
+            card.addView(row);
+            TextView desc = new TextView(this);
+            desc.setText(items[i][2]);
+            desc.setTextSize(11.5f);
+            desc.setTextColor(P.dim);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = dp(5);
+            card.addView(desc, dlp);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) clp.topMargin = dp(8);
+            box.addView(card, clp);
+        }
         dialogBuilder()
                 .setTitle("开源许可")
-                .setMessage(text)
+                .setView(box)
                 .setPositiveButton("关闭", null)
                 .show();
     }
 
-                                          
     private boolean batteryOptimizationIgnored() {
         try {
             android.os.PowerManager pm =
@@ -3172,6 +3337,7 @@ public class MainActivity extends Activity {
                 dismissKeyboard();
             });
         }
+        View rsa = pageSettings.findViewById(R.id.row_settings_about); if (rsa != null) rsa.setOnClickListener(v -> switchPage(PAGE_ABOUT));
         View empty = pageSettings.findViewById(R.id.settings_empty);
         if (empty != null) {
             empty.setOnClickListener(v -> {
@@ -3843,7 +4009,7 @@ public class MainActivity extends Activity {
         JSONObject queueSettings = null;
         if (pyReady && py != null) {
             try {
-                queueSettings = new JSONObject(py.getModule("vsp")
+                queueSettings = new JSONObject(vsp()
                         .callAttr("get_queue_settings").toString());
             } catch (Throwable ignored) {
             }
@@ -3982,7 +4148,7 @@ public class MainActivity extends Activity {
                 bars[i].setBackground(queuePreviewBar(concOk && i < conc ? P.accent : P.divider));
             }
             if (!concOk || !speedOk) {
-                summary.setText("输入有效范围后这里会显示下载效果\n并发 1–6 · 限速 0–10485760 KB/s");
+                summary.setText("并发 1–6 · 限速 0–10485760 KB/s");
                 return;
             }
             StringBuilder sb = new StringBuilder();
@@ -4058,8 +4224,8 @@ public class MainActivity extends Activity {
                                                 boolean validateMerge) {
         if (!pyReady || py == null) return "";
         try {
-            py.getModule("vsp").callAttr("set_parse_ttl", ttl);
-            py.getModule("vsp").callAttr("set_queue_settings",
+            vsp().callAttr("set_parse_ttl", ttl);
+            vsp().callAttr("set_queue_settings",
                     queueSettingsJson(conc, speedKbps, autoResume, networkRetry, validateMerge).toString());
             return "";
         } catch (Throwable t) {
@@ -4072,7 +4238,7 @@ public class MainActivity extends Activity {
         try {
             int ttl = Math.max(0, prefs.getInt("parse_ttl", 600));
             if (!prefs.getBoolean("dl_queue_saved", false)) {
-                py.getModule("vsp").callAttr("set_parse_ttl", ttl);
+                vsp().callAttr("set_parse_ttl", ttl);
                 return;
             }
             int conc = Math.max(1, Math.min(6, prefs.getInt("dl_concurrency", 2)));
@@ -4222,7 +4388,7 @@ public class MainActivity extends Activity {
             String raw = "";
             String err = "";
             try {
-                raw = py.getModule("vsp").callAttr("get_ai_config").toString();
+                raw = vsp().callAttr("get_ai_config").toString();
             } catch (Throwable t) {
                 err = errorMessage(t);
             }
@@ -4314,7 +4480,7 @@ public class MainActivity extends Activity {
                     String raw = "";
                     String err = "";
                     try {
-                        raw = py.getModule("vsp").callAttr("set_ai_config", cfg.toString()).toString();
+                        raw = vsp().callAttr("set_ai_config", cfg.toString()).toString();
                     } catch (Throwable t) {
                         err = errorMessage(t);
                     }
@@ -4382,7 +4548,7 @@ public class MainActivity extends Activity {
                 JSONObject req = new JSONObject();
                 req.put("action", "test");
                 req.put("config", cfg);
-                testRaw = py.getModule("vsp").callAttr("ai_operation",
+                testRaw = vsp().callAttr("ai_operation",
                         req.toString()).toString();
             } catch (Throwable t) {
                 err = errorMessage(t);
@@ -4442,7 +4608,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String raw = "";
             try {
-                raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+                raw = vsp().callAttr("get_ai_cache_stats").toString();
             } catch (Throwable ignored) {
             }
             final String result = raw;
@@ -4482,7 +4648,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String raw = "";
             try {
-                raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+                raw = vsp().callAttr("get_ai_cache_stats").toString();
             } catch (Throwable ignored) {
             }
             final String result = raw;
@@ -4540,7 +4706,7 @@ public class MainActivity extends Activity {
                             .setPositiveButton("删除", (dd, w) -> new Thread(() -> {
                                 String err = "";
                                 try {
-                                    py.getModule("vsp").callAttr("clear_ai_cache", key);
+                                    vsp().callAttr("clear_ai_cache", key);
                                 } catch (Throwable t) {
                                     err = errorMessage(t);
                                 }
@@ -4570,7 +4736,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String err = "";
             try {
-                py.getModule("vsp").callAttr("clear_ai_cache", "");
+                vsp().callAttr("clear_ai_cache", "");
             } catch (Throwable t) {
                 err = errorMessage(t);
             }
@@ -4817,7 +4983,7 @@ public class MainActivity extends Activity {
                         if (AiBatchQueue.ACTION_SUMMARIZE.equals(job.action)) {
                             payload.put("clickableChapters", true);
                         }
-                        raw = py.getModule("vsp").callAttr("ai_operation",
+                        raw = vsp().callAttr("ai_operation",
                                 payload.toString()).toString();
                     } catch (Throwable t) {
                         failure = errorMessage(t);
@@ -4869,7 +5035,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 if (pyReady && py != null && rid != null && !rid.isEmpty()) {
-                    py.getModule("vsp").callAttr("cancel_ai_operation", rid);
+                    vsp().callAttr("cancel_ai_operation", rid);
                 }
             } catch (Throwable ignored) {
             }
@@ -4937,7 +5103,7 @@ public class MainActivity extends Activity {
                         payload.put("exportFormats", "both");
                         payload.put("clickableChapters", true);
                         payload.put("outputDir", mediaOutputDir().getAbsolutePath());
-                        String raw = py.getModule("vsp").callAttr("export_ai_summary",
+                        String raw = vsp().callAttr("export_ai_summary",
                                 payload.toString()).toString();
                         JSONObject out = new JSONObject(raw);
                         if (out.optBoolean("ok", false)) {
@@ -5117,7 +5283,7 @@ public class MainActivity extends Activity {
             opts.put("writeM3u", prefs.getBoolean("pp_write_m3u", false));
             opts.put("cleanupTemp", prefs.getBoolean("pp_cleanup_temp", false));
             opts.put("cleanupAgeHours", prefs.getInt("pp_cleanup_age_hours", 24));
-            py.getModule("vsp").callAttr("set_postprocess_options", opts.toString());
+            vsp().callAttr("set_postprocess_options", opts.toString());
         } catch (Throwable ignored) { }
     }
 
@@ -5287,7 +5453,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             boolean configured;
             try {
-                String raw = py.getModule("vsp").callAttr("get_ai_config").toString();
+                String raw = vsp().callAttr("get_ai_config").toString();
                 configured = new JSONObject(raw).optBoolean("configured", false);
             } catch (Throwable t) {
                 return;
@@ -5301,7 +5467,7 @@ public class MainActivity extends Activity {
         refreshNetworkSettingsSummary();
         if (!pyReady || py == null) return;
         try {
-            py.getModule("vsp").callAttr("set_network_options",
+            vsp().callAttr("set_network_options",
                     parseProxy == null ? "" : parseProxy,
                     parseCookiePath == null ? "" : parseCookiePath);
         } catch (Throwable ignored) {
@@ -5489,7 +5655,7 @@ public class MainActivity extends Activity {
             if (selectionMode && (selectionOwner == SEL_ACTIVE || selectionOwner == SEL_FINISHED)) {
                 exitSelection();
             } else {
-                goBackTo(PAGE_FILES);
+                goBackTo(filesReturnPage);
             }
         });
         View tabFiles = pageQueue.findViewById(R.id.queue_tab_downloads);
@@ -5547,45 +5713,36 @@ public class MainActivity extends Activity {
 
     private void showQueueOverflowMenu(View anchor) {
         if (P == null) return;
-        int running = 0, paused = 0, failed = 0, waiting = 0;
+        int running = 0, paused = 0, failed = 0;
         for (JSONObject t : activeTasks) {
             if (t == null) continue;
             String st = t.optString("status", "");
             if ("paused".equals(st)) paused++;
             else if ("error".equals(st)) failed++;
-            else {
-                running++;
-                if (t.optBoolean("retryWaiting", false)) waiting++;
-            }
+            else running++;
         }
         int clearFailed = clearableFailedCount();
         int clearFinished = clearableFinishedCount();
-        List<String> items = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-        items.add("队列设置");
-        actions.add(this::showQueueSettingsDialog);
-        if (running > 0) {
-            items.add("全部暂停（" + running + "）");
-            actions.add(() -> batchPauseOrResume(false));
+        List<List<SheetAction>> groups = new ArrayList<>();
+
+        List<SheetAction> basic = new ArrayList<>();
+        basic.add(sa("队列设置", R.drawable.ic_settings, this::showQueueSettingsDialog));
+        basic.add(sa("导入链接", R.drawable.ic_link, this::showQueueImportDialog));
+        if (!activeTasks.isEmpty()) {
+            basic.add(saSub("导出队列（" + activeTasks.size() + " 项）", "导出为链接文本", R.drawable.ic_share, this::shareQueueAsText));
         }
-        if (paused > 0) {
-            items.add("全部继续（" + paused + "）");
-            actions.add(() -> batchPauseOrResume(true));
-        }
-        if (failed > 0) {
-            items.add("重试失败任务（" + failed + "）");
-            actions.add(this::batchRetryFailed);
-        }
-        if (clearFinished > 0) {
-            items.add("清理已完成记录（" + clearFinished + "）");
-            actions.add(this::confirmClearFinished);
-        }
-        if (clearFailed > 0) {
-            items.add("清理失败记录（" + clearFailed + "）");
-            actions.add(this::confirmClearFailed);
-        }
-        items.add(selectionMode && selectionOwner == SEL_ACTIVE ? "全选 / 取消全选" : "选择任务");
-        actions.add(() -> {
+        long queueStartAt = prefs == null ? 0L : prefs.getLong(QueueStartReceiver.PREF_START_AT, 0L);
+        String timerSub = queueStartAt > System.currentTimeMillis()
+                ? "已设定 " + formatClockMinute(queueStartAt) : "到点自动开始";
+        basic.add(saSub("定时开始下载", timerSub, R.drawable.ic_timer, this::showQueueStartScheduleDialog));
+        groups.add(basic);
+
+        List<SheetAction> ops = new ArrayList<>();
+        if (running > 0) ops.add(sa("全部暂停（" + running + "）", R.drawable.ic_pause, () -> batchPauseOrResume(false)));
+        if (paused > 0) ops.add(sa("全部继续（" + paused + "）", R.drawable.ic_play, () -> batchPauseOrResume(true)));
+        if (failed > 0) ops.add(sa("重试失败任务（" + failed + "）", R.drawable.ic_refresh, this::batchRetryFailed));
+        ops.add(sa(selectionMode && selectionOwner == SEL_ACTIVE ? "全选 / 取消全选" : "选择任务",
+                R.drawable.ic_check, () -> {
             if (selectionMode && selectionOwner == SEL_ACTIVE) {
                 List<JSONObject> target = new ArrayList<>();
                 for (JSONObject t : activeTasks) {
@@ -5605,17 +5762,193 @@ public class MainActivity extends Activity {
             } else {
                 enterSelection(SEL_ACTIVE, "");
             }
-        });
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("下载队列")
-                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which >= 0 && which < actions.size()) actions.get(which).run();
-                }).create();
-        dialog.show();
-        styleDialogPanel(dialog);
+        }));
+        groups.add(ops);
+
+        if (clearFinished > 0 || clearFailed > 0) {
+            List<SheetAction> danger = new ArrayList<>();
+            if (clearFinished > 0) danger.add(saDanger("清理已完成记录（" + clearFinished + " 条）",
+                    R.drawable.ic_clean, this::confirmClearFinished));
+            if (clearFailed > 0) danger.add(saDanger("清理失败记录（" + clearFailed + " 条）",
+                    R.drawable.ic_clean, this::confirmClearFailed));
+            groups.add(danger);
+        }
+        showBottomActionSheet("下载队列", null, groups);
     }
 
                                 
+    // ==================== 队列导入 / 导出 / 定时开始 ====================
+
+    private static String formatClockMinute(long timeMs) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(timeMs);
+        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
+        int m = c.get(java.util.Calendar.MINUTE);
+        return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+    }
+
+    private void showQueueImportDialog() {
+        if (P == null) return;
+        final EditText input = new EditText(this);
+        input.setHint("每行一条链接，或直接粘贴包含多个链接的文本");
+        input.setTextSize(13);
+        input.setTextColor(P.text);
+        input.setHintTextColor(P.dim);
+        input.setBackground(updateRoundRect(P.input, dp(12), dp(1), P.divider));
+        input.setMinLines(4);
+        input.setGravity(Gravity.TOP);
+        int pad = dp(12);
+        input.setPadding(pad, pad, pad, pad);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+        TextView tip = new TextView(this);
+        tip.setVisibility(View.GONE);
+        tip.setTextSize(11);
+        tip.setTextColor(P.dim);
+        box.addView(tip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams tipLp = (LinearLayout.LayoutParams) tip.getLayoutParams();
+        tipLp.bottomMargin = dp(8);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
+        AlertDialog dialog = dialogBuilder()
+                .setTitle("导入链接到队列")
+                .setView(box)
+                .setPositiveButton("导入", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        styleDialogPanel(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText() == null ? "" : input.getText().toString();
+            List<String> urls = collectHttpUrls(raw);
+            if (urls.isEmpty()) {
+                input.setError("没有检测到 http/https 链接");
+                return;
+            }
+            dialog.dismiss();
+            confirmBatchParse(urls);
+        });
+    }
+
+    private void shareQueueAsText() {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (JSONObject t : activeTasks) {
+            if (t == null) continue;
+            String url = t.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            String title = t.optString("title", "").trim();
+            if (title.isEmpty()) title = t.optString("name", "").trim();
+            if (title.isEmpty()) title = t.optString("filename", "").trim();
+            if (!title.isEmpty()) sb.append(title).append(" | ");
+            sb.append(url).append("\n");
+            n++;
+        }
+        if (n == 0) {
+            showSnackbar("队列里没有可导出的任务", null, null, false);
+            return;
+        }
+        String text = "VSP 下载队列 共 " + n + " 项\n\n" + sb;
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "VSP 下载队列");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(send, "导出下载队列"));
+        } catch (Throwable t) {
+            showSnackbar("无法导出：" + friendlyError(t), null, null, true);
+        }
+    }
+
+    private void showQueueStartScheduleDialog() {
+        if (P == null) return;
+        final long current = prefs == null ? 0L : prefs.getLong(QueueStartReceiver.PREF_START_AT, 0L);
+        final boolean hasCurrent = current > System.currentTimeMillis();
+
+        final EditText input;
+        int defMinutes = 2 * 60;
+        if (hasCurrent) {
+            java.util.Calendar c0 = java.util.Calendar.getInstance();
+            c0.setTimeInMillis(current);
+            defMinutes = c0.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                    + c0.get(java.util.Calendar.MINUTE);
+        }
+        input = quietTimeBox(defMinutes, "02:00");
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(4));
+        TextView tip = new TextView(this);
+        tip.setText(hasCurrent
+                ? "已定时在 " + formatClockMinute(current) + " 恢复暂停的任务。可修改时间或取消定时。"
+                : "到点后会自动恢复当前暂停中的下载任务；保存时会先暂停正在下载的任务。");
+        tip.setTextSize(12);
+        tip.setTextColor(P.dim);
+        tip.setLineSpacing(dp(2), 1f);
+        box.addView(tip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams tipLp = (LinearLayout.LayoutParams) tip.getLayoutParams();
+        tipLp.bottomMargin = dp(8);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dialog = dialogBuilder()
+                .setTitle("定时开始下载")
+                .setView(box)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        if (hasCurrent) {
+            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "取消定时", (d, w) -> { });
+        }
+        dialog.show();
+        styleDialogPanel(dialog);
+        if (hasCurrent) {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                if (prefs != null) prefs.edit().putLong(QueueStartReceiver.PREF_START_AT, 0L).apply();
+                QueueStartReceiver.cancel(this);
+                dialog.dismiss();
+                showSnackbar("已取消定时开始下载", null, null, false);
+            });
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText() == null ? "" : input.getText().toString().trim();
+            int minutes = Automation.quietMinutesFromText(raw);
+            if (minutes < 0) {
+                input.setError("格式应为 HH:mm，例如 02:00");
+                return;
+            }
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.set(java.util.Calendar.HOUR_OF_DAY, minutes / 60);
+            cal.set(java.util.Calendar.MINUTE, minutes % 60);
+            cal.set(java.util.Calendar.SECOND, 0);
+            cal.set(java.util.Calendar.MILLISECOND, 0);
+            long triggerAt = cal.getTimeInMillis();
+            if (triggerAt <= System.currentTimeMillis() + 30_000L) {
+                cal.add(java.util.Calendar.DAY_OF_YEAR, 1);
+                triggerAt = cal.getTimeInMillis();
+            }
+            if (prefs != null) {
+                prefs.edit().putLong(QueueStartReceiver.PREF_START_AT, triggerAt).apply();
+            }
+            QueueStartReceiver.schedule(this, triggerAt);
+            boolean hasRunning = false;
+            for (JSONObject t : activeTasks) {
+                if (t != null && "running".equals(t.optString("status", ""))) {
+                    hasRunning = true;
+                    break;
+                }
+            }
+            dialog.dismiss();
+            if (hasRunning) batchPauseOrResume(false);
+            showSnackbar("已定时 " + formatClockMinute(triggerAt) + " 开始下载"
+                            + (hasRunning ? "，当前任务已暂停" : ""),
+                    null, null, false);
+        });
+    }
+
     private void batchPauseOrResume(final boolean resume) {
         if (!pyReady || py == null) {
             showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
@@ -5637,7 +5970,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 String method = resume ? "resume_task" : "pause_task";
-                for (String id : ids) py.getModule("vsp").callAttr(method, id);
+                for (String id : ids) vsp().callAttr(method, id);
                 lastTasksJson = "";
                 refreshTasks();
                 ui.post(() -> showSnackbar((resume ? "已继续 " : "已暂停 ") + ids.size() + " 个任务",
@@ -5665,7 +5998,7 @@ public class MainActivity extends Activity {
         final int fallbackRetried = failed;
         new Thread(() -> {
             try {
-                PyObject ret = py.getModule("vsp").callAttr("retry_failed_tasks");
+                PyObject ret = vsp().callAttr("retry_failed_tasks");
                 int parsed = fallbackRetried;
                 try {
                     JSONObject o = new JSONObject(ret.toString());
@@ -5691,6 +6024,16 @@ public class MainActivity extends Activity {
         autoSchedsPanel = pageAutomation.findViewById(R.id.auto_scheds_panel);
         autoSubsEmpty = pageAutomation.findViewById(R.id.auto_subs_empty);
         autoSchedsEmpty = pageAutomation.findViewById(R.id.auto_scheds_empty);
+        if (P != null) {
+            GradientDrawable eb1 = new GradientDrawable();
+            eb1.setColor(P.input);
+            eb1.setCornerRadius(dp(16));
+            if (autoSubsEmpty != null) { autoSubsEmpty.setBackground(eb1); autoSubsEmpty.setClipToOutline(false); }
+            GradientDrawable eb2 = new GradientDrawable();
+            eb2.setColor(P.input);
+            eb2.setCornerRadius(dp(16));
+            if (autoSchedsEmpty != null) { autoSchedsEmpty.setBackground(eb2); autoSchedsEmpty.setClipToOutline(false); }
+        }
         styleEmptyIcon(pageAutomation.findViewById(R.id.auto_subs_empty_icon));
         styleEmptyIcon(pageAutomation.findViewById(R.id.auto_scheds_empty_icon));
         autoTabSubs = pageAutomation.findViewById(R.id.auto_tab_subs);
@@ -5712,8 +6055,6 @@ public class MainActivity extends Activity {
         autoTabSubs.setOnClickListener(v -> selectAutoTab(0));
         autoTabSched.setOnClickListener(v -> selectAutoTab(1));
         if (autoMore != null) autoMore.setOnClickListener(this::showAutomationMenu);
-        View inboxRow = pageAutomation.findViewById(R.id.auto_inbox_row);
-        if (inboxRow != null) inboxRow.setOnClickListener(v -> switchPage(PAGE_INBOX));
         refreshInboxMeta();
         refreshAutoTabColors();
     }
@@ -5834,18 +6175,18 @@ public class MainActivity extends Activity {
 
         TextView check = lanternMenuRow("立即检查", P.text);
         TextView preview = lanternMenuRow("预演", P.text);
-        TextView history = lanternMenuRow("运行记录", P.text);
-        int width = dp(150);
+        TextView history = lanternMenuRow("运行记录", P.text); TextView inboxBtn = lanternMenuRow("更新收件箱", P.text);
+        int width = dp(170);
         PopupWindow popup = new PopupWindow(box, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);
         popup.setElevation(dp(10));
         check.setOnClickListener(v -> { popup.dismiss(); runAutomationCheck(); });
         preview.setOnClickListener(v -> { popup.dismiss(); runAutomationPreview(); });
-        history.setOnClickListener(v -> { popup.dismiss(); showAutomationHistory(); });
+        history.setOnClickListener(v -> { popup.dismiss(); showAutomationHistory(); }); inboxBtn.setOnClickListener(v -> { popup.dismiss(); switchPage(PAGE_INBOX); });
         box.addView(check, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(history, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(history, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)); box.addView(inboxBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         int[] loc = new int[2];
         anchor.getLocationOnScreen(loc);
@@ -5867,7 +6208,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(10), dp(20), dp(4));
 
         TextView tip = new TextView(this);
-        tip.setText("该订阅在条件满足时才会自动执行下载与入库；条件不满足时该订阅的更新会暂缓（不丢失），条件恢复后下一轮继续。手动「立即运行」不受限制。");
+        tip.setVisibility(View.GONE);
         tip.setTextSize(12);
         tip.setTextColor(P.dim);
         tip.setLineSpacing(dp(2), 1f);
@@ -5907,16 +6248,7 @@ public class MainActivity extends Activity {
         fromLabel.setTextColor(P.text);
         timeRow.addView(fromLabel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final EditText startBox = new EditText(this);
-        startBox.setSingleLine(true);
-        startBox.setTextSize(14);
-        startBox.setTextColor(P.text);
-        startBox.setHintTextColor(P.dim);
-        startBox.setHint("23:00");
-        startBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        startBox.setBackground(updateRoundRect(P.input, dp(10), dp(1), P.divider));
-        startBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-        startBox.setText(Automation.quietHourLabel(quietStart));
+        final EditText startBox = quietTimeBox(quietStart, "23:00");
         LinearLayout.LayoutParams startLp = new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT);
         startLp.leftMargin = dp(10);
         timeRow.addView(startBox, startLp);
@@ -5927,16 +6259,7 @@ public class MainActivity extends Activity {
         toLabel.setPadding(dp(14), 0, 0, 0);
         timeRow.addView(toLabel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final EditText endBox = new EditText(this);
-        endBox.setSingleLine(true);
-        endBox.setTextSize(14);
-        endBox.setTextColor(P.text);
-        endBox.setHintTextColor(P.dim);
-        endBox.setHint("07:00");
-        endBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        endBox.setBackground(updateRoundRect(P.input, dp(10), dp(1), P.divider));
-        endBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-        endBox.setText(Automation.quietHourLabel(quietEnd));
+        final EditText endBox = quietTimeBox(quietEnd, "07:00");
         LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT);
         endLp.leftMargin = dp(10);
         timeRow.addView(endBox, endLp);
@@ -5985,74 +6308,426 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 只读的 HH:mm 时间框：点击弹出系统时间选择器，避免软键盘输不出冒号。 */
+    private EditText quietTimeBox(int minutes, String hint) {
+        final EditText box = new EditText(this);
+        box.setSingleLine(true);
+        box.setTextSize(14);
+        box.setTextColor(P.text);
+        box.setHintTextColor(P.dim);
+        box.setHint(hint);
+        box.setBackground(updateRoundRect(P.input, dp(10), dp(1), P.divider));
+        box.setPadding(dp(10), dp(8), dp(10), dp(8));
+        box.setGravity(Gravity.CENTER);
+        box.setText(Automation.quietHourLabel(minutes));
+        box.setFocusable(false);
+        box.setClickable(true);
+        box.setLongClickable(false);
+        box.setCursorVisible(false);
+        box.setOnClickListener(v -> pickQuietTime(box));
+        return box;
+    }
+
+    private void pickQuietTime(final EditText box) {
+        int cur = Automation.quietMinutesFromText(
+                box.getText() == null ? "" : box.getText().toString());
+        if (cur < 0) cur = 0;
+        android.app.TimePickerDialog picker = new android.app.TimePickerDialog(this,
+                (view, hourOfDay, minute) -> box.setText(
+                        String.format(java.util.Locale.ROOT, "%02d:%02d", hourOfDay, minute)),
+                cur / 60, cur % 60, true);
+        picker.show();
+    }
+
     // ==================== 全局搜索 ====================
 
-    private void showGlobalSearchDialog() {
-        if (P == null) return;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+    private void openGlobalSearchPage() {
+        if (currentPage != PAGE_GLOBAL_SEARCH) {
+            globalSearchReturnPage = currentPage;
+        }
+        switchPage(PAGE_GLOBAL_SEARCH);
+    }
 
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setTextSize(14);
-        input.setTextColor(P.text);
-        input.setHintTextColor(P.dim);
-        input.setHint("搜索历史、收藏、片单、订阅、下载记录");
-        input.setBackground(updateRoundRect(P.input, dp(12), dp(1), P.divider));
-        int pad = dp(12);
-        input.setPadding(pad, pad, pad, pad);
-        box.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    private void closeGlobalSearchPage() {
+        dismissKeyboard();
+        int target = globalSearchReturnPage;
+        if (target == PAGE_GLOBAL_SEARCH || target < 0 || target >= PAGE_COUNT) target = PAGE_HOME;
+        switchPage(target);
+    }
 
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        final LinearLayout results = new LinearLayout(this);
-        results.setOrientation(LinearLayout.VERTICAL);
-        results.setPadding(dp(4), dp(8), dp(4), dp(8));
-        sv.addView(results, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView hint = new TextView(this);
-        hint.setText("输入关键词后自动搜索，点击结果直接跳转。");
-        hint.setTextSize(12);
-        hint.setTextColor(P.dim);
-        results.addView(hint);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
-        svLp.topMargin = dp(8);
-        box.addView(sv, svLp);
-
-        final AlertDialog dialog = dialogBuilder()
-                .setTitle("全局搜索")
-                .setView(box)
-                .setNegativeButton("关闭", null)
-                .create();
-        dialog.show();
-        styleDialogPanel(dialog);
-        focusDialogInput(dialog, input);
-        final Handler searchHandler = new Handler(Looper.getMainLooper());
-        final Runnable[] searchPending = {null};
-        input.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(android.text.Editable s) {
-                if (!dialog.isShowing() || isFinishing() || isDestroyed()) return;
-                // 拼音输入法组词过程中（文本带 composing span）不搜索，
-                // 否则临时字母（s/su/sui...）会把所有 URL/标题都匹配出来
-                if (s != null && s.length() > 0 && hasComposingSpan(s)) {
-                    return;
-                }
-                if (searchPending[0] != null) searchHandler.removeCallbacks(searchPending[0]);
-                final String text = s == null ? "" : s.toString();
-                Runnable r = () -> {
-                    if (dialog.isShowing() && !isFinishing() && !isDestroyed()) {
-                        renderGlobalSearchResults(results, text, dialog);
-                    }
-                };
-                searchPending[0] = r;
-                searchHandler.postDelayed(r, 180);
+    private void bindGlobalSearchPage() {
+        if (pageGlobalSearch == null) return;
+        globalSearchInput = pageGlobalSearch.findViewById(R.id.gs_input);
+        globalSearchClear = pageGlobalSearch.findViewById(R.id.gs_clear);
+        globalSearchResults = pageGlobalSearch.findViewById(R.id.gs_results);
+        View cancel = pageGlobalSearch.findViewById(R.id.gs_cancel);
+        if (cancel != null) cancel.setOnClickListener(v -> closeGlobalSearchPage());
+        View clear = globalSearchClear;
+        if (clear != null) {
+            clear.setClickable(true);
+            clear.setFocusable(true);
+            if (clear instanceof TextView) {
+                TextView tv = (TextView) clear;
+                tv.setText("×");
+                tv.setTextSize(18f);
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextColor(P.dim);
             }
-        });
+            clear.setOnClickListener(v -> {
+                if (globalSearchInput != null) globalSearchInput.setText("");
+            });
+        }
+        if (globalSearchInput != null) {
+            globalSearchInput.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    dismissKeyboard();
+                    refreshGlobalSearchPageResults();
+                    return true;
+                }
+                return false;
+            });
+            globalSearchInput.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (s != null && s.length() > 0 && hasComposingSpan(s)) return;
+                    if (globalSearchClear != null) {
+                        globalSearchClear.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                    }
+                    if (globalSearchPending != null) globalSearchHandler.removeCallbacks(globalSearchPending);
+                    globalSearchPending = new Runnable() {
+                        @Override public void run() {
+                            if (currentPage == PAGE_GLOBAL_SEARCH) refreshGlobalSearchPageResults();
+                        }
+                    };
+                    globalSearchHandler.postDelayed(globalSearchPending, 160);
+                }
+            });
+        }
+    }
+
+    private void prepareGlobalSearchPage() {
+        if (pageGlobalSearch == null) return;
+        if (globalSearchInput != null && globalSearchInput.getText().length() > 0) {
+            globalSearchInput.setText("");
+        }
+        globalSearchQuery = "";
+        if (globalSearchResults != null) {
+            globalSearchResults.removeAllViews();
+            String currentQ = globalSearchInput == null || globalSearchInput.getText() == null
+                    ? "" : globalSearchInput.getText().toString();
+            if (globalSearchIndex != null) {
+                renderGlobalSearchResults(globalSearchResults, currentQ, globalSearchIndex);
+            } else {
+                TextView loading = new TextView(this);
+                loading.setText("正在加载搜索内容…");
+                loading.setTextSize(13f);
+                loading.setTextColor(P.dim);
+                loading.setGravity(Gravity.CENTER);
+                loading.setPadding(0, dp(28), 0, dp(24));
+                globalSearchResults.addView(loading);
+            }
+        }
+        final List<JSONObject> finishedSnapshot = new ArrayList<>(finishedTasks);
+        try {
+            searchIndexLoader.execute(() -> {
+                List<GlobalSearchEntry> built;
+                try {
+                    built = buildGlobalSearchIndex(finishedSnapshot);
+                } catch (Throwable t) {
+                    built = new ArrayList<>();
+                }
+                final List<GlobalSearchEntry> ready = built;
+                ui.post(() -> {
+                    globalSearchIndex = ready;
+                    if (currentPage == PAGE_GLOBAL_SEARCH) refreshGlobalSearchPageResults();
+                });
+            });
+        } catch (Throwable ignored) {
+            globalSearchIndex = new ArrayList<>();
+        }
+        if (globalSearchInput != null) {
+            globalSearchInput.postDelayed(() -> {
+                if (currentPage != PAGE_GLOBAL_SEARCH || globalSearchInput == null) return;
+                globalSearchInput.requestFocus();
+                try {
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(globalSearchInput, 0);
+                } catch (Throwable ignored) { }
+            }, 120);
+        }
+    }
+
+    private void refreshGlobalSearchPageResults() {
+        if (globalSearchResults == null || currentPage != PAGE_GLOBAL_SEARCH) return;
+        String q = globalSearchInput == null || globalSearchInput.getText() == null
+                ? "" : globalSearchInput.getText().toString().trim();
+        globalSearchQuery = q;
+        renderGlobalSearchResults(globalSearchResults, q, globalSearchIndex);
+    }
+
+    private void performGlobalSearchEntry(int action, String url) {
+        dismissKeyboard();
+        globalSearchReturnPage = PAGE_HOME;
+        if (action == SEARCH_ACTION_PARSE) goHomeAndParse(url);
+        else if (action == SEARCH_ACTION_AUTOMATION) switchPage(PAGE_AUTOMATION);
+        else if (action == SEARCH_ACTION_INBOX) switchPage(PAGE_INBOX);
+        else switchPage(PAGE_QUEUE);
+    }
+
+    private static final int SEARCH_ACTION_PARSE = 0;
+    private static final int SEARCH_ACTION_AUTOMATION = 1;
+    private static final int SEARCH_ACTION_INBOX = 2;
+    private static final int SEARCH_ACTION_QUEUE = 3;
+
+    /** 全局搜索的单条索引：预先算好小写检索串，输入时只做 contains 判断。 */
+    private static final class GlobalSearchEntry {
+        final String section;
+        final String moreHint;
+        final String tag;
+        final String title;
+        final String sub;
+        final String hay;
+        final String url;
+        final int action;
+
+        GlobalSearchEntry(String section, String moreHint, String tag, String title,
+                          String sub, String hay, String url, int action) {
+            this.section = section;
+            this.moreHint = moreHint;
+            this.tag = tag;
+            this.title = title;
+            this.sub = sub;
+            this.hay = hay;
+            this.url = url;
+            this.action = action;
+        }
+    }
+
+    private void renderGlobalSearchResults(LinearLayout results, String query, List<GlobalSearchEntry> entries) {
+        results.removeAllViews();
+        final String qf = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        final int perSectionLimit = qf.isEmpty() ? 3 : 6;
+        int total = 0;
+        String lastSection = null;
+        int sectionShown = 0;
+        boolean sectionMoreAdded = false;
+        if (entries != null) {
+            for (int i = 0; i < entries.size(); i++) {
+                GlobalSearchEntry e = entries.get(i);
+                if (e == null) continue;
+                if (!qf.isEmpty() && !e.hay.contains(qf)) continue;
+                if (!e.section.equals(lastSection)) {
+                    lastSection = e.section;
+                    sectionShown = 0;
+                    sectionMoreAdded = false;
+                }
+                if (sectionShown >= perSectionLimit) {
+                    if (!sectionMoreAdded) {
+                        TextView more = new TextView(this);
+                        more.setText(qf.isEmpty() ? "输入关键词筛选更多" : (e.moreHint == null || e.moreHint.isEmpty() ? "更多匹配项请细化关键词" : e.moreHint.replace("前 8 条", "前 6 条")));
+                        more.setTextSize(11.5f);
+                        more.setTextColor(P.dim);
+                        more.setPadding(dp(4), dp(6), dp(4), dp(4));
+                        results.addView(more);
+                        sectionMoreAdded = true;
+                    }
+                    continue;
+                }
+                if (sectionShown == 0) {
+                    TextView head = new TextView(this);
+                    head.setText(e.section);
+                    head.setTextSize(12f);
+                    head.setTypeface(null, Typeface.BOLD);
+                    head.setTextColor(P.dim);
+                    LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    hlp.topMargin = results.getChildCount() == 0 ? dp(2) : dp(12);
+                    hlp.bottomMargin = dp(7);
+                    hlp.leftMargin = dp(2);
+                    results.addView(head, hlp);
+                }
+                sectionShown++;
+                total++;
+                final String url = e.url;
+                final int action = e.action;
+                addGlobalSearchRow(results, e.tag, e.title, e.sub, () -> performGlobalSearchEntry(action, url));
+            }
+        }
+        if (total == 0) {
+            TextView empty = new TextView(this);
+            empty.setText(qf.isEmpty() ? "暂无可搜索的内容" : "没有匹配的结果");
+            empty.setTextSize(13f);
+            empty.setTextColor(P.dim);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(28), 0, dp(24));
+            results.addView(empty);
+        }
+    }
+
+    private void addGlobalSearchRow(LinearLayout results, String tag, String main, String sub, Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(13), dp(11), dp(13), dp(11));
+        card.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
+        card.setTag("card");
+        card.setClickable(true);
+        card.setFocusable(true);
+        applyPressRipple(card);
+        card.setOnClickListener(v -> action.run());
+
+        TextView title = new TextView(this);
+        title.setText(main);
+        title.setTextSize(14f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(P.text);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(title);
+
+        LinearLayout subLine = new LinearLayout(this);
+        subLine.setOrientation(LinearLayout.HORIZONTAL);
+        subLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tagView = new TextView(this);
+        tagView.setText(tag == null ? "" : tag);
+        tagView.setTextSize(10.5f);
+        tagView.setTextColor(P.accentInk);
+        tagView.setSingleLine(true);
+        tagView.setPadding(dp(7), dp(1), dp(7), dp(1));
+        tagView.setBackground(updateRoundRect(P.soft, dp(7), 0, 0));
+        subLine.addView(tagView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView subRow = new TextView(this);
+        subRow.setText(sub == null || sub.isEmpty() ? " " : sub);
+        subRow.setTextSize(11.5f);
+        subRow.setTextColor(P.dim);
+        subRow.setSingleLine(true);
+        subRow.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        subLp.leftMargin = dp(8);
+        subLine.addView(subRow, subLp);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slLp.topMargin = dp(6);
+        card.addView(subLine, slLp);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        results.addView(card, lp);
+    }
+
+    private List<GlobalSearchEntry> buildGlobalSearchIndex(List<JSONObject> finished) {
+        List<GlobalSearchEntry> out = new ArrayList<>();
+
+        // 1. 解析历史与收藏
+        try {
+            synchronized (syncLock) {
+                JSONArray hist = readHistoryLocked();
+                for (int i = 0; i < hist.length(); i++) {
+                    JSONObject o = hist.optJSONObject(i);
+                    if (o == null) continue;
+                    String url = o.optString("url", "");
+                    if (url.isEmpty()) continue;
+                    String rawTitle = o.optString("title", "");
+                    String title = rawTitle.trim();
+                    if (title.isEmpty()) title = url;
+                    String uploader = o.optString("uploader", "");
+                    String hay = (rawTitle + " " + url + " "
+                            + uploader + " " + o.optString("source", ""))
+                            .toLowerCase(Locale.ROOT);
+                    out.add(new GlobalSearchEntry("解析历史 / 收藏", "解析历史结果较多，仅显示前 8 条",
+                            o.optBoolean("favorite", false) ? "收藏" : "历史",
+                            title, uploader, hay, url, SEARCH_ACTION_PARSE));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2. 我的片单
+        try {
+            JSONArray colls = CollectionsStore.list(this);
+            for (int i = 0; i < colls.length(); i++) {
+                JSONObject c = colls.optJSONObject(i);
+                if (c == null) continue;
+                String cname = c.optString("name", "");
+                JSONArray items = c.optJSONArray("items");
+                int n = items == null ? 0 : items.length();
+                for (int j = 0; j < n; j++) {
+                    JSONObject it = items.optJSONObject(j);
+                    if (it == null) continue;
+                    String rawTitle = it.optString("title", "");
+                    String url = it.optString("url", "");
+                    String title = rawTitle.trim();
+                    if (title.isEmpty()) title = url;
+                    String hay = (rawTitle + " " + url + " "
+                            + it.optString("uploader", "") + " " + cname)
+                            .toLowerCase(Locale.ROOT);
+                    out.add(new GlobalSearchEntry("我的片单", "片单结果较多，仅显示前 8 条",
+                            "片单", title, "「" + cname + "」", hay, url, SEARCH_ACTION_PARSE));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. 订阅
+        try {
+            List<Automation.Sub> subs = Automation.listSubscriptionsLocalSnapshot(this);
+            for (Automation.Sub s : subs) {
+                if (s == null) continue;
+                String hay = (s.title + " " + s.url).toLowerCase(Locale.ROOT);
+                out.add(new GlobalSearchEntry("订阅", "订阅结果较多，仅显示前 8 条",
+                        "订阅", s.title.isEmpty() ? s.url : s.title,
+                        (s.enabled ? "已启用" : "已暂停") + " · 每 "
+                                + s.intervalMinutes + " 分钟检查",
+                        hay, "", SEARCH_ACTION_AUTOMATION));
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 4. 收件箱
+        try {
+            JSONArray inbox = Automation.listInbox(this);
+            for (int i = 0; i < inbox.length(); i++) {
+                JSONObject o = inbox.optJSONObject(i);
+                if (o == null) continue;
+                String rawTitle = o.optString("title", "");
+                String url = o.optString("url", "");
+                String subTitle = o.optString("subscriptionTitle", "");
+                String hay = (rawTitle + " " + url + " "
+                        + o.optString("uploader", "") + " " + subTitle)
+                        .toLowerCase(Locale.ROOT);
+                String title = rawTitle.trim();
+                if (title.isEmpty()) title = url;
+                String subTrim = subTitle.trim();
+                String meta = inboxStatusLabel(o.optString("status", ""))
+                        + (subTrim.isEmpty() ? "" : " · " + subTrim);
+                out.add(new GlobalSearchEntry("收件箱", "收件箱结果较多，仅显示前 8 条",
+                        "收件箱", title, meta, hay, "", SEARCH_ACTION_INBOX));
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 5. 下载记录
+        if (finished != null) {
+            for (JSONObject t : finished) {
+                if (t == null) continue;
+                String rawTitle = t.optString("title", "");
+                String url = t.optString("url", "");
+                String filename = t.optString("filename", "");
+                String hay = (rawTitle + " " + url + " " + filename)
+                        .toLowerCase(Locale.ROOT);
+                String title = rawTitle.trim();
+                if (title.isEmpty()) title = filename;
+                out.add(new GlobalSearchEntry("下载记录", "下载记录结果较多，仅显示前 8 条",
+                        "下载", title, "已完成下载", hay, "", SEARCH_ACTION_QUEUE));
+            }
+        }
+        return out;
     }
 
     /** 检查文本中是否有输入法组词中的 composing span（拼音逐字上屏前的临时文本）。 */
@@ -6062,248 +6737,6 @@ public class MainActivity extends Activity {
             if ((s.getSpanFlags(sp) & android.text.Spanned.SPAN_COMPOSING) != 0) return true;
         }
         return false;
-    }
-
-    private void addGlobalSearchSection(LinearLayout results, String title) {
-        TextView head = new TextView(this);
-        head.setText(title);
-        head.setTextSize(11);
-        head.setTextColor(P.dim);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = results.getChildCount() == 0 ? 0 : dp(12);
-        lp.bottomMargin = dp(4);
-        results.addView(head, lp);
-    }
-
-    private void addGlobalSearchRow(LinearLayout results, String tag, String main, String sub, Runnable action) {
-        TextView row = new TextView(this);
-        row.setText(main);
-        row.setTextSize(13.5f);
-        row.setTextColor(P.text);
-        row.setSingleLine(true);
-        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        row.setPadding(dp(10), dp(8), dp(10), dp(2));
-        row.setClickable(true);
-        row.setFocusable(true);
-        applyPressRipple(row);
-        row.setOnClickListener(v -> action.run());
-        results.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 副行：级别标签（高亮）+ 说明
-        LinearLayout subLine = new LinearLayout(this);
-        subLine.setOrientation(LinearLayout.HORIZONTAL);
-        subLine.setPadding(dp(10), 0, dp(10), dp(8));
-        TextView tagView = new TextView(this);
-        tagView.setText("【" + (tag == null ? "" : tag) + "】");
-        tagView.setTextSize(10.5f);
-        tagView.setTextColor(P.accent);
-        tagView.setSingleLine(true);
-        subLine.addView(tagView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView subRow = new TextView(this);
-        subRow.setText(sub == null || sub.isEmpty() ? " " : sub);
-        subRow.setTextSize(11);
-        subRow.setTextColor(P.dim);
-        subRow.setSingleLine(true);
-        subRow.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        subLp.leftMargin = dp(2);
-        subLine.addView(subRow, subLp);
-        results.addView(subLine, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    private void renderGlobalSearchResults(LinearLayout results, String query, AlertDialog dialog) {
-        results.removeAllViews();
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        if (q.isEmpty()) {
-            TextView hint = new TextView(this);
-            hint.setText("输入关键词后自动搜索，点击结果直接跳转。");
-            hint.setTextSize(12);
-            hint.setTextColor(P.dim);
-            results.addView(hint);
-            return;
-        }
-        int total = 0;
-        final String qf = q;
-        final AlertDialog dlg = dialog;
-
-        // 1. 解析历史与收藏
-        try {
-            JSONArray hist = readHistoryLocked();
-            int shown = 0;
-            boolean more = false;
-            for (int i = 0; i < hist.length(); i++) {
-                JSONObject o = hist.optJSONObject(i);
-                if (o == null) continue;
-                String hay = (o.optString("title", "") + " " + o.optString("url", "") + " "
-                        + o.optString("uploader", "") + " " + o.optString("source", ""))
-                        .toLowerCase(Locale.ROOT);
-                if (!hay.contains(qf)) continue;
-                if (shown >= 8) { more = true; break; }
-                final String url = o.optString("url", "");
-                if (url.isEmpty()) continue;
-                if (shown == 0) addGlobalSearchSection(results, "解析历史 / 收藏");
-                String title = o.optString("title", "").trim();
-                if (title.isEmpty()) title = url;
-                String meta = o.optString("uploader", "");
-                addGlobalSearchRow(results, o.optBoolean("favorite", false) ? "收藏" : "历史",
-                        title, meta, () -> {
-                    dialogDismiss(dlg);
-                    goHomeAndParse(url);
-                });
-                shown++;
-                total++;
-            }
-            if (more) {
-                addGlobalSearchMoreRow(results, "解析历史结果较多，仅显示前 8 条");
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 2. 我的片单
-        try {
-            JSONArray colls = CollectionsStore.list(this);
-            int shown = 0;
-            boolean more = false;
-            outer:
-            for (int i = 0; i < colls.length(); i++) {
-                JSONObject c = colls.optJSONObject(i);
-                if (c == null) continue;
-                JSONArray items = c.optJSONArray("items");
-                int n = items == null ? 0 : items.length();
-                for (int j = 0; j < n; j++) {
-                    JSONObject it = items.optJSONObject(j);
-                    if (it == null) continue;
-                    String hay = (it.optString("title", "") + " " + it.optString("url", "") + " "
-                            + it.optString("uploader", "") + " " + c.optString("name", ""))
-                            .toLowerCase(Locale.ROOT);
-                    if (!hay.contains(qf)) continue;
-                    if (shown >= 8) { more = true; break outer; }
-                    if (shown == 0) addGlobalSearchSection(results, "我的片单");
-                    final String url = it.optString("url", "");
-                    String title = it.optString("title", "").trim();
-                    if (title.isEmpty()) title = url;
-                    addGlobalSearchRow(results, "片单", title,
-                            "「" + c.optString("name", "") + "」",
-                            () -> {
-                                dialogDismiss(dlg);
-                                goHomeAndParse(url);
-                            });
-                    shown++;
-                    total++;
-                }
-            }
-            if (more) {
-                addGlobalSearchMoreRow(results, "片单结果较多，仅显示前 8 条");
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 3. 订阅
-        try {
-            List<Automation.Sub> subs = Automation.listSubscriptions(this);
-            int shown = 0;
-            for (Automation.Sub s : subs) {
-                if (s == null) continue;
-                String hay = (s.title + " " + s.url).toLowerCase(Locale.ROOT);
-                if (!hay.contains(qf)) continue;
-                if (shown == 0) addGlobalSearchSection(results, "订阅");
-                addGlobalSearchRow(results, "订阅",
-                        s.title.isEmpty() ? s.url : s.title,
-                        (s.enabled ? "已启用" : "已暂停") + " · 每 "
-                                + s.intervalMinutes + " 分钟检查",
-                        () -> {
-                            dialogDismiss(dlg);
-                            switchPage(PAGE_AUTOMATION);
-                        });
-                shown++;
-                total++;
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 4. 收件箱
-        try {
-            JSONArray inbox = Automation.listInbox(this);
-            int shown = 0;
-            boolean more = false;
-            for (int i = 0; i < inbox.length(); i++) {
-                JSONObject o = inbox.optJSONObject(i);
-                if (o == null) continue;
-                String hay = (o.optString("title", "") + " " + o.optString("url", "") + " "
-                        + o.optString("uploader", "") + " "
-                        + o.optString("subscriptionTitle", ""))
-                        .toLowerCase(Locale.ROOT);
-                if (!hay.contains(qf)) continue;
-                if (shown >= 8) { more = true; break; }
-                if (shown == 0) addGlobalSearchSection(results, "收件箱");
-                String title = o.optString("title", "").trim();
-                if (title.isEmpty()) title = o.optString("url", "");
-                String sub = o.optString("subscriptionTitle", "").trim();
-                String meta = inboxStatusLabel(o.optString("status", ""))
-                        + (sub.isEmpty() ? "" : " · " + sub);
-                addGlobalSearchRow(results, "收件箱", title, meta, () -> {
-                    dialogDismiss(dlg);
-                    switchPage(PAGE_INBOX);
-                });
-                shown++;
-                total++;
-            }
-            if (more) {
-                addGlobalSearchMoreRow(results, "收件箱结果较多，仅显示前 8 条");
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 5. 下载记录
-        try {
-            int shown = 0;
-            boolean more = false;
-            for (JSONObject t : finishedTasks) {
-                if (t == null) continue;
-                String hay = (t.optString("title", "") + " " + t.optString("url", "") + " "
-                        + t.optString("filename", "")).toLowerCase(Locale.ROOT);
-                if (!hay.contains(qf)) continue;
-                if (shown >= 8) { more = true; break; }
-                if (shown == 0) addGlobalSearchSection(results, "下载记录");
-                String title = t.optString("title", "").trim();
-                if (title.isEmpty()) title = t.optString("filename", "");
-                addGlobalSearchRow(results, "下载", title, "已完成下载",
-                        () -> {
-                            dialogDismiss(dlg);
-                            switchPage(PAGE_QUEUE);
-                        });
-                shown++;
-                total++;
-            }
-            if (more) {
-                addGlobalSearchMoreRow(results, "下载记录结果较多，仅显示前 8 条");
-            }
-        } catch (Throwable ignored) {
-        }
-
-        if (total == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("没有匹配的结果");
-            empty.setTextSize(13);
-            empty.setTextColor(P.dim);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, dp(24), 0, dp(24));
-            results.addView(empty);
-        }
-    }
-
-    private void addGlobalSearchMoreRow(LinearLayout results, String text) {
-        TextView row = new TextView(this);
-        row.setText(text);
-        row.setTextSize(11);
-        row.setTextColor(P.dim);
-        row.setPadding(dp(10), 0, dp(10), dp(4));
-        results.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void dialogDismiss(AlertDialog d) {
@@ -6336,8 +6769,13 @@ public class MainActivity extends Activity {
         refreshInboxMeta();
         if (!EngineRuntime.isReady()) {
             if (autoCount != null) autoCount.setText("");
+            if (autoReadyRetryCount < 15 && currentPage == PAGE_AUTOMATION) {
+                autoReadyRetryCount++;
+                ui.postDelayed(this::refreshAutomation, 700L);
+            }
             return;
         }
+        autoReadyRetryCount = 0;
         if (autoLoading) {
             autoRefreshPending = true;
             return;
@@ -7359,217 +7797,777 @@ public class MainActivity extends Activity {
         showScheduleDialog(null);
     }
 
-    private void showScheduleDialog(final Automation.Sched editing) {
-        if (!ensureAutomationReady()) return;
-        final View view = getLayoutInflater().inflate(R.layout.dialog_automation_schedule, null);
-        applyThemeToTree(view);
-        final TextView heading = view.findViewById(R.id.auto_sched_heading);
-        final EditText urlBox = view.findViewById(R.id.auto_sched_url);
-        final EditText titleBox = view.findViewById(R.id.auto_sched_title);
-        final TextView kindVideo = view.findViewById(R.id.auto_sched_kind_video);
-        final TextView kindAudio = view.findViewById(R.id.auto_sched_kind_audio);
-        final TextView modeOnce = view.findViewById(R.id.auto_sched_mode_once);
-        final TextView modeCron = view.findViewById(R.id.auto_sched_mode_cron);
-        final View oncePanel = view.findViewById(R.id.auto_sched_once_panel);
-        final View cronPanel = view.findViewById(R.id.auto_sched_cron_panel);
-        final TextView timeValue = view.findViewById(R.id.auto_sched_time_value);
-        final EditText cronBox = view.findViewById(R.id.auto_sched_cron);
-        final EditText tzBox = view.findViewById(R.id.auto_sched_timezone);
-        final TextView preview = view.findViewById(R.id.auto_sched_cron_preview);
-        final TextView errText = view.findViewById(R.id.auto_sched_error);
-        final TextView[] kindTabs = {kindVideo, kindAudio};
-        final int[] kindIdx = {editing != null && "audio".equalsIgnoreCase(editing.kind) ? 1 : 0};
-        final TextView[] modeTabs = {modeOnce, modeCron};
-        final int[] modeIdx = {editing != null && editing.cron != null
-                && !editing.cron.trim().isEmpty() ? 1 : 0};
-        if (heading != null) heading.setText(editing == null ? "新建定时下载" : "编辑定时下载");
-        styleDialogTabs(kindTabs, kindIdx[0]);
-        styleDialogTabs(modeTabs, modeIdx[0]);
-        if (editing != null) {
-            urlBox.setText(editing.url == null ? "" : editing.url);
-            titleBox.setText(editing.title == null ? "" : editing.title);
-            cronBox.setText(editing.cron == null ? "" : editing.cron);
-            tzBox.setText(editing.timezone == null ? "" : editing.timezone);
-        }
-        kindVideo.setOnClickListener(v -> {
-            kindIdx[0] = 0;
-            styleDialogTabs(kindTabs, 0);
-        });
-        kindAudio.setOnClickListener(v -> {
-            kindIdx[0] = 1;
-            styleDialogTabs(kindTabs, 1);
-        });
+    private static final class SchedFormState {
+        final Calendar onceCal = Calendar.getInstance();
+        final Calendar dailyCal = Calendar.getInstance();
+        final Calendar weeklyCal = Calendar.getInstance();
+        final Calendar monthlyCal = Calendar.getInstance();
+        int freqIdx = 0;
+        final boolean[] dows = new boolean[]{false, false, false, false, false, false, false};
+        int dayOfMonth = 1;
+        int intervalIdx = 2;
+        boolean advanced = false;
+    }
 
-        final Calendar selected = Calendar.getInstance();
-        if (editing != null && editing.runAt > 0) {
-            selected.setTimeInMillis(editing.runAt);
-        } else {
-            selected.add(Calendar.HOUR_OF_DAY, 1);
-        }
-        selected.set(Calendar.SECOND, 0);
-        selected.set(Calendar.MILLISECOND, 0);
-        timeValue.setText(formatAutoTime(selected.getTimeInMillis()));
-        timeValue.setContentDescription(formatAutoTime(selected.getTimeInMillis())
-                + "，点击选择执行时间");
-        timeValue.setOnClickListener(v -> new android.app.DatePickerDialog(this,
+    private static String fmtHm(Calendar c) {
+        int h = c.get(Calendar.HOUR_OF_DAY);
+        int m = c.get(Calendar.MINUTE);
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", h, m);
+    }
+
+    private void setClockTime(Calendar target, String hm) {
+        String[] parts = hm.split(":");
+        target.set(Calendar.HOUR_OF_DAY, Integer.parseInt(parts[0]));
+        target.set(Calendar.MINUTE, Integer.parseInt(parts[1]));
+        target.set(Calendar.SECOND, 0);
+        target.set(Calendar.MILLISECOND, 0);
+    }
+
+    private void applyTimeBoxLook(TextView tv) {
+        if (tv == null || P == null) return;
+        roundBg(tv, P.input, 12, false);
+        tv.setTextColor(P.text);
+        tv.setGravity(Gravity.CENTER_VERTICAL);
+        tv.setTextSize(14f);
+        tv.setPadding(dp(12), 0, dp(12), 0);
+        try {
+            android.graphics.drawable.Drawable left = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_timer).mutate();
+            android.graphics.drawable.Drawable right = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_arrow_right).mutate();
+            if (left != null) {
+                left.setBounds(0, 0, dp(17), dp(17));
+                left.setTint(P.dim);
+            }
+            if (right != null) {
+                right.setBounds(0, 0, dp(16), dp(16));
+                right.setTint(P.dim);
+            }
+            tv.setCompoundDrawables(left, null, right, null);
+            tv.setCompoundDrawablePadding(dp(10));
+        } catch (Throwable ignored) { }
+        tv.setClickable(true);
+        tv.setFocusable(true);
+    }
+
+    private void pickClock(Calendar target, TextView tv, Runnable after) {
+        new android.app.TimePickerDialog(this,
                 darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
-                (dp, y, m, d) -> {
-                    selected.set(Calendar.YEAR, y);
-                    selected.set(Calendar.MONTH, m);
-                    selected.set(Calendar.DAY_OF_MONTH, d);
-                    new android.app.TimePickerDialog(this,
-                            darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
-                            (tp, hh, mm) -> {
-                                selected.set(Calendar.HOUR_OF_DAY, hh);
-                                selected.set(Calendar.MINUTE, mm);
-                                selected.set(Calendar.SECOND, 0);
-                                selected.set(Calendar.MILLISECOND, 0);
-                                timeValue.setText(formatAutoTime(selected.getTimeInMillis()));
-                                timeValue.setContentDescription(formatAutoTime(selected.getTimeInMillis())
-                                        + "，点击选择执行时间");
-                            }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show();
-                }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH),
-                selected.get(Calendar.DAY_OF_MONTH)).show());
+                (tp, hh, mm) -> {
+                    target.set(Calendar.HOUR_OF_DAY, hh);
+                    target.set(Calendar.MINUTE, mm);
+                    target.set(Calendar.SECOND, 0);
+                    target.set(Calendar.MILLISECOND, 0);
+                    if (tv != null) tv.setText(fmtHm(target));
+                    if (after != null) after.run();
+                }, target.get(Calendar.HOUR_OF_DAY), target.get(Calendar.MINUTE), true).show();
+    }
 
-        final int[] previewGen = {0};
-        final Runnable[] previewRun = new Runnable[1];
-        previewRun[0] = () -> {
-            String expr = cronBox.getText().toString().trim();
-            String tz = tzBox.getText().toString().trim();
-            final int gen = ++previewGen[0];
-            if (expr.isEmpty()) {
-                preview.setText("");
-                preview.setVisibility(View.GONE);
+    private String buildCronFromForm(SchedFormState st) {
+        if (st.freqIdx == 0) {
+            return st.dailyCal.get(Calendar.MINUTE) + " " + st.dailyCal.get(Calendar.HOUR_OF_DAY) + " * * *";
+        }
+        if (st.freqIdx == 1) {
+            StringBuilder sb = new StringBuilder();
+            for (int ui = 0; ui < 7; ui++) {
+                if (st.dows[ui]) {
+                    int dow = (ui + 1) % 7;
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(dow);
+                }
+            }
+            if (sb.length() == 0) sb.append("1");
+            String list = sb.toString();
+            java.util.TreeSet<Integer> sorted = new java.util.TreeSet<>();
+            for (String p : list.split(",")) sorted.add(Integer.parseInt(p));
+            StringBuilder clean = new StringBuilder();
+            for (Integer d : sorted) {
+                if (clean.length() > 0) clean.append(',');
+                clean.append(d);
+            }
+            return st.weeklyCal.get(Calendar.MINUTE) + " " + st.weeklyCal.get(Calendar.HOUR_OF_DAY) + " * * " + clean;
+        }
+        if (st.freqIdx == 2) {
+            return st.monthlyCal.get(Calendar.MINUTE) + " " + st.monthlyCal.get(Calendar.HOUR_OF_DAY)
+                    + " " + st.dayOfMonth + " * *";
+        }
+        String[][] presets = {{"*/15", "*"}, {"*/30", "*"}, {"0", "*"}, {"0", "*/2"}, {"0", "*/3"}, {"0", "*/6"}};
+        String[] pair = presets[Math.max(0, Math.min(5, st.intervalIdx))];
+        return pair[0] + " " + pair[1] + " * * *";
+    }
+
+    private void parseCronToForm(String expr, SchedFormState st) {
+        if (expr == null || expr.trim().isEmpty()) {
+            st.dows[0] = true;
+            return;
+        }
+        String[] parts = expr.trim().split("\\s+");
+        st.dows[0] = true;
+        if (parts.length != 5) { st.advanced = true; return; }
+        String m = parts[0], h = parts[1], dom = parts[2], mon = parts[3], dow = parts[4];
+        boolean monAll = "*".equals(mon);
+        try {
+            if ("*".equals(m) || m.startsWith("*/")) {
+                if (m.startsWith("*/") && h.equals("*") && dom.equals("*") && monAll && dow.equals("*")) {
+                    int step = Integer.parseInt(m.substring(2));
+                    if (step == 15) { st.intervalIdx = 0; st.freqIdx = 3; return; }
+                    if (step == 30) { st.intervalIdx = 1; st.freqIdx = 3; return; }
+                }
+                st.advanced = true;
                 return;
             }
-            if (tz.isEmpty()) tz = "Asia/Shanghai";
-            final String finalTz = tz;
-            preview.setVisibility(View.VISIBLE);
-            preview.setText("正在校验 cron 表达式…");
-            final java.util.concurrent.atomic.AtomicReference<Automation.CronInfo> infoRef =
-                    new java.util.concurrent.atomic.AtomicReference<>();
-            Automation.run(() -> infoRef.set(Automation.cronNext(this, expr, finalTz, 0)), error -> {
-                if (gen != previewGen[0]) return;
-                if (error != null) {
-                    preview.setText("表达式无效：" + error);
-                    return;
+            int minV = Integer.parseInt(m);
+            int hourV = Integer.parseInt(h);
+            if (minV < 0 || minV > 59 || hourV < 0 || hourV > 23) { st.advanced = true; return; }
+            if (dom.equals("*") && monAll && dow.equals("*")) {
+                st.freqIdx = 0;
+                st.dailyCal.set(Calendar.HOUR_OF_DAY, hourV);
+                st.dailyCal.set(Calendar.MINUTE, minV);
+                return;
+            }
+            if (dom.equals("*") && monAll && !dow.equals("*")) {
+                boolean[] tmp = new boolean[7];
+                for (String tok : dow.split(",")) {
+                    int d = Integer.parseInt(tok.trim());
+                    if (d == 7) d = 0;
+                    if (d < 0 || d > 6) { st.advanced = true; return; }
+                    int ui = d == 0 ? 6 : (d - 1);
+                    tmp[ui] = true;
                 }
-                Automation.CronInfo info = infoRef.get();
-                if (info != null && info.ok && info.nextRunAt > 0) {
-                    preview.setText("表达式有效 · 下次执行（本机时间）：" + formatAutoTime(info.nextRunAt));
-                } else {
-                    preview.setText("表达式无效：请检查分、时、日、月、周格式");
+                st.dows[0] = tmp[0]; st.dows[1] = tmp[1]; st.dows[2] = tmp[2];
+                st.dows[3] = tmp[3]; st.dows[4] = tmp[4]; st.dows[5] = tmp[5]; st.dows[6] = tmp[6];
+                st.freqIdx = 1;
+                st.weeklyCal.set(Calendar.HOUR_OF_DAY, hourV);
+                st.weeklyCal.set(Calendar.MINUTE, minV);
+                return;
+            }
+            int d = Integer.parseInt(dom);
+            if (dow.equals("*") && monAll && d >= 1 && d <= 28) {
+                st.freqIdx = 2;
+                st.dayOfMonth = d;
+                st.monthlyCal.set(Calendar.HOUR_OF_DAY, hourV);
+                st.monthlyCal.set(Calendar.MINUTE, minV);
+                return;
+            }
+        } catch (Exception ignored) { }
+        if (m.equals("0") && h.startsWith("*/") && dom.equals("*") && monAll && dow.equals("*")) {
+            try {
+                int stepH = Integer.parseInt(h.substring(2));
+                if (stepH == 2) { st.intervalIdx = 3; st.freqIdx = 3; return; }
+                if (stepH == 3) { st.intervalIdx = 4; st.freqIdx = 3; return; }
+                if (stepH == 6) { st.intervalIdx = 5; st.freqIdx = 3; return; }
+            } catch (Exception ignored) { }
+        }
+        if (m.equals("0") && h.equals("*") && dom.equals("*") && monAll && dow.equals("*")) {
+            st.intervalIdx = 2; st.freqIdx = 3; return;
+        }
+        st.advanced = true;
+    }
+
+    private final class SchedDialogBuilder {
+        final LinearLayout root = new LinearLayout(MainActivity.this);
+        final SchedFormState st = new SchedFormState();
+        EditText urlBox;
+        EditText titleBox;
+        EditText cronBox;
+        TextView timeTv;
+        TextView descTv;
+        TextView nextTv;
+        TextView dayTv;
+        TextView advToggle;
+        View oncePanel;
+        View cronPanel;
+        View[] subBoxes = new View[4];
+        TextView[] kindBtns = new TextView[2];
+        TextView[] modeBtns = new TextView[2];
+        TextView[] freqBtns = new TextView[4];
+        TextView[] weekBtns = new TextView[7];
+        TextView[] intBtns = new TextView[6];
+        int kindIdx = 0;
+        int modeIdx = 0;
+        final Automation.Sched editing;
+        int advGen;
+
+        SchedDialogBuilder(Automation.Sched editing) {
+            for (int i = 0; i < 2; i++) {
+                kindBtns[i] = new TextView(MainActivity.this);
+                modeBtns[i] = new TextView(MainActivity.this);
+            }
+            this.editing = editing;
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(16), dp(20), dp(8));
+            st.dows[0] = true;
+            setClockTime(st.dailyCal, "20:00");
+            setClockTime(st.weeklyCal, "20:00");
+            setClockTime(st.monthlyCal, "20:00");
+            if (editing != null) {
+                kindIdx = "audio".equalsIgnoreCase(editing.kind) ? 1 : 0;
+                modeIdx = editing.cron != null && !editing.cron.trim().isEmpty() ? 1 : 0;
+                parseCronToForm(editing.cron, st);
+            }
+        }
+
+        TextView label(String text, int topDp) {
+            TextView tv = new TextView(MainActivity.this);
+            tv.setText(text);
+            tv.setTextSize(13.5f);
+            tv.setTextColor(P.text);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(topDp);
+            tv.setLayoutParams(lp);
+            return tv;
+        }
+
+        void addBox(LinearLayout parent, View v, int topDp) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(topDp);
+            v.setLayoutParams(lp);
+            parent.addView(v);
+        }
+
+        void buildLayout(Automation.Sched editing) {
+            oncePanel = new LinearLayout(MainActivity.this);
+            ((LinearLayout) oncePanel).setOrientation(LinearLayout.VERTICAL);
+            cronPanel = new LinearLayout(MainActivity.this);
+            ((LinearLayout) cronPanel).setOrientation(LinearLayout.VERTICAL);
+
+            TextView heading = label(editing == null ? "新建定时下载" : "编辑定时下载", 0);
+            heading.setTextSize(17f);
+            heading.setTypeface(null, Typeface.BOLD);
+            root.addView(heading);
+            root.addView(label("下载链接", 14));
+            urlBox = makeEdit("https://…", android.text.InputType.TYPE_TEXT_VARIATION_URI);
+            root.addView(urlBox);
+            root.addView(label("显示标题", 14));
+            titleBox = makeEdit("", android.text.InputType.TYPE_CLASS_TEXT);
+            root.addView(titleBox);
+
+            root.addView(label("下载类型", 14));
+            kindBtns[0].setText("视频");
+            kindBtns[1].setText("仅音频");
+            addSegRow(root, kindBtns, kindIdx, true);
+
+            root.addView(label("执行方式", 14));
+            modeBtns[0].setText("单次执行");
+            modeBtns[1].setText("重复执行");
+            addSegRow(root, modeBtns, modeIdx, false);
+
+            addBox(root, oncePanel, 14);
+            addBox(root, cronPanel, 4);
+            buildOnceInside((LinearLayout) oncePanel);
+            buildCronBody((LinearLayout) cronPanel);
+            fillSubBoxes();
+            syncFreqUIState();
+        }
+
+        EditText makeEdit(String hint, int inputType) {
+            EditText e = new EditText(MainActivity.this);
+            e.setHint(hint);
+            e.setHintTextColor(P.dim);
+            e.setTextColor(P.text);
+            e.setTextSize(13f);
+            e.setSingleLine(true);
+            e.setInputType(inputType);
+            e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+            e.setPadding(dp(12), 0, dp(12), 0);
+            roundBg(e, P.input, 12, false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            lp.topMargin = dp(8);
+            e.setLayoutParams(lp);
+            return e;
+        }
+
+        void addSegRow(LinearLayout parent, TextView[] tabs, int selected, boolean isKind) {
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(3), dp(3), dp(3), dp(3));
+            roundBg(row, P.input, 12, false);
+            for (int i = 0; i < tabs.length; i++) {
+                if (tabs[i] == null) tabs[i] = new TextView(MainActivity.this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                tabs[i].setLayoutParams(lp);
+                tabs[i].setGravity(Gravity.CENTER);
+                tabs[i].setTextSize(13f);
+                final int idx = i;
+                tabs[i].setOnClickListener(v -> onTabClick(isKind, idx));
+                row.addView(tabs[i]);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8);
+            row.setLayoutParams(lp);
+            parent.addView(row);
+            styleDialogTabs(tabs, selected);
+        }
+
+        void buildOnceInside(LinearLayout p) {
+            p.addView(label("执行时间", 2));
+            timeTv = new TextView(MainActivity.this);
+            applyTimeBoxLook(timeTv);
+            timeTv.setText(formatAutoTime(st.onceCal.getTimeInMillis()));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+            lp.topMargin = dp(8);
+            timeTv.setLayoutParams(lp);
+            timeTv.setOnClickListener(v -> pickOnceDateTime());
+            p.addView(timeTv);
+        }
+
+        void pickOnceDateTime() {
+            new android.app.DatePickerDialog(MainActivity.this,
+                    darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
+                    (dp, y, m, d) -> {
+                        st.onceCal.set(Calendar.YEAR, y);
+                        st.onceCal.set(Calendar.MONTH, m);
+                        st.onceCal.set(Calendar.DAY_OF_MONTH, d);
+                        new android.app.TimePickerDialog(MainActivity.this,
+                                darkMode ? R.style.VspDialogDark : R.style.VspDialogLight,
+                                (tp, hh, mm) -> {
+                                    st.onceCal.set(Calendar.HOUR_OF_DAY, hh);
+                                    st.onceCal.set(Calendar.MINUTE, mm);
+                                    st.onceCal.set(Calendar.SECOND, 0);
+                                    st.onceCal.set(Calendar.MILLISECOND, 0);
+                                    timeTv.setText(formatAutoTime(st.onceCal.getTimeInMillis()));
+                                }, st.onceCal.get(Calendar.HOUR_OF_DAY), st.onceCal.get(Calendar.MINUTE), true).show();
+                    }, st.onceCal.get(Calendar.YEAR), st.onceCal.get(Calendar.MONTH),
+                    st.onceCal.get(Calendar.DAY_OF_MONTH)).show();
+        }
+
+        void onTabClick(boolean isKind, int idx) {
+            if (isKind) {
+                kindIdx = idx;
+                styleDialogTabs(kindBtns, kindIdx);
+            } else {
+                modeIdx = idx;
+                styleDialogTabs(modeBtns, modeIdx);
+                syncModeVisibility();
+            }
+        }
+
+        void syncModeVisibility() {
+            oncePanel.setVisibility(modeIdx == 0 ? View.VISIBLE : View.GONE);
+            cronPanel.setVisibility(modeIdx == 1 ? View.VISIBLE : View.GONE);
+            if (modeIdx == 1) refreshFormPreview();
+        }
+
+        void addInner(LinearLayout parent, View v, int topDp) {
+            addBox(parent, v, topDp);
+        }
+
+        void buildCronBody(LinearLayout p) {
+            p.addView(label("重复频率", 12));
+            LinearLayout freqRow = new LinearLayout(MainActivity.this);
+            freqRow.setOrientation(LinearLayout.HORIZONTAL);
+            freqRow.setPadding(dp(3), dp(3), dp(3), dp(3));
+            roundBg(freqRow, P.input, 12, false);
+            String[] fn = {"每天", "每周", "每月", "间隔"};
+            for (int i = 0; i < 4; i++) {
+                final int idx = i;
+                freqBtns[i] = makePill(fn[i], () -> {
+                    st.freqIdx = idx;
+                    st.advanced = false;
+                    syncFreqUIState();
+                });
+                freqBtns[i].setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1f));
+                freqRow.addView(freqBtns[i]);
+            }
+            addInner(p, freqRow, 8);
+            for (int i = 0; i < 4; i++) {
+                LinearLayout box = new LinearLayout(MainActivity.this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                subBoxes[i] = box;
+                addInner(p, box, 2);
+            }
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            roundBg(card, P.input, 12, false);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            descTv = new TextView(MainActivity.this);
+            descTv.setTextSize(13f);
+            descTv.setTypeface(null, Typeface.BOLD);
+            descTv.setTextColor(P.text);
+            nextTv = new TextView(MainActivity.this);
+            nextTv.setTextSize(12f);
+            nextTv.setTextColor(P.dim);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.topMargin = dp(4);
+            nextTv.setLayoutParams(nlp);
+            card.addView(descTv);
+            card.addView(nextTv);
+            addInner(p, card, 12);
+
+            advToggle = new TextView(MainActivity.this);
+            advToggle.setText("自定义规则 ›");
+            advToggle.setTextSize(12f);
+            advToggle.setTextColor(P.dim);
+            advToggle.setPadding(0, dp(10), 0, dp(2));
+            advToggle.setOnClickListener(v -> toggleAdvancedBox());
+            addInner(p, advToggle, 4);
+
+            cronBox = makeEdit("0 20 * * *", android.text.InputType.TYPE_CLASS_TEXT);
+            cronBox.setTextSize(14f);
+            cronBox.setInputType(android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            addInner(p, cronBox, 4);
+            cronBox.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    if (st.advanced) refreshAdvancedPreview();
                 }
             });
-        };
-        android.text.TextWatcher cronWatcher = new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(android.text.Editable s) {
-                previewGen[0]++;
-                ui.removeCallbacks(previewRun[0]);
-                ui.postDelayed(previewRun[0], 450);
+        }
+
+        TextView makePill(String text, Runnable onClick) {
+            TextView tv = new TextView(MainActivity.this);
+            tv.setText(text);
+            tv.setTextSize(12f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setOnClickListener(v -> onClick.run());
+            return tv;
+        }
+
+        LinearLayout buildWeekRow() {
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            String[] wd = {"一", "二", "三", "四", "五", "六", "日"};
+            for (int i = 0; i < 7; i++) {
+                final int idx = i;
+                weekBtns[i] = makePill(wd[i], () -> {
+                    st.dows[idx] = !st.dows[idx];
+                    boolean any = false;
+                    for (boolean b : st.dows) if (b) any = true;
+                    if (!any) st.dows[idx] = true;
+                    refreshWeekPills();
+                    refreshFormPreview();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+                lp.rightMargin = dp(i == 6 ? 0 : 5);
+                weekBtns[i].setLayoutParams(lp);
+                row.addView(weekBtns[i]);
             }
-        };
-        cronBox.addTextChangedListener(cronWatcher);
-        tzBox.addTextChangedListener(cronWatcher);
-        final Runnable[] applyMode = new Runnable[1];
-        applyMode[0] = () -> {
-            boolean cronMode = modeIdx[0] == 1;
-            styleDialogTabs(modeTabs, modeIdx[0]);
-            oncePanel.setVisibility(cronMode ? View.GONE : View.VISIBLE);
-            cronPanel.setVisibility(cronMode ? View.VISIBLE : View.GONE);
-            ui.removeCallbacks(previewRun[0]);
-            previewGen[0]++;
-            if (cronMode) previewRun[0].run();
-        };
-        modeOnce.setOnClickListener(v -> {
-            modeIdx[0] = 0;
-            applyMode[0].run();
-        });
-        modeCron.setOnClickListener(v -> {
-            modeIdx[0] = 1;
-            applyMode[0].run();
-        });
-        applyMode[0].run();
+            return row;
+        }
+
+        LinearLayout buildIntervalRows() {
+            LinearLayout wrap = new LinearLayout(MainActivity.this);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+            String[] names = {"每 15 分钟", "每 30 分钟", "每 1 小时", "每 2 小时", "每 3 小时", "每 6 小时"};
+            for (int r = 0; r < 2; r++) {
+                LinearLayout line = new LinearLayout(MainActivity.this);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                for (int c = 0; c < 3; c++) {
+                    final int idx = r * 3 + c;
+                    intBtns[idx] = makePill(names[idx], () -> {
+                        st.intervalIdx = idx;
+                        st.advanced = false;
+                        syncFreqUIState();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+                    lp.rightMargin = dp(c == 2 ? 0 : 6);
+                    intBtns[idx].setLayoutParams(lp);
+                    line.addView(intBtns[idx]);
+                }
+                addInner(wrap, line, r == 0 ? 6 : 0);
+            }
+            return wrap;
+        }
+
+        TextView timePill(Calendar cal) {
+            TextView tv = new TextView(MainActivity.this);
+            applyTimeBoxLook(tv);
+            tv.setText(fmtHm(cal));
+            tv.setOnClickListener(v -> pickClock(cal, tv, () -> refreshFormPreview()));
+            return tv;
+        }
+
+        LinearLayout buildMonthRow() {
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            dayTv = makePill(st.dayOfMonth + " 号 ▾", () -> showDayPicker());
+            dayTv.setTextSize(14f);
+            roundBg(dayTv, P.input, 12, false);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(94), dp(46));
+            dayTv.setLayoutParams(dlp);
+            row.addView(dayTv);
+            View gap = new View(MainActivity.this);
+            gap.setLayoutParams(new LinearLayout.LayoutParams(dp(10), dp(46)));
+            row.addView(gap);
+            TextView mTime = timePill(st.monthlyCal);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+            mTime.setLayoutParams(mlp);
+            row.addView(mTime);
+            return row;
+        }
+
+        void fillSubBoxes() {
+            addBox((LinearLayout) subBoxes[0], timePill(st.dailyCal), 4);
+
+            LinearLayout wCol = new LinearLayout(MainActivity.this);
+            wCol.setOrientation(LinearLayout.VERTICAL);
+            addBox(wCol, timePill(st.weeklyCal), 4);
+            addBox(wCol, buildWeekRow(), 8);
+            addBox((LinearLayout) subBoxes[1], wCol, 2);
+
+            addBox((LinearLayout) subBoxes[2], buildMonthRow(), 4);
+            addBox((LinearLayout) subBoxes[3], buildIntervalRows(), 4);
+        }
+
+void refreshAdvancedPreview() {
+    if (cronBox == null || nextTv == null || descTv == null) return;
+    refreshIntervalPills();
+    String expr = cronBox.getText().toString().trim();
+    descTv.setText("自定义规则");
+    if (expr.isEmpty()) { nextTv.setText("未填写规则"); return; }
+    final int gen = ++advGen;
+    final String tz = java.util.TimeZone.getDefault().getID();
+    nextTv.setText("正在计算下次执行时间…");
+    final long[] nextMs = {0L};
+    Automation.run(() -> {
+        Automation.CronInfo info = Automation.cronNext(MainActivity.this, expr, tz, System.currentTimeMillis());
+        if (!info.ok || info.nextRunAt <= 0) {
+            throw new Exception(info.error == null || info.error.isEmpty() ? "规则无效，请检查 5 段格式" : info.error);
+        }
+        nextMs[0] = info.nextRunAt;
+    }, err -> {
+        if (gen != advGen || !st.advanced || nextTv == null) return;
+        if (err != null) {
+            nextTv.setText("规则格式有误");
+        } else {
+            nextTv.setText("下次执行：" + formatAutoTime(nextMs[0]) + "");
+        }
+    });
+}
+
+        void showDayPicker() {
+            String[] items = new String[28];
+            for (int i = 0; i < 28; i++) items[i] = (i + 1) + " 号";
+            new AlertDialog.Builder(MainActivity.this)
+                    .setItems(items, (d, which) -> {
+                        st.dayOfMonth = which + 1;
+                        if (dayTv != null) dayTv.setText(st.dayOfMonth + " 号 ▾");
+                        refreshFormPreview();
+                    }).show();
+        }
+
+        void refreshFormPreview() {
+            if (descTv == null || nextTv == null) return;
+            refreshIntervalPills();
+            if (st.advanced) { refreshAdvancedPreview(); return; }
+            if (cronBox != null) cronCronUpdate(cronBox);
+            descTv.setText(buildSchedDescText(st));
+            long nextAt = nextScheduleMillis(st);
+            nextTv.setText(nextAt > 0 ? "下次执行：" + formatAutoTime(nextAt) + "" : "");
+        }
+        private void cronCronUpdate(EditText box) {
+            if (box != null) box.setText(buildCronFromForm(st));
+        }
+        void refreshIntervalPills() {
+            for (int i = 0; i < intBtns.length; i++) {
+                if (intBtns[i] != null) styleSchedPill(intBtns[i], !st.advanced && st.freqIdx == 3 && i == st.intervalIdx);
+            }
+        }
+                void refreshWeekPills() {
+            for (int i = 0; i < 7; i++) {
+                if (weekBtns[i] != null) styleSchedPill(weekBtns[i], st.dows[i]);
+            }
+        }
+
+        void syncFreqUIState() {
+            styleDialogTabs(freqBtns, st.advanced ? -1 : st.freqIdx);
+            for (int i = 0; i < 4; i++) {
+                if (subBoxes[i] != null) subBoxes[i].setVisibility(i == st.freqIdx ? View.VISIBLE : View.GONE);
+            }
+            if (advToggle != null) advToggle.setText(st.advanced ? "自定义规则 ∧" : "自定义规则 ›");
+            if (cronBox != null) cronBox.setVisibility(st.advanced ? View.VISIBLE : View.GONE);
+            refreshWeekPills();
+            refreshFormPreview();
+        }
+        void toggleAdvancedBox() {
+            st.advanced = !st.advanced;
+            syncFreqUIState();
+        }
+    }
+
+
+    private void styleSchedPill(TextView v, boolean on) {
+        if (v == null || P == null) return;
+        roundBg(v, on ? P.accent : P.input, 10, false);
+        v.setTextColor(on ? P.onAccent : P.text);
+        v.setGravity(Gravity.CENTER);
+    }
+
+    private static String buildSchedDescText(SchedFormState st) {
+        if (st.freqIdx == 0) {
+            return "每天 " + fmtHm(st.dailyCal) + " 自动下载";
+        }
+        if (st.freqIdx == 1) {
+            String[] names = {"一", "二", "三", "四", "五", "六", "日"};
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 7; i++) {
+                if (st.dows[i]) {
+                    if (sb.length() > 0) sb.append("、");
+                    sb.append("周").append(names[i]);
+                }
+            }
+            return (sb.length() > 0 ? sb.toString() : "每周一") + " " + fmtHm(st.weeklyCal) + " 自动下载";
+        }
+        if (st.freqIdx == 2) {
+            return "每月 " + st.dayOfMonth + " 号 " + fmtHm(st.monthlyCal) + " 自动下载";
+        }
+        String[] labels = {"每隔 15 分钟自动下载", "每隔 30 分钟自动下载", "每隔 1 小时自动下载",
+                "每隔 2 小时自动下载", "每隔 3 小时自动下载", "每隔 6 小时自动下载"};
+        return labels[Math.max(0, Math.min(5, st.intervalIdx))];
+    }
+
+    private static long nextScheduleMillis(SchedFormState st) {
+        long now = System.currentTimeMillis();
+        if (st.freqIdx == 0 || st.freqIdx == 2) {
+            Calendar base = (Calendar) (st.freqIdx == 0 ? st.dailyCal : st.monthlyCal).clone();
+            for (int add = 0; add < 45; add++) {
+                Calendar p = (Calendar) base.clone();
+                if (st.freqIdx == 0) p.add(Calendar.DAY_OF_MONTH, add);
+                else {
+                    p.add(Calendar.MONTH, add);
+                    p.set(Calendar.DAY_OF_MONTH, st.dayOfMonth);
+                }
+                p.set(Calendar.SECOND, 0);
+                p.set(Calendar.MILLISECOND, 0);
+                if (p.getTimeInMillis() > now) return p.getTimeInMillis();
+            }
+            return -1L;
+        }
+        if (st.freqIdx == 1) {
+            for (int offset = 0; offset < 8; offset++) {
+                Calendar p = (Calendar) st.weeklyCal.clone();
+                p.add(Calendar.DAY_OF_MONTH, offset);
+                p.set(Calendar.SECOND, 0);
+                p.set(Calendar.MILLISECOND, 0);
+                int jd = p.get(Calendar.DAY_OF_WEEK);
+                int ui = jd == Calendar.SUNDAY ? 6 : (jd - Calendar.MONDAY);
+                if (ui >= 0 && ui < 7 && st.dows[ui] && p.getTimeInMillis() > now) return p.getTimeInMillis();
+            }
+            return -1L;
+        }
+        int[] mins = {15, 30, 60, 120, 180, 360};
+        int stepM = mins[Math.max(0, Math.min(5, st.intervalIdx))];
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        c.set(Calendar.MINUTE, 0);
+        long start = c.getTimeInMillis();
+        while (start <= now) start += stepM * 60000L;
+        return start;
+    }
+
+private void showScheduleDialog(final Automation.Sched editing) {
+        if (!ensureAutomationReady()) return;
+        final SchedDialogBuilder b = new SchedDialogBuilder(editing);
+        if (editing != null && editing.runAt > 0) b.st.onceCal.setTimeInMillis(editing.runAt);
+        else { b.st.onceCal.setTimeInMillis(System.currentTimeMillis()); b.st.onceCal.add(Calendar.HOUR_OF_DAY, 1); }
+        b.st.onceCal.set(Calendar.SECOND, 0);
+        b.st.onceCal.set(Calendar.MILLISECOND, 0);
+        b.buildLayout(editing);
+        if (editing != null) {
+            b.urlBox.setText(editing.url == null ? "" : editing.url);
+            b.titleBox.setText(editing.title == null ? "" : editing.title);
+            if (editing.cron != null && !editing.cron.trim().isEmpty()) {
+                b.modeIdx = 1;
+                styleDialogTabs(b.modeBtns, b.modeIdx);
+                b.cronBox.setText(editing.cron);
+                parseCronToForm(editing.cron, b.st);
+            }
+        }
+        b.timeTv.setText(formatAutoTime(b.st.onceCal.getTimeInMillis()));
+        b.syncFreqUIState();
+        b.syncModeVisibility();
+
+        final TextView errBox = new TextView(this);
+        errBox.setTextSize(12f);
+        errBox.setTextColor(darkMode ? 0xffff8a80 : 0xffb42336);
+        errBox.setVisibility(View.GONE);
+        b.addBox(b.root, errBox, 10);
 
         final AlertDialog dialog = dialogBuilder()
-                .setView(view)
+                .setView(b.root)
                 .setPositiveButton(editing == null ? "添加" : "保存", null)
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
         styleDialogPanel(dialog);
         guardInputDialog(dialog);
-        Button saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        final boolean[] saving = {false};
-        if (saveBtn != null) {
-            saveBtn.setOnClickListener(v -> {
-                if (saving[0]) return;
-                showDialogError(errText, "");
-                String url = urlBox.getText().toString().trim();
-                if (!isHttpUrl(url)) {
-                    showDialogError(errText, "请输入有效的 http(s) 链接");
-                    return;
-                }
-                final boolean cronMode = modeIdx[0] == 1;
-                final String cron = cronBox.getText().toString().trim();
-                String tz = tzBox.getText().toString().trim();
-                if (cronMode && cron.isEmpty()) {
-                    showDialogError(errText, "请填写 cron 表达式（分 时 日 月 周）");
-                    return;
-                }
-                if (cronMode && cron.length() > 200) {
-                    showDialogError(errText, "cron 表达式过长");
-                    return;
-                }
-                final String finalTz = tz.isEmpty() ? "Asia/Shanghai" : tz;
-                final long runAt = selected.getTimeInMillis();
-                final long now = System.currentTimeMillis();
-                if (!cronMode && runAt > now + 365L * 86400000L) {
-                    showDialogError(errText, "定时时间不能超过一年");
-                    return;
-                }
-                final String finalTitle = titleBox.getText().toString().trim();
-                final String finalKind = kindIdx[0] == 1 ? "audio" : "video";
-                final String editId = editing == null ? "" : editing.id;
-                saving[0] = true;
-                saveBtn.setEnabled(false);
-                Automation.run(() -> {
-                    if (cronMode) {
-                        Automation.CronInfo info = Automation.cronNext(this, cron, finalTz, now);
-                        if (!info.ok) {
-                            throw new Exception("cron 表达式无效：请检查分、时、日、月、周格式");
-                        }
-                    }
-                    if (editId == null || editId.trim().isEmpty()) {
-                        Automation.addSchedule(this, url, finalTitle, finalKind,
-                                runAt, cronMode ? cron : "", cronMode ? finalTz : "");
-                    } else {
-                        Automation.updateSchedule(this, editId, url, finalTitle, finalKind,
-                                runAt, cronMode ? cron : "", cronMode ? finalTz : "");
-                    }
-                }, error -> {
-                    saving[0] = false;
-                    saveBtn.setEnabled(true);
-                    if (error != null) {
-                        showDialogError(errText, error);
-                        return;
-                    }
-                    dialog.dismiss();
-                    refreshAutomation();
-                    boolean updated = editId != null && !editId.trim().isEmpty();
-                    Toast.makeText(this, updated
-                            ? "定时任务已更新"
-                            : (cronMode ? "定时任务已添加，将按 cron 计划自动执行"
-                            : "定时任务已添加，到期后自动加入下载队列"), Toast.LENGTH_SHORT).show();
-                    Automation.requestCheck(this);
-                });
-            });
-        }
-        bindImeSubmit(tzBox, saveBtn);
+        bindImeSubmit(b.titleBox, dialog.getButton(AlertDialog.BUTTON_POSITIVE));
+        bindScheduleSave(dialog, editing, b, dialog.getButton(AlertDialog.BUTTON_POSITIVE), errBox);
     }
 
+private void bindScheduleSave(final AlertDialog dialog, final Automation.Sched editing,
+                                  final SchedDialogBuilder b, final Button saveBtn, final TextView errText) {
+        final boolean[] saving = {false};
+        if (saveBtn == null) return;
+        saveBtn.setOnClickListener(v -> {
+            if (saving[0]) return;
+            showDialogError(errText, "");
+            final String url = b.urlBox.getText() == null ? "" : b.urlBox.getText().toString().trim();
+            if (!isHttpUrl(url)) {
+                showDialogError(errText, "请输入有效的 http(s) 链接");
+                return;
+            }
+            final boolean cronMode = b.modeIdx == 1;
+            final String cron = b.cronBox.getText() == null ? "" : b.cronBox.getText().toString().trim();
+            if (cronMode && cron.isEmpty()) {
+                showDialogError(errText, "请设置重复执行时间或规则");
+                return;
+            }
+            if (cron.length() > 200) {
+                showDialogError(errText, "规则内容过长");
+                return;
+            }
+            final long runAt = b.st.onceCal.getTimeInMillis();
+            final long now = System.currentTimeMillis();
+            if (!cronMode && runAt <= now) {
+                showDialogError(errText, "单次执行时间需晚于当前时间");
+                return;
+            }
+            if (!cronMode && runAt > now + 365L * 86400000L) {
+                showDialogError(errText, "定时时间不能超过一年");
+                return;
+            }
+            final String finalTz = java.util.TimeZone.getDefault().getID();
+            final String finalTitle = b.titleBox.getText() == null ? "" : b.titleBox.getText().toString().trim();
+            final String finalKind = b.kindIdx == 1 ? "audio" : "video";
+            final String editId = editing == null ? "" : editing.id;
+            saving[0] = true;
+            saveBtn.setEnabled(false);
+            Automation.run(() -> {
+                if (cronMode) {
+                    Automation.CronInfo info = Automation.cronNext(this, cron, finalTz, now);
+                    if (!info.ok) throw new Exception("重复规则无效，请重新选择或检查自定义规则");
+                }
+                if (editId == null || editId.trim().isEmpty()) {
+                    Automation.addSchedule(this, url, finalTitle, finalKind,
+                            runAt, cronMode ? cron : "", cronMode ? finalTz : "");
+                } else {
+                    Automation.updateSchedule(this, editId, url, finalTitle, finalKind,
+                            runAt, cronMode ? cron : "", cronMode ? finalTz : "");
+                }
+            }, error -> {
+                saving[0] = false;
+                saveBtn.setEnabled(true);
+                if (error != null) {
+                    showDialogError(errText, error);
+                    return;
+                }
+                dialog.dismiss();
+                refreshAutomation();
+                boolean updated = editId != null && !editId.trim().isEmpty();
+                Toast.makeText(this, updated ? "定时任务已更新"
+                        : (cronMode ? "重复任务已添加，将按计划自动执行" : "定时任务已添加，到期后自动加入下载队列"),
+                        Toast.LENGTH_SHORT).show();
+                Automation.requestCheck(this);
+            });
+        });
+    }
     private void styleAutoSwitch(Switch sw) {
         styleSwitch(sw);
     }
@@ -7872,6 +8870,16 @@ public class MainActivity extends Activity {
         localAdapter = new MediaAdapter(new ArrayList<>(), false);
         localGrid.setAdapter(localAdapter);
         attachHideKeyboardOnScroll(localGrid);
+        localGrid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(RecyclerView rv, int dx, int dy) {
+                if (dy <= 0 || localShowCategories) return;
+                RecyclerView.LayoutManager lm = localGrid.getLayoutManager();
+                if (!(lm instanceof GridLayoutManager) || localAdapter == null) return;
+                int last = ((GridLayoutManager) lm).findLastVisibleItemPosition();
+                int total = localAdapter.getItemCount();
+                if (total > 0 && last >= total - 8) maybeLoadMoreLocal();
+            }
+        });
         localEmpty.setVisibility(View.VISIBLE);
         pageLocal.findViewById(R.id.local_scan).setOnClickListener(v -> {
             if (!localFiles.isEmpty() && (localType >= 0 || !localQuery.isEmpty())) {
@@ -8030,6 +9038,11 @@ public class MainActivity extends Activity {
     }
 
                                    
+    private void syncLocalSortToolbarVisibility(int visibility) {
+        if (localFilterBtn == null) return;
+        android.view.ViewParent vp = localFilterBtn.getParent();
+        if (vp instanceof View) ((View) vp).setVisibility(visibility);
+    }
     private void refreshLocalFilterLabel() {
         if (localFilterBtn == null || P == null) return;
         localFilterBtn.setText("排序");
@@ -8047,16 +9060,15 @@ public class MainActivity extends Activity {
 
     private android.graphics.drawable.GradientDrawable segmentPill() {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(P.card);
-        g.setCornerRadius(dp(99));
-        g.setStroke(Math.max(1, dp(1)), P.divider);
+        g.setColor(P.accent);
+        g.setCornerRadius(dp(11));
         return g;
     }
 
 
     private void styleSegmentTab(TextView tab, boolean active) {
         if (tab == null || P == null) return;
-        tab.setTextColor(active ? P.text : P.dim);
+        tab.setTextColor(active ? P.onAccent : P.dim);
         tab.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
         tab.setBackground(active ? segmentPill() : null);
         tab.setSelected(active);
@@ -8531,18 +9543,15 @@ public class MainActivity extends Activity {
 
     private void showFilesFolderActions(final File folder) {
         if (folder == null || !folder.isDirectory()) return;
-        String[] items = {"打开", "重命名", "移入回收站"};
-        AlertDialog d = dialogBuilder().setTitle(folder.getName()).setItems(items, (dlg, which) -> {
-            if (which == 0) {
-                openFilesDir(folder);
-            } else if (which == 1) {
-                promptRenameFolder(folder);
-            } else {
-                confirmTrashFolder(folder);
-            }
-        }).create();
-        d.show();
-        styleDialogPanel(d);
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(sa("打开", R.drawable.ic_folder, () -> openFilesDir(folder)));
+        main.add(sa("重命名", R.drawable.ic_rename, () -> promptRenameFolder(folder)));
+        groups.add(main);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("移入回收站", R.drawable.ic_delete, () -> confirmTrashFolder(folder)));
+        groups.add(danger);
+        showBottomActionSheet(folder.getName(), "文件夹操作", groups);
     }
 
     private void promptRenameFolder(final File folder) {
@@ -12251,23 +13260,20 @@ public class MainActivity extends Activity {
         int[] values = {1, 7, 30, -1};
         String[] labels = {"1 天", "7 天", "30 天", "永久保留"};
         int current = trashRetentionDays();
-        CharSequence[] items = new CharSequence[labels.length];
+        List<SheetAction> single = new ArrayList<>();
         for (int i = 0; i < labels.length; i++) {
-            items[i] = (values[i] == current ? "✓ " : "") + labels[i];
+            final int days = values[i];
+            final String label = labels[i];
+            single.add(saCheck(label, days == current, () -> {
+                if (prefs != null) prefs.edit().putInt("trash_retention_days", days).apply();
+                Toast.makeText(this, "回收站保留时间：" + label, Toast.LENGTH_SHORT).show();
+                if (currentPage == PAGE_TRASH) loadTrashPage();
+                if (currentPage == PAGE_STORAGE) refreshStorage();
+            }));
         }
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("回收站保留时间")
-                .setItems(items, (d, which) -> {
-                    int days = values[which];
-                    if (prefs != null) prefs.edit().putInt("trash_retention_days", days).apply();
-                    Toast.makeText(this, "回收站保留时间：" + labels[which],
-                            Toast.LENGTH_SHORT).show();
-                    if (currentPage == PAGE_TRASH) loadTrashPage();
-                    if (currentPage == PAGE_STORAGE) refreshStorage();
-                })
-                .create();
-        dialog.show();
-        styleDialogPanel(dialog);
+        List<List<SheetAction>> groups = new ArrayList<>();
+        groups.add(single);
+        showBottomActionSheet("回收站保留时间", "超过期限后保留在回收站的内容将自动清除", groups);
     }
 
      
@@ -12304,6 +13310,7 @@ public class MainActivity extends Activity {
         if (browserErrorRetry != null) browserErrorRetry.setOnClickListener(v -> retryBrowserPage());
 
         
+        refreshBrowserNav();
         browserNavBack.setOnClickListener(v -> { if (browserView != null) browserView.goBack(); });
         browserNavBack.setOnLongClickListener(v -> {
             showBrowserHistory();
@@ -12316,6 +13323,16 @@ public class MainActivity extends Activity {
         });
         if (browserSettingsBtn != null) {
             browserSettingsBtn.setOnClickListener(this::showBrowserMenu);
+        }
+        View browserHomeNav = pageBrowser.findViewById(R.id.browser_home_nav);
+        if (browserHomeNav != null) {
+            browserHomeNav.setOnClickListener(v -> {
+                if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
+            });
+        }
+        View browserTabsNav = pageBrowser.findViewById(R.id.browser_tabs_nav);
+        if (browserTabsNav != null) {
+            browserTabsNav.setOnClickListener(v -> showBrowserWindows());
         }
 
         
@@ -12810,7 +13827,7 @@ public class MainActivity extends Activity {
     private void refreshBrowserPrivacyUi() {
         boolean incognito = isBrowserIncognito();
         if (browserSettingsBtn != null && P != null) {
-            browserSettingsBtn.setColorFilter(incognito ? P.accent : P.icon);
+            tintBottomIcon(browserSettingsBtn, incognito ? P.accent : P.icon);
         }
         if (browserTabBadge != null && P != null) {
             int count = browserWindows.size();
@@ -13219,7 +14236,8 @@ public class MainActivity extends Activity {
             browserRecordsClear.setVisibility(hasAny ? View.VISIBLE : View.INVISIBLE);
             browserRecordsClear.setEnabled(hasAny);
         }
-    }
+            if (immersiveSearchPage == PAGE_BROWSER_RECORDS) applyImmersiveHideNow();
+}
 
     private void deleteBrowserRecord(JSONObject target) {
         if (target == null) return;
@@ -13249,24 +14267,19 @@ public class MainActivity extends Activity {
         final String url = o.optString("url", "").trim();
         if (url.isEmpty()) return;
         String title = o.optString("title", "").trim();
-        if (title.isEmpty()) title = url;
-        final CharSequence[] actions = {"打开", "复制链接", "删除"};
-        AlertDialog d = dialogBuilder()
-                .setTitle(title)
-                .setItems(actions, (dlg, which) -> {
-                    if (which == 0) {
-                        switchPage(PAGE_BROWSER);
-                        if (browserView != null) browserView.loadUrl(url);
-                    } else if (which == 1) {
-                        copyTextToClipboard(url, "已复制链接");
-                    } else if (which == 2) {
-                        deleteBrowserRecord(o);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .create();
-        d.show();
-        styleDialogPanel(d);
+        if (title.isEmpty()) title = "网页操作";
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(sa("打开", R.drawable.ic_browser, () -> {
+            switchPage(PAGE_BROWSER);
+            if (browserView != null) browserView.loadUrl(url);
+        }));
+        main.add(sa("复制链接", R.drawable.ic_copy, () -> copyTextToClipboard(url, "已复制链接")));
+        groups.add(main);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("删除", R.drawable.ic_delete, () -> deleteBrowserRecord(o)));
+        groups.add(danger);
+        showBottomActionSheet(title, url, groups);
     }
 
     private void showBrowserHistory() {
@@ -13610,60 +14623,60 @@ public class MainActivity extends Activity {
     }
 
                                         
-    private void showBrowserMenu(View anchor) {
-        if (anchor == null || P == null) return;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(4), dp(4), dp(4), dp(4));
-        box.setBackground(updateRoundRect(P.card, dp(12), 1, P.divider));
-        box.setElevation(dp(10));
+    private android.app.Dialog browserMenuSheet;
 
-        TextView home = lanternMenuRow("主页", P.text);
-        TextView copyLink = lanternMenuRow("复制链接", P.text);
-        TextView sharePage = lanternMenuRow("分享页面", P.text);
-        boolean bookmarked = isCurrentPageBookmarked();
-        TextView bookmarkToggle = lanternMenuRow(bookmarked ? "取消收藏" : "收藏本页",
-                bookmarked ? P.accent : P.text);
-        TextView bookmarks = lanternMenuRow("书签", P.text);
-        TextView findInPage = lanternMenuRow("页内查找", P.text);
-        TextView history = lanternMenuRow("浏览历史", P.text);
-        TextView windows = lanternMenuRow("窗口列表（" + browserWindows.size() + "）", P.text);
-        TextView readerMode = lanternMenuRow("阅读模式", P.text);
-        TextView saveOffline = lanternMenuRow("保存离线网页", P.text);
-        TextView offlinePages = lanternMenuRow("离线网页", P.text);
-        TextView desktopUa = lanternMenuRow(isBrowserDesktopUa()
-                ? "电脑版网页：开" : "电脑版网页：关", isBrowserDesktopUa() ? P.accent : P.text);
-        boolean darkRenderOn = isBrowserDarkRenderEnabled();
-        TextView darkRender = lanternMenuRow(darkRenderOn
-                ? "深色模式：开" : "深色模式：关", darkRenderOn ? P.accent : P.text);
-        TextView incognito = lanternMenuRow(isBrowserIncognito()
-                ? "无痕模式：开" : "无痕模式：关", isBrowserIncognito() ? P.accent : P.text);
-        TextView settings = lanternMenuRow("设置", P.text);
-        int width = dp(180);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setFillViewport(true);
-        scroll.addView(box);
-        PopupWindow popup = new PopupWindow(scroll, width,
-                ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popup.setOutsideTouchable(true);
-        popup.setElevation(dp(10));
-        home.setOnClickListener(v -> {
-            popup.dismiss();
-            if (browserView != null) browserView.loadUrl(BROWSER_HOME_URL);
-        });
-        copyLink.setOnClickListener(v -> {
-            popup.dismiss();
+    private void showBrowserMenu(View anchor) {
+        if (P == null) return;
+        try {
+            if (browserMenuSheet != null && browserMenuSheet.isShowing()) browserMenuSheet.dismiss();
+        } catch (Throwable ignored) { }
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setContentView(R.layout.dialog_browser_menu);
+        browserMenuSheet = d;
+        View root = d.findViewById(R.id.browser_menu_sheet_root);
+        if (root != null) {
+            applyThemeToTree(root);
+            GradientDrawable sheetBg = new GradientDrawable();
+            sheetBg.setColor(P.card);
+            float sr = dp(24);
+            sheetBg.setCornerRadii(new float[]{sr, sr, sr, sr, 0, 0, 0, 0});
+            root.setBackground(sheetBg);
+        }
+        View handle = d.findViewById(R.id.browser_menu_handle);
+        if (handle != null) handle.setBackground(updateRoundRect(P.divider, dp(2), 0, 0));
+        View swCard = d.findViewById(R.id.browser_menu_sw_card);
+        if (swCard != null) swCard.setBackground(updateRoundRect(P.input, dp(14), 0, 0));
+
+        TextView urlTv = d.findViewById(R.id.browser_menu_url);
+        if (urlTv != null) {
             String u = currentBrowserPageUrl();
-            if (u.isEmpty()) {
-                showSnackbar("当前没有可复制的链接", null, null, true);
-                return;
-            }
-            copyTextToClipboard(u, "已复制链接");
+            urlTv.setText(u.isEmpty() ? "常用操作与浏览设置" : u);
+        }
+        d.findViewById(R.id.browser_menu_close).setOnClickListener(v -> d.dismiss());
+
+        boolean bookmarked = isCurrentPageBookmarked();
+        TextView favLabel = d.findViewById(R.id.bm_fav_label);
+        if (favLabel != null) {
+            favLabel.setText(bookmarked ? "取消收藏" : "收藏");
+            favLabel.setTextColor(bookmarked ? P.accent : P.text);
+        }
+        tintBottomIcon(d.findViewById(R.id.bm_fav), bookmarked ? P.accent : P.icon);
+
+        d.findViewById(R.id.bm_fav).setOnClickListener(v -> {
+            d.dismiss();
+            toggleCurrentPageBookmark();
         });
-        sharePage.setOnClickListener(v -> {
-            popup.dismiss();
+        d.findViewById(R.id.bm_bookmarks).setOnClickListener(v -> {
+            d.dismiss();
+            showBrowserBookmarks();
+        });
+        d.findViewById(R.id.bm_history).setOnClickListener(v -> {
+            d.dismiss();
+            showBrowserHistoryGlobal();
+        });
+        d.findViewById(R.id.bm_share).setOnClickListener(v -> {
+            d.dismiss();
             String u = currentBrowserPageUrl();
             if (u.isEmpty()) {
                 showSnackbar("当前没有可分享的链接", null, null, true);
@@ -13678,88 +14691,90 @@ public class MainActivity extends Activity {
                 showSnackbar("分享失败：" + friendlyError(t), null, null, true);
             }
         });
-        bookmarkToggle.setOnClickListener(v -> {
-            popup.dismiss();
-            toggleCurrentPageBookmark();
+        d.findViewById(R.id.bm_copy).setOnClickListener(v -> {
+            d.dismiss();
+            String u = currentBrowserPageUrl();
+            if (u.isEmpty()) {
+                showSnackbar("当前没有可复制的链接", null, null, true);
+                return;
+            }
+            copyTextToClipboard(u, "已复制链接");
         });
-        bookmarks.setOnClickListener(v -> {
-            popup.dismiss();
-            showBrowserBookmarks();
-        });
-        findInPage.setOnClickListener(v -> {
-            popup.dismiss();
+        d.findViewById(R.id.bm_find).setOnClickListener(v -> {
+            d.dismiss();
             openBrowserFindBar();
         });
-        history.setOnClickListener(v -> {
-            popup.dismiss();
-            showBrowserHistoryGlobal();
-        });
-        windows.setOnClickListener(v -> {
-            popup.dismiss();
-            showBrowserWindows();
-        });
-        readerMode.setOnClickListener(v -> {
-            popup.dismiss();
+        d.findViewById(R.id.bm_reader).setOnClickListener(v -> {
+            d.dismiss();
             openBrowserReaderMode();
         });
-        saveOffline.setOnClickListener(v -> {
-            popup.dismiss();
-            saveBrowserOfflinePage();
-        });
-        offlinePages.setOnClickListener(v -> {
-            popup.dismiss();
+        d.findViewById(R.id.bm_offline).setOnClickListener(v -> {
+            d.dismiss();
             showBrowserOfflinePages();
         });
-        desktopUa.setOnClickListener(v -> {
-            popup.dismiss();
+
+        final Switch swDesktop = d.findViewById(R.id.bm_sw_desktop);
+        final Switch swDark = d.findViewById(R.id.bm_sw_dark);
+        final Switch swIncognito = d.findViewById(R.id.bm_sw_incognito);
+        Switch[] sws = {swDesktop, swDark, swIncognito};
+        for (Switch sw : sws) {
+            if (sw != null) {
+                sw.setClickable(false);
+                sw.setFocusable(false);
+                styleSwitch(sw);
+            }
+        }
+        if (swDesktop != null) swDesktop.setChecked(isBrowserDesktopUa());
+        if (swDark != null) swDark.setChecked(isBrowserDarkRenderEnabled());
+        if (swIncognito != null) swIncognito.setChecked(isBrowserIncognito());
+
+        View rowDesktop = d.findViewById(R.id.bm_row_desktop);
+        if (rowDesktop != null) rowDesktop.setOnClickListener(v -> {
             toggleBrowserDesktopUa();
+            if (swDesktop != null) swDesktop.setChecked(isBrowserDesktopUa());
         });
-        darkRender.setOnClickListener(v -> {
-            popup.dismiss();
+        View rowDark = d.findViewById(R.id.bm_row_dark);
+        if (rowDark != null) rowDark.setOnClickListener(v -> {
             toggleBrowserDarkRender();
+            if (swDark != null) swDark.setChecked(isBrowserDarkRenderEnabled());
         });
-        incognito.setOnClickListener(v -> {
-            popup.dismiss();
+        View rowIncognito = d.findViewById(R.id.bm_row_incognito);
+        if (rowIncognito != null) rowIncognito.setOnClickListener(v -> {
+            d.dismiss();
             toggleBrowserIncognito();
         });
-        settings.setOnClickListener(v -> {
-            popup.dismiss();
+
+        d.findViewById(R.id.bm_save_offline).setOnClickListener(v -> {
+            d.dismiss();
+            saveBrowserOfflinePage();
+        });
+        TextView settingsBtn = d.findViewById(R.id.bm_settings);
+        settingsBtn.setBackground(updateRoundRect(P.accent, dp(14), 0, 0));
+        settingsBtn.setOnClickListener(v -> {
+            d.dismiss();
             showBrowserSettingsDialog();
         });
-        List<View> rows = new ArrayList<>();
-        rows.add(home);
-        rows.add(copyLink);
-        rows.add(sharePage);
-        rows.add(bookmarkToggle);
-        rows.add(findInPage);
-        rows.add(bookmarks);
-        rows.add(history);
-        rows.add(windows);
-        rows.add(readerMode);
-        rows.add(saveOffline);
-        rows.add(offlinePages);
-        rows.add(desktopUa);
-        rows.add(darkRender);
-        rows.add(incognito);
-        rows.add(settings);
-        for (View row : rows) {
-            box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
 
-        int[] loc = new int[2];
-        anchor.getLocationOnScreen(loc);
-        int x = Math.max(dp(8), loc[0] + anchor.getWidth() - width);
-        int y = loc[1] + anchor.getHeight() + dp(4);
-        int maxH = Math.max(dp(176),
-                getResources().getDisplayMetrics().heightPixels - y - dp(72));
-        int naturalH = rows.size() * dp(44) + dp(8);
-        try {
-            box.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
-                    View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
-            if (box.getMeasuredHeight() > 0) naturalH = box.getMeasuredHeight();
-        } catch (Throwable ignored) { }
-        popup.setHeight(Math.min(naturalH, maxH));
-        popup.showAtLocation(anchor, Gravity.TOP | Gravity.START, x, y);
+        d.setOnDismissListener(x -> {
+            if (browserMenuSheet == d) browserMenuSheet = null;
+        });
+        if (d.getWindow() != null) {
+            android.view.Window w = d.getWindow();
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = android.view.Gravity.BOTTOM;
+            lp.dimAmount = 0.35f;
+            w.setAttributes(lp);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        d.show();
+        if (d.getWindow() != null) {
+            d.getWindow().setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private TextView browserMenuSection(String title) {
@@ -13810,13 +14825,34 @@ public class MainActivity extends Activity {
         boolean forward = browserView != null && browserView.canGoForward();
         browserNavBack.setVisibility(back ? View.VISIBLE : View.GONE);
         browserNavForward.setVisibility(forward ? View.VISIBLE : View.GONE);
+        browserNavBack.setAlpha(1f);
+        browserNavForward.setAlpha(1f);
         View nav = pageBrowser == null ? null : pageBrowser.findViewById(R.id.browser_nav);
-        if (nav != null) nav.setVisibility(back || forward ? View.VISIBLE : View.GONE);
+        if (nav != null) nav.setVisibility(View.VISIBLE);
         if (P != null) {
-            browserNavBack.setColorFilter(back ? P.icon : P.dim);
-            browserNavForward.setColorFilter(forward ? P.icon : P.dim);
+            tintBottomIcon(browserNavBack, P.icon);
+            tintBottomIcon(browserNavForward, P.icon);
         }
         refreshBrowserTabBadge();
+    }
+
+    private void tintBottomIcon(View container, int color) {
+        if (container == null) return;
+        if (container instanceof android.widget.ImageView) {
+            ((android.widget.ImageView) container).setColorFilter(color);
+            return;
+        }
+        if (container instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) container;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c instanceof android.widget.ImageView) {
+                    ((android.widget.ImageView) c).setColorFilter(color);
+                    return;
+                }
+                if (c instanceof ViewGroup) tintBottomIcon(c, color);
+            }
+        }
     }
 
                                                        
@@ -14316,10 +15352,10 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 if (!pyReady || isBrowserIncognito()) return;
-                String html = py.getModule("vsp").callAttr("fetch_html", tokenUrl).toString();
+                String html = vsp().callAttr("fetch_html", tokenUrl).toString();
                 if (html == null || html.isEmpty()) return;
                 org.json.JSONArray arr = new org.json.JSONArray(
-                        py.getModule("vsp").callAttr("scan_media_json", html, tokenUrl).toString());
+                        vsp().callAttr("scan_media_json", html, tokenUrl).toString());
                 for (int i = 0; i < arr.length(); i++) {
                     String u = arr.optString(i, "");
                     if (u.isEmpty()) continue;
@@ -14343,7 +15379,7 @@ public class MainActivity extends Activity {
         }
         new Thread(() -> {
             try {
-                py.getModule("vsp").callAttr("start_download", res.url, "url:" + res.url,
+                vsp().callAttr("start_download", res.url, "url:" + res.url,
                         res.name, "", false, "", "", "", nameTemplate());
                 keepDownloadServiceAlive();
                 lastTasksJson = "";
@@ -14720,7 +15756,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "正在重新搜索附近设备…", Toast.LENGTH_SHORT).show();
     }
 
-    private void bindLan() {
+    private void bindLanHome() {
         loadLanSettings();
         lanPairingBar = pageLan.findViewById(R.id.lan_pairing);
         lanTransferBar = pageLan.findViewById(R.id.lan_transfer_progress);
@@ -14770,8 +15806,10 @@ public class MainActivity extends Activity {
         lanHomeRecentItems = pageLan.findViewById(R.id.lan_home_recent_items);
         lanHomeRecentEmpty = pageLan.findViewById(R.id.lan_home_recent_empty);
         refreshLanHomePanel();
+    }
 
-        
+    private void bindLanDevice() {
+        loadLanSettings();
         lanDeviceName = pageLanDevice.findViewById(R.id.lan_device_name);
         lanDeviceGlyph = pageLanDevice.findViewById(R.id.lan_device_glyph);
         lanDeviceGlyph.setColors(P.accent, Color.parseColor("#9B9B93"), Color.parseColor("#F2F2ED"));
@@ -15071,9 +16109,9 @@ public class MainActivity extends Activity {
     }
 
     private void applyLanToggleUi() {
-        if (lanDiscovery == null) return;
+        if (lanDiscovery == null && pageLanDevice == null) return;
         boolean any = lanAnyEnabled();
-        lanDiscovery.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (lanDiscovery != null) lanDiscovery.setVisibility(any ? View.VISIBLE : View.GONE);
         if (btnLanRefresh != null) {
             btnLanRefresh.setVisibility(currentPage == PAGE_LAN && any ? View.VISIBLE : View.GONE);
         }
@@ -15820,6 +16858,7 @@ public class MainActivity extends Activity {
 
     private void applyLanConnection() {
         if (lan == null || isFinishing() || isDestroyed()) return;
+        if (pageLanDevice == null) ensurePageReady(PAGE_LAN_DEVICE);
         LanCore.Device peer = lan.getConnectedDevice();
         if (lanPairingBar != null) lanPairingBar.setVisibility(View.GONE);
         if (peer != null) {
@@ -16710,15 +17749,156 @@ public class MainActivity extends Activity {
                     openLanFile(dest);
                 } else if (cancelled) {
                     recordLanHistory(f.name, "recv", 0L, "cancel", "",
-                            target == null ? "" : target.name);
+                            target == null ? "" : target.name, lanRetryExtra(f, dest));
                     showLanTransferFailure("已取消接收：" + f.name, retry);
                 } else {
                     recordLanHistory(f.name, "recv", 0L, "error", "",
-                            target == null ? "" : target.name);
+                            target == null ? "" : target.name, lanRetryExtra(f, dest));
                     showLanTransferFailure("接收失败：" + f.name + "（支持断点续传，可重试）", retry);
                 }
             });
         }, "lan-dl").start();
+    }
+
+    /** 记录失败接收的远端路径与本地临时文件，便于从传输记录里断点续传。 */
+    private static JSONObject lanRetryExtra(LanCore.FileEntry f, File dest) {
+        JSONObject extra = new JSONObject();
+        try {
+            if (f != null) {
+                extra.put("remotePath", f.path == null ? "" : f.path);
+                extra.put("remoteSize", f.size);
+            }
+            if (dest != null) extra.put("partPath", dest.getAbsolutePath());
+        } catch (Throwable ignored) {
+        }
+        return extra;
+    }
+
+    /** 从传输记录里续传一次失败/取消的接收，复用本地临时文件做 HTTP Range 续传。 */
+    private void retryLanHistoryReceive(final JSONObject o) {
+        if (o == null) return;
+        final LanCore core = lan;
+        if (core == null) {
+            Toast.makeText(this, "请先在互传页开启互传功能", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String remotePath = o.optString("remotePath", "");
+        final String peer = o.optString("peer", "");
+        if (remotePath.isEmpty()) {
+            Toast.makeText(this, "这条记录缺少远端信息，无法续传", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LanCore.Device found = null;
+        for (LanCore.Device d : core.getDevices()) {
+            if (d == null) continue;
+            if (peer.equals(d.name)) {
+                found = d;
+                break;
+            }
+        }
+        if (found == null) {
+            Toast.makeText(this, "找不到设备「" + peer + "」，请确认对方在线", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final LanCore.Device target = found;
+        final String name = o.optString("name", "未命名文件");
+        final long remoteSize = o.optLong("remoteSize", 0L);
+        final String partPath = o.optString("partPath", "");
+        final File dest = partPath.isEmpty()
+                ? new File(lanDownloadDir(), new File(name).getName()) : new File(partPath);
+        final LanCore.FileEntry f = new LanCore.FileEntry(name, remotePath, false, remoteSize);
+        final String recordId = o.optString("id", "");
+        final Runnable retry = () -> retryLanHistoryReceive(o);
+        core.resetTransferCancel();
+        beginLanLocalTransfer(retry);
+        setLanTransfer(true, -1, "正在续传 " + name + "…");
+        new Thread(() -> {
+            final TransferMeter meter = new TransferMeter(remoteSize > 0 ? remoteSize : dest.length());
+            boolean ok = core.download(target, f, dest, p -> {
+                if (core.isTransferCancelled()) return;
+                final int pct = (int) (p * 100);
+                final String label = meter.label(p, "正在续传 " + name);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (core.isTransferCancelled()) return;
+                    setLanTransfer(true, pct, label);
+                });
+            });
+            final boolean cancelled = core.isTransferCancelled();
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                finishLanLocalTransfer();
+                if (ok) {
+                    lanTransferRetry = null;
+                    hideLanTransferActions();
+                    setLanTransfer(false, 0, null);
+                    updateLanHistoryRecord(recordId, "ok", dest.length(), dest.getAbsolutePath());
+                    showSnackbar("续传完成：" + name, null, null, false);
+                    showLanReceivedNotification(name, dest.length(), dest);
+                    refreshStorage();
+                    openLanFile(dest);
+                } else if (cancelled) {
+                    showLanTransferFailure("已取消续传：" + name, retry);
+                } else {
+                    showLanTransferFailure("续传失败：" + name + "（已保留进度，可重试）", retry);
+                }
+            });
+        }, "lan-resume").start();
+    }
+
+    /** 续传成功后原地更新那条失败记录的字段，避免列表里残留旧失败项。 */
+    private void updateLanHistoryRecord(String id, String status, long size, String path) {
+        if (id == null || id.isEmpty()) return;
+        try {
+            JSONArray old = loadLanHistory();
+            JSONArray next = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.optJSONObject(i);
+                if (o == null) continue;
+                if (id.equals(o.optString("id", ""))) {
+                    o.put("status", status);
+                    o.put("size", Math.max(0L, size));
+                    o.put("path", path == null ? "" : path);
+                    o.put("time", System.currentTimeMillis());
+                    changed = true;
+                }
+                next.put(o);
+            }
+            if (!changed) return;
+            lanHistoryPrefs().edit().putString("items", next.toString()).apply();
+            lanHistoryLoaded = false;
+            if (currentPage == PAGE_LAN_HISTORY) renderLanHistoryPage();
+            else refreshLanHomePanel();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 点击失败/取消的接收记录时，确认是否断点续传。 */
+    private void confirmLanRetryFromHistory(final JSONObject o) {
+        if (o == null) return;
+        String name = o.optString("name", "未命名文件");
+        String peer = o.optString("peer", "");
+        String part = o.optString("partPath", "");
+        long have = part.isEmpty() ? 0L : new File(part).length();
+        long total = o.optLong("remoteSize", 0L);
+        StringBuilder msg = new StringBuilder("文件：").append(name).append("\n");
+        if (!peer.isEmpty()) msg.append("来自：").append(peer).append("\n");
+        if (have > 0) {
+            msg.append("已接收：").append(formatSize(have));
+            if (total > 0) msg.append(" / ").append(formatSize(total));
+            msg.append("\n可断点续传，只补下剩余部分。");
+        } else {
+            msg.append("没有本地进度，将从头开始接收。");
+        }
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("继续接收")
+                .setMessage(msg.toString())
+                .setPositiveButton("续传", (d, w) -> retryLanHistoryReceive(o))
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
     }
 
     private void pickLanUpload() {
@@ -19349,7 +20529,7 @@ public class MainActivity extends Activity {
                 String refId = fmt != null && !fmt.optString("formatId", "").isEmpty()
                         ? fmt.optString("formatId") : fmtId;
                 if (clipOpt == null) {
-                    py.getModule("vsp").callAttr("start_download", pageUrl,
+                    vsp().callAttr("start_download", pageUrl,
                             refId, title, thumb, merge,
                             mediaId, uploader, srcName, nameTemplate());
                 } else {
@@ -19361,7 +20541,7 @@ public class MainActivity extends Activity {
                             chaptersJson = chaptersJsonFromArray(wch);
                         }
                     }
-                    py.getModule("vsp").callAttr("start_download", pageUrl,
+                    vsp().callAttr("start_download", pageUrl,
                             refId, title, thumb, merge,
                             mediaId, uploader, srcName, nameTemplate(),
                             fmt != null && fmt.optBoolean("audioOnly", false),
@@ -19397,6 +20577,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.tab_local).setOnClickListener(v -> onBottomTabClick(PAGE_LAN));
         findViewById(R.id.tab_me).setOnClickListener(v -> onBottomTabClick(PAGE_ME));
         btnHistory.setOnClickListener(v -> showHistory());
+        if (btnSettings != null) btnSettings.setOnClickListener(v -> switchPage(PAGE_SETTINGS));
         selCount = findViewById(R.id.sel_count_top);
         selectionTop = findViewById(R.id.selection_top);
         View allTop = findViewById(R.id.sel_all_top);
@@ -20533,40 +21714,30 @@ public class MainActivity extends Activity {
         View target;
         int pl = 0, pt = 0, pr = 0, pb = 0;
         if (sourceScroll != null) {
-            if (sourceScroll.getChildCount() != 1) return;
-            target = sourceScroll.getChildAt(0);
-            pl = sourceScroll.getPaddingLeft();
-            pt = sourceScroll.getPaddingTop();
-            pr = sourceScroll.getPaddingRight();
-            pb = sourceScroll.getPaddingBottom();
-            ((ViewGroup) target.getParent()).removeView(target);
-        } else {
-            if (first instanceof android.widget.AdapterView
-                    || first instanceof android.widget.ProgressBar
-                    || first instanceof android.webkit.WebView) return;
-            target = first;
-        }
-        View btnSave = target instanceof ViewGroup ? target.findViewById(R.id.dialog_btn_save) : null;
-        if (btnSave != null && btnSave.getParent() != null && btnSave.getParent().getParent() == target) {
-            ViewGroup body = (ViewGroup) target;
-            View btnRow = (View) btnSave.getParent();
-            body.removeView(btnRow);
-            ScrollView bodyScroll = scrollableDialogContent(body, 500);
-            LinearLayout column = new LinearLayout(this);
-            column.setOrientation(LinearLayout.VERTICAL);
-            column.setPadding(pl, pt, pr, pb);
-            column.addView(bodyScroll, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            btnRow.setPadding(dp(20), btnRow.getPaddingTop(), dp(20), dp(4));
-            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            brLp.topMargin = dp(2);
-            column.addView(btnRow, brLp);
             custom.removeAllViews();
-            custom.addView(column, new FrameLayout.LayoutParams(
+            final int screenH = getResources().getDisplayMetrics().heightPixels;
+            final int maxH = Math.min(Math.max(dp(520), (int) (screenH * 0.68f)), (int) (screenH * 0.78f));
+            android.widget.FrameLayout holder = new android.widget.FrameLayout(this) {
+                @Override
+                protected void onMeasure(int widthMeasure, int heightMeasure) {
+                    int mode = View.MeasureSpec.getMode(heightMeasure);
+                    int size = View.MeasureSpec.getSize(heightMeasure);
+                    int capped = mode == View.MeasureSpec.UNSPECIFIED ? maxH : Math.min(size, maxH);
+                    super.onMeasure(widthMeasure, View.MeasureSpec.makeMeasureSpec(
+                            capped, mode == View.MeasureSpec.EXACTLY ? View.MeasureSpec.EXACTLY : View.MeasureSpec.AT_MOST));
+                }
+            };
+            sourceScroll.setFillViewport(false);
+            holder.addView(sourceScroll, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            custom.addView(holder, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
+        if (first instanceof android.widget.AdapterView
+                || first instanceof android.widget.ProgressBar
+                || first instanceof android.webkit.WebView) return;
+        target = first;
         ScrollView wrapped = scrollableDialogContent(target, 520);
         wrapped.setPadding(pl, pt, pr, pb);
         custom.removeAllViews();
@@ -20610,6 +21781,7 @@ public class MainActivity extends Activity {
         try {
             Window window = dialog.getWindow();
             if (window == null) return;
+            try { window.setDimAmount(0.68f); } catch (Throwable ignored) {}
             View content = window.findViewById(android.R.id.content);
             if (content instanceof ViewGroup) {
                 ViewGroup group = (ViewGroup) content;
@@ -20678,8 +21850,13 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        applyResponsiveLayout(newConfig);
-        ui.post(this::applyResponsiveLayout);
+        density = 0f;
+        try {
+            android.content.res.Configuration applied =
+                    new android.content.res.Configuration(newConfig);
+            applyResponsiveLayout(applied);
+            ui.post(() -> applyResponsiveLayout(applied));
+        } catch (Throwable ignored) { }
         try { syncThemeWithSystemIfNeeded(); } catch (Throwable ignored) { }
         if (currentPage == PAGE_LAN_DEVICE && lanControlButton != null) {
             lanControlButton.post(this::positionLanControlButton);
@@ -20817,7 +21994,16 @@ public class MainActivity extends Activity {
                 return;
             }
             restoreNarrowLayout();
-            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int screenW = 0;
+            if (cfg != null && android.os.Build.VERSION.SDK_INT >= 30) {
+                try {
+                    android.graphics.Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
+                    if (bounds != null && bounds.width() > 0) screenW = bounds.width();
+                } catch (Throwable ignored) { }
+            }
+            if (screenW <= 0) {
+                screenW = getResources().getDisplayMetrics().widthPixels;
+            }
             int maxW = Math.min(screenW, dp(720));
             int[] ids = {
                     R.id.top_bar, R.id.selection_top, R.id.content,
@@ -20847,7 +22033,7 @@ public class MainActivity extends Activity {
         themeGeneration++;
         setSystemBarColors(P.bg);
         applyStatusBarIcons();
-        applyThemeToTree(root);
+        applyThemeChrome(root, pageViewFor(currentPage));
         if (lanDeviceGlyph != null) lanDeviceGlyph.setColors(P.accent, Color.parseColor("#9B9B93"), Color.parseColor("#F2F2ED"));
         tintLanLoading();
         refreshLanQualityUi();
@@ -20858,11 +22044,13 @@ public class MainActivity extends Activity {
         }
         refreshDownloadHubTabs();
 
-        suppressThemeSwitch = true;
-        themeSwitch.setChecked(darkMode);
-        suppressThemeSwitch = false;
-        themeSwitch.setEnabled(!followSystemTheme);
-        themeSwitch.setAlpha(followSystemTheme ? 0.45f : 1f);
+        if (themeSwitch != null) {
+            suppressThemeSwitch = true;
+            themeSwitch.setChecked(darkMode);
+            suppressThemeSwitch = false;
+            themeSwitch.setEnabled(!followSystemTheme);
+            themeSwitch.setAlpha(followSystemTheme ? 0.45f : 1f);
+        }
         if (followThemeSwitch != null) {
             suppressFollowSwitch = true;
             followThemeSwitch.setChecked(followSystemTheme);
@@ -20931,6 +22119,15 @@ public class MainActivity extends Activity {
 
     private void applyThemeToTree(View v) {
         if (v == null) return;
+        applyThemeSelf(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) applyThemeToTree(g.getChildAt(i));
+        }
+    }
+
+    private void applyThemeSelf(View v) {
+        if (v == null) return;
         Object tag = v.getTag();
         if (tag instanceof String) applyTag(v, (String) tag);
         if (v instanceof Switch) styleSwitch((Switch) v);
@@ -20939,9 +22136,22 @@ public class MainActivity extends Activity {
                     new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                     new int[]{P.accentInk, darkMode ? 0xff9a998f : 0xff8e8d86}));
         }
+    }
+
+    /** 仅对全局框架与当前可见页应用主题，避免切换主题时遍历所有隐藏页面。 */
+    private void applyThemeChrome(View v, View visiblePage) {
+        if (v == null) return;
+        if (v == pageContent) {
+            if (visiblePage != null) {
+                applyThemeToTree(visiblePage);
+                visiblePage.setTag(R.id.theme_gen, themeGeneration);
+            }
+            return;
+        }
+        applyThemeSelf(v);
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) applyThemeToTree(g.getChildAt(i));
+            for (int i = 0; i < g.getChildCount(); i++) applyThemeChrome(g.getChildAt(i), visiblePage);
         }
     }
 
@@ -21039,9 +22249,6 @@ public class MainActivity extends Activity {
                     ((TextView) v).setTextSize(13.5f);
                     if (v instanceof EditText) ((EditText) v).setHintTextColor(P.dim);
                 }
-                break;
-            case "hist_fav_star":
-                refreshHistoryFavStar();
                 break;
             case "search_clear_icon":
                 if (v instanceof TextView) ((TextView) v).setText("");
@@ -21391,36 +22598,6 @@ private void accentBg(View v, int radiusDp) {
     private View localUnifiedSearchBar;
     private View localUnifiedSearchToggle;
 
-    private ImageButton historyFavStarBtn;
-
-    private void bindHistoryFavStarButton() {
-        if (historyFavStarBtn != null) return;
-        historyFavStarBtn = pageHistory.findViewById(R.id.history_fav_star_btn);
-        if (historyFavStarBtn == null) return;
-        historyFavStarBtn.setTag("hist_fav_star");
-        refreshHistoryFavStar();
-        historyFavStarBtn.setOnClickListener(v -> {
-            historyFavOnly = !historyFavOnly;
-            if (prefs != null) prefs.edit().putBoolean("history_fav_only", historyFavOnly).apply();
-            refreshHistoryFavStar();
-            renderHistoryPage();
-        });
-    }
-
-    private void refreshHistoryFavStar() {
-        if (historyFavStarBtn == null) return;
-        historyFavStarBtn.setImageResource(historyFavOnly ? R.drawable.ic_star : R.drawable.ic_star_border);
-        historyFavStarBtn.setColorFilter(historyFavOnly ? P.accentInk : P.dim);
-        if (historyFavOnly) {
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor(P.soft);
-            bg.setCornerRadius(dp(12));
-            historyFavStarBtn.setBackground(bg);
-        } else {
-            historyFavStarBtn.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        }
-    }
-
     private void applyUnifiedSearch(int page) {
         if (page == PAGE_HISTORY) {
             if (pageHistory == null || unifiedSearchDone.contains(pageHistory)) return;
@@ -21438,7 +22615,6 @@ private void accentBg(View v, int radiusDp) {
             View chips = pageHistory.findViewById(R.id.history_search_chips_host);
             setupUnifiedSearch(PAGE_HISTORY, top, pageHistory.findViewById(R.id.history_search_btn), bar, true, input, oldClear, chips,
                     null, null, () -> { input.setText(""); });
-            bindHistoryFavStarButton();
         } else if (page == PAGE_SETTINGS) {
             if (pageSettings == null || unifiedSearchDone.contains(pageSettings)) return;
             EditText input = settingsSearch;
@@ -21569,23 +22745,26 @@ private void accentBg(View v, int radiusDp) {
                     pageAutomationHistory.findViewById(R.id.auto_hist_search_clear),
                     pageAutomationHistory.findViewById(R.id.auto_hist_search_chips_host),
                     () -> toggleAutoHistorySearch(), () -> closeAutoHistorySearch(), null, R.id.auto_hist_status_row);
+        } else if (page == PAGE_COLLECTIONS) {
+            if (pageCollections == null || unifiedSearchDone.contains(pageCollections)) return;
+            unifiedSearchDone.add(pageCollections);
+            EditText input = pageCollections.findViewById(R.id.collections_search);
+            ViewGroup bar = (ViewGroup) input.getParent();
+            View header = pageCollections.findViewById(R.id.collections_top);
+            View oldClear = pageCollections.findViewById(R.id.collections_search_clear);
+            setupUnifiedSearch(PAGE_COLLECTIONS, header, null, bar, true, input, oldClear, null,
+                    null, null, () -> { input.setText(""); }, R.id.collections_chips_host);
         }
     }
 
     private ImageButton lastCreatedSearchToggle;
 
-    private static final int[] IMMERSIVE_EMPTY_IDS = {
-        R.id.files_empty_box, R.id.history_empty_box, R.id.trash_empty_box,
-        R.id.recent_empty_box, R.id.local_empty, R.id.settings_empty,
-        R.id.pl_empty_box, R.id.queue_empty, R.id.auto_hist_empty_box,
-        R.id.lan_hist_empty_box, R.id.brc_empty_box, R.id.lan_file_empty
-    };
 
     private static final int[] IMMERSIVE_CLEAR_IDS = {
         R.id.files_search_clear, R.id.history_search_clear, R.id.trash_search_clear,
         R.id.recent_search_clear, R.id.local_search_clear, R.id.settings_search_clear,
         R.id.pl_search_clear, R.id.queue_search_clear, R.id.auto_hist_search_clear,
-        R.id.lan_hist_search_clear, R.id.brc_search_clear, R.id.lan_file_search_clear
+        R.id.lan_hist_search_clear, R.id.brc_search_clear, R.id.lan_file_search_clear, R.id.collections_search_clear
     };
 
     private int immersiveSearchPage = -1;
@@ -21607,6 +22786,7 @@ private void accentBg(View v, int radiusDp) {
         if (pageConst == PAGE_QUEUE) return R.id.downloading_list;
         if (pageConst == PAGE_AUTOMATION_HISTORY) return R.id.auto_hist_list;
         if (pageConst == PAGE_LAN_HISTORY) return R.id.lan_hist_list;
+        if (pageConst == PAGE_COLLECTIONS) return R.id.collections_list;
         if (pageConst == PAGE_BROWSER_RECORDS) return R.id.brc_list;
         return 0;
     }
@@ -21630,12 +22810,6 @@ private void accentBg(View v, int radiusDp) {
         }
         EditText inp = unifiedInputMap.get(immersiveSearchPage);
         boolean emptyQuery = inp == null || inp.getText() == null || inp.getText().toString().trim().isEmpty();
-        if (emptyQuery) {
-            for (int id : IMMERSIVE_EMPTY_IDS) {
-                View v = findImmersiveTarget(h, id);
-                if (v != null) v.setVisibility(View.GONE);
-            }
-        }
         // 非空查询时由各页 render 方法决定是否显示“没有匹配”空态，不能在这里一律隐藏。
         View orb = unifiedOldRightMap.get(immersiveSearchPage);
         if (orb != null) orb.setVisibility(View.GONE);
@@ -21658,7 +22832,7 @@ private void accentBg(View v, int radiusDp) {
         int lid = listIdForPage(immersiveSearchPage);
         if (lid != 0) {
             View lv = findImmersiveTarget(h, lid);
-            if (lv != null) lv.setVisibility(emptyQuery ? View.GONE : View.VISIBLE);
+            if (lv != null) lv.setVisibility(View.VISIBLE);
         }
         View uBar = unifiedBarMap.get(immersiveSearchPage);
         if (uBar != null) {
@@ -21939,7 +23113,48 @@ private void accentBg(View v, int radiusDp) {
 
     private void ensurePageReady(int page) {
         if (pageContent == null) return;
-        if (page == PAGE_FILES && pageFiles == null) {
+        if (page == PAGE_ME && pageMe == null) {
+            pageMe = getLayoutInflater().inflate(R.layout.page_me, pageContent, false);
+            pageContent.addView(pageMe);
+            bindMe();
+            applyThemeToTree(pageMe);
+            pageMe.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_QUEUE && pageQueue == null) {
+            pageQueue = getLayoutInflater().inflate(R.layout.page_queue, pageContent, false);
+            pageContent.addView(pageQueue);
+            bindQueue();
+            applyThemeToTree(pageQueue);
+            pageQueue.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_LOCAL && pageLocal == null) {
+            pageLocal = getLayoutInflater().inflate(R.layout.page_local, pageContent, false);
+            pageContent.addView(pageLocal);
+            bindLocal();
+            applyThemeToTree(pageLocal);
+            pageLocal.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_BROWSER && pageBrowser == null) {
+            pageBrowser = getLayoutInflater().inflate(R.layout.page_browser, pageContent, false);
+            pageContent.addView(pageBrowser);
+            applyThemeToTree(pageBrowser);
+            pageBrowser.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_LAN && pageLan == null) {
+            pageLan = getLayoutInflater().inflate(R.layout.page_lan, pageContent, false);
+            pageContent.addView(pageLan);
+            bindLanHome();
+            applyThemeToTree(pageLan);
+            pageLan.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_LAN_DEVICE && pageLanDevice == null) {
+            pageLanDevice = getLayoutInflater().inflate(R.layout.page_lan_device, pageContent, false);
+            pageContent.addView(pageLanDevice);
+            bindLanDevice();
+            applyThemeToTree(pageLanDevice);
+            pageLanDevice.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_SETTINGS && pageSettings == null) {
+            pageSettings = getLayoutInflater().inflate(R.layout.page_settings, pageContent, false);
+            pageContent.addView(pageSettings);
+            bindSettings();
+            applyThemeToTree(pageSettings);
+            pageSettings.setTag(R.id.theme_gen, themeGeneration);
+        } else if (page == PAGE_FILES && pageFiles == null) {
             pageFiles = getLayoutInflater().inflate(R.layout.page_files, pageContent, false);
             pageContent.addView(pageFiles);
             bindFiles();
@@ -22039,6 +23254,15 @@ private void accentBg(View v, int radiusDp) {
             pageContent.addView(pageInbox);
             bindInboxPage();
             applyThemeToTree(pageInbox);
+        } else if (page == PAGE_GLOBAL_SEARCH && pageGlobalSearch == null) {
+            pageGlobalSearch = getLayoutInflater().inflate(R.layout.page_global_search, pageContent, false);
+            pageContent.addView(pageGlobalSearch);
+            bindGlobalSearchPage();
+            applyThemeToTree(pageGlobalSearch);
+        }
+        View created = pageViewFor(page);
+        if (created != null && created.getTag(R.id.theme_gen) == null) {
+            created.setTag(R.id.theme_gen, themeGeneration);
         }
     }
 
@@ -22091,6 +23315,7 @@ private void accentBg(View v, int radiusDp) {
             case PAGE_BROWSER_RECORDS: return pageBrowserRecords;
             case PAGE_COLLECTIONS: return pageCollections;
             case PAGE_INBOX: return pageInbox;
+            case PAGE_GLOBAL_SEARCH: return pageGlobalSearch;
             default: return null;
         }
     }
@@ -22105,7 +23330,8 @@ private void accentBg(View v, int radiusDp) {
             if (Build.VERSION.SDK_INT >= 26) {
                 animationsOn = android.animation.ValueAnimator.areAnimatorsEnabled();
             }
-            if (!animationsOn || page == fromPage) {
+            boolean hubSwitch = (page == PAGE_FILES && fromPage == PAGE_QUEUE) || (page == PAGE_QUEUE && fromPage == PAGE_FILES);
+            if (!animationsOn || page == fromPage || hubSwitch) {
                 v.setAlpha(1f);
                 v.setTranslationX(0f);
                 return;
@@ -22259,9 +23485,11 @@ private void accentBg(View v, int radiusDp) {
             stopPlayer();
             playerPanel.setVisibility(View.GONE);
         }
+        boolean hubSwitch = (currentPage == PAGE_FILES && page == PAGE_QUEUE) || (currentPage == PAGE_QUEUE && page == PAGE_FILES);
         if (!pageStackReady) {
             pageStackReady = true;
             pageBackStack.clear();
+        } else if (hubSwitch) {
         } else if (page != currentPage) {
             if (page == PAGE_PRIVACY || isTopLevelRootPage(page)) {
                 pageBackStack.clear();
@@ -22279,18 +23507,18 @@ private void accentBg(View v, int radiusDp) {
         }
         final int fromPage = currentPage;
         currentPage = page;
-        pageHome.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
-        pageMe.setVisibility(page == PAGE_ME ? View.VISIBLE : View.GONE);
+        if (pageHome != null) pageHome.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
+        if (pageMe != null) pageMe.setVisibility(page == PAGE_ME ? View.VISIBLE : View.GONE);
         if (pageQueue != null) pageQueue.setVisibility(page == PAGE_QUEUE ? View.VISIBLE : View.GONE);
         if (pageLocal != null) pageLocal.setVisibility(page == PAGE_LOCAL ? View.VISIBLE : View.GONE);
         if (pageStorage != null) pageStorage.setVisibility(page == PAGE_STORAGE ? View.VISIBLE : View.GONE);
         if (pageFiles != null) pageFiles.setVisibility(page == PAGE_FILES ? View.VISIBLE : View.GONE);
         if (pageVideos != null) pageVideos.setVisibility(page == PAGE_VIDEOS ? View.VISIBLE : View.GONE);
         if (pageScan != null) pageScan.setVisibility(page == PAGE_SCAN ? View.VISIBLE : View.GONE);
-        pageBrowser.setVisibility(page == PAGE_BROWSER ? View.VISIBLE : View.GONE);
-        pageLan.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
-        pageLanDevice.setVisibility(page == PAGE_LAN_DEVICE ? View.VISIBLE : View.GONE);
-        pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
+        if (pageBrowser != null) pageBrowser.setVisibility(page == PAGE_BROWSER ? View.VISIBLE : View.GONE);
+        if (pageLan != null) pageLan.setVisibility(page == PAGE_LAN ? View.VISIBLE : View.GONE);
+        if (pageLanDevice != null) pageLanDevice.setVisibility(page == PAGE_LAN_DEVICE ? View.VISIBLE : View.GONE);
+        if (pageSettings != null) pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
         if (pageAutomation != null) pageAutomation.setVisibility(page == PAGE_AUTOMATION ? View.VISIBLE : View.GONE);
         if (pagePrivacy != null) pagePrivacy.setVisibility(page == PAGE_PRIVACY ? View.VISIBLE : View.GONE);
         if (pageFileDetail != null) pageFileDetail.setVisibility(page == PAGE_FILE_DETAIL ? View.VISIBLE : View.GONE);
@@ -22307,6 +23535,9 @@ private void accentBg(View v, int radiusDp) {
         if (pageBrowserRecords != null) pageBrowserRecords.setVisibility(page == PAGE_BROWSER_RECORDS ? View.VISIBLE : View.GONE);
         if (pageCollections != null) pageCollections.setVisibility(page == PAGE_COLLECTIONS ? View.VISIBLE : View.GONE);
         if (pageInbox != null) pageInbox.setVisibility(page == PAGE_INBOX ? View.VISIBLE : View.GONE);
+        if (pageGlobalSearch != null) pageGlobalSearch.setVisibility(page == PAGE_GLOBAL_SEARCH ? View.VISIBLE : View.GONE);
+        View activePageView = pageViewFor(page);
+        if (activePageView != null) ensureViewTheme(activePageView);
         
         if (page == PAGE_LAN) {
             refreshLanHomePanel();
@@ -22326,6 +23557,8 @@ private void accentBg(View v, int radiusDp) {
                 : page == PAGE_LAN ? "互传与远控" : "VSP解析");
         
         btnHistory.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
+        View btnGsTop = findViewById(R.id.btn_global_search);
+        if (btnGsTop != null) btnGsTop.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
         btnSettings.setVisibility(page == PAGE_ME ? View.VISIBLE : View.GONE);
         if (btnLanRefresh != null) {
             btnLanRefresh.setVisibility(page == PAGE_LAN && lanAnyEnabled() ? View.VISIBLE : View.GONE);
@@ -22339,13 +23572,15 @@ private void accentBg(View v, int radiusDp) {
         if (page == PAGE_BROWSER_RECORDS) renderBrowserRecords();
         if (page == PAGE_COLLECTIONS) renderCollectionsPage();
         if (page == PAGE_INBOX) renderInboxPage();
+        if (page == PAGE_GLOBAL_SEARCH) prepareGlobalSearchPage();
         if (page == PAGE_STORAGE) refreshStorage();
         if (page == PAGE_ME) {
             refreshMeMeta();
+            refreshInboxMeta();
             refreshMeStorageCardAsync();
             refreshMeAboutMeta();
         }
-        if (page == PAGE_AUTOMATION) refreshAutomation();
+        if (page == PAGE_AUTOMATION) { autoReadyRetryCount = 0; refreshAutomation(); }
         if (page == PAGE_FILES) refreshFilesPage();
         if (page == PAGE_QUEUE) refreshTasks();
         if (page == PAGE_PRIVACY) renderPrivacyFiles();
@@ -22513,6 +23748,7 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         if (currentPage == PAGE_LAN_HISTORY && (lanHistoryFilter != 0
+                || lanHistoryTimeFilter != 0
                 || (lanHistorySearch != null && lanHistorySearch.getText().length() > 0))) {
             clearLanHistoryFilters();
             return;
@@ -22560,7 +23796,7 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         if (currentPage == PAGE_QUEUE) {
-            goBackTo(PAGE_FILES);
+            goBackTo(filesReturnPage);
             return;
         }
         if (currentPage == PAGE_STORAGE) {
@@ -22637,6 +23873,10 @@ private void accentBg(View v, int radiusDp) {
         }
         if (currentPage == PAGE_COLLECTIONS) {
             goBackTo(PAGE_ME);
+            return;
+        }
+        if (currentPage == PAGE_GLOBAL_SEARCH) {
+            closeGlobalSearchPage();
             return;
         }
         if (currentPage == PAGE_INBOX) {
@@ -23216,18 +24456,29 @@ private void accentBg(View v, int radiusDp) {
             thumbPausedSkips++;
             return;
         }
+        if (isThumbFailed(key)) return;
+        if (!joinOrStartThumb(key, iv)) return;
         thumbPool.execute(() -> {
-            Bitmap bmp = readDiskThumb(key);
-            if (bmp == null) {
-                bmp = fetchBitmap(key, sample);
-                if (bmp != null) writeDiskThumb(key, bmp);
+            Bitmap bmp = null;
+            try {
+                if (!isThumbFailed(key)) {
+                    bmp = readDiskThumb(key);
+                    if (bmp == null) {
+                        bmp = fetchBitmap(key, sample);
+                        if (bmp != null) writeDiskThumb(key, bmp);
+                    }
+                    if (bmp != null) thumbCache.put(key, bmp);
+                    else markThumbFailed(key);
+                }
+            } catch (Throwable ignored) {
             }
-            if (bmp != null) thumbCache.put(key, bmp);
             final Bitmap got = bmp;
             ui.post(() -> {
-                if (got != null && key.equals(iv.getTag(R.id.thumb_url))) {
-                    iv.setImageBitmap(got);
-                    iv.clearColorFilter();
+                for (ImageView target : collectThumbTargets(key, iv)) {
+                    if (got != null && target != null && key.equals(target.getTag(R.id.thumb_url))) {
+                        target.setImageBitmap(got);
+                        target.clearColorFilter();
+                    }
                 }
             });
         });
@@ -23335,31 +24586,34 @@ private void accentBg(View v, int radiusDp) {
             thumbPausedSkips++;
             return;
         }
+        if (isThumbFailed(key)) return;
+        if (!joinOrStartThumb(key, iv)) return;
         thumbPool.execute(() -> {
-            Bitmap bmp = readDiskThumb(key);
+            Bitmap bmp = null;
             try {
-                if (bmp != null) {
-                    
-                } else if (audio) {
-                    bmp = audioCover(m);
-                } else if (m.type == TYPE_IMAGE) {
-                    bmp = decodeLocalThumb(m.source);
-                } else {
-                    bmp = videoThumb(m);
+                if (!isThumbFailed(key)) {
+                    bmp = readDiskThumb(key);
+                    if (bmp == null) {
+                        if (audio) bmp = audioCover(m);
+                        else if (m.type == TYPE_IMAGE) bmp = decodeLocalThumb(m.source);
+                        else bmp = videoThumb(m);
+                    }
+                    if (bmp != null) {
+                        writeDiskThumb(key, bmp);
+                        thumbCache.put(key, bmp);
+                    } else {
+                        markThumbFailed(key);
+                    }
                 }
             } catch (Throwable ignored) {
             }
-            if (bmp != null) {
-                writeDiskThumb(key, bmp);
-                thumbCache.put(key, bmp);
-            }
-            final Bitmap fb = bmp;
+            final Bitmap got = bmp;
             ui.post(() -> {
-                if (fb != null && key.equals(iv.getTag(R.id.thumb_url))) {
-                    iv.setPadding(opl, opt, opr, opb);
-                    iv.setScaleType(origScale);
-                    iv.setImageBitmap(fb);
-                    iv.clearColorFilter();
+                for (ImageView target : collectThumbTargets(key, iv)) {
+                    if (got != null && target != null && key.equals(target.getTag(R.id.thumb_url))) {
+                        target.setImageBitmap(got);
+                        target.clearColorFilter();
+                    }
                 }
             });
         });
@@ -23697,7 +24951,7 @@ private void accentBg(View v, int radiusDp) {
 
     private void applyParseTtlToPython(int seconds) {
         if (!pyReady || py == null) return;
-        try { py.getModule("vsp").callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
+        try { vsp().callAttr("set_parse_ttl", seconds); } catch (Throwable ignored) { }
     }
 
     private void ensureSyncBaselineHash() {
@@ -23990,13 +25244,43 @@ private void accentBg(View v, int radiusDp) {
     }
 
     private JSONArray filterHistory(JSONArray arr, String query, boolean favOnly) {
+        return filterHistory(arr, query, favOnly, historyTimeFilter, historySourceFilter);
+    }
+
+    private JSONArray filterHistory(JSONArray arr, String query, boolean favOnly,
+                                    int timeFilter, String sourceFilter) {
         JSONArray out = new JSONArray();
         if (arr == null) return out;
         String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        long cutoff = 0L;
+        if (timeFilter > 0) {
+            long now = System.currentTimeMillis();
+            if (timeFilter == 1) {
+                java.util.Calendar c = java.util.Calendar.getInstance();
+                c.set(java.util.Calendar.HOUR_OF_DAY, 0);
+                c.set(java.util.Calendar.MINUTE, 0);
+                c.set(java.util.Calendar.SECOND, 0);
+                c.set(java.util.Calendar.MILLISECOND, 0);
+                cutoff = c.getTimeInMillis();
+            } else if (timeFilter == 2) {
+                cutoff = now - 7L * 24 * 3600 * 1000;
+            } else if (timeFilter == 3) {
+                cutoff = now - 30L * 24 * 3600 * 1000;
+            }
+        }
+        String srcFilter = sourceFilter == null ? "" : sourceFilter.trim().toLowerCase(java.util.Locale.ROOT);
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
             if (favOnly && !o.optBoolean("favorite", false)) continue;
+            if (cutoff > 0 && o.optLong("time", 0L) < cutoff) continue;
+            if (!srcFilter.isEmpty()) {
+                String up = o.optString("uploader", "").trim();
+                String src = o.optString("source", "").trim();
+                String disp = up.isEmpty() ? src : up;
+                if (disp.isEmpty()) disp = "未知来源";
+                if (!srcFilter.equals(disp.toLowerCase(java.util.Locale.ROOT))) continue;
+            }
             if (!q.isEmpty()) {
                 String raw = o.optString("title", "") + "\n"
                         + o.optString("uploader", "") + "\n"
@@ -24015,6 +25299,9 @@ private void accentBg(View v, int radiusDp) {
         return out;
     }
 
+    private static final ThreadLocal<java.text.Collator> HISTORY_COLLATOR =
+            ThreadLocal.withInitial(() -> java.text.Collator.getInstance(java.util.Locale.CHINA));
+
     private JSONArray sortHistoryArray(JSONArray arr, int mode) {
         if (arr == null || arr.length() < 2) return arr;
         List<JSONObject> list = new ArrayList<>();
@@ -24025,7 +25312,7 @@ private void accentBg(View v, int radiusDp) {
         if (mode == 1) {
             list.sort((a, b) -> Long.compare(a.optLong("time", 0L), b.optLong("time", 0L)));
         } else if (mode == 2) {
-            java.text.Collator collator = java.text.Collator.getInstance(java.util.Locale.CHINA);
+            java.text.Collator collator = HISTORY_COLLATOR.get();
             Map<JSONObject, String> titles = new HashMap<>();
             for (JSONObject o : list) titles.put(o, historySortTitle(o));
             list.sort((a, b) -> collator.compare(titles.get(a), titles.get(b)));
@@ -24140,18 +25427,6 @@ private void accentBg(View v, int radiusDp) {
                 return removed;
             } catch (Throwable ignored) { }
             return 0;
-        }
-    }
-
-    private void clearAllHistory() {
-        synchronized (syncLock) {
-            historyHayCache.clear();
-            if (historyPrefs != null) {
-                historyPrefs.edit().putString("items", "[]").putBoolean("seeded", true).apply();
-                historyCache = new JSONArray();
-                historyCacheRaw = "[]";
-            }
-            if (recentPrefs != null) recentPrefs.edit().remove("items").apply();
         }
     }
 
@@ -24771,7 +26046,7 @@ private void accentBg(View v, int radiusDp) {
     private JSONObject callPythonSyncDefs(String function, String... args) {
         if (!pyReady || py == null) return null;
         try {
-            PyObject result = py.getModule("vsp").callAttr(function, (Object[]) args);
+            PyObject result = vsp().callAttr(function, (Object[]) args);
             String json = py.getModule("json").callAttr("dumps", result).toString();
             return new JSONObject(json);
         } catch (Throwable t) {
@@ -25171,9 +26446,17 @@ private void accentBg(View v, int radiusDp) {
         }
     }
 
+    private JSONArray recentCache;
+    private String recentCacheRaw;
+
     private JSONArray getRecent() {
         try {
-            return new JSONArray(recentPrefs.getString("items", "[]"));
+            String raw = recentPrefs.getString("items", "[]");
+            if (recentCache != null && raw.equals(recentCacheRaw)) return recentCache;
+            JSONArray arr = new JSONArray(raw);
+            recentCache = arr;
+            recentCacheRaw = raw;
+            return arr;
         } catch (Exception e) {
             return new JSONArray();
         }
@@ -25241,7 +26524,9 @@ private void accentBg(View v, int radiusDp) {
         historyEmptyDesc = pageHistory.findViewById(R.id.history_empty_desc);
         View emptyParse = pageHistory.findViewById(R.id.history_empty_parse);
         if (emptyParse != null) emptyParse.setOnClickListener(v -> {
-            boolean filtering = historyFavOnly || (historySearch != null
+            boolean filtering = historyFavOnly || historyTimeFilter != 0
+                    || (historySourceFilter != null && !historySourceFilter.isEmpty())
+                    || (historySearch != null
                     && historySearch.getText() != null
                     && historySearch.getText().toString().trim().length() > 0);
             if (filtering) {
@@ -25273,6 +26558,8 @@ private void accentBg(View v, int radiusDp) {
         attachHideKeyboardOnScroll(historyList);
         historyFavOnly = prefs != null && prefs.getBoolean("history_fav_only", false);
         historySortMode = prefs == null ? 0 : prefs.getInt("history_sort", 0);
+        historyTimeFilter = prefs == null ? 0 : prefs.getInt("history_time_filter", 0);
+        historySourceFilter = prefs == null ? "" : prefs.getString("history_source_filter", "");
 
         applyThemeToTree(pageHistory);
         View historySearchClear = pageHistory.findViewById(R.id.history_search_clear);
@@ -25316,11 +26603,71 @@ private void accentBg(View v, int radiusDp) {
         if (historyTop != null) historyTop.setVisibility(selecting ? View.GONE : View.VISIBLE);
     }
 
+    private void updateHistoryFilterChips() {
+        if (pageHistory == null || P == null) return;
+        android.widget.HorizontalScrollView host =
+                pageHistory.findViewById(R.id.history_filter_chips_host);
+        LinearLayout row = pageHistory.findViewById(R.id.history_filter_chips);
+        if (host == null || row == null) return;
+        boolean any = historyFavOnly || historyTimeFilter != 0
+                || (historySourceFilter != null && !historySourceFilter.isEmpty());
+        host.setVisibility(any ? View.VISIBLE : View.GONE);
+        row.removeAllViews();
+        if (!any) return;
+        if (historyFavOnly) {
+            addHistoryFilterChip(row, "只看收藏 ×", v -> {
+                historyFavOnly = false;
+                if (prefs != null) prefs.edit().putBoolean("history_fav_only", false).apply();
+                renderHistoryPage();
+            });
+        }
+        if (historyTimeFilter != 0) {
+            String[] names = {"", "今天", "近 7 天", "近 30 天"};
+            final String t = historyTimeFilter >= 1 && historyTimeFilter <= 3
+                    ? names[historyTimeFilter] : "时间筛选";
+            addHistoryFilterChip(row, t + " ×", v -> {
+                historyTimeFilter = 0;
+                if (prefs != null) prefs.edit().putInt("history_time_filter", 0).apply();
+                renderHistoryPage();
+            });
+        }
+        if (historySourceFilter != null && !historySourceFilter.isEmpty()) {
+            final String fullSrc = historySourceFilter;
+            String src = fullSrc.length() > 10 ? fullSrc.substring(0, 10) + "…" : fullSrc;
+            addHistoryFilterChip(row, "来源：" + src + " ×", v -> {
+                historySourceFilter = "";
+                if (prefs != null) prefs.edit().putString("history_source_filter", "").apply();
+                renderHistoryPage();
+            });
+        }
+    }
+
+    private void addHistoryFilterChip(LinearLayout row, String text, View.OnClickListener click) {
+        TextView c = new TextView(this);
+        c.setText(text);
+        c.setTextSize(12f);
+        c.setTextColor(P.text);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(11), dp(5), dp(11), dp(5));
+        c.setBackground(updateRoundRect(P.soft, dp(14), 0, 0));
+        c.setClickable(true);
+        c.setFocusable(true);
+        applyPressRipple(c);
+        c.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        row.addView(c, lp);
+    }
+
     private void clearHistoryFilters() {
         dismissKeyboard();
         historyFavOnly = false;
+        historyTimeFilter = 0;
+        historySourceFilter = "";
         if (prefs != null) {
-            prefs.edit().putBoolean("history_fav_only", false).putString("history_query", "").apply();
+            prefs.edit().putBoolean("history_fav_only", false).putString("history_query", "")
+                    .putInt("history_time_filter", 0).putString("history_source_filter", "").apply();
         }
         if (historySearch != null) historySearch.setText("");
         if (historySearchRunnable != null) ui.removeCallbacks(historySearchRunnable);
@@ -25329,21 +26676,28 @@ private void accentBg(View v, int radiusDp) {
 
     private void renderHistoryPage() {
         if (historyList == null) return;
+        updateHistoryFilterChips();
         final int seq = ++historyLoadSeq;
         final String query = historySearch == null ? "" : historySearch.getText().toString();
         final boolean favOnly = historyFavOnly;
         final int sortMode = historySortMode;
-        refreshHistoryFavStar();
+        final int timeFilter = historyTimeFilter;
+        final String sourceFilter = historySourceFilter == null ? "" : historySourceFilter;
         boolean showLoading = historyAdapter == null || historyAdapter.data.isEmpty();
         final boolean resetScroll = historyLastQuery == null
                 || !query.equals(historyLastQuery) || favOnly != historyLastFavOnly
-                || sortMode != historyLastSortMode;
+                || sortMode != historyLastSortMode
+                || timeFilter != historyLastTimeFilter
+                || !sourceFilter.equals(historyLastSourceFilter);
         if (historyLoading != null) historyLoading.setVisibility(showLoading ? View.VISIBLE : View.GONE);
         if (historyEmptyBox != null) historyEmptyBox.setVisibility(View.GONE);
-        new Thread(() -> {
+        historyLoader.execute(() -> {
+            // 已有更新的请求排队时直接跳过，避免连续输入把旧任务也算一遍
+            if (seq != historyLoadSeq) return;
             JSONArray all;
             synchronized (syncLock) { all = readHistoryLocked(); }
-            JSONArray arr = sortHistoryArray(filterHistory(all, query, favOnly), sortMode);
+            JSONArray arr = sortHistoryArray(
+                    filterHistory(all, query, favOnly, timeFilter, sourceFilter), sortMode);
             java.util.Map<String, String> thumbByUrl = new java.util.HashMap<>();
             JSONArray recent = getRecent();
             for (int i = 0; i < recent.length(); i++) {
@@ -25365,21 +26719,27 @@ private void accentBg(View v, int radiusDp) {
                 historyThumbs.clear();
                 historyThumbs.putAll(thumbByUrl);
                 historyHighlightQuery = query;
-                historyAdapter.submit(items, oldThumbs, thumbByUrl);
                 if (resetScroll) {
+                    // 查询/筛选/排序变化时随后本来就要整表刷新，跳过无用的 DiffUtil 计算。
                     historyLastQuery = query;
                     historyLastFavOnly = favOnly;
                     historyLastSortMode = sortMode;
+                    historyLastTimeFilter = timeFilter;
+                    historyLastSourceFilter = sourceFilter;
+                    historyAdapter.replaceAll(items);
                     historyAdapter.notifyDataSetChanged();
                     if (historyList != null) historyList.scrollToPosition(0);
+                } else {
+                    historyAdapter.submit(items, oldThumbs, thumbByUrl);
                 }
                 if (historyLoading != null) historyLoading.setVisibility(View.GONE);
                 if (historyEmpty != null) {
                     if (items.isEmpty()) {
-                        boolean filtering = !query.trim().isEmpty() || favOnly;
-                        historyEmpty.setText(allEmpty ? "还没有解析记录" : "没有匹配的解析记录");
+                        boolean filtering = !query.trim().isEmpty() || favOnly
+                                || timeFilter != 0 || !sourceFilter.isEmpty();
+                        historyEmpty.setText(allEmpty && !filtering ? "还没有解析记录" : "没有匹配的解析记录");
                         if (historyEmptyDesc != null) {
-                            historyEmptyDesc.setText("");
+                            historyEmptyDesc.setText(filtering && allEmpty ? "已开启筛选条件，清除筛选可查看全部记录" : "");
                         }
                         if (historyEmptyBox != null) historyEmptyBox.setVisibility(View.VISIBLE);
                         View action = pageHistory == null ? null
@@ -25395,7 +26755,7 @@ private void accentBg(View v, int radiusDp) {
                     }
                 }
             });
-        }, "vsp-history-load").start();
+        });
     }
 
     private void updateHistoryRowsSelection() {
@@ -25405,6 +26765,11 @@ private void accentBg(View v, int radiusDp) {
     private class HistoryAdapter extends RecyclerView.Adapter<HistoryAdapter.VH> {
         final List<JSONObject> data = new ArrayList<>();
         static final Object PAYLOAD_SELECTION = new Object();
+
+        void replaceAll(List<JSONObject> next) {
+            data.clear();
+            if (next != null) data.addAll(next);
+        }
 
         void submit(List<JSONObject> next, java.util.Map<String, String> oldThumbs,
                     java.util.Map<String, String> newThumbs) {
@@ -25577,22 +26942,38 @@ private void accentBg(View v, int radiusDp) {
         TextView t = new TextView(this);
         t.setText(highlightKeyword(label, historyHighlightQuery, P.accentInk));
         t.setTextColor(P.text);
-        t.setTextSize(13);
+        t.setTextSize(14f);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        txt.addView(t);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.bottomMargin = dp(3);
+        txt.addView(t, tlp);
         TextView s = new TextView(this);
         StringBuilder sub = new StringBuilder();
         String uploader = o.optString("uploader", "").trim();
         String source = o.optString("source", "").trim();
-        if (!uploader.isEmpty()) sub.append(uploader).append(" · ");
-        if (!source.isEmpty()) sub.append(source).append(" · ");
+        if (!uploader.isEmpty()) sub.append(uploader);
+        if (!source.isEmpty()) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(source);
+        }
         long when = o.optLong("time", 0L);
-        if (when > 0) sub.append(timeFmt.format(new java.util.Date(when))).append(" · ");
-        sub.append(u);
+        if (when > 0) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(timeFmt.format(new java.util.Date(when)));
+        }
+        if (sub.length() == 0) {
+            try {
+                String host = android.net.Uri.parse(u).getHost();
+                sub.append(host != null && !host.isEmpty() ? host : "链接记录");
+            } catch (Throwable ignored) {
+                sub.append("链接记录");
+            }
+        }
         s.setText(sub.toString());
         s.setTextColor(P.dim);
-        s.setTextSize(11);
+        s.setTextSize(11.5f);
         s.setSingleLine(true);
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         txt.addView(s);
@@ -25612,7 +26993,7 @@ private void accentBg(View v, int radiusDp) {
             final boolean fav = o.optBoolean("favorite", false);
             TextView star = new TextView(this);
             star.setText(fav ? "★" : "☆");
-            star.setTextSize(20);
+            star.setTextSize(18);
             star.setTextColor(fav ? P.accentInk : P.dim);
             star.setGravity(Gravity.CENTER);
             star.setPadding(0, 0, 0, 0);
@@ -25683,30 +27064,7 @@ private void accentBg(View v, int radiusDp) {
                 toggleSelect(u);
                 return true;
             }
-            hapticTick();
-            JSONObject item = new JSONObject();
-            try {
-                item.put("url", u);
-                item.put("title", o.optString("title", ""));
-                item.put("source", o.optString("source", ""));
-                item.put("uploader", o.optString("uploader", ""));
-                item.put("formatId", "best");
-            } catch (Throwable ignored) {
-            }
-            String menuTitle = label.length() > 24 ? label.substring(0, 24) + "…" : label;
-            dialogBuilder()
-                    .setTitle(menuTitle)
-                    .setItems(new CharSequence[]{"加入片单", "加入订阅", "批量选择"}, (d, which) -> {
-                        if (which == 0) {
-                            showAddToCollectionDialog(item);
-                        } else if (which == 1) {
-                            pendingSubscribeUrl = u;
-                            showSubscriptionDialog(null);
-                        } else if (which == 2) {
-                            enterSelection(SEL_HISTORY, u);
-                        }
-                    })
-                    .show();
+            enterSelection(SEL_HISTORY, u);
             return true;
         });
         return row;
@@ -25715,8 +27073,20 @@ private void accentBg(View v, int radiusDp) {
     private void showHistoryMoreMenu(View anchor) {
         List<String> items = new ArrayList<>();
         final List<Runnable> actions = new ArrayList<>();
+        items.add(historyFavOnly ? "只看收藏（已开启）" : "只看收藏");
+        actions.add(() -> {
+            historyFavOnly = !historyFavOnly;
+            if (prefs != null) prefs.edit().putBoolean("history_fav_only", historyFavOnly).apply();
+            renderHistoryPage();
+        });
         items.add("排序方式");
         actions.add(() -> showHistorySortMenu(anchor));
+        items.add(historyTimeFilter == 0
+                ? "按时间筛选" : "按时间筛选（" + historyTimeLabel(historyTimeFilter) + "）");
+        actions.add(this::showHistoryTimeFilterDialog);
+        items.add(historySourceFilter == null || historySourceFilter.isEmpty()
+                ? "按来源筛选" : "按来源筛选（" + historySourceFilter + "）");
+        actions.add(this::showHistorySourceFilterDialog);
         items.add("收藏加入片单");
         actions.add(this::addFavoritesToCollection);
         items.add("导出解析历史（CSV）");
@@ -25765,39 +27135,91 @@ private void accentBg(View v, int radiusDp) {
             confirm.show();
             styleDialogPanel(confirm);
         });
-        items.add("清空解析历史");
-        actions.add(() -> {
-            AlertDialog confirm = dialogBuilder()
-                    .setTitle("清空解析历史")
-                    .setMessage("确定要删除全部解析记录吗？清空后可在底部提示里撤销。")
-                    .setPositiveButton("清空", (dd, w) -> {
-                        final JSONArray historySnapshot;
-                        final String recentSnapshot;
-                        synchronized (syncLock) {
-                            historySnapshot = cloneHistoryArray(readHistoryLocked());
-                            recentSnapshot = recentPrefs == null ? null
-                                    : recentPrefs.getString("items", null);
-                        }
-                        int cleared = historySnapshot.length();
-                        clearAllHistory();
-                        renderHistoryPage();
-                        renderHomeRecentItems();
-                        showSnackbar(cleared > 0
-                                        ? "已清空 " + cleared + " 条解析记录" : "已清空解析历史",
-                                "撤销", () -> {
-                                    restoreHistorySnapshot(historySnapshot, recentSnapshot);
-                                    renderHistoryPage();
-                                    renderHomeRecentItems();
-                                    Toast.makeText(this, "已恢复解析历史",
-                                            Toast.LENGTH_SHORT).show();
-                                }, false);
-                    })
-                    .setNegativeButton("取消", null)
-                    .create();
-            confirm.show();
-            styleDialogPanel(confirm);
-        });
         showAnchoredActionMenu(anchor, items, actions, 196);
+    }
+
+    private static String historyTimeLabel(int mode) {
+        switch (mode) {
+            case 1: return "今天";
+            case 2: return "近 7 天";
+            case 3: return "近 30 天";
+            default: return "全部";
+        }
+    }
+
+    private void showHistoryTimeFilterDialog() {
+        final String[] labels = {"全部时间", "今天", "近 7 天", "近 30 天"};
+        int checked = Math.max(0, Math.min(labels.length - 1, historyTimeFilter));
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("按时间筛选")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    historyTimeFilter = which;
+                    if (prefs != null) prefs.edit().putInt("history_time_filter", which).apply();
+                    renderHistoryPage();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+    }
+
+    private void showHistorySourceFilterDialog() {
+        JSONArray all;
+        synchronized (syncLock) { all = readHistoryLocked(); }
+        if (all.length() == 0) {
+            showSnackbar("还没有解析记录", null, null, false);
+            return;
+        }
+        final List<String> keys = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        final Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        final Map<String, String> names = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o == null) continue;
+            String up = o.optString("uploader", "").trim();
+            String src = o.optString("source", "").trim();
+            String display = up.isEmpty() ? src : up;
+            if (display.isEmpty()) display = "未知来源";
+            String key = display.toLowerCase(java.util.Locale.ROOT);
+            Integer cur = counts.get(key);
+            if (cur == null) {
+                counts.put(key, 1);
+                names.put(key, display);
+            } else {
+                counts.put(key, cur + 1);
+            }
+        }
+        keys.add("");
+        labels.add("全部来源（" + all.length() + " 条）");
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            keys.add(e.getKey());
+            labels.add(e.getValue() + " 条 · " + names.get(e.getKey()));
+        }
+        String curFilter = historySourceFilter == null ? "" : historySourceFilter.toLowerCase(java.util.Locale.ROOT);
+        int checked = 0;
+        for (int i = 0; i < keys.size(); i++) {
+            if (keys.get(i).equals(curFilter)) {
+                checked = i;
+                break;
+            }
+        }
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("按来源筛选")
+                .setSingleChoiceItems(labels.toArray(new CharSequence[0]), checked, (d, which) -> {
+                    if (which < 0 || which >= keys.size()) return;
+                    d.dismiss();
+                    historySourceFilter = keys.get(which);
+                    if (prefs != null) {
+                        prefs.edit().putString("history_source_filter", historySourceFilter).apply();
+                    }
+                    renderHistoryPage();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
     }
 
     private void showHistorySortMenu(View anchor) {
@@ -26051,7 +27473,7 @@ private void accentBg(View v, int radiusDp) {
         }, PARSE_TIMEOUT_MS);
         new Thread(() -> {
             try {
-                String result = py.getModule("vsp").callAttr("parse", target).toString();
+                String result = vsp().callAttr("parse", target).toString();
                 JSONObject data = parseResultJson(result, target, token);
                 ui.post(() -> {
                     if (token != parseGeneration) return;
@@ -26176,7 +27598,7 @@ private void accentBg(View v, int radiusDp) {
                 new java.util.concurrent.atomic.AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
-                out.set(py.getModule("vsp").callAttr("parse", target).toString());
+                out.set(vsp().callAttr("parse", target).toString());
             } catch (Throwable t) {
                 err.set(t);
             }
@@ -26249,7 +27671,7 @@ private void accentBg(View v, int radiusDp) {
                             String q = fmt.optString("quality", "");
                             if (!q.isEmpty() && !"封面".equals(q)) t = title + " " + q;
                         }
-                        py.getModule("vsp").callAttr("start_download", target, fid, t, thumb,
+                        vsp().callAttr("start_download", target, fid, t, thumb,
                                 fmt.optBoolean("needsMerge", false), id, uploader, source,
                                 nameTemplate());
                         ok++;
@@ -26296,7 +27718,7 @@ private void accentBg(View v, int radiusDp) {
         String text = result == null ? "" : result.trim();
         
         if ((text.isEmpty() || !text.startsWith("{")) && token == parseGeneration) {
-            text = py.getModule("vsp").callAttr("parse", target).toString().trim();
+            text = vsp().callAttr("parse", target).toString().trim();
         }
         try {
             return new JSONObject(text);
@@ -26403,7 +27825,7 @@ private void accentBg(View v, int radiusDp) {
         try {
             
             
-            String hit = py.getModule("vsp")
+            String hit = vsp()
                     .callAttr("has_active_download", url, formatId).toString();
             return "1".equals(hit) || "true".equalsIgnoreCase(hit);
         } catch (Exception ignored) {
@@ -26517,7 +27939,7 @@ private void accentBg(View v, int radiusDp) {
             int added = 0, total = 0, skipped = 0, failed = 0;
             String why = "";
             try {
-                String raw = py.getModule("vsp")
+                String raw = vsp()
                         .callAttr("start_playlist_items_download", itemsJson, "", false).toString();
                 JSONObject o = new JSONObject(raw);
                 added = o.optInt("count", 0);
@@ -26565,7 +27987,7 @@ private void accentBg(View v, int radiusDp) {
         new Thread(() -> {
             String why = "";
             try {
-                py.getModule("vsp").callAttr("start_record", pageUrl, title, "", 0);
+                vsp().callAttr("start_record", pageUrl, title, "", 0);
                 keepDownloadServiceAlive();
             } catch (Exception e) {
                 why = friendlyError(e);
@@ -26602,7 +28024,7 @@ private void accentBg(View v, int radiusDp) {
             int count = 0;
             String why = "";
             try {
-                String raw = py.getModule("vsp")
+                String raw = vsp()
                         .callAttr("download_danmaku", pageUrl, title, "", tpl, quality,
                                 uploader, mediaId, source).toString();
                 JSONObject o = new JSONObject(raw);
@@ -26741,7 +28163,7 @@ private void accentBg(View v, int radiusDp) {
             String why = "";
             for (String lang : langs) {
                 try {
-                    String raw = py.getModule("vsp")
+                    String raw = vsp()
                             .callAttr("download_subtitles", pageUrl, title, lang, "", tpl, quality,
                                     uploader, mediaId, source).toString();
                     JSONObject o = new JSONObject(raw);
@@ -26784,7 +28206,7 @@ private void accentBg(View v, int radiusDp) {
         final String mediaId = data.optString("id", "");
         final String source = data.optString("source", "");
         try {
-            String raw = py.getModule("vsp")
+            String raw = vsp()
                     .callAttr("download_subtitles", pageUrl, title, lang, "", tpl, quality,
                             uploader, mediaId, source).toString();
             JSONObject o = new JSONObject(raw);
@@ -26819,8 +28241,7 @@ private void accentBg(View v, int radiusDp) {
         if (data == null) {
             parseHasPlaylist = parseHasRecord = parseHasDanmaku = parseHasSubtitles = false;
             actionRow.setVisibility(View.GONE);
-            if (actionAudio != null) actionAudio.setVisibility(View.GONE);
-            return;
+                        return;
         }
         int videos = data.optJSONArray("videos") == null ? 0 : data.optJSONArray("videos").length();
         int audios = data.optJSONArray("audios") == null ? 0 : data.optJSONArray("audios").length();
@@ -26834,23 +28255,9 @@ private void accentBg(View v, int radiusDp) {
         parseHasRecord = live;
         parseHasDanmaku = bilibili;
         parseHasSubtitles = hasSubs;
-        if (actionAudio != null) actionAudio.setVisibility(showAudio ? View.VISIBLE : View.GONE);
-        
+                
         actionRow.setVisibility(View.VISIBLE);
-        String single = singleParseSecondaryLabel();
-        if (actionRow instanceof TextView) ((TextView) actionRow).setText(single != null ? single : "更多操作");
-        actionRow.setContentDescription(single != null
-                ? "直接执行：" + single : "打开更多解析操作");
-    }
-
-    private String singleParseSecondaryLabel() {
-        int count = (parseHasPlaylist ? 1 : 0) + (parseHasRecord ? 1 : 0)
-                + (parseHasDanmaku ? 1 : 0) + (parseHasSubtitles ? 1 : 0);
-        if (count != 1) return null;
-        if (parseHasPlaylist) return "合集 / 播放列表";
-        if (parseHasRecord) return "录制直播";
-        if (parseHasDanmaku) return "下载弹幕";
-        return "下载字幕";
+        actionRow.setContentDescription("更多操作");
     }
 
                                     
@@ -26860,17 +28267,14 @@ private void accentBg(View v, int radiusDp) {
                 ? "" : resultTitle.getText().toString().trim();
         String link = currentUrl == null ? "" : currentUrl.trim();
         if (title.isEmpty() && link.isEmpty()) return;
-        List<String> items = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
         if (!title.isEmpty()) {
-            items.add("复制标题");
-            actions.add(() -> copyTextToClipboard(title, "已复制标题"));
+            main.add(sa("复制标题", R.drawable.ic_copy, () -> copyTextToClipboard(title, "已复制标题")));
         }
         if (!link.isEmpty()) {
-            items.add("复制链接");
-            actions.add(() -> copyTextToClipboard(link, "已复制链接"));
-            items.add("分享链接");
-            actions.add(() -> {
+            main.add(sa("复制链接", R.drawable.ic_link, () -> copyTextToClipboard(link, "已复制链接")));
+            main.add(sa("分享链接", R.drawable.ic_share, () -> {
                 try {
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType("text/plain");
@@ -26879,20 +28283,14 @@ private void accentBg(View v, int radiusDp) {
                 } catch (Throwable t) {
                     showSnackbar("分享失败：" + friendlyError(t), null, null, true);
                 }
-            });
+            }));
         }
-        items.add("加入片单");
-        actions.add(this::showAddParsedToCollection);
-        items.add("清空解析结果");
-        actions.add(this::clearParseAll);
-        AlertDialog dialog = dialogBuilder()
-                .setTitle("解析结果")
-                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which >= 0 && which < actions.size()) actions.get(which).run();
-                })
-                .create();
-        dialog.show();
-        styleDialogPanel(dialog);
+        main.add(sa("加入片单", R.drawable.ic_add, this::showAddParsedToCollection));
+        groups.add(main);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("清空解析结果", R.drawable.ic_clean, this::clearParseAll));
+        groups.add(danger);
+        showBottomActionSheet(title, null, groups);
     }
 
     private void showParseMoreActions() {
@@ -27199,13 +28597,13 @@ private void accentBg(View v, int radiusDp) {
         String uploader = data == null ? "" : data.optString("uploader", "");
         String source = data == null ? "" : data.optString("source", "");
         if (clip == null) {
-            py.getModule("vsp").callAttr("start_download", pageUrl, formatId, title,
+            vsp().callAttr("start_download", pageUrl, formatId, title,
                     thumbArg,
                     fmt.optBoolean("needsMerge", false),
                     mediaId, uploader, source,
                     nameTemplate());
         } else {
-            py.getModule("vsp").callAttr("start_download", pageUrl, formatId, title,
+            vsp().callAttr("start_download", pageUrl, formatId, title,
                     thumbArg,
                     fmt.optBoolean("needsMerge", false),
                     mediaId, uploader, source,
@@ -27590,7 +28988,7 @@ private void accentBg(View v, int radiusDp) {
             String raw = "";
             String why = "";
             try {
-                raw = py.getModule("vsp")
+                raw = vsp()
                         .callAttr("get_preview_info", page, fid, "", true, trackId)
                         .toString();
             } catch (Exception e) {
@@ -27723,7 +29121,7 @@ private void accentBg(View v, int radiusDp) {
             String out = "";
             String fail = "";
             try {
-                out = py.getModule("vsp")
+                out = vsp()
                         .callAttr("get_preview_info", currentUrl, formatId, "", false)
                         .toString();
             } catch (Exception e) {
@@ -28549,7 +29947,7 @@ private void accentBg(View v, int radiusDp) {
             String json = "";
             String err = "";
             try {
-                json = py.getModule("vsp")
+                json = vsp()
                         .callAttr("get_preview_info", page, fid, "", true)
                         .toString();
             } catch (Throwable t) {
@@ -31263,7 +32661,7 @@ private void accentBg(View v, int radiusDp) {
             try {
                 String localPath = materializeLocalMedia(source, "clip");
                 if (localPath.isEmpty()) throw new Exception("无法读取当前视频文件");
-                raw = py.getModule("vsp").callAttr("clip_local",
+                raw = vsp().callAttr("clip_local",
                         localPath, "", startArg, endArg, split,
                         split ? chaptersJson : "", saveDir,
                         title == null ? "" : title).toString();
@@ -31560,7 +32958,7 @@ private void accentBg(View v, int radiusDp) {
                 progress.setMessage("正在取消，等待当前步骤结束…");
                 new Thread(() -> {
                     try {
-                        py.getModule("vsp").callAttr("cancel_ai_operation", requestId);
+                        vsp().callAttr("cancel_ai_operation", requestId);
                     } catch (Throwable ignored) {
                     }
                 }, "vsp-ai-cancel").start();
@@ -31569,7 +32967,7 @@ private void accentBg(View v, int radiusDp) {
         new Thread(() -> {
             while (!aiFinished.get() && requestId.equals(aiRequestId)) {
                 try {
-                    String pRaw = py.getModule("vsp").callAttr("get_ai_progress",
+                    String pRaw = vsp().callAttr("get_ai_progress",
                             requestId).toString();
                     if (pRaw != null && !pRaw.isEmpty() && !aiFinished.get()) {
                         JSONObject pr = new JSONObject(pRaw);
@@ -31627,7 +33025,7 @@ private void accentBg(View v, int radiusDp) {
                     if (!subtitlePath.isEmpty()) payload.put("subtitlePath", subtitlePath);
                     else if (!subtitleSrt.isEmpty()) payload.put("srt", subtitleSrt);
                 }
-                raw = py.getModule("vsp").callAttr("ai_operation", payload.toString()).toString();
+                raw = vsp().callAttr("ai_operation", payload.toString()).toString();
             } catch (Throwable t) {
                 failure = errorMessage(t);
             }
@@ -31777,18 +33175,19 @@ private void accentBg(View v, int radiusDp) {
         TextView b = new TextView(this);
         b.setText(label);
         b.setTextSize(12);
-        b.setTextColor(P.accent);
+        b.setTextColor(P.accentInk);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), dp(8), dp(10), dp(8));
-        b.setMinHeight(dp(44));
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        b.setMinHeight(dp(30));
+        b.setBackground(updateRoundRect(P.soft, dp(15), 0, 0));
         b.setClickable(true);
         b.setFocusable(true);
         applyPressRipple(b);
         b.setOnClickListener(click);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(6);
+        lp.rightMargin = dp(8);
         b.setLayoutParams(lp);
         return b;
     }
@@ -31829,7 +33228,7 @@ private void accentBg(View v, int radiusDp) {
             String raw = "";
             String failure = "";
             try {
-                raw = py.getModule("vsp").callAttr("export_ai_summary",
+                raw = vsp().callAttr("export_ai_summary",
                         payload.toString()).toString();
             } catch (Throwable t) {
                 failure = errorMessage(t);
@@ -33221,7 +34620,7 @@ private void accentBg(View v, int radiusDp) {
         if (!pyReady) return source;
         try {
             String ref = previewRefererFor(source);
-            String got = py.getModule("vsp")
+            String got = vsp()
                     .callAttr("preview_proxy_url", source, ref == null ? "" : ref)
                     .toString();
             if (got != null && got.startsWith("http://127.0.0.1")) return got;
@@ -33242,7 +34641,7 @@ private void accentBg(View v, int radiusDp) {
             if (pyReady) {
                 try {
                     String ref = previewRefererFor(src);
-                    probe = py.getModule("vsp")
+                    probe = vsp()
                             .callAttr("preview_probe", src, ref == null ? "" : ref)
                             .toString();
                 } catch (Throwable ignored) {
@@ -33841,13 +35240,12 @@ private void accentBg(View v, int radiusDp) {
             Toast.makeText(this, "正在初始化，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
-        dialogBuilder()
-                .setTitle("合集 / 播放列表")
-                .setItems(new String[]{"播放合集（按顺序连播）", "下载合集（选择条目）"}, (d, which) -> {
-                    if (which == 0) startPlaylistQueue();
-                    else confirmPlaylistDownload();
-                })
-                .show();
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(saSub("播放合集", "按顺序自动连播全部条目", R.drawable.ic_play, this::startPlaylistQueue));
+        main.add(saSub("下载合集", "选择其中条目加入下载队列", R.drawable.ic_download, this::confirmPlaylistDownload));
+        groups.add(main);
+        showBottomActionSheet("合集 / 播放列表", null, groups);
     }
 
     private void startPlaylistQueue() {
@@ -34142,7 +35540,7 @@ private void accentBg(View v, int radiusDp) {
             JSONObject first = null;
             String why = "";
             try {
-                String raw = py.getModule("vsp")
+                String raw = vsp()
                         .callAttr("playlist_page_json", pageUrl, 50, 0, "").toString();
                 first = new JSONObject(raw);
             } catch (Exception e) {
@@ -34479,7 +35877,7 @@ private void accentBg(View v, int radiusDp) {
             JSONObject page = null;
             String why = "";
             try {
-                String raw = py.getModule("vsp")
+                String raw = vsp()
                         .callAttr("playlist_page_json", pageUrl, 50, 0, "").toString();
                 page = new JSONObject(raw);
             } catch (Exception e) {
@@ -34539,7 +35937,7 @@ private void accentBg(View v, int radiusDp) {
             JSONObject page = null;
             String why = "";
             try {
-                String raw = py.getModule("vsp")
+                String raw = vsp()
                         .callAttr("playlist_page_json", pageUrl, 50, offset, cur).toString();
                 page = new JSONObject(raw);
             } catch (Exception e) {
@@ -34621,7 +36019,7 @@ private void accentBg(View v, int radiusDp) {
                 String raw = "";
                 String why = "";
                 try {
-                    raw = py.getModule("vsp")
+                    raw = vsp()
                             .callAttr("get_preview_info",
                                     item.pageUrl == null ? item.source : item.pageUrl,
                                     item.formatId == null ? "" : item.formatId, "", false)
@@ -35700,7 +37098,6 @@ private void accentBg(View v, int radiusDp) {
         recentPlayedEmpty = pageRecent.findViewById(R.id.recent_empty);
         styleEmptyIcon(pageRecent.findViewById(R.id.recent_empty_icon));
         recentPlayedEmptyDesc = pageRecent.findViewById(R.id.recent_empty_desc);
-        recentPlayedClear = pageRecent.findViewById(R.id.recent_clear);
         recentPlayedSearch = pageRecent.findViewById(R.id.recent_search_input);
         bindSearchIme(recentPlayedSearch);
         bindSearchHistoryChips(recentPlayedSearch,
@@ -35716,7 +37113,6 @@ private void accentBg(View v, int radiusDp) {
             if (recentFilter != 0 || !recentQuery.isEmpty()) clearRecentFilters();
             else switchPage(PAGE_HOME);
         });
-        if (recentPlayedClear != null) recentPlayedClear.setOnClickListener(v -> confirmClearRecentPlayed());
         if (recentFilterAll != null) recentFilterAll.setOnClickListener(v -> setRecentFilter(0));
         if (recentFilterLocal != null) recentFilterLocal.setOnClickListener(v -> setRecentFilter(1));
         if (recentFilterOnline != null) recentFilterOnline.setOnClickListener(v -> setRecentFilter(2));
@@ -35778,7 +37174,7 @@ private void accentBg(View v, int radiusDp) {
             if (v == null) continue;
             boolean active = recentFilter == i;
             v.setText(labels[i]);
-            v.setTextColor(active ? (P == null ? 0xff1c1c1a : P.text) : (P == null ? 0xff8b8b85 : P.dim));
+            v.setTextColor(active ? (P == null ? 0xff1d1b13 : P.onAccent) : (P == null ? 0xff8b8b85 : P.dim));
             v.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
             v.setBackground(active ? segmentPill() : null);
         }
@@ -35872,10 +37268,6 @@ private void accentBg(View v, int radiusDp) {
         }
         if (recentCount != null) {
             recentCount.setText(empty ? "" : recentPlayedData.size() + " 条");
-        }
-        if (recentPlayedClear != null) {
-            recentPlayedClear.setEnabled(recentHasAny);
-            recentPlayedClear.setAlpha(recentHasAny ? 1f : 0.4f);
         }
     }
 
@@ -36044,7 +37436,6 @@ private void accentBg(View v, int radiusDp) {
         lanHistoryEmpty = pageLanHistory.findViewById(R.id.lan_hist_empty);
         styleEmptyIcon(pageLanHistory.findViewById(R.id.lan_hist_empty_icon));
         lanHistoryEmptyDesc = pageLanHistory.findViewById(R.id.lan_hist_empty_desc);
-        lanHistoryClear = pageLanHistory.findViewById(R.id.lan_hist_clear);
         lanHistorySearch = pageLanHistory.findViewById(R.id.lan_hist_search_input);
         bindSearchIme(lanHistorySearch);
         bindSearchHistoryChips(lanHistorySearch,
@@ -36058,23 +37449,16 @@ private void accentBg(View v, int radiusDp) {
         lanHistorySort = pageLanHistory.findViewById(R.id.lan_hist_sort);
         pageLanHistory.findViewById(R.id.lan_hist_back).setOnClickListener(v -> goBackTo(PAGE_LAN));
         pageLanHistory.findViewById(R.id.lan_hist_empty_action).setOnClickListener(v -> {
-            if (lanHistoryFilter != 0 || !lanHistoryQuery.isEmpty()) clearLanHistoryFilters();
+            if (lanHistoryFilter != 0 || lanHistoryTimeFilter != 0
+                    || !lanHistoryQuery.isEmpty()) clearLanHistoryFilters();
             else goBackTo(PAGE_LAN);
         });
-        if (lanHistoryClear != null) lanHistoryClear.setOnClickListener(v -> confirmClearLanHistory());
         if (lanFilterAll != null) lanFilterAll.setOnClickListener(v -> setLanHistoryFilter(0));
         if (lanFilterSend != null) lanFilterSend.setOnClickListener(v -> setLanHistoryFilter(1));
         if (lanFilterReceive != null) lanFilterReceive.setOnClickListener(v -> setLanHistoryFilter(2));
         if (lanFilterFail != null) lanFilterFail.setOnClickListener(v -> setLanHistoryFilter(3));
         if (lanHistorySort != null) {
-            lanHistorySort.setOnClickListener(v -> {
-                lanHistorySortMode = lanHistorySortMode == 0 ? 1 : 0;
-                updateLanHistoryFilterLabels();
-                renderLanHistoryPage();
-                scrollListToTop(lanHistoryList);
-                showSnackbar("排序：" + (lanHistorySortMode == 0 ? "按时间" : "按大小"),
-                        null, null, false);
-            });
+            lanHistorySort.setOnClickListener(v -> showLanHistoryOptionsDialog());
         }
         if (lanHistorySearchClear != null) {
             lanHistorySearchClear.setOnClickListener(v -> {
@@ -36133,14 +37517,166 @@ private void accentBg(View v, int radiusDp) {
             if (v == null) continue;
             boolean active = lanHistoryFilter == i;
             v.setText(labels[i]);
-            v.setTextColor(active ? (P == null ? 0xff1c1c1a : P.text) : (P == null ? 0xff8b8b85 : P.dim));
+            v.setTextColor(active ? P.text : P.dim);
             v.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            v.setBackground(active ? softPill() : null);
+            v.setBackground(updateRoundRect(active ? P.soft : P.input, dp(15), 0, 0));
+            android.view.ViewGroup.LayoutParams vlp = v.getLayoutParams();
+            if (vlp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) vlp;
+                llp.height = dp(30);
+                llp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                llp.weight = 0f;
+                llp.setMarginStart(i == 0 ? 0 : dp(6));
+                v.setLayoutParams(llp);
+            }
+            v.setPadding(dp(12), 0, dp(12), 0);
         }
         if (lanHistorySort != null) {
-            lanHistorySort.setText(lanHistorySortMode == 0 ? "按时间" : "按大小");
-            lanHistorySort.setTextColor(P == null ? 0xff8b8b85 : P.dim);
+            String sortLabel = lanHistorySortMode == 0 ? "时间" : "大小";
+            String timeLabel = lanHistoryTimeLabel(lanHistoryTimeFilter);
+            boolean sortDefault = lanHistorySortMode == 0;
+            String text = lanHistoryTimeFilter == 0
+                    ? sortLabel : (sortDefault ? timeLabel : sortLabel + "·" + timeLabel);
+            lanHistorySort.setText(text);
+            boolean anyFilter = lanHistoryTimeFilter != 0 || lanHistorySortMode != 0;
+            lanHistorySort.setTextColor(anyFilter ? P.text : P.dim);
+            lanHistorySort.setTypeface(null, anyFilter ? Typeface.BOLD : Typeface.NORMAL);
+            lanHistorySort.setBackground(updateRoundRect(anyFilter ? P.soft : P.input, dp(15), 0, 0));
+            android.view.ViewGroup.LayoutParams slp = lanHistorySort.getLayoutParams();
+            if (slp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams sllp = (LinearLayout.LayoutParams) slp;
+                sllp.height = dp(30);
+                sllp.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                sllp.weight = 0f;
+                sllp.setMarginStart(dp(6));
+                lanHistorySort.setLayoutParams(sllp);
+            }
+            lanHistorySort.setGravity(Gravity.CENTER);
+            lanHistorySort.setPadding(dp(12), 0, dp(12), 0);
         }
+    }
+
+    private static String lanHistoryTimeLabel(int mode) {
+        switch (mode) {
+            case 1: return "今天";
+            case 2: return "近7天";
+            case 3: return "近30天";
+            default: return "全部";
+        }
+    }
+
+    private void addLanGroupLabel(LinearLayout box, String text, int topDp) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(12);
+        t.setTextColor(P.dim);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topDp);
+        lp.bottomMargin = dp(8);
+        box.addView(t, lp);
+    }
+
+    private TextView newLanOptionButton(String text, View.OnClickListener click) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(13);
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(click);
+        applyPressRipple(b);
+        return b;
+    }
+
+    private void updateLanOptionStyles(TextView[] sortBtns, TextView[] timeBtns, int sort, int time) {
+        for (int i = 0; i < sortBtns.length; i++) {
+            boolean on = sort == i;
+            TextView b = sortBtns[i];
+            if (b == null) continue;
+            b.setTextColor(on ? P.text : P.dim);
+            b.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+            b.setBackground(updateRoundRect(on ? P.soft : P.input, dp(18), dp(1), on ? P.accent : 0));
+        }
+        for (int i = 0; i < timeBtns.length; i++) {
+            boolean on = time == i;
+            TextView b = timeBtns[i];
+            if (b == null) continue;
+            b.setTextColor(on ? P.text : P.dim);
+            b.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+            b.setBackground(updateRoundRect(on ? P.soft : P.input, dp(18), dp(1), on ? P.accent : 0));
+        }
+    }
+
+    private void showLanHistoryOptionsDialog() {
+        final int[] tmpSort = {lanHistorySortMode};
+        final int[] tmpTime = {lanHistoryTimeFilter};
+        final TextView[] sortBtns = new TextView[2];
+        final TextView[] timeBtns = new TextView[4];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(18), dp(22), dp(8));
+
+        addLanGroupLabel(box, "排序方式", 0);
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] sortNames = {"按时间", "按大小"};
+        for (int i = 0; i < 2; i++) {
+            final int mode = i;
+            TextView b = newLanOptionButton(sortNames[i], v -> {
+                tmpSort[0] = mode;
+                updateLanOptionStyles(sortBtns, timeBtns, tmpSort[0], tmpTime[0]);
+            });
+            sortBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+            if (i > 0) lp.leftMargin = dp(8);
+            sortRow.addView(b, lp);
+        }
+        box.addView(sortRow);
+
+        addLanGroupLabel(box, "时间范围", 18);
+        String[] timeNames = {"全部时间", "今天", "近 7 天", "近 30 天"};
+        for (int r = 0; r < 2; r++) {
+            LinearLayout tRow = new LinearLayout(this);
+            tRow.setOrientation(LinearLayout.HORIZONTAL);
+            if (r > 0) {
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = dp(8);
+                box.addView(tRow, rlp);
+            } else {
+                box.addView(tRow);
+            }
+            for (int c = 0; c < 2; c++) {
+                final int mode = r * 2 + c;
+                TextView b = newLanOptionButton(timeNames[mode], v -> {
+                    tmpTime[0] = mode;
+                    updateLanOptionStyles(sortBtns, timeBtns, tmpSort[0], tmpTime[0]);
+                });
+                timeBtns[mode] = b;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+                if (c > 0) lp.leftMargin = dp(8);
+                tRow.addView(b, lp);
+            }
+        }
+
+        updateLanOptionStyles(sortBtns, timeBtns, tmpSort[0], tmpTime[0]);
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("排序与筛选")
+                .setView(box)
+                .setPositiveButton("完成", (d, w) -> {
+                    lanHistorySortMode = tmpSort[0];
+                    lanHistoryTimeFilter = tmpTime[0];
+                    updateLanHistoryFilterLabels();
+                    renderLanHistoryPage();
+                    scrollListToTop(lanHistoryList);
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
     }
 
     private void loadLanHistoryAll() {
@@ -36164,6 +37700,7 @@ private void accentBg(View v, int radiusDp) {
     private void clearLanHistoryFilters() {
         dismissKeyboard();
         lanHistoryFilter = 0;
+        lanHistoryTimeFilter = 0;
         if (lanHistorySearch != null) lanHistorySearch.setText("");
         ui.removeCallbacks(lanHistoryFilterApply);
         lanHistoryQuery = "";
@@ -36180,12 +37717,29 @@ private void accentBg(View v, int radiusDp) {
         String q = lanHistoryQuery == null ? "" : lanHistoryQuery;
         boolean lanHistoryRebind = !q.equals(lastLanHistoryHighlight);
         lastLanHistoryHighlight = q;
+        long lanCutoff = 0L;
+        if (lanHistoryTimeFilter > 0) {
+            long nowMs = System.currentTimeMillis();
+            if (lanHistoryTimeFilter == 1) {
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
+                cal.set(java.util.Calendar.MINUTE, 0);
+                cal.set(java.util.Calendar.SECOND, 0);
+                cal.set(java.util.Calendar.MILLISECOND, 0);
+                lanCutoff = cal.getTimeInMillis();
+            } else if (lanHistoryTimeFilter == 2) {
+                lanCutoff = nowMs - 7L * 24 * 3600 * 1000;
+            } else if (lanHistoryTimeFilter == 3) {
+                lanCutoff = nowMs - 30L * 24 * 3600 * 1000;
+            }
+        }
         for (JSONObject o : lanHistoryAllData) {
             String dir = o.optString("dir", "");
             String status = o.optString("status", "ok");
             if (lanHistoryFilter == 1 && !"send".equals(dir)) continue;
             if (lanHistoryFilter == 2 && !"recv".equals(dir)) continue;
             if (lanHistoryFilter == 3 && "ok".equals(status)) continue;
+            if (lanCutoff > 0 && o.optLong("time", 0L) < lanCutoff) continue;
             if (!q.isEmpty()) {
                 String hay = lanHistorySearchIndex.get(o);
                 if (hay == null) {
@@ -36215,7 +37769,7 @@ private void accentBg(View v, int radiusDp) {
         diff.dispatchUpdatesTo(lanHistoryAdapter);
         if (lanHistoryRebind) lanHistoryAdapter.notifyDataSetChanged();
         boolean empty = lanHistoryData.isEmpty();
-        boolean lanFiltering = lanHistoryFilter != 0 || !q.isEmpty();
+        boolean lanFiltering = lanHistoryFilter != 0 || lanHistoryTimeFilter != 0 || !q.isEmpty();
         if (lanHistoryEmptyBox != null) lanHistoryEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (lanHistoryEmpty != null) {
             lanHistoryEmpty.setText(lanFiltering ? "没有匹配的传输记录" : "还没有传输记录");
@@ -36229,10 +37783,6 @@ private void accentBg(View v, int radiusDp) {
                     ((TextView) action).setText(lanFiltering ? "清除筛选" : "去互传");
                 }
             }
-        }
-        if (lanHistoryClear != null) {
-            lanHistoryClear.setEnabled(lanHistoryHasAny);
-            lanHistoryClear.setAlpha(lanHistoryHasAny ? 1f : 0.4f);
         }
     }
 
@@ -36251,6 +37801,11 @@ private void accentBg(View v, int radiusDp) {
     }
 
     private void recordLanHistory(String name, String direction, long size, String status, String path, String peer) {
+        recordLanHistory(name, direction, size, status, path, peer, null);
+    }
+
+    private void recordLanHistory(String name, String direction, long size, String status, String path,
+                                  String peer, JSONObject extra) {
         if (name == null || name.trim().isEmpty()) return;
         try {
             JSONArray old = loadLanHistory();
@@ -36264,6 +37819,14 @@ private void accentBg(View v, int radiusDp) {
             o.put("path", path == null ? "" : path);
             o.put("peer", peer == null ? "" : peer);
             o.put("time", System.currentTimeMillis());
+            if (extra != null) {
+                java.util.Iterator<String> keys = extra.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    Object v = extra.opt(k);
+                    if (v != null) o.put(k, v);
+                }
+            }
             next.put(o);
             for (int i = 0; i < old.length() && next.length() < 200; i++) {
                 JSONObject item = old.optJSONObject(i);
@@ -36278,30 +37841,6 @@ private void accentBg(View v, int radiusDp) {
             if (lanHistoryAdapter != null && currentPage == PAGE_LAN_HISTORY) renderLanHistoryPage();
             if (currentPage == PAGE_LAN) refreshLanHomePanel();
         });
-    }
-
-    private void confirmClearLanHistory() {
-        dialogBuilder()
-                .setTitle("清空传输记录")
-                .setMessage("只会清除记录，不会删除已传输的文件。")
-                .setPositiveButton("清空", (d, w) -> {
-                    final SharedPreferences lp = lanHistoryPrefs();
-                    final String snapshot = lp == null ? null : lp.getString("items", null);
-                    if (lp != null) lp.edit().remove("items").apply();
-                    lanHistoryLoaded = false;
-                    renderLanHistoryPage();
-                    refreshLanHomePanel();
-                    if (snapshot != null && !snapshot.isEmpty()) {
-                        showSnackbar("已清空传输记录", "撤销", () -> {
-                            if (lp != null) lp.edit().putString("items", snapshot).apply();
-                            lanHistoryLoaded = false;
-                            renderLanHistoryPage();
-                            refreshLanHomePanel();
-                        }, false);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 
     private void deleteSelectedLanHistory() {
@@ -36483,6 +38022,12 @@ private void accentBg(View v, int radiusDp) {
                     toggleSelect(id);
                     return;
                 }
+                if ("recv".equals(o.optString("dir", ""))
+                        && !"ok".equals(o.optString("status", "ok"))
+                        && !o.optString("remotePath", "").isEmpty()) {
+                    confirmLanRetryFromHistory(o);
+                    return;
+                }
                 String path = o.optString("path", "");
                 if (path.isEmpty()) {
                     Toast.makeText(MainActivity.this, "这条记录没有本地文件", Toast.LENGTH_SHORT).show();
@@ -36592,31 +38137,6 @@ private void accentBg(View v, int radiusDp) {
         if (pageRecent != null) renderRecentPlayedPage();
     }
 
-    private void confirmClearRecentPlayed() {
-        dialogBuilder()
-                .setTitle("清空最近播放")
-                .setMessage("只会清除播放记录，不会删除任何文件。")
-                .setPositiveButton("清空", (d, w) -> {
-                    final String snapshot = playbackPrefs == null ? null
-                            : playbackPrefs.getString("recent", null);
-                    if (playbackPrefs != null) playbackPrefs.edit().remove("recent").apply();
-                    recentLoaded = false;
-                    renderRecentPlayedRow();
-                    renderRecentPlayedPage();
-                    if (snapshot != null && !snapshot.isEmpty()) {
-                        showSnackbar("已清空最近播放", "撤销", () -> {
-                            if (playbackPrefs != null) {
-                                playbackPrefs.edit().putString("recent", snapshot).apply();
-                            }
-                            recentLoaded = false;
-                            renderRecentPlayedRow();
-                            renderRecentPlayedPage();
-                        }, false);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
 
     private void updateSubtitleText(int pos) {
         if (playerSubtitleText == null) return;
@@ -37951,6 +39471,15 @@ private void accentBg(View v, int radiusDp) {
         return (m.name == null ? "" : m.name) + "#" + m.time;
     }
 
+    /** 滚动到底部附近时追加下一页本地媒体。 */
+    private void maybeLoadMoreLocal() {
+        if (localShowCategories) return;
+        List<MediaItem> all = filteredLocal();
+        if (all.size() <= localRenderLimit) return;
+        localRenderLimit += LOCAL_PAGE_SIZE;
+        renderLocal();
+    }
+
     private List<MediaItem> filteredLocal() {
         List<MediaItem> out = new ArrayList<>();
         for (MediaItem m : localFiles) {
@@ -38092,7 +39621,7 @@ private void accentBg(View v, int radiusDp) {
             }
             if (localSearch != null && localSearch.getText().length() > 0) localSearch.setText("");
             if (chipsHost != null) chipsHost.setVisibility(View.GONE);
-            if (localFilterBtn != null) localFilterBtn.setVisibility(View.GONE);
+            if (localFilterBtn != null) localFilterBtn.setVisibility(View.GONE); syncLocalSortToolbarVisibility(View.GONE);
             if (titleTv instanceof TextView) ((TextView) titleTv).setText("本机媒体");
             if (localEmpty != null) localEmpty.setVisibility(View.GONE);
             if (localGrid != null) {
@@ -38110,10 +39639,24 @@ private void accentBg(View v, int radiusDp) {
         if (localUnifiedSearchToggle != null) localUnifiedSearchToggle.setVisibility(View.VISIBLE);
         if (chipsHost != null) chipsHost.setVisibility(View.GONE);
         if (localFilterBtn != null) {
-            localFilterBtn.setVisibility(localFiles.isEmpty() ? View.GONE : View.VISIBLE);
+            int sortVis = localFiles.isEmpty() ? View.GONE : View.VISIBLE;
+        localFilterBtn.setVisibility(sortVis);
+        syncLocalSortToolbarVisibility(sortVis);
             refreshLocalFilterLabel();
         }
-        List<MediaItem> shown = filteredLocal();
+        List<MediaItem> allShown = filteredLocal();
+        // 筛选/排序/搜索/数据量变化时重置分页，否则保持已加载上限
+        String renderKey = localType + "|" + (localFolderFilter == null ? "" : localFolderFilter)
+                + "|" + (localQuery == null ? "" : localQuery) + "|" + localSort + "|"
+                + localSortAsc + "|" + localFiles.size();
+        if (!renderKey.equals(localRenderKey)) {
+            localRenderKey = renderKey;
+            localRenderLimit = LOCAL_PAGE_SIZE;
+        }
+        List<MediaItem> shown = allShown;
+        if (allShown.size() > localRenderLimit) {
+            shown = new ArrayList<>(allShown.subList(0, localRenderLimit));
+        }
         boolean filtering = localType >= 0 || !localQuery.isEmpty() || !localFolderFilter.isEmpty();
         if (localFiles.isEmpty()) {
             localEmpty.setVisibility(View.VISIBLE);
@@ -39239,7 +40782,7 @@ private void accentBg(View v, int radiusDp) {
             long aiBytes = 0;
             if (pyReady && py != null) {
                 try {
-                    String raw = py.getModule("vsp").callAttr("get_ai_cache_stats").toString();
+                    String raw = vsp().callAttr("get_ai_cache_stats").toString();
                     JSONObject st = new JSONObject(raw);
                     aiCount = st.optInt("count", 0);
                     aiBytes = st.optLong("bytes", 0);
@@ -39285,7 +40828,8 @@ private void accentBg(View v, int radiusDp) {
         if (filesLoading != null) filesLoading.setVisibility(showLoading ? View.VISIBLE : View.GONE);
         if (showLoading && filesEmpty != null) filesEmpty.setVisibility(View.GONE);
         if (showLoading && filesEmptyBox != null) filesEmptyBox.setVisibility(View.GONE);
-        new Thread(() -> {
+        filesLoader.execute(() -> {
+            if (seq != filesLoadSeq) return;
             List<File> files;
             try {
                 files = listFilesCurrent();
@@ -39304,7 +40848,7 @@ private void accentBg(View v, int radiusDp) {
                 folderCountCache = folderCounts;
                 renderFilesPage(result);
             });
-        }, "vsp-files-load").start();
+        });
     }
 
     private int countFolderChildren(File dir) {
@@ -42198,7 +43742,17 @@ private void accentBg(View v, int radiusDp) {
                 } catch (Throwable ignored) {
                 }
                 if (!taskPollingActive) return;
-                long next = lastRunningCount > 0 ? 2000L : 10000L;
+                // 按页面与任务活跃度调整轮询频率：队列页/有运行中任务时快，其它页面放慢省电
+                long next;
+                if (lastRunningCount > 0) {
+                    next = currentPage == PAGE_QUEUE ? 1200L : 2500L;
+                } else if (currentPage == PAGE_QUEUE) {
+                    next = 5000L;
+                } else if (currentPage == PAGE_ME || currentPage == PAGE_LOCAL) {
+                    next = 12000L;
+                } else {
+                    next = 20000L;
+                }
                 scheduleTaskPoll(next);
             }, Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
         }
@@ -42223,7 +43777,7 @@ private void accentBg(View v, int radiusDp) {
                             "没有找到与「" + queueQuery + "」相关的下载任务", "清除搜索");
                 } else if (queueFailedOnly) {
                     setQueueEmptyState(true, "没有失败任务",
-                            "当前没有失败或出错的下载任务", "显示全部");
+                            "", "显示全部");
                 } else {
                     setQueueEmptyState(true, "暂无下载任务",
                             "内核尚未就绪，请稍候重试", "去解析");
@@ -42232,13 +43786,17 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         try {
-            String tasksJson = py.getModule("vsp").callAttr("get_tasks").toString();
+            String tasksJson = vsp().callAttr("get_tasks").toString();
             boolean tasksUnchanged = tasksJson.equals(lastTasksJson)
                     && !tasksJson.contains("\"retryWaiting\": true");
             if (tasksUnchanged) {
                 String fileSig = taskFileSignature();
                 if (fileSig.equals(lastTaskFileSig)) {
                     DownloadService.sync(getApplicationContext(), lastRunningCount);
+                    if (pageQueue != null && queueRenderedForPage != pageQueue) {
+                        renderTasks(activeTasks != null ? activeTasks : new java.util.ArrayList<>(),
+                                finishedTasks != null ? finishedTasks : new java.util.ArrayList<>());
+                    }
                     return;
                 }
                 lastTaskFileSig = fileSig;
@@ -42486,9 +44044,24 @@ private void accentBg(View v, int radiusDp) {
     }
 
                                      
+    private final java.util.Map<String, long[]> downloadExistsCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 判断下载产物是否已被删掉。轮询每秒都会对全部已完成任务调用一次，
+     * 直接 stat 文件太密集，这里按路径缓存 3 秒。
+     */
     private boolean downloadedFileMissing(String name) {
         File f = downloadedFileOf(name);
-        return f != null && !f.exists();
+        if (f == null) return false;
+        String key = f.getAbsolutePath();
+        long now = System.currentTimeMillis();
+        long[] hit = downloadExistsCache.get(key);
+        if (hit != null && now - hit[1] < 3000L) return hit[0] == 0L;
+        boolean exists = f.exists();
+        if (downloadExistsCache.size() > 500) downloadExistsCache.clear();
+        downloadExistsCache.put(key, new long[]{exists ? 1L : 0L, now});
+        return !exists;
     }
 
                                         
@@ -42552,6 +44125,16 @@ private void accentBg(View v, int radiusDp) {
         finishedTasks = orderedFinished;
         if (currentPage == PAGE_ME) refreshMeMeta();
         if (formatAdapter != null) formatAdapter.invalidateTaskIndex();
+        if (pageQueue == null) {
+            if (formatAdapter != null && !formatAdapter.data.isEmpty()) {
+                String formatSig = formatTaskSignature();
+                if (!formatSig.equals(lastFormatTaskSig)) {
+                    lastFormatTaskSig = formatSig;
+                    formatAdapter.notifyTasksChanged();
+                }
+            }
+            return;
+        }
         applyTaskData(finishedAdapter, orderedFinished);
         
         
@@ -42597,12 +44180,12 @@ private void accentBg(View v, int radiusDp) {
                     "没有找到与「" + queueQuery + "」相关的下载任务", "清除搜索");
         } else if (queueFailedOnly) {
             setQueueEmptyState(true, "没有失败任务",
-                    "当前没有失败或出错的下载任务", "显示全部");
+                    "", "显示全部");
         } else if (active.isEmpty()) {
             setQueueEmptyState(true, "暂无下载任务",
                     "", "去解析");
         } else {
-            setQueueEmptyState(true, "没有匹配任务", "调整筛选条件后再试", "去解析");
+            setQueueEmptyState(true, "没有匹配任务", "", "去解析");
         }
         queueActiveTitle.setVisibility(hasShown ? View.VISIBLE : View.GONE);
         if (hasShown) {
@@ -42635,6 +44218,7 @@ private void accentBg(View v, int radiusDp) {
             selectedIds.retainAll(alive);
             updateSelectionBar();
         }
+        queueRenderedForPage = pageQueue;
     }
 
                                   
@@ -42662,7 +44246,7 @@ private void accentBg(View v, int radiusDp) {
                 if (value == current) return;
                 new Thread(() -> {
                     try {
-                        py.getModule("vsp").callAttr("set_task_priority", tid, value);
+                        vsp().callAttr("set_task_priority", tid, value);
                         lastTasksJson = "";
                         refreshTasks();
                         ui.post(() -> Toast.makeText(this,
@@ -42689,7 +44273,7 @@ private void accentBg(View v, int radiusDp) {
         final boolean resume = "paused".equals(status);
         new Thread(() -> {
             try {
-                py.getModule("vsp").callAttr(resume ? "resume_task" : "pause_task", tid);
+                vsp().callAttr(resume ? "resume_task" : "pause_task", tid);
                 lastTasksJson = "";
                 refreshTasks();
             } catch (Exception e) {
@@ -42701,7 +44285,7 @@ private void accentBg(View v, int radiusDp) {
     private void retryTask(String tid) {
         new Thread(() -> {
             try {
-                py.getModule("vsp").callAttr("retry_task", tid);
+                vsp().callAttr("retry_task", tid);
                 lastTasksJson = "";
                 refreshTasks();
             } catch (Exception e) {
@@ -42713,7 +44297,7 @@ private void accentBg(View v, int radiusDp) {
     private void acceptTaskValidation(String tid) {
         new Thread(() -> {
             try {
-                py.getModule("vsp").callAttr("accept_task_validation", tid);
+                vsp().callAttr("accept_task_validation", tid);
                 lastTasksJson = "";
                 refreshTasks();
                 ui.post(() -> Toast.makeText(this, "已标记为人工确认保留", Toast.LENGTH_SHORT).show());
@@ -42759,7 +44343,7 @@ private void accentBg(View v, int radiusDp) {
                 .setMessage("将移除 " + count + " 条失败记录，已下载的文件会保留。")
                 .setPositiveButton("清理", (d, w) -> new Thread(() -> {
                     try {
-                        py.getModule("vsp").callAttr("clear_failed");
+                        vsp().callAttr("clear_failed");
                         lastTasksJson = "";
                         refreshTasks();
                         ui.post(() -> Toast.makeText(this, "已清理 " + count + " 条失败记录",
@@ -42784,7 +44368,7 @@ private void accentBg(View v, int radiusDp) {
                 .setMessage("将移除 " + count + " 条队列记录，已下载的文件会保留。")
                 .setPositiveButton("清空", (d, w) -> new Thread(() -> {
                     try {
-                        py.getModule("vsp").callAttr("clear_finished");
+                        vsp().callAttr("clear_finished");
                         lastTasksJson = "";
                         refreshTasks();
                         ui.post(() -> Toast.makeText(this, "已清空 " + count + " 条记录",
@@ -42838,9 +44422,11 @@ private void accentBg(View v, int radiusDp) {
         refreshQueueHeader();
         refreshPrivacyHeader();
         refreshHistoryHeader();
+        refreshInboxHeader();
         notifySelectionChanged(oldOwner);
             applyImmersiveHideNow();
-    }
+            refreshCollectionHeader();
+}
 
     private void toggleSelect(String id) {
         if (selectedIds.contains(id)) selectedIds.remove(id);
@@ -42873,6 +44459,12 @@ private void accentBg(View v, int radiusDp) {
             else safeNotify(formatList);
         }
         else if (owner == SEL_HISTORY) updateHistoryRowsSelection();
+        else if (owner == SEL_INBOX) {
+            if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
+        }
+        else if (owner == SEL_COLLECTION && collectionAdapter != null) {
+            collectionAdapter.notifyDataSetChanged();
+        }
         else if (owner == SEL_AUTO_HISTORY) {
             if (autoHistoryAdapter != null) autoHistoryAdapter.notifySelectionChanged();
         }
@@ -42941,6 +44533,19 @@ private void accentBg(View v, int radiusDp) {
                 String id = o.optString("id", "");
                 if (!id.isEmpty()) ids.add(id);
             }
+        } else if (selectionOwner == SEL_INBOX) {
+            for (JSONObject o : inboxViewItems) {
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                if (!id.isEmpty()) ids.add(id);
+            }
+        } else if (selectionOwner == SEL_COLLECTION) {
+            for (int i = 0; i < collectionViewItems.length(); i++) {
+                JSONObject o = collectionViewItems.optJSONObject(i);
+                if (o == null) continue;
+                String u = o.optString("url", "");
+                if (!u.isEmpty()) ids.add(u);
+            }
         } else if (selectionOwner == SEL_LOCAL) {
             for (MediaItem m : filteredLocal()) ids.add(localMediaKey(m));
         }
@@ -42992,6 +44597,7 @@ private void accentBg(View v, int radiusDp) {
             refreshQueueHeader();
             refreshPrivacyHeader();
             refreshHistoryHeader();
+            refreshInboxHeader();
             return;
         }
         int count = selectedIds.size();
@@ -43004,6 +44610,8 @@ private void accentBg(View v, int radiusDp) {
         boolean playlistOwner = selectionOwner == SEL_PLAYLIST;
         boolean recentOwner = selectionOwner == SEL_RECENT;
         boolean lanHistoryOwner = selectionOwner == SEL_LAN_HISTORY;
+        boolean inboxOwner = selectionOwner == SEL_INBOX;
+        boolean collOwner = selectionOwner == SEL_COLLECTION;
         boolean batchDownload = parseOwner;
 
         
@@ -43073,8 +44681,8 @@ private void accentBg(View v, int radiusDp) {
         styleSelectAction(action, true, hasItems, privacyImport || batchDownload || playlistOwner ? P.accentInk : P.danger);
         styleSelectAction(move, filesOwner && !privacyImport, hasItems, P.text);
         styleSelectAction(rename, filesOwner && !privacyImport, filesOwner && count > 0, P.text);
-        styleSelectAction(more, (filesOwner || privacyOwner || localOwner || historyOwner) && !autoHistoryOwner && !playlistOwner && !recentOwner && !lanHistoryOwner && !privacyImport, true, P.text);
-        setSelectActionLabel(action, privacyImport ? "导入" : batchDownload ? "下载" : playlistOwner ? (playlistForPlay ? "播放" : "下载") : "删除");
+        styleSelectAction(more, (filesOwner || privacyOwner || localOwner || historyOwner || inboxOwner || collOwner) && !autoHistoryOwner && !playlistOwner && !recentOwner && !lanHistoryOwner && !privacyImport, true, P.text);
+        setSelectActionLabel(action, privacyImport ? "导入" : batchDownload ? "下载" : playlistOwner ? (playlistForPlay ? "播放" : "下载") : collOwner ? "移除" : "删除");
         if (action instanceof ViewGroup) {
             ViewGroup actionGroup = (ViewGroup) action;
             for (int i = 0; i < actionGroup.getChildCount(); i++) {
@@ -43096,6 +44704,7 @@ private void accentBg(View v, int radiusDp) {
         refreshQueueHeader();
         refreshPrivacyHeader();
         refreshHistoryHeader();
+        refreshInboxHeader();
             applyImmersiveHideNow();
     }
 
@@ -43141,6 +44750,8 @@ private void accentBg(View v, int radiusDp) {
         final boolean privacyOwner = selectionOwner == SEL_PRIVACY;
         final boolean filesOwner = selectionOwner == PAGE_FILES;
         final boolean historyOwner = selectionOwner == SEL_HISTORY;
+        final boolean inboxOwner = selectionOwner == SEL_INBOX;
+        final boolean collOwner = selectionOwner == SEL_COLLECTION;
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (historyOwner) {
@@ -43152,6 +44763,27 @@ private void accentBg(View v, int radiusDp) {
             actions.add(this::copySelectedHistoryLinks);
             items.add("分享链接");
             actions.add(this::shareSelectedHistoryLinks);
+            if (selectedIds.size() == 1) {
+                final String singleUrl = new java.util.ArrayList<>(selectedIds).get(0);
+                final JSONObject one = new JSONObject();
+                try {
+                    one.put("url", singleUrl);
+                    one.put("title", "");
+                    one.put("formatId", "best");
+                } catch (Throwable ignored) {
+                }
+                items.add("加入片单");
+                actions.add(() -> showAddToCollectionDialog(one));
+                items.add("加入订阅");
+                actions.add(() -> { pendingSubscribeUrl = singleUrl; showSubscriptionDialog(null); });
+            }
+        } else if (inboxOwner) {
+            items.add("标为已读");
+            actions.add(this::batchMarkInboxRead);
+            items.add("忽略所选");
+            actions.add(this::batchIgnoreInboxItems);
+            items.add("下载所选");
+            actions.add(this::downloadSelectedInboxItems);
         } else if (privacyOwner) {
             items.add("移出隐私空间");
             actions.add(this::moveSelectedOutOfPrivacy);
@@ -43396,6 +45028,8 @@ private void accentBg(View v, int radiusDp) {
         else if (selectionOwner == SEL_PRIVACY) deleteSelectedPrivacy();
         else if (selectionOwner == PAGE_HOME) downloadSelected();
         else if (selectionOwner == SEL_HISTORY) deleteSelectedHistory();
+        else if (selectionOwner == SEL_INBOX) batchDeleteInboxItems();
+        else if (selectionOwner == SEL_COLLECTION) confirmDeleteCollectionSelection();
         else if (selectionOwner == SEL_AUTO_HISTORY) deleteSelectedAutomationHistory();
         else if (selectionOwner == SEL_PLAYLIST) confirmPlaylistSelection();
         else if (selectionOwner == SEL_RECENT) deleteSelectedRecentPlayed();
@@ -43429,6 +45063,10 @@ private void accentBg(View v, int radiusDp) {
     private LocalCategoryAdapter localCatAdapter;
     private final android.util.LruCache<String, android.graphics.Bitmap> localCoverCache =
             new android.util.LruCache<>(8);
+    // 本地媒体列表分页：首屏只渲染前 LOCAL_PAGE_SIZE 条，滚动接近底部再追加
+    private static final int LOCAL_PAGE_SIZE = 60;
+    private int localRenderLimit = LOCAL_PAGE_SIZE;
+    private String localRenderKey = "";
 
     private void enterLocalCategories() {
         if (pageLocal == null || localGrid == null) return;
@@ -43475,13 +45113,6 @@ private void accentBg(View v, int radiusDp) {
             ((GridLayoutManager) localGrid.getLayoutManager()).setSpanCount(2);
         }
         if (localGrid.getAdapter() != localAdapter) localGrid.setAdapter(localAdapter);
-        if (localAdapter != null) {
-            localAdapter.diffSeq++;
-            List<MediaItem> shown = filteredLocal();
-            localAdapter.data.clear();
-            localAdapter.data.addAll(shown);
-            localAdapter.notifyDataSetChanged();
-        }
         renderLocal();
         scrollListToTop(localGrid);
     }
@@ -43709,44 +45340,31 @@ private void accentBg(View v, int radiusDp) {
         final List<MediaItem> picked = selectedLocalMedia();
         if (picked.isEmpty()) return;
         final MediaItem m = picked.size() == 1 ? picked.get(0) : null;
-        boolean hasVideo = false;
-        for (MediaItem item : picked) {
-            if (item != null && item.type == TYPE_VIDEO) { hasVideo = true; break; }
-        }
-        final List<String> actions = new ArrayList<>();
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
         if (m != null) {
-            actions.add(m.type == TYPE_IMAGE ? "查看" : "播放");
-            actions.add("查看信息");
+            final MediaItem one = m;
+            main.add(sa(one.type == TYPE_IMAGE ? "查看" : "播放",
+                    one.type == TYPE_IMAGE ? R.drawable.ic_image : R.drawable.ic_play, () -> {
+                exitSelection();
+                playLocal(one);
+            }));
+            main.add(sa("查看信息", R.drawable.ic_info, () -> {
+                exitSelection();
+                showLocalMediaInfo(one);
+            }));
         }
-        actions.add("分享");
-        if (hasVideo) actions.add("提取视频配乐");
-        actions.add("排序方式");
-        AlertDialog dlg = dialogBuilder()
-                .setTitle("更多操作")
-                .setItems(actions.toArray(new CharSequence[0]), (d, which) -> {
-                    String action = actions.get(which);
-                    if ("查看".equals(action) || "播放".equals(action)) {
-                        exitSelection();
-                        playLocal(m);
-                    } else if ("查看信息".equals(action)) {
-                        exitSelection();
-                        showLocalMediaInfo(m);
-                    } else if ("分享".equals(action)) {
-                        shareSelectedLocalMedia();
-                    } else if ("提取视频配乐".equals(action)) {
-                        exitSelection();
-                        openVideosPage();
-                    } else if ("排序方式".equals(action)) {
-                        exitSelection();
-                        View sortAnchor = pageLocal != null ? pageLocal.findViewById(R.id.local_more) : null;
-                        showLocalSortMenu(sortAnchor);
-                    } else {
-                        confirmDeleteSelectedLocalMedia();
-                    }
-                })
-                .create();
-        dlg.show();
-        styleDialogPanel(dlg);
+        main.add(sa("分享", R.drawable.ic_share, this::shareSelectedLocalMedia));
+        if (m != null && m.type == TYPE_VIDEO) {
+            final MediaItem video = m;
+            main.add(saSub("提取视频配乐", "提取音频并保存到下载目录", R.drawable.ic_music, () -> {
+                exitSelection();
+                extractAudioFrom(video);
+            }));
+        }
+        groups.add(main);
+        String sub = m != null ? m.name : "已选择 " + picked.size() + " 项";
+        showBottomActionSheet("更多操作", sub, groups);
     }
 
     private void showLocalMediaInfo(MediaItem m) {
@@ -44706,7 +46324,7 @@ private void accentBg(View v, int radiusDp) {
                     new Thread(() -> {
                         for (String id : ids) {
                             try {
-                                py.getModule("vsp").callAttr("delete_task", id);
+                                vsp().callAttr("delete_task", id);
                             } catch (Exception ignored) {
                             }
                         }
@@ -46482,25 +48100,11 @@ private void accentBg(View v, int radiusDp) {
         collectionsEmptyDesc = pageCollections.findViewById(R.id.collections_empty_desc);
         collectionsEmptyAction = pageCollections.findViewById(R.id.collections_empty_action);
         collectionsChips = pageCollections.findViewById(R.id.collections_chips);
-        collectionsManage = pageCollections.findViewById(R.id.collections_manage);
         collectionsSort = pageCollections.findViewById(R.id.collections_sort);
         collectionsSearch = pageCollections.findViewById(R.id.collections_search);
-        collectionsSelBar = pageCollections.findViewById(R.id.collections_sel_bar);
-        collectionsSelSummary = pageCollections.findViewById(R.id.collections_sel_summary);
-        collectionsSelAll = pageCollections.findViewById(R.id.collections_sel_all);
-        collectionsSelDownload = pageCollections.findViewById(R.id.collections_sel_download);
-        collectionsSelRemove = pageCollections.findViewById(R.id.collections_sel_remove);
         styleEmptyIcon(pageCollections.findViewById(R.id.collections_empty_icon));
         pageCollections.findViewById(R.id.collections_back).setOnClickListener(v -> goBackTo(PAGE_ME));
         pageCollections.findViewById(R.id.collections_add).setOnClickListener(v -> showNewCollectionDialog(null));
-        if (collectionsManage != null) {
-            collectionsManage.setOnClickListener(v -> {
-                collectionSelectionMode = !collectionSelectionMode;
-                if (!collectionSelectionMode) collectionSelectedUrls.clear();
-                refreshCollectionSelectionUi();
-                if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
-            });
-        }
         if (collectionsSort != null) {
             collectionsSort.setOnClickListener(v -> showCollectionSortDialog());
         }
@@ -46514,37 +48118,6 @@ private void accentBg(View v, int radiusDp) {
                     collectionQuery = q;
                     if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
                 }
-            });
-        }
-        if (collectionsSelAll != null) {
-            collectionsSelAll.setOnClickListener(v -> {
-                boolean allSelected = collectionViewItems.length() > 0
-                        && collectionSelectedUrls.size() >= collectionViewItems.length();
-                if (allSelected) {
-                    for (int i = 0; i < collectionViewItems.length(); i++) {
-                        JSONObject o = collectionViewItems.optJSONObject(i);
-                        if (o != null) collectionSelectedUrls.remove(o.optString("url", ""));
-                    }
-                } else {
-                    for (int i = 0; i < collectionViewItems.length(); i++) {
-                        JSONObject o = collectionViewItems.optJSONObject(i);
-                        if (o != null) collectionSelectedUrls.add(o.optString("url", ""));
-                    }
-                }
-                refreshCollectionSelectionUi();
-                if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
-            });
-        }
-        if (collectionsSelDownload != null) {
-            collectionsSelDownload.setOnClickListener(v -> downloadSelectedCollectionItems());
-        }
-        if (collectionsSelRemove != null) {
-            collectionsSelRemove.setOnClickListener(v -> {
-                if (collectionSelectedUrls.isEmpty()) {
-                    showSnackbar("请先选择要移除的条目", null, null, false);
-                    return;
-                }
-                removeCollectionItems(new ArrayList<>(collectionSelectedUrls));
             });
         }
         collectionsList.setLayoutManager(new LinearLayoutManager(this));
@@ -46593,7 +48166,6 @@ private void accentBg(View v, int radiusDp) {
         }
         JSONArray items = cur == null ? null : cur.optJSONArray("items");
         collectionItems = items == null ? new JSONArray() : items;
-        pruneCollectionSelection();
         rebuildCollectionView();
         boolean noCollection = arr.length() == 0;
         boolean noItems = collectionItems.length() == 0;
@@ -46609,15 +48181,16 @@ private void accentBg(View v, int radiusDp) {
         }
         if (collectionsEmptyDesc != null) {
             collectionsEmptyDesc.setText(noCollection
-                    ? "点击右上角 + 新建片单，把想看的链接收集到一起"
-                    : (noItems ? "在解析结果「更多操作」中选择「加入片单」，或从解析历史添加"
-                    : "换个关键词或清除搜索后再试"));
+                    ? ""
+                    : (noItems ? ""
+                    : "换个关键词试试"));
         }
         if (collectionsEmptyAction != null) {
             collectionsEmptyAction.setText(noCollection ? "新建片单" : "去解析");
         }
         refreshCollectionSelectionUi();
         refreshMeMeta();
+        if (immersiveSearchPage == PAGE_COLLECTIONS) applyImmersiveHideNow();
     }
 
     private void renderCollectionChips(JSONArray arr) {
@@ -46634,27 +48207,24 @@ private void accentBg(View v, int radiusDp) {
             boolean selected = id.equals(currentCollectionId);
             TextView chip = new TextView(this);
             chip.setText(name + (n > 0 ? " " + n : ""));
-            chip.setTextSize(12.5f);
+            chip.setTextSize(12f);
             chip.setGravity(Gravity.CENTER);
             chip.setSingleLine(true);
-            chip.setPadding(dp(14), 0, dp(14), 0);
-            chip.setMinHeight(dp(40));
-            chip.setTextColor(selected ? P.onAccent : P.text);
-            chip.setBackground(selected
-                    ? updateRoundRect(P.accent, dp(99), 0, 0)
-                    : updateRoundRect(P.soft, dp(99), dp(1), P.divider));
+            chip.setPadding(dp(12), 0, dp(12), 0);
+            chip.setMinHeight(dp(32));
+            chip.setTextColor(selected ? P.text : P.dim);
+            chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+            chip.setBackground(updateRoundRect(selected ? P.soft : P.input, dp(16), 0, 0));
             chip.setClickable(true);
             chip.setFocusable(true);
             chip.setSelected(selected);
-            applyPressRipple(chip);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
             lp.rightMargin = dp(8);
             chip.setLayoutParams(lp);
             chip.setOnClickListener(v -> {
                 currentCollectionId = id;
-                collectionSelectedUrls.clear();
-                renderCollectionsPage();
+                    renderCollectionsPage();
             });
             chip.setOnLongClickListener(v -> {
                 showCollectionActionsDialog(c);
@@ -46662,16 +48232,6 @@ private void accentBg(View v, int radiusDp) {
             });
             collectionsChips.addView(chip);
         }
-    }
-
-    private void pruneCollectionSelection() {
-        if (collectionSelectedUrls.isEmpty()) return;
-        java.util.HashSet<String> exist = new java.util.HashSet<>();
-        for (int i = 0; i < collectionItems.length(); i++) {
-            JSONObject o = collectionItems.optJSONObject(i);
-            if (o != null) exist.add(o.optString("url", ""));
-        }
-        collectionSelectedUrls.retainAll(exist);
     }
 
     private void rebuildCollectionView() {
@@ -46732,47 +48292,62 @@ private void accentBg(View v, int radiusDp) {
                 .show();
     }
 
+    private boolean isCollectionSelecting() {
+        return selectionMode && selectionOwner == SEL_COLLECTION;
+    }
+
+    private void refreshCollectionHeader() {
+        boolean sel = isCollectionSelecting();
+        View top = pageCollections == null ? null : pageCollections.findViewById(R.id.collections_top);
+        if (top != null) top.setVisibility(sel ? View.GONE : View.VISIBLE);
+        View chips = pageCollections == null ? null : pageCollections.findViewById(R.id.collections_chips_host);
+        if (chips != null) chips.setVisibility(sel || immersiveSearchPage == PAGE_COLLECTIONS ? View.GONE : View.VISIBLE);
+    }
+
     private void refreshCollectionSelectionUi() {
-        if (collectionsSelBar != null) {
-            collectionsSelBar.setVisibility(collectionSelectionMode ? View.VISIBLE : View.GONE);
-        }
-        if (collectionsManage != null) {
-            collectionsManage.setText(collectionSelectionMode ? "完成" : "管理");
-            collectionsManage.setTextColor(collectionSelectionMode ? P.accentInk : P.dim);
-        }
-        if (collectionSelectionMode && collectionSelectedUrls.isEmpty()
-                && collectionItems.length() == 0) {
-            collectionSelectionMode = false;
-            if (collectionsSelBar != null) collectionsSelBar.setVisibility(View.GONE);
-            if (collectionsManage != null) {
-                collectionsManage.setText("管理");
-                collectionsManage.setTextColor(P.dim);
-            }
-        }
-        int selected = collectionSelectedUrls.size();
-        if (collectionsSelSummary != null) collectionsSelSummary.setText("已选 " + selected + " 项");
-        boolean allSelected = collectionViewItems.length() > 0
-                && selected >= collectionViewItems.length();
-        if (collectionsSelAll != null) collectionsSelAll.setText(allSelected ? "全不选" : "全选");
-        if (collectionsSelDownload != null) {
-            collectionsSelDownload.setEnabled(selected > 0);
-            collectionsSelDownload.setAlpha(selected > 0 ? 1f : 0.4f);
-        }
-        if (collectionsSelRemove != null) {
-            collectionsSelRemove.setEnabled(selected > 0);
-            collectionsSelRemove.setAlpha(selected > 0 ? 1f : 0.4f);
-        }
+        if (isCollectionSelecting()) updateSelectionBar();
+        refreshCollectionHeader();
+        if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
     }
 
     private void toggleCollectionSelection(String url) {
         if (url == null || url.isEmpty()) return;
-        if (collectionSelectedUrls.contains(url)) collectionSelectedUrls.remove(url);
-        else collectionSelectedUrls.add(url);
-        if (collectionSelectedUrls.isEmpty()) {
-            // 保留多选模式，方便继续点选
-        }
-        refreshCollectionSelectionUi();
+        toggleSelect(url);
+        if (selectedIds.isEmpty()) exitSelection();
         if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
+    }
+
+    private void confirmDeleteCollectionSelection() {
+        if (selectedIds.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        final List<String> urls = new ArrayList<>(selectedIds);
+        dialogBuilder()
+                .setTitle("移除所选内容")
+                .setMessage("确定从当前片单移除选中的 " + urls.size() + " 项吗？")
+                .setPositiveButton("移除", (d, w) -> {
+                    removeCollectionItems(urls);
+                    exitSelection();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void downloadSelectedCollectionItems() {
+        if (selectedIds.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        final List<String> chosen = new ArrayList<>(selectedIds);
+        List<JSONObject> targets = new ArrayList<>();
+        for (int i = 0; i < collectionItems.length(); i++) {
+            JSONObject o = collectionItems.optJSONObject(i);
+            if (o == null) continue;
+            if (chosen.contains(o.optString("url", ""))) targets.add(o);
+        }
+        batchDownloadCollectionItems(targets);
+        exitSelection();
     }
 
     private void removeCollectionItems(java.util.Collection<String> urls) {
@@ -46784,11 +48359,6 @@ private void accentBg(View v, int radiusDp) {
             showSnackbar("没有可移除的条目", null, null, false);
             return;
         }
-        for (int i = 0; i < removed.length(); i++) {
-            JSONObject snap = removed.optJSONObject(i);
-            JSONObject it = snap == null ? null : snap.optJSONObject("item");
-            if (it != null) collectionSelectedUrls.remove(it.optString("url", ""));
-        }
         renderCollectionsPage();
         final int count = removed.length();
         showSnackbar("已移除 " + count + " 条", "撤销", () -> {
@@ -46796,20 +48366,6 @@ private void accentBg(View v, int radiusDp) {
             if (restored > 0) showSnackbar("已恢复 " + restored + " 条", null, null, false);
             if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
         }, false);
-    }
-
-    private void downloadSelectedCollectionItems() {
-        if (collectionSelectedUrls.isEmpty()) {
-            showSnackbar("请先选择要下载的条目", null, null, false);
-            return;
-        }
-        List<JSONObject> targets = new ArrayList<>();
-        for (int i = 0; i < collectionItems.length(); i++) {
-            JSONObject o = collectionItems.optJSONObject(i);
-            if (o == null) continue;
-            if (collectionSelectedUrls.contains(o.optString("url", ""))) targets.add(o);
-        }
-        batchDownloadCollectionItems(targets);
     }
 
     private void downloadCollectionItem(JSONObject item) {
@@ -46839,7 +48395,7 @@ private void accentBg(View v, int radiusDp) {
                 if (fmt.isEmpty()) fmt = "best";
                 String title = it.optString("title", "").trim();
                 try {
-                    py.getModule("vsp").callAttr("start_download", url, fmt, title,
+                    vsp().callAttr("start_download", url, fmt, title,
                             "", false, "", it.optString("uploader", ""),
                             it.optString("source", ""), nameTemplate());
                     ok++;
@@ -46893,7 +48449,7 @@ private void accentBg(View v, int radiusDp) {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(4));
         TextView tip = new TextView(this);
-        tip.setText("最多 50 个片单，名称不超过 " + CollectionsStore.MAX_NAME + " 个字");
+        tip.setVisibility(View.GONE);
         tip.setTextColor(P.dim);
         tip.setTextSize(11);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
@@ -46957,17 +48513,17 @@ private void accentBg(View v, int radiusDp) {
 
     private void showCollectionActionsDialog(final JSONObject c) {
         if (c == null) return;
-        String name = c.optString("name", "");
-        dialogBuilder()
-                .setTitle("片单「" + name + "」")
-                .setItems(new CharSequence[]{"重命名", "导出 / 分享", "导入到此片单", "删除片单"},
-                        (d, which) -> {
-                            if (which == 0) showRenameCollectionDialog(c);
-                            else if (which == 1) shareCollection(c);
-                            else if (which == 2) showCollectionImportDialog(c);
-                            else if (which == 3) confirmDeleteCollection(c);
-                        })
-                .show();
+        String name = c.optString("name", "").trim();
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(sa("重命名", R.drawable.ic_rename, () -> showRenameCollectionDialog(c)));
+        main.add(sa("导出 / 分享", R.drawable.ic_share, () -> showCollectionExportDialog(c)));
+        main.add(sa("导入到此片单", R.drawable.ic_download, () -> showCollectionImportDialog(c)));
+        groups.add(main);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("删除片单", R.drawable.ic_delete, () -> confirmDeleteCollection(c)));
+        groups.add(danger);
+        showBottomActionSheet("片单操作", name, groups);
     }
 
     /** 片单分享文本格式：每行 "标题 | 链接"，导入时可兼容只贴链接。 */
@@ -46990,6 +48546,83 @@ private void accentBg(View v, int radiusDp) {
         return sb.toString();
     }
 
+    private String buildCollectionM3u(JSONObject c) {
+        if (c == null) return "#EXTM3U\n";
+        StringBuilder sb = new StringBuilder("#EXTM3U\n");
+        String name = c.optString("name", "片单");
+        JSONArray items = c.optJSONArray("items");
+        int n = items == null ? 0 : items.length();
+        for (int i = 0; i < n; i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String url = it.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            String title = it.optString("title", "").trim();
+            if (title.isEmpty()) title = name + " #" + (i + 1);
+            title = title.replace('\n', ' ').replace('\r', ' ');
+            sb.append("#EXTINF:-1,").append(title).append("\n");
+            sb.append(url).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private String buildCollectionJson(JSONObject c) {
+        if (c == null) return "[]";
+        JSONArray out = new JSONArray();
+        JSONArray items = c.optJSONArray("items");
+        int n = items == null ? 0 : items.length();
+        for (int i = 0; i < n; i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String url = it.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            JSONObject copy = new JSONObject();
+            try {
+                copy.put("title", it.optString("title", ""));
+                copy.put("url", url);
+                copy.put("uploader", it.optString("uploader", ""));
+                copy.put("source", it.optString("source", ""));
+            } catch (Throwable ignored) {
+            }
+            out.put(copy);
+        }
+        return out.toString();
+    }
+
+    private void showCollectionExportDialog(final JSONObject c) {
+        if (c == null) return;
+        JSONArray items = c.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            showSnackbar("片单是空的，没有可分享的内容", null, null, false);
+            return;
+        }
+        dialogBuilder()
+                .setTitle("导出片单「" + c.optString("name", "") + "」")
+                .setItems(new CharSequence[]{"文本列表（标题 | 链接）", "M3U 播放列表", "JSON 数据"},
+                        (d, which) -> {
+                            if (which == 0) sharePlainText(buildCollectionShareText(c),
+                                    "VSP 片单「" + c.optString("name", "") + "」", "分享片单", "text/plain");
+                            else if (which == 1) sharePlainText(buildCollectionM3u(c),
+                                    c.optString("name", "playlist") + ".m3u", "分享 M3U 播放列表", "audio/x-mpegurl");
+                            else sharePlainText(buildCollectionJson(c),
+                                    "VSP 片单「" + c.optString("name", "") + "」JSON", "分享片单 JSON", "text/plain");
+                        })
+                .show();
+    }
+
+    private void sharePlainText(final String text, final String subject, final String chooserTitle,
+                                final String mime) {
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(mime == null || mime.isEmpty() ? "text/plain" : mime);
+            send.putExtra(Intent.EXTRA_SUBJECT, subject);
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(send, chooserTitle));
+        } catch (Throwable t) {
+            showSnackbar("无法分享：" + friendlyError(t), null, null, true);
+        }
+    }
+
     private void shareCollection(JSONObject c) {
         if (c == null) return;
         String text = buildCollectionShareText(c);
@@ -46998,15 +48631,7 @@ private void accentBg(View v, int radiusDp) {
             showSnackbar("片单是空的，没有可分享的内容", null, null, false);
             return;
         }
-        try {
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_SUBJECT, "VSP 片单「" + c.optString("name", "") + "」");
-            send.putExtra(Intent.EXTRA_TEXT, text);
-            startActivity(Intent.createChooser(send, "分享片单"));
-        } catch (Throwable t) {
-            showSnackbar("无法分享：" + friendlyError(t), null, null, true);
-        }
+        sharePlainText(text, "VSP 片单「" + c.optString("name", "") + "」", "分享片单", "text/plain");
     }
 
     private void showCollectionImportDialog(JSONObject c) {
@@ -47027,7 +48652,8 @@ private void accentBg(View v, int radiusDp) {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(4));
         TextView tip = new TextView(this);
-        tip.setText("将导入到片单「" + name + "」，超过上限（500 项）或链接为空的行会跳过。");
+        tip.setText("将导入到片单「" + name + "」，支持「标题 | 链接」、M3U 播放列表或 JSON；"
+                + "已存在的链接会自动跳过（去重合并），超过上限（500 项）或无效行会跳过。");
         tip.setTextSize(11);
         tip.setTextColor(P.dim);
         box.addView(tip, new LinearLayout.LayoutParams(
@@ -47047,34 +48673,74 @@ private void accentBg(View v, int radiusDp) {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String raw = input.getText() == null ? "" : input.getText().toString();
             int added = 0, existed = 0, failed = 0;
-            java.util.regex.Pattern urlPattern =
-                    java.util.regex.Pattern.compile("https?://\\S+");
-            for (String line : raw.split("\n")) {
-                String ln = line.trim();
-                if (ln.isEmpty()) continue;
-                java.util.regex.Matcher m = urlPattern.matcher(ln);
-                if (!m.find()) {
-                    failed++;
-                    continue;
-                }
-                String url = m.group().replaceAll("[\\])\\}>,，。；;」』\"']+$", "");
-                String title = ln.substring(0, m.start()).trim();
-                title = title.replaceAll("[|｜｜]\\s*$", "").trim();
-                if (title.length() > 200) title = title.substring(0, 200);
-                JSONObject item = new JSONObject();
+            String trimmed = raw.trim();
+            // 先尝试按 JSON 数组导入
+            if (trimmed.startsWith("[")) {
                 try {
-                    item.put("url", url);
-                    item.put("title", title);
-                    item.put("formatId", "best");
-                    item.put("source", "import");
-                } catch (Throwable ignored) {
+                    JSONArray arr = new JSONArray(trimmed);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) {
+                            String line = arr.optString(i, "");
+                            List<String> urls = collectHttpUrls(line);
+                            if (urls.isEmpty()) {
+                                failed++;
+                                continue;
+                            }
+                            o = new JSONObject();
+                            o.put("url", urls.get(0));
+                            o.put("title", line.replace(urls.get(0), "").replace("|", "").trim());
+                        }
+                        int r = addCollectionImportItem(collId, o);
+                        if (r == 0) added++;
+                        else if (r == 1) existed++;
+                        else failed++;
+                    }
+                } catch (Throwable t) {
                     failed++;
-                    continue;
                 }
-                int r = CollectionsStore.addItem(this, collId, item);
-                if (r == 0) added++;
-                else if (r == 1) existed++;
-                else failed++;
+            } else {
+                java.util.regex.Pattern urlPattern =
+                        java.util.regex.Pattern.compile("https?://\\S+");
+                String pendingTitle = "";
+                for (String line : raw.split("\n")) {
+                    String ln = line.trim();
+                    if (ln.isEmpty()) continue;
+                    if (ln.toUpperCase(Locale.ROOT).startsWith("#EXTM3U")) continue;
+                    if (ln.toUpperCase(Locale.ROOT).startsWith("#EXTINF")) {
+                        // M3U 标题行：取逗号后的显示名
+                        int comma = ln.indexOf(',');
+                        pendingTitle = comma >= 0 ? ln.substring(comma + 1).trim() : "";
+                        continue;
+                    }
+                    if (ln.startsWith("#")) continue;
+                    java.util.regex.Matcher m = urlPattern.matcher(ln);
+                    if (!m.find()) {
+                        failed++;
+                        pendingTitle = "";
+                        continue;
+                    }
+                    String url = m.group().replaceAll("[\\])\\}>,，。；;」』\"']+$", "");
+                    String title = ln.substring(0, m.start()).trim();
+                    title = title.replaceAll("[|｜｜]\\s*$", "").trim();
+                    if (title.isEmpty() && !pendingTitle.isEmpty()) title = pendingTitle;
+                    pendingTitle = "";
+                    if (title.length() > 200) title = title.substring(0, 200);
+                    JSONObject item = new JSONObject();
+                    try {
+                        item.put("url", url);
+                        item.put("title", title);
+                        item.put("formatId", "best");
+                        item.put("source", "import");
+                    } catch (Throwable ignored) {
+                        failed++;
+                        continue;
+                    }
+                    int r = addCollectionImportItem(collId, item);
+                    if (r == 0) added++;
+                    else if (r == 1) existed++;
+                    else failed++;
+                }
             }
             dialog.dismiss();
             if (added == 0 && existed == 0) {
@@ -47088,6 +48754,24 @@ private void accentBg(View v, int radiusDp) {
             if (currentPage == PAGE_COLLECTIONS) renderCollectionsPage();
             refreshMeMeta();
         });
+    }
+
+    /** 片单导入单条：补全字段后写入，返回 CollectionsStore.addItem 结果（0 新增 / 1 已存在 / -1 失败）。 */
+    private int addCollectionImportItem(String collId, JSONObject src) {
+        if (src == null) return -1;
+        String url = src.optString("url", "").trim();
+        if (url.isEmpty()) return -1;
+        JSONObject item = new JSONObject();
+        try {
+            item.put("url", url);
+            item.put("title", src.optString("title", "").trim());
+            item.put("uploader", src.optString("uploader", ""));
+            item.put("source", src.optString("source", "import"));
+            item.put("formatId", src.optString("formatId", "best"));
+        } catch (Throwable ignored) {
+            return -1;
+        }
+        return CollectionsStore.addItem(this, collId, item);
     }
 
     private void showRenameCollectionDialog(final JSONObject c) {
@@ -47159,8 +48843,6 @@ private void accentBg(View v, int radiusDp) {
                         return;
                     }
                     if (id.equals(currentCollectionId)) currentCollectionId = "";
-                    collectionSelectionMode = false;
-                    collectionSelectedUrls.clear();
                     renderCollectionsPage();
                     showSnackbar("片单已删除", "撤销", () -> {
                         boolean ok = CollectionsStore.restoreCollection(MainActivity.this, snapshot);
@@ -47313,38 +48995,7 @@ private void accentBg(View v, int radiusDp) {
         goHomeAndParse(url);
     }
 
-    private void showCollectionItemActionsDialog(final JSONObject item) {
-        if (item == null) return;
-        String title = item.optString("title", "").trim();
-        if (title.isEmpty()) title = item.optString("url", "");
-        if (title.length() > 32) title = title.substring(0, 32) + "…";
-        dialogBuilder()
-                .setTitle(title)
-                .setItems(new CharSequence[]{"直接下载", "解析并播放", "复制链接", "从片单移除"},
-                        (d, which) -> {
-                            if (which == 0) {
-                                downloadCollectionItem(item);
-                            } else if (which == 1) {
-                                openCollectionItem(item);
-                            } else if (which == 2) {
-                                String url = item.optString("url", "").trim();
-                                if (url.isEmpty()) return;
-                                try {
-                                    android.content.ClipboardManager cm =
-                                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                                    if (cm != null) {
-                                        cm.setPrimaryClip(ClipData.newPlainText("链接", url));
-                                        showSnackbar("已复制链接", null, null, false);
-                                    }
-                                } catch (Throwable ignored) {
-                                }
-                            } else if (which == 3) {
-                                removeCollectionItems(
-                                        java.util.Collections.singletonList(item.optString("url", "")));
-                            }
-                        })
-                .show();
-    }
+    
 
     private void goHomeAndParse(String url) {
         if (url == null) return;
@@ -47358,11 +49009,13 @@ private void accentBg(View v, int radiusDp) {
         doParse();
     }
 
+    private static final ThreadLocal<SimpleDateFormat> SHORT_TIME_FMT =
+            ThreadLocal.withInitial(() -> new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()));
+
     private static String formatShortTime(long ms) {
         if (ms <= 0) return "";
         try {
-            return new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                    .format(new java.util.Date(ms));
+            return SHORT_TIME_FMT.get().format(new java.util.Date(ms));
         } catch (Throwable t) {
             return "";
         }
@@ -47412,31 +49065,24 @@ private void accentBg(View v, int radiusDp) {
             }
             if (meta.length() == 0) meta.append("已加入片单");
             h.meta.setText(meta.toString());
-            boolean selecting = collectionSelectionMode;
+            boolean selecting = isCollectionSelecting();
             if (h.check != null) {
                 h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-                h.check.setChecked(selecting && collectionSelectedUrls.contains(url));
+                h.check.setChecked(selecting && selectedIds.contains(url));
                 try {
-                    h.check.setButtonTintList(ColorStateList.valueOf(P.accentInk));
+                    h.check.setButtonTintList(ColorStateList.valueOf(P.accent));
                 } catch (Throwable ignored) {
                 }
             }
             if (h.remove != null) h.remove.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            h.itemView.setActivated(selecting && collectionSelectedUrls.contains(url));
+            h.itemView.setActivated(selecting && selectedIds.contains(url));
             h.itemView.setOnClickListener(v -> {
-                if (collectionSelectionMode) toggleCollectionSelection(url);
-                else showCollectionItemActionsDialog(item);
+                if (isCollectionSelecting()) toggleCollectionSelection(url);
+                else openCollectionItem(item);
             });
             h.itemView.setOnLongClickListener(v -> {
-                if (!collectionSelectionMode) {
-                    collectionSelectionMode = true;
-                    collectionSelectedUrls.clear();
-                    if (!url.isEmpty()) collectionSelectedUrls.add(url);
-                    refreshCollectionSelectionUi();
-                    if (collectionAdapter != null) collectionAdapter.notifyDataSetChanged();
-                } else {
-                    toggleCollectionSelection(url);
-                }
+                if (!isCollectionSelecting()) enterSelection(SEL_COLLECTION, url);
+                else toggleCollectionSelection(url);
                 return true;
             });
             h.remove.setOnClickListener(v -> removeCollectionItems(
@@ -47457,37 +49103,16 @@ private void accentBg(View v, int radiusDp) {
         inboxEmptyDesc = pageInbox.findViewById(R.id.inbox_empty_desc);
         inboxSummary = pageInbox.findViewById(R.id.inbox_summary);
         inboxEmptyAction = pageInbox.findViewById(R.id.inbox_empty_action);
-        inboxFilterBtn = pageInbox.findViewById(R.id.inbox_filter);
+        inboxToolsRow = pageInbox.findViewById(R.id.inbox_tools_row);
         inboxDownloadAll = pageInbox.findViewById(R.id.inbox_download_all);
+        inboxSort = prefs == null ? 0 : prefs.getInt("inbox_sort", 0);
         styleEmptyIcon(pageInbox.findViewById(R.id.inbox_empty_icon));
         pageInbox.findViewById(R.id.inbox_back).setOnClickListener(v -> goBackTo(PAGE_AUTOMATION));
-        pageInbox.findViewById(R.id.inbox_read_all).setOnClickListener(v -> markAllInboxRead());
-        pageInbox.findViewById(R.id.inbox_clear).setOnClickListener(v -> confirmClearInbox());
-        if (inboxFilterBtn != null) {
-            inboxFilterBtn.setOnClickListener(v -> showInboxFilterDialog());
-        }
-        inboxSelBar = pageInbox.findViewById(R.id.inbox_sel_bar);
-        inboxSelSummary = pageInbox.findViewById(R.id.inbox_sel_summary);
-        inboxSelAll = pageInbox.findViewById(R.id.inbox_sel_all);
-        inboxSelRead = pageInbox.findViewById(R.id.inbox_sel_read);
-        inboxSelIgnore = pageInbox.findViewById(R.id.inbox_sel_ignore);
-        inboxSelDelete = pageInbox.findViewById(R.id.inbox_sel_delete);
-        if (inboxSelAll != null) {
-            inboxSelAll.setOnClickListener(v -> toggleInboxSelectAll());
-        }
-        if (inboxSelRead != null) {
-            inboxSelRead.setOnClickListener(v -> batchMarkInboxRead());
-        }
-        if (inboxSelIgnore != null) {
-            inboxSelIgnore.setOnClickListener(v -> batchIgnoreInboxItems());
-        }
-        if (inboxSelDelete != null) {
-            inboxSelDelete.setOnClickListener(v -> batchDeleteInboxItems());
-        }
+        inboxMore = pageInbox.findViewById(R.id.inbox_more);
+        inboxMore.setOnClickListener(this::showInboxMoreMenu);
         if (inboxDownloadAll != null) {
-            inboxDownloadAll.setTextColor(P.accentInk);
-            inboxDownloadAll.setTypeface(Typeface.DEFAULT_BOLD);
-            inboxDownloadAll.setOnClickListener(v -> downloadAllInboxItems());
+            applyPressRipple(inboxDownloadAll);
+            inboxDownloadAll.setOnClickListener(v -> showInboxDownloadDialog());
         }
         if (inboxEmptyAction != null) {
             inboxEmptyAction.setOnClickListener(v -> goBackTo(PAGE_AUTOMATION));
@@ -47539,6 +49164,160 @@ private void accentBg(View v, int radiusDp) {
         return "";
     }
 
+    private static String inboxSortLabel(int mode) {
+        switch (mode) {
+            case 1: return "未读优先";
+            case 2: return "按来源";
+            case 3: return "按标题";
+            default: return "最新";
+        }
+    }
+
+    private static long inboxItemTime(JSONObject o) {
+        if (o == null) return 0L;
+        long t = o.optLong("time", 0L);
+        if (t <= 0) t = o.optLong("queuedAt", 0L);
+        return t;
+    }
+
+    private void sortInboxViewItems() {
+        if (inboxSort == 0 || inboxSort < 0) {
+            // 最新优先：时间倒序，缺时间的保持原相对顺序（稳定排序）
+            java.util.Collections.sort(inboxViewItems, (a, b) ->
+                    Long.compare(inboxItemTime(b), inboxItemTime(a)));
+            return;
+        }
+        switch (inboxSort) {
+            case 1:
+                // 未读优先，其余按时间倒序
+                java.util.Collections.sort(inboxViewItems, (a, b) -> {
+                    boolean ua = "unread".equals(a.optString("status", ""));
+                    boolean ub = "unread".equals(b.optString("status", ""));
+                    if (ua != ub) return ua ? -1 : 1;
+                    return Long.compare(inboxItemTime(b), inboxItemTime(a));
+                });
+                break;
+            case 2:
+                // 按订阅来源分组，组内时间倒序
+                java.util.Collections.sort(inboxViewItems, (a, b) -> {
+                    String la = inboxFilterLabel(a);
+                    String lb = inboxFilterLabel(b);
+                    int c = la.compareToIgnoreCase(lb);
+                    if (c != 0) return c;
+                    return Long.compare(inboxItemTime(b), inboxItemTime(a));
+                });
+                break;
+            case 3:
+                // 按标题字母序
+                java.util.Collections.sort(inboxViewItems, (a, b) -> {
+                    String ta = a.optString("title", "").trim();
+                    String tb = b.optString("title", "").trim();
+                    return ta.compareToIgnoreCase(tb);
+                });
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void showInboxMoreMenu(View anchor) {
+        if (P == null) return;
+        int unread = 0;
+        boolean multiSource = false;
+        String firstSourceKey = null;
+        for (JSONObject o : inboxItems) {
+            if (o == null) continue;
+            if ("unread".equals(o.optString("status", ""))) unread++;
+            String k = inboxFilterKey(o);
+            if (firstSourceKey == null) firstSourceKey = k;
+            else if (!firstSourceKey.equals(k)) multiSource = true;
+        }
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        if (unread > 0) {
+            main.add(sa("全部标为已读（" + unread + "）", R.drawable.ic_check, this::markAllInboxRead));
+        }
+        main.add(saSub("排序方式", "当前：" + inboxSortLabel(inboxSort), R.drawable.ic_tune, this::showInboxSortDialog));
+        if (multiSource || (inboxFilter != null && !inboxFilter.isEmpty())) {
+            main.add(saSub("按来源筛选",
+                    (inboxFilter == null || inboxFilter.isEmpty()) ? null : "已开启筛选",
+                    R.drawable.ic_filter, this::showInboxFilterDialog));
+        }
+        groups.add(main);
+        if (!inboxItems.isEmpty()) {
+            List<SheetAction> danger = new ArrayList<>();
+            danger.add(saDanger("清空收件箱", R.drawable.ic_delete, this::confirmClearInbox));
+            groups.add(danger);
+        }
+        showBottomActionSheet("收件箱管理", null, groups);
+    }
+
+    private void showInboxSortDialog() {
+        final String[] labels = {"最新优先", "未读优先", "按来源分组", "按标题"};
+        int checked = Math.max(0, Math.min(labels.length - 1, inboxSort));
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("收件箱排序")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    inboxSort = which;
+                    if (prefs != null) prefs.edit().putInt("inbox_sort", inboxSort).apply();
+                    d.dismiss();
+                    renderInboxPage();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+    }
+
+    private void collectInboxDownloadable(boolean unreadOnly,
+                                          List<String> ids, List<String> titles) {
+        for (JSONObject o : inboxViewItems) {
+            if (o == null) continue;
+            String st = o.optString("status", "");
+            if ("queued".equals(st) || "downloading".equals(st)
+                    || "downloaded".equals(st) || "ignored".equals(st)) continue;
+            if (unreadOnly && !"unread".equals(st)) continue;
+            String id = o.optString("id", "");
+            if (id.isEmpty()) continue;
+            ids.add(id);
+            titles.add(o.optString("title", ""));
+        }
+    }
+
+    private void showInboxDownloadDialog() {
+        List<String> allIds = new ArrayList<>();
+        List<String> allTitles = new ArrayList<>();
+        collectInboxDownloadable(false, allIds, allTitles);
+        if (allIds.isEmpty()) {
+            showSnackbar("没有可下载的条目", null, null, false);
+            return;
+        }
+        List<String> newIds = new ArrayList<>();
+        List<String> newTitles = new ArrayList<>();
+        collectInboxDownloadable(true, newIds, newTitles);
+        // 没有未读新增，或可下载项全是未读时，直接按同一种方式下载
+        if (newIds.isEmpty() || newIds.size() == allIds.size()) {
+            startInboxDownloads(newIds.isEmpty() ? allIds : newIds,
+                    newIds.isEmpty() ? allTitles : newTitles);
+            return;
+        }
+        final String[] labels = {
+                "只下载新增内容（" + newIds.size() + " 条）",
+                "下载全部可下载（" + allIds.size() + " 条）"
+        };
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("下载收件箱")
+                .setItems(labels, (d, which) -> {
+                    d.dismiss();
+                    if (which == 0) startInboxDownloads(newIds, newTitles);
+                    else startInboxDownloads(allIds, allTitles);
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+    }
+
     private void renderInboxPage() {
         if (pageInbox == null) return;
         JSONArray arr = Automation.listInbox(this);
@@ -47569,9 +49348,13 @@ private void accentBg(View v, int radiusDp) {
             }
             inboxViewItems.add(o);
         }
+        sortInboxViewItems();
         if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
         boolean noData = inboxItems.isEmpty();
         boolean empty = inboxViewItems.isEmpty();
+        if (inboxMore != null) {
+            inboxMore.setVisibility(noData ? View.GONE : View.VISIBLE);
+        }
         if (inboxEmptyBox != null) inboxEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (inboxList != null) inboxList.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (inboxEmpty != null) {
@@ -47579,8 +49362,8 @@ private void accentBg(View v, int radiusDp) {
         }
         if (inboxEmptyDesc != null) {
             inboxEmptyDesc.setText(noData
-                    ? "订阅任务发现新内容后，会自动收进这里"
-                    : "当前筛选条件下没有内容，可点击「筛选」切换范围");
+                    ? ""
+                    : "当前筛选条件下没有内容");
         }
         if (inboxEmptyAction != null) {
             if (inboxEmptyAction instanceof TextView) {
@@ -47600,41 +49383,37 @@ private void accentBg(View v, int radiusDp) {
                 inboxSummary.setText("");
             } else {
                 StringBuilder sb = new StringBuilder();
-                sb.append("未读 ").append(unread).append(" · 共 ").append(inboxItems.size()).append(" 条");
+                sb.append("未读 ").append(unread);
                 if (inboxFilter != null && !inboxFilter.isEmpty()) {
                     String label = inboxFilterDisplayName(inboxFilter);
-                    sb.append(" · ").append(label.isEmpty() ? "已筛选" : label)
-                            .append(" ").append(inboxViewItems.size()).append(" 条");
+                    sb.append(" · 来源：").append(label.isEmpty() ? "已筛选" : label)
+                            .append("（").append(inboxViewItems.size()).append("）");
+                } else {
+                    sb.append(" · 共 ").append(inboxItems.size()).append(" 条");
                 }
                 inboxSummary.setText(sb.toString());
             }
         }
-        if (inboxFilterBtn != null) {
-            inboxFilterBtn.setText((inboxFilter == null || inboxFilter.isEmpty()) ? "筛选" : "筛选中");
-            inboxFilterBtn.setTextColor((inboxFilter == null || inboxFilter.isEmpty())
-                    ? P.dim : P.accentInk);
-        }
         if (inboxDownloadAll != null) {
-            boolean hasDownloadable = false;
+            int downloadable = 0;
             for (JSONObject o : inboxViewItems) {
                 if (o == null) continue;
                 String st = o.optString("status", "");
-                // 与 downloadAllInboxItems 的过滤条件保持一致
+                // 与 collectInboxDownloadable 的过滤条件保持一致
                 if ("queued".equals(st) || "downloading".equals(st)
                         || "downloaded".equals(st) || "ignored".equals(st)) continue;
-                hasDownloadable = true;
-                break;
+                downloadable++;
             }
-            inboxDownloadAll.setVisibility(hasDownloadable ? View.VISIBLE : View.GONE);
+            inboxDownloadAll.setText("下载");
+            inboxDownloadAll.setVisibility(downloadable > 0 ? View.VISIBLE : View.GONE);
         }
-        // 多选模式：剔除已消失的条目，全部取消时自动退出选择模式
-        pruneInboxSelection();
-        if (inboxItems.isEmpty()) {
-            inboxSelectionMode = false;
-            inboxSelectedIds.clear();
+        if (inboxItems.isEmpty() && selectionMode && selectionOwner == SEL_INBOX) {
+            exitSelection();
+        } else {
+            pruneInboxSelection();
         }
         updateInboxSelBar();
-        refreshInboxMeta();
+        setInboxMeta(unread, inboxItems.size());
     }
 
     private void showInboxFilterDialog() {
@@ -47680,24 +49459,21 @@ private void accentBg(View v, int radiusDp) {
                 .show();
     }
 
-    private void refreshInboxMeta() {
-        if (pageAutomation == null) return;
-        TextView meta = pageAutomation.findViewById(R.id.auto_inbox_meta);
+    private void setInboxMeta(int unread, int total) {
+        TextView meta = findViewById(R.id.me_inbox_meta);
         if (meta == null) return;
-        int unread = Automation.inboxUnreadCount(this);
-        int total = Automation.listInbox(this).length();
         if (total <= 0) meta.setText("›");
         else if (unread > 0) meta.setText(unread + " 条未读 ›");
         else meta.setText(total + " 条 ›");
     }
 
+    private void refreshInboxMeta() {
+        int[] c = Automation.inboxCounts(this);
+        setInboxMeta(c[0], c[1]);
+    }
+
     private void markAllInboxRead() {
-        int n = 0;
-        for (JSONObject o : inboxItems) {
-            if (o != null && "unread".equals(o.optString("status", ""))) {
-                if (Automation.markInboxRead(this, o.optString("id", ""))) n++;
-            }
-        }
+        int n = Automation.markAllInboxRead(this);
         if (n == 0) showSnackbar("没有未读的更新", null, null, false);
         else showSnackbar("已将 " + n + " 条标为已读", null, null, false);
         renderInboxPage();
@@ -47766,43 +49542,21 @@ private void accentBg(View v, int radiusDp) {
         }, "vsp-inbox-download").start();
     }
 
-    private void downloadAllInboxItems() {
+    private void startInboxDownloads(final List<String> ids, final List<String> titles) {
         if (!pyReady || py == null) {
             showSnackbar("内核尚未就绪，请稍候重试", null, null, false);
             return;
         }
-        final List<String> ids = new ArrayList<>();
-        final List<String> titles = new ArrayList<>();
-        for (JSONObject o : inboxViewItems) {
-            if (o == null) continue;
-            String st = o.optString("status", "");
-            if ("queued".equals(st) || "downloading".equals(st)
-                    || "downloaded".equals(st) || "ignored".equals(st)) continue;
-            String id = o.optString("id", "");
-            if (id.isEmpty()) continue;
-            ids.add(id);
-            titles.add(o.optString("title", ""));
-        }
-        if (ids.isEmpty()) {
+        if (ids == null || ids.isEmpty()) {
             showSnackbar("没有可下载的条目", null, null, false);
             return;
         }
         final String tpl = prefs == null ? "" : prefs.getString("name_template", "");
         new Thread(() -> {
-            int ok = 0, failed = 0;
-            String firstErr = "";
-            for (int i = 0; i < ids.size(); i++) {
-                try {
-                    Automation.startInboxDownload(MainActivity.this, ids.get(i), tpl);
-                    ok++;
-                } catch (Throwable t) {
-                    failed++;
-                    if (firstErr.isEmpty()) firstErr = friendlyError(t);
-                }
-            }
-            final int okCount = ok;
-            final int failCount = failed;
-            final String errText = firstErr;
+            JSONObject res = Automation.startInboxDownloads(MainActivity.this, ids, tpl);
+            final int okCount = res.optInt("ok", 0);
+            final int failCount = res.optInt("failed", 0);
+            final String errText = res.optString("error", "");
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 lastTasksJson = "";
@@ -47851,94 +49605,66 @@ private void accentBg(View v, int radiusDp) {
     // ==================== 收件箱多选批量操作 ====================
 
     private void exitInboxSelectionMode(boolean rerender) {
-        inboxSelectionMode = false;
-        inboxSelectedIds.clear();
+        if (selectionMode && selectionOwner == SEL_INBOX) exitSelection();
         if (rerender) renderInboxPage();
         else if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
     }
 
-    private void toggleInboxSelection(String id) {
-        if (id == null || id.isEmpty()) return;
-        if (inboxSelectedIds.contains(id)) inboxSelectedIds.remove(id);
-        else inboxSelectedIds.add(id);
-        if (inboxSelectedIds.isEmpty()) {
-            inboxSelectionMode = false;
-            renderInboxPage();
-        } else {
-            updateInboxSelBar();
-            if (inboxAdapter != null) inboxAdapter.notifyDataSetChanged();
-        }
-    }
-
-    private void toggleInboxSelectAll() {
-        if (inboxViewItems.isEmpty()) return;
-        boolean allSelected = true;
-        for (JSONObject o : inboxViewItems) {
-            if (o == null) continue;
-            if (!inboxSelectedIds.contains(o.optString("id", ""))) {
-                allSelected = false;
-                break;
-            }
-        }
-        inboxSelectedIds.clear();
-        if (!allSelected) {
-            for (JSONObject o : inboxViewItems) {
-                if (o != null) inboxSelectedIds.add(o.optString("id", ""));
-            }
-        } else {
-            inboxSelectionMode = false;
-        }
-        renderInboxPage();
-    }
-
     private void updateInboxSelBar() {
-        if (inboxSelBar == null) return;
-        inboxSelBar.setVisibility(inboxSelectionMode ? View.VISIBLE : View.GONE);
-        if (inboxSelSummary != null) {
-            inboxSelSummary.setText(inboxSelectionMode
-                    ? "已选 " + inboxSelectedIds.size() + " 项" : "已选 0 项");
-        }
-        if (inboxSelAll != null) {
-            boolean allSelected = !inboxViewItems.isEmpty();
-            for (JSONObject o : inboxViewItems) {
-                if (o == null) continue;
-                if (!inboxSelectedIds.contains(o.optString("id", ""))) {
-                    allSelected = false;
-                    break;
-                }
-            }
-            inboxSelAll.setText(allSelected ? "取消全选" : "全选");
-            inboxSelAll.setTextColor(allSelected ? P.accentInk : P.dim);
-        }
-        if (inboxSelRead != null) inboxSelRead.setTextColor(P.dim);
-        if (inboxSelIgnore != null) inboxSelIgnore.setTextColor(P.dim);
-        if (inboxSelDelete != null) inboxSelDelete.setTextColor(P.danger);
+        refreshInboxHeader();
     }
 
-    /** 选中 id 里已不存在的剔除，避免批量操作作用到已消失的条目。 */
+    private void refreshInboxHeader() {
+        boolean sel = selectionMode && selectionOwner == SEL_INBOX;
+        if (pageInbox != null) {
+            View top = pageInbox.findViewById(R.id.inbox_top);
+            if (top != null) top.setVisibility(sel ? View.GONE : View.VISIBLE);
+        }
+        if (inboxToolsRow != null) {
+            inboxToolsRow.setVisibility(!sel && !inboxItems.isEmpty()
+                    ? View.VISIBLE : View.GONE);
+        }
+            refreshCollectionHeader();
+}
+
     private void pruneInboxSelection() {
-        if (inboxSelectedIds.isEmpty()) return;
+        if (!(selectionMode && selectionOwner == SEL_INBOX) || selectedIds.isEmpty()) return;
         java.util.HashSet<String> exist = new java.util.HashSet<>();
         for (JSONObject o : inboxItems) {
             if (o != null) exist.add(o.optString("id", ""));
         }
-        inboxSelectedIds.retainAll(exist);
-        if (inboxSelectionMode && inboxSelectedIds.isEmpty()) {
-            inboxSelectionMode = false;
+        selectedIds.retainAll(exist);
+        updateSelectionBar();
+    }
+
+    private void downloadSelectedInboxItems() {
+        if (!(selectionMode && selectionOwner == SEL_INBOX)) return;
+        int started = 0;
+        for (JSONObject o : inboxItems) {
+            if (o == null || !selectedIds.contains(o.optString("id", ""))) continue;
+            String st = o.optString("status", "");
+            if ("queued".equals(st) || "downloading".equals(st)
+                    || "downloaded".equals(st) || "ignored".equals(st)) continue;
+            downloadInboxItem(o);
+            started++;
         }
+        exitInboxSelectionMode(true);
+        if (started == 0) showSnackbar("选中的条目暂不可下载", null, null, false);
+        else showSnackbar("已开始下载 " + started + " 条", null, null, false);
     }
 
     private void batchMarkInboxRead() {
-        if (inboxSelectedIds.isEmpty()) {
+        if (selectedIds.isEmpty()) {
             showSnackbar("先勾选要标记的条目", null, null, false);
             return;
         }
-        int n = 0;
+        List<String> ids = new ArrayList<>();
         for (JSONObject o : inboxItems) {
-            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
+            if (o == null || !selectedIds.contains(o.optString("id", ""))) continue;
             if (!"unread".equals(o.optString("status", ""))) continue;
-            if (Automation.markInboxRead(this, o.optString("id", ""))) n++;
+            ids.add(o.optString("id", ""));
         }
+        int n = ids.isEmpty() ? 0 : Automation.markInboxReadBatch(this, ids);
         if (n == 0) {
             showSnackbar("选中的条目没有未读的", null, null, false);
         } else {
@@ -47948,19 +49674,19 @@ private void accentBg(View v, int radiusDp) {
     }
 
     private void batchIgnoreInboxItems() {
-        if (inboxSelectedIds.isEmpty()) {
+        if (selectedIds.isEmpty()) {
             showSnackbar("先勾选要忽略的条目", null, null, false);
             return;
         }
-        int n = 0;
+        List<String> ids = new ArrayList<>();
         for (JSONObject o : inboxItems) {
-            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
-            if ("ignored".equals(o.optString("status", ""))
-                    || "downloaded".equals(o.optString("status", ""))
-                    || "queued".equals(o.optString("status", ""))
-                    || "downloading".equals(o.optString("status", ""))) continue;
-            if (Automation.markInboxIgnored(this, o.optString("id", ""))) n++;
+            if (o == null || !selectedIds.contains(o.optString("id", ""))) continue;
+            String st = o.optString("status", "");
+            if ("ignored".equals(st) || "downloaded".equals(st)
+                    || "queued".equals(st) || "downloading".equals(st)) continue;
+            ids.add(o.optString("id", ""));
         }
+        int n = ids.isEmpty() ? 0 : Automation.markInboxIgnoredBatch(this, ids);
         if (n == 0) {
             showSnackbar("选中的条目无需忽略", null, null, false);
         } else {
@@ -47970,16 +49696,19 @@ private void accentBg(View v, int radiusDp) {
     }
 
     private void batchDeleteInboxItems() {
-        if (inboxSelectedIds.isEmpty()) {
+        if (selectedIds.isEmpty()) {
             showSnackbar("先勾选要删除的条目", null, null, false);
             return;
         }
         // 按完整列表顺序收集快照（含原下标），便于撤销时按原位放回
         JSONArray snapshots = new JSONArray();
+        List<String> deleteIds = new ArrayList<>();
         int idx = 0;
         for (JSONObject o : inboxItems) {
             if (o == null) continue;
-            if (inboxSelectedIds.contains(o.optString("id", ""))) {
+            String id = o.optString("id", "");
+            if (selectedIds.contains(id)) {
+                if (!id.isEmpty()) deleteIds.add(id);
                 try {
                     JSONObject snap = new JSONObject();
                     snap.put("index", idx);
@@ -47990,11 +49719,7 @@ private void accentBg(View v, int radiusDp) {
             }
             idx++;
         }
-        int n = 0;
-        for (JSONObject o : inboxItems) {
-            if (o == null || !inboxSelectedIds.contains(o.optString("id", ""))) continue;
-            if (Automation.removeInboxItem(this, o.optString("id", ""))) n++;
-        }
+        int n = deleteIds.isEmpty() ? 0 : Automation.removeInboxItems(this, deleteIds);
         if (n == 0) {
             showSnackbar("没有可删除的条目", null, null, false);
             exitInboxSelectionMode(true);
@@ -48003,15 +49728,7 @@ private void accentBg(View v, int radiusDp) {
         final int count = n;
         exitInboxSelectionMode(true);
         showUndoSnackbar("已删除 " + count + " 条", () -> {
-            int restored = 0;
-            for (int i = 0; i < snapshots.length(); i++) {
-                JSONObject snap = snapshots.optJSONObject(i);
-                if (snap == null) continue;
-                if (Automation.restoreInboxItem(MainActivity.this,
-                        snap.optJSONObject("item"), snap.optInt("index", 0))) {
-                    restored++;
-                }
-            }
+            int restored = Automation.restoreInboxItems(MainActivity.this, snapshots);
             if (currentPage == PAGE_INBOX) renderInboxPage();
             else refreshInboxMeta();
             if (restored == 0) showSnackbar("条目已存在，无需恢复", null, null, false);
@@ -48021,39 +49738,32 @@ private void accentBg(View v, int radiusDp) {
     private void showInboxItemActionsDialog(final JSONObject item) {
         if (item == null) return;
         String title = item.optString("title", "").trim();
-        if (title.isEmpty()) title = item.optString("url", "");
-        if (title.length() > 32) title = title.substring(0, 32) + "…";
+        if (title.isEmpty()) title = item.optString("url", "更新操作");
         String url = item.optString("url", "").trim();
-        List<String> labels = new ArrayList<>();
-        labels.add("直接下载");
-        labels.add("解析并播放");
-        labels.add("复制链接");
-        dialogBuilder()
-                .setTitle(title)
-                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which == 0) {
-                        downloadInboxItem(item);
-                    } else if (which == 1) {
-                        if (!url.isEmpty()) goHomeAndParse(url);
-                    } else if (which == 2) {
-                        if (url.isEmpty()) return;
-                        try {
-                            android.content.ClipboardManager cm =
-                                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                            if (cm != null) {
-                                cm.setPrimaryClip(ClipData.newPlainText("链接", url));
-                                showSnackbar("已复制链接", null, null, false);
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                })
-                .show();
+        final String st = item.optString("status", "");
+        final boolean ignored = "ignored".equals(st);
+        final boolean busy = "queued".equals(st) || "downloading".equals(st);
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(sa("直接下载", R.drawable.ic_download, () -> downloadInboxItem(item)));
+        main.add(sa("解析并播放", R.drawable.ic_play, () -> { if (!url.isEmpty()) goHomeAndParse(url); }));
+        main.add(sa("复制链接", R.drawable.ic_copy, () -> {
+            if (url.isEmpty()) return;
+            copyTextToClipboard(url, "已复制链接");
+        }));
+        if (!busy) {
+            main.add(sa(ignored ? "取消忽略" : "忽略该更新", R.drawable.ic_info, () -> toggleInboxIgnore(item)));
+        }
+        groups.add(main);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("删除", R.drawable.ic_delete, () -> deleteInboxItem(item)));
+        groups.add(danger);
+        showBottomActionSheet(title, null, groups);
     }
 
     private class InboxAdapter extends RecyclerView.Adapter<InboxAdapter.VH> {
         class VH extends RecyclerView.ViewHolder {
-            final TextView title, status, meta, download, ignore, delete;
+            final TextView title, status, meta, download;
             final android.widget.CheckBox check;
 
             VH(View v) {
@@ -48062,8 +49772,6 @@ private void accentBg(View v, int radiusDp) {
                 status = v.findViewById(R.id.inbox_item_status);
                 meta = v.findViewById(R.id.inbox_item_meta);
                 download = v.findViewById(R.id.inbox_item_download);
-                ignore = v.findViewById(R.id.inbox_item_ignore);
-                delete = v.findViewById(R.id.inbox_item_delete);
                 check = v.findViewById(R.id.inbox_item_check);
             }
         }
@@ -48134,40 +49842,45 @@ private void accentBg(View v, int radiusDp) {
             h.meta.setText(meta.toString());
             // 多选模式：显示勾选框、隐藏单条操作按钮
             String itemId = item.optString("id", "");
-            boolean selecting = inboxSelectionMode;
+            boolean selecting = selectionMode && selectionOwner == SEL_INBOX;
             if (h.check != null) {
                 h.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
-                h.check.setChecked(selecting && inboxSelectedIds.contains(itemId));
+                h.check.setChecked(selecting && selectedIds.contains(itemId));
             }
             h.download.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            h.ignore.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            h.delete.setVisibility(selecting ? View.GONE : View.VISIBLE);
             h.itemView.setOnClickListener(v -> {
-                if (inboxSelectionMode) {
-                    toggleInboxSelection(itemId);
+                if (selectionMode && selectionOwner == SEL_INBOX) {
+                    toggleSelect(itemId);
                     return;
                 }
-                if ("unread".equals(item.optString("status", ""))) {
+                final boolean wasUnread = "unread".equals(item.optString("status", ""));
+                if (wasUnread) {
                     Automation.markInboxRead(MainActivity.this, itemId);
                 }
                 showInboxItemActionsDialog(item);
+                if (wasUnread) {
+                    try { item.put("status", "read"); } catch (Throwable ignored) { }
+                    renderInboxPage();
+                    refreshInboxMeta();
+                }
             });
             h.itemView.setOnLongClickListener(v -> {
-                if (!inboxSelectionMode) {
-                    inboxSelectionMode = true;
-                    inboxSelectedIds.clear();
-                    if (!itemId.isEmpty()) inboxSelectedIds.add(itemId);
-                    renderInboxPage();
-                    return true;
-                }
-                return false;
+                if (selectionMode && selectionOwner == SEL_INBOX) toggleSelect(itemId);
+                else enterSelection(SEL_INBOX, itemId);
+                return true;
             });
             boolean queued = "queued".equals(st) || "downloading".equals(st);
-            h.download.setText(queued ? "下载中" : ("failed".equals(st) ? "重试下载"
-                    : ("downloaded".equals(st) ? "再次下载" : "下载")));
-            h.download.setTextColor(queued ? P.dim : P.onAccent);
-            h.download.setBackground(updateRoundRect(queued ? P.soft : P.accent, dp(99), 0, 0));
-            h.download.setMinHeight(dp(36));
+            boolean primaryAction = "unread".equals(st) || "failed".equals(st);
+            h.download.setText(queued ? "下载中" : ("failed".equals(st) ? "重试"
+                    : ("downloaded".equals(st) ? "重下" : "下载")));
+            String styleKey = P.accent + (primaryAction ? ":p" : ":s");
+            if (!styleKey.equals(h.download.getTag())) {
+                h.download.setTag(styleKey);
+                h.download.setTextColor(primaryAction ? P.onAccent : (queued ? P.dim : P.text));
+                h.download.setBackground(updateRoundRect(primaryAction ? P.accent : P.soft, dp(15), 0, 0));
+            }
+            h.download.setAlpha(queued ? 0.75f : 1f);
+            h.download.setMinHeight(dp(30));
             applyPressRipple(h.download);
             h.download.setOnClickListener(v -> {
                 if (queued) {
@@ -48176,14 +49889,6 @@ private void accentBg(View v, int radiusDp) {
                     downloadInboxItem(item);
                 }
             });
-            h.ignore.setText("ignored".equals(st) ? "取消忽略" : "忽略");
-            h.ignore.setTextColor(P.text);
-            h.ignore.setBackground(updateRoundRect(P.soft, dp(99), dp(1), P.divider));
-            applyPressRipple(h.ignore);
-            h.ignore.setOnClickListener(v -> toggleInboxIgnore(item));
-            h.delete.setTextColor(P.danger);
-            applyPressRipple(h.delete);
-            h.delete.setOnClickListener(v -> deleteInboxItem(item));
         }
 
         @Override public int getItemCount() {
@@ -48309,7 +50014,7 @@ private void accentBg(View v, int radiusDp) {
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("saveDir", "");
-                raw = py.getModule("vsp").callAttr("run_postprocess_existing",
+                raw = vsp().callAttr("run_postprocess_existing",
                         payload.toString()).toString();
             } catch (Throwable t) {
                 err = friendlyError(t);
@@ -48423,17 +50128,16 @@ private void accentBg(View v, int radiusDp) {
 
     private void showLocalViewMenu() {
         if (P == null) return;
-        String[] items = {
-                l10n("按文件夹浏览…", "Browse by folder…"),
-                l10n("扫描规则（仅扫描 / 忽略目录）…", "Scan rules (only / ignore folders)…")
-        };
-        dialogBuilder()
-                .setTitle(l10n("本机媒体", "Local media"))
-                .setItems(items, (d, w) -> {
-                    if (w == 0) showLocalFolderDialog();
-                    else if (w == 1) showScanRulesDialog();
-                })
-                .show();
+        List<List<SheetAction>> groups = new ArrayList<>();
+        List<SheetAction> main = new ArrayList<>();
+        main.add(saSub(l10n("按文件夹浏览", "Browse by folder"),
+                l10n("按本地目录结构查看媒体文件", "View media by folder"),
+                R.drawable.ic_folder, this::showLocalFolderDialog));
+        main.add(saSub(l10n("扫描规则", "Scan rules"),
+                l10n("设置仅扫描或忽略的目录", "Configure included or ignored folders"),
+                R.drawable.ic_scan, this::showScanRulesDialog));
+        groups.add(main);
+        showBottomActionSheet(l10n("本机媒体", "Local media"), null, groups);
     }
 
     private void showLocalFolderDialog() {
@@ -48490,14 +50194,6 @@ private void accentBg(View v, int radiusDp) {
             ((GridLayoutManager) localGrid.getLayoutManager()).setSpanCount(2);
         }
         if (localGrid.getAdapter() != localAdapter) localGrid.setAdapter(localAdapter);
-        if (localAdapter != null) {
-            localAdapter.diffSeq++;
-            List<MediaItem> shown = filteredLocal();
-            localAdapter.data.clear();
-            localAdapter.data.addAll(shown);
-            localAdapter.lastBindQuery = localQuery == null ? "" : localQuery;
-            localAdapter.notifyDataSetChanged();
-        }
         renderLocal();
         scrollListToTop(localGrid);
     }
@@ -48615,7 +50311,7 @@ private void accentBg(View v, int radiusDp) {
                 payload.put("question", q);
                 payload.put("context", context == null ? "" : context);
                 payload.put("system", system == null ? "" : system);
-                String raw = py.getModule("vsp").callAttr("ai_ask", payload.toString()).toString();
+                String raw = vsp().callAttr("ai_ask", payload.toString()).toString();
                 JSONObject res = new JSONObject(raw);
                 ok = res.optBoolean("ok", false);
                 answer = ok ? res.optString("answer", "") : res.optString("error", "AI 请求失败");
@@ -48670,6 +50366,111 @@ private void accentBg(View v, int radiusDp) {
         return sb.toString();
     }
 
+    // ==================== AI 问答：提示词模板 & Markdown 导出 ====================
+
+    private static final String[] AI_PROMPT_TEMPLATES = {
+            "这个视频的核心结论是什么？",
+            "用 5 个要点总结",
+            "列出关键时间线",
+            "有哪些关键数据或事实？",
+            "用通俗的话解释核心概念",
+            "有哪些争议点或局限？",
+            "根据内容出 3 道思考题"
+    };
+
+    /** 在问答对话框里加一排常用提示词，点击直接填入输入框。 */
+    private void addAiPromptChips(LinearLayout root, final EditText input) {
+        if (root == null || input == null || P == null) return;
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), 0, dp(8), 0);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (final String tpl : AI_PROMPT_TEMPLATES) {
+            TextView chip = new TextView(this);
+            chip.setText(tpl);
+            chip.setTextSize(12f);
+            chip.setTextColor(P.text);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            chip.setBackground(updateRoundRect(P.soft, dp(15), 0, 0));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            applyPressRipple(chip);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                input.setText(tpl);
+                input.setSelection(input.length());
+            });
+            row.addView(chip);
+        }
+        scroll.addView(row);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = dp(6);
+        root.addView(scroll, slp);
+    }
+
+    /** 问答结果的操作行：复制 / 导出 Markdown（通过系统分享）。没有回答时隐藏。 */
+    private View addAiQaActions(LinearLayout root, final String title,
+                                final String[] lastQuestion, final String[] lastAnswer) {
+        if (root == null || P == null) return null;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        row.setPadding(dp(16), 0, dp(16), dp(2));
+        row.setVisibility(View.GONE);
+        row.addView(makeAiExportButton("复制", v -> {
+            String a = lastAnswer == null ? "" : lastAnswer[0];
+            if (a == null || a.trim().isEmpty()) {
+                showSnackbar("还没有回答可复制", null, null, false);
+                return;
+            }
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("AI 问答", a));
+                    Toast.makeText(this, "已复制回答", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Throwable ignored) {
+            }
+        }));
+        row.addView(makeAiExportButton("导出", v -> {
+            String a = lastAnswer == null ? "" : lastAnswer[0];
+            if (a == null || a.trim().isEmpty()) {
+                showSnackbar("还没有回答可导出", null, null, false);
+                return;
+            }
+            String q = lastQuestion == null ? "" : lastQuestion[0];
+            String md = buildAiQaMarkdown(title, q, a);
+            sharePlainText(md,
+                    (title == null || title.trim().isEmpty() ? "AI 问答" : "AI 问答 - " + title.trim())
+                            + ".md",
+                    "导出问答 Markdown", "text/markdown");
+        }));
+        root.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private static String buildAiQaMarkdown(String title, String question, String answer) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# AI 问答");
+        if (title != null && !title.trim().isEmpty()) sb.append("：").append(title.trim());
+        sb.append("\n\n");
+        if (question != null && !question.trim().isEmpty()) {
+            sb.append("## 提问\n\n").append(question.trim()).append("\n\n");
+        }
+        sb.append("## 回答\n\n").append(answer == null ? "" : answer.trim()).append("\n");
+        return sb.toString();
+    }
+
     private void showAiAskDialog(final String title, final String context) {
         if (P == null) return;
         if (!pyReady || py == null) {
@@ -48677,13 +50478,15 @@ private void accentBg(View v, int radiusDp) {
             return;
         }
         final TextView answer = new TextView(this);
-        answer.setText("输入问题后点击「提问」，AI 会结合这个视频的摘要、要点和章节回答。");
+        answer.setText("");
         answer.setTextSize(13.5f);
         answer.setTextColor(P.text);
         answer.setLineSpacing(dp(3), 1f);
         answer.setPadding(dp(18), dp(10), dp(18), dp(8));
         final ScrollView sv = new ScrollView(this);
         sv.addView(answer);
+        final String[] lastQuestion = {""};
+        final String[] lastAnswer = {""};
         final EditText input = new EditText(this);
         input.setHint("例如：视频的核心结论是什么？");
         input.setTextSize(13.5f);
@@ -48696,12 +50499,14 @@ private void accentBg(View v, int radiusDp) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int h = (int) Math.min(dp(260), getResources().getDisplayMetrics().heightPixels * 0.35f);
-        root.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), h)));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.setMargins(dp(16), 0, dp(16), dp(8));
+        ilp.setMargins(dp(16), dp(4), dp(16), dp(4));
         root.addView(input, ilp);
+        addAiPromptChips(root, input);
+        root.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), h)));
+        final View qaActions = addAiQaActions(root, title, lastQuestion, lastAnswer);
         final AlertDialog dialog = dialogBuilder()
                 .setTitle(title == null || title.trim().isEmpty() ? "AI 视频问答" : "AI 问答 · " + title.trim())
                 .setView(root)
@@ -48724,6 +50529,7 @@ private void accentBg(View v, int radiusDp) {
                 askBtn.setEnabled(false);
                 askBtn.setAlpha(0.5f);
             }
+            lastQuestion[0] = q;
             answer.setText("AI 正在思考…");
             sv.scrollTo(0, 0);
             final String system = "你是视频内容问答助手。根据提供的摘要与章节回答用户问题；"
@@ -48734,7 +50540,12 @@ private void accentBg(View v, int radiusDp) {
                     askBtn.setAlpha(1f);
                 }
                 if (isFinishing() || isDestroyed()) return;
+                lastAnswer[0] = ok ? text : "";
                 answer.setText(ok ? text : ("提问失败：" + text));
+                if (qaActions != null) {
+                    qaActions.setVisibility(ok && text != null && !text.trim().isEmpty()
+                            ? View.VISIBLE : View.GONE);
+                }
                 sv.scrollTo(0, 0);
             });
         });
@@ -48759,13 +50570,15 @@ private void accentBg(View v, int radiusDp) {
         final String context = ctx.toString();
 
         final TextView answer = new TextView(this);
-        answer.setText("输入问题后点击「提问」，AI 会根据当前视频字幕回答。");
+        answer.setText("");
         answer.setTextSize(13.5f);
         answer.setTextColor(P.text);
         answer.setLineSpacing(dp(3), 1f);
         answer.setPadding(dp(18), dp(10), dp(18), dp(8));
         final ScrollView sv = new ScrollView(this);
         sv.addView(answer);
+        final String[] lastQuestion = {""};
+        final String[] lastAnswer = {""};
         final EditText input = new EditText(this);
         input.setHint("例如：这个视频讲了什么？");
         input.setTextSize(13.5f);
@@ -48778,12 +50591,14 @@ private void accentBg(View v, int radiusDp) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int h = (int) Math.min(dp(260), getResources().getDisplayMetrics().heightPixels * 0.35f);
-        root.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), h)));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.setMargins(dp(16), 0, dp(16), dp(8));
+        ilp.setMargins(dp(16), dp(4), dp(16), dp(4));
         root.addView(input, ilp);
+        addAiPromptChips(root, input);
+        root.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(120), h)));
+        final View qaActions = addAiQaActions(root, videoTitle, lastQuestion, lastAnswer);
         final AlertDialog dialog = dialogBuilder()
                 .setTitle(videoTitle.isEmpty() ? "AI 视频问答" : "AI 视频问答 · " + videoTitle)
                 .setView(root)
@@ -48806,6 +50621,7 @@ private void accentBg(View v, int radiusDp) {
                 askBtn.setEnabled(false);
                 askBtn.setAlpha(0.5f);
             }
+            lastQuestion[0] = q;
             answer.setText("AI 正在思考…");
             sv.scrollTo(0, 0);
             final String system = "你是视频内容问答助手。请根据提供的视频字幕回答用户问题；"
@@ -48816,7 +50632,12 @@ private void accentBg(View v, int radiusDp) {
                     askBtn.setAlpha(1f);
                 }
                 if (isFinishing() || isDestroyed()) return;
+                lastAnswer[0] = ok ? text : "";
                 answer.setText(ok ? text : ("提问失败：" + text));
+                if (qaActions != null) {
+                    qaActions.setVisibility(ok && text != null && !text.trim().isEmpty()
+                            ? View.VISIBLE : View.GONE);
+                }
                 sv.scrollTo(0, 0);
             });
         });
@@ -49025,40 +50846,334 @@ private void accentBg(View v, int radiusDp) {
         } catch (Throwable ignored) { }
     }
 
+private static class SheetAction {
+        String label, sub;
+        int icon, checkMode;
+        boolean danger;
+        Runnable run, rightAction;
+    }
+
+    private static SheetAction sa(String label, int icon, Runnable run) {
+        SheetAction a = new SheetAction();
+        a.label = label;
+        a.icon = icon;
+        a.run = run;
+        return a;
+    }
+
+    private static SheetAction saSub(String label, String sub, int icon, Runnable run) {
+        SheetAction a = sa(label, icon, run);
+        a.sub = sub;
+        return a;
+    }
+
+    private static SheetAction saDanger(String label, int icon, Runnable run) {
+        SheetAction a = sa(label, icon, run);
+        a.danger = true;
+        return a;
+    }
+
+    private static SheetAction saCheck(String label, boolean checked, Runnable run) {
+        SheetAction a = sa(label, 0, run);
+        a.checkMode = checked ? 2 : 1;
+        return a;
+    }
+
+    private android.app.Dialog activeActionSheet;
+
+    private void showBottomActionSheet(String title, String subTitle, List<List<SheetAction>> groups) {
+        if (P == null || groups == null || groups.isEmpty()) return;
+        if (activeActionSheet != null) {
+            try { activeActionSheet.dismiss(); } catch (Throwable ignored) { }
+            activeActionSheet = null;
+        }
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        activeActionSheet = d;
+        d.setOnDismissListener(dd -> { if (activeActionSheet == d) activeActionSheet = null; });
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(10), dp(16), dp(22));
+        GradientDrawable rootBg = new GradientDrawable();
+        rootBg.setColor(P.card);
+        float sr = dp(24);
+        rootBg.setCornerRadii(new float[]{sr, sr, sr, sr, 0, 0, 0, 0});
+        root.setBackground(rootBg);
+
+        LinearLayout handleWrap = new LinearLayout(this);
+        handleWrap.setGravity(Gravity.CENTER);
+        View handle = new View(this);
+        handle.setBackground(updateRoundRect(P.divider, dp(2), 0, 0));
+        handleWrap.addView(handle, new LinearLayout.LayoutParams(dp(32), dp(4)));
+        root.addView(handleWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title == null ? "" : title);
+        tvTitle.setTextColor(P.text);
+        tvTitle.setTextSize(16.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        boolean hasSub = subTitle != null && !subTitle.isEmpty();
+        tlp.setMargins(dp(12), dp(12), dp(12), hasSub ? dp(3) : dp(12));
+        root.addView(tvTitle, tlp);
+
+        if (hasSub) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(subTitle);
+            tvSub.setTextColor(P.dim);
+            tvSub.setTextSize(12f);
+            tvSub.setGravity(Gravity.CENTER);
+            tvSub.setSingleLine(true);
+            tvSub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(dp(12), 0, dp(12), dp(12));
+            root.addView(tvSub, slp);
+        }
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int maxH = getResources().getDisplayMetrics().heightPixels * 60 / 100;
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
+            }
+        };
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout groupsBox = new LinearLayout(this);
+        groupsBox.setOrientation(LinearLayout.VERTICAL);
+        groupsBox.setPadding(0, dp(2), 0, dp(4));
+
+        int shownGroups = 0;
+        for (List<SheetAction> group : groups) {
+            if (group == null || group.isEmpty()) continue;
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            roundBg(box, P.input, 16, false);
+            for (int k = 0; k < group.size(); k++) {
+                final SheetAction a = group.get(k);
+                if (k > 0) {
+                    View div = new View(this);
+                    div.setBackgroundColor(P.divider);
+                    div.setAlpha(0.5f);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                    dlp.setMargins(dp(64), 0, dp(16), 0);
+                    box.addView(div, dlp);
+                }
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(14), dp(10), dp(14), dp(10));
+                row.setClickable(true);
+                row.setFocusable(true);
+
+                if (a.checkMode == 0 && a.icon != 0) {
+                    FrameLayout iconBox = new FrameLayout(this);
+                    iconBox.setBackground(updateRoundRect(a.danger ? P.errorBg : P.soft, dp(10), 0, 0));
+                    ImageView iv = new ImageView(this);
+                    iv.setImageResource(a.icon);
+                    iv.setColorFilter(a.danger ? dangerColor() : P.icon);
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    iconBox.addView(iv, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
+                    row.addView(iconBox, new LinearLayout.LayoutParams(dp(36), dp(36)));
+                }
+
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                TextView tvL = new TextView(this);
+                tvL.setText(a.label);
+                tvL.setTextSize(14.5f);
+                tvL.setTextColor(a.danger ? dangerColor() : P.text);
+                tvL.setSingleLine(true);
+                tvL.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(tvL);
+                if (a.sub != null && !a.sub.isEmpty()) {
+                    TextView tvS = new TextView(this);
+                    tvS.setText(a.sub);
+                    tvS.setTextSize(12f);
+                    tvS.setTextColor(P.dim);
+                    tvS.setSingleLine(true);
+                    tvS.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                    LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    sslp.topMargin = dp(2);
+                    texts.addView(tvS, sslp);
+                }
+                LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                xlp.setMargins(dp(12), 0, dp(8), 0);
+                row.addView(texts, xlp);
+
+                if (a.rightAction != null) {
+                    ImageView del = new ImageView(this);
+                    del.setImageResource(R.drawable.ic_delete);
+                    del.setColorFilter(P.dim);
+                    del.setPadding(dp(9), dp(9), dp(9), dp(9));
+                    del.setContentDescription("删除");
+                    del.setOnClickListener(v -> {
+                        d.dismiss();
+                        try { a.rightAction.run(); } catch (Throwable ignored) { }
+                    });
+                    LinearLayout.LayoutParams drp = new LinearLayout.LayoutParams(dp(38), dp(38));
+                    drp.rightMargin = dp(4);
+                    row.addView(del, drp);
+                }
+
+                if (a.checkMode > 0) {
+                    ImageView ck = new ImageView(this);
+                    ck.setImageResource(R.drawable.ic_check);
+                    ck.setColorFilter(P.accent);
+                    ck.setVisibility(a.checkMode == 2 ? View.VISIBLE : View.INVISIBLE);
+                    row.addView(ck, new LinearLayout.LayoutParams(dp(20), dp(20)));
+                } else if (!a.danger && a.rightAction == null) {
+                    ImageView ar = new ImageView(this);
+                    ar.setImageResource(R.drawable.ic_arrow_right);
+                    ar.setColorFilter(P.dim);
+                    ar.setAlpha(0.55f);
+                    row.addView(ar, new LinearLayout.LayoutParams(dp(16), dp(16)));
+                }
+
+                row.setOnClickListener(v -> {
+                    d.dismiss();
+                    if (a.run != null) {
+                        try { a.run.run(); } catch (Throwable ignored) { }
+                    }
+                });
+                box.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.bottomMargin = dp(10);
+            groupsBox.addView(box, blp);
+            shownGroups++;
+        }
+
+        sv.addView(groupsBox, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (shownGroups > 0) root.addView(sv);
+
+        TextView cancelBtn = new TextView(this);
+        cancelBtn.setText("取消");
+        cancelBtn.setTextSize(14.5f);
+        cancelBtn.setTextColor(P.text);
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setClickable(true);
+        cancelBtn.setFocusable(true);
+        GradientDrawable cancelBg = new GradientDrawable();
+        cancelBg.setColor(P.input);
+        cancelBg.setCornerRadius(dp(14));
+        cancelBtn.setBackground(cancelBg);
+        cancelBtn.setOnClickListener(v -> d.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        clp.topMargin = dp(4);
+        root.addView(cancelBtn, clp);
+
+        d.setContentView(root);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            lp.gravity = Gravity.BOTTOM;
+            lp.dimAmount = 0.35f;
+            w.setAttributes(lp);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        d.setCancelable(true);
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+        if (w != null) {
+            w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private int dangerColor() {
+        return P.errorText != 0 ? P.errorText : P.danger;
+    }
+
+    private void confirmDeleteOfflinePageItem(final JSONObject target) {
+        if (target == null) return;
+        String name = target.optString("title", "").trim();
+        if (name.isEmpty()) name = "该离线网页";
+        if (name.length() > 26) name = name.substring(0, 26) + "…";
+        final String label = name;
+        AlertDialog dlg = dialogBuilder()
+                .setTitle("删除离线网页")
+                .setMessage("确定删除「" + label + "」吗？将同时删除本地缓存文件。")
+                .setPositiveButton("删除", (dd, w) -> {
+                    deleteOfflinePageFile(target);
+                    showBrowserOfflinePages();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        styleDialogPanel(dlg);
+    }
+
+    private void deleteOfflinePageFile(JSONObject target) {
+        if (target == null || prefs == null) return;
+        final String file = target.optString("file", "");
+        final long time = target.optLong("time", 0L);
+        JSONArray arr = loadOfflinePages();
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            if (!file.isEmpty() && file.equals(o.optString("file", ""))
+                    && o.optLong("time", -1L) == time) {
+                continue;
+            }
+            next.put(o);
+        }
+        prefs.edit().putString(KEY_BROWSER_OFFLINE, next.toString()).apply();
+        if (!file.isEmpty()) {
+            try {
+                File f = new File(file);
+                if (f.isFile()) f.delete();
+            } catch (Throwable ignored) { }
+        }
+    }
+
     private void showBrowserOfflinePages() {
         final JSONArray arr = loadOfflinePages();
-        List<String> valid = new ArrayList<>();
-        final List<JSONObject> entries = new ArrayList<>();
+        final List<JSONObject> valid = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
             String file = o.optString("file", "");
             if (file.isEmpty() || !new File(file).isFile()) continue;
-            String title = o.optString("title", "").trim();
-            if (title.isEmpty()) title = o.optString("url", "离线网页");
-            if (title.length() > 40) title = title.substring(0, 40) + "…";
-            entries.add(o);
-            valid.add(title + " · " + formatShortTime(o.optLong("time", 0L)));
+            valid.add(o);
         }
-        if (entries.isEmpty()) {
+        if (valid.isEmpty()) {
             showSnackbar("还没有保存过离线网页", null, null, false);
             return;
         }
-        valid.add("清空全部离线网页");
-        AlertDialog dlg = dialogBuilder()
-                .setTitle("离线网页")
-                .setItems(valid.toArray(new CharSequence[0]), (d, which) -> {
-                    if (which < 0) return;
-                    if (which == entries.size()) {
-                        confirmClearOfflinePages();
-                        return;
-                    }
-                    openOfflinePage(entries.get(which));
-                })
-                .setNegativeButton("关闭", null)
-                .create();
-        dlg.show();
-        styleDialogPanel(dlg);
+        List<SheetAction> rows = new ArrayList<>();
+        for (final JSONObject od : valid) {
+            String title = od.optString("title", "").trim();
+            if (title.isEmpty()) title = od.optString("url", "离线网页");
+            if (title.length() > 30) title = title.substring(0, 30) + "…";
+            String sub = formatShortTime(od.optLong("time", 0L));
+            SheetAction rowA = saSub(title, sub, R.drawable.ic_globe, () -> openOfflinePage(od));
+            rowA.rightAction = () -> confirmDeleteOfflinePageItem(od);
+            rows.add(rowA);
+        }
+        List<List<SheetAction>> groups = new ArrayList<>();
+        groups.add(rows);
+        List<SheetAction> danger = new ArrayList<>();
+        danger.add(saDanger("清空全部离线网页（" + valid.size() + "）", R.drawable.ic_clean,
+                this::confirmClearOfflinePages));
+        groups.add(danger);
+        showBottomActionSheet("离线网页", "点击查看网页，右侧图标删除单条", groups);
     }
 
     private void confirmClearOfflinePages() {
@@ -49142,7 +51257,12 @@ private void accentBg(View v, int radiusDp) {
     }
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density);
+        float d = density;
+        if (d <= 0f) {
+            d = getResources().getDisplayMetrics().density;
+            density = d;
+        }
+        return (int) (v * d);
     }
 
     private static int clampInt(int v, int lo, int hi) {
@@ -49244,6 +51364,7 @@ private void accentBg(View v, int radiusDp) {
     protected void onStart() {
         super.onStart();
         appForeground = true;
+        try { QueueStartReceiver.rescheduleIfNeeded(this); } catch (Throwable ignored) { }
         startTaskPolling();
     }
 
@@ -49390,8 +51511,9 @@ private void accentBg(View v, int radiusDp) {
         }
         
         try {
-            if (pyReady && py != null) py.getModule("vsp").callAttr("flush_tasks");
+            if (pyReady && py != null) vsp().callAttr("flush_tasks");
         } catch (Throwable ignored) { }
+        try { Automation.flushInboxAsync(this); } catch (Throwable ignored) { }
         
         try { saveBrowserState(); } catch (Throwable ignored) { }
         
@@ -49429,7 +51551,7 @@ private void accentBg(View v, int radiusDp) {
         }
         dismissResourceSniffSheet();
         try {
-            if (pyReady && py != null) py.getModule("vsp").callAttr("flush_tasks");
+            if (pyReady && py != null) vsp().callAttr("flush_tasks");
         } catch (Throwable ignored) { }
         try {
             if (updateDialog != null) updateDialog.dismiss();
@@ -49438,6 +51560,9 @@ private void accentBg(View v, int radiusDp) {
         updateDialog = null;
         if (taskPoller != null) taskPoller.shutdownNow();
         taskPollingActive = false;
+        if (historyLoader != null) historyLoader.shutdownNow();
+        if (filesLoader != null) filesLoader.shutdownNow();
+        if (searchIndexLoader != null) searchIndexLoader.shutdownNow();
         if (swipePool != null) swipePool.shutdownNow();
         if (thumbPool != null) thumbPool.shutdownNow();
         if (fileDiffPool != null) fileDiffPool.shutdownNow();

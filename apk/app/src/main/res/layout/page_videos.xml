@@ -97,17 +97,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center"
-                android:text="扫描本地媒体后，点击视频右下角的配乐图标即可提取音轨"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp" />
-
-            <Button
+<Button
                 android:id="@+id/video_empty_scan"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"

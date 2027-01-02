@@ -477,6 +477,8 @@ final class Automation {
         return app != null ? app : context;
     }
 
+    private static volatile PyObject vspModule;
+
     private static PyObject ensureEngine(Context context) throws Exception {
         Context app = appContext(context);
         if (!EngineRuntime.isReady()) {
@@ -485,7 +487,11 @@ final class Automation {
                 throw new Exception(err.isEmpty() ? "Python 引擎尚未就绪" : err);
             }
         }
-        return Python.getInstance().getModule("vsp");
+        PyObject cached = vspModule;
+        if (cached != null) return cached;
+        PyObject m = Python.getInstance().getModule("vsp");
+        vspModule = m;
+        return m;
     }
 
     private static String pairKey(String url, String formatId) {
@@ -517,6 +523,70 @@ final class Automation {
     }
 
     
+
+    static List<Sub> listSubscriptionsLocalSnapshot(Context context) {
+        List<Sub> out = new ArrayList<>();
+        Context app = appContext(context);
+        if (app == null) return out;
+        java.io.File file = null;
+        try {
+            java.io.File extDl = app.getExternalFilesDir("Download");
+            if (extDl != null) {
+                java.io.File cand = new java.io.File(new java.io.File(extDl, "VSP解析"), "vsp_automation.json");
+                if (candFileExists(cand)) file = cand;
+            }
+            if (file == null) {
+                java.io.File root = app.getExternalFilesDir(null);
+                if (root != null && root.isDirectory()) {
+                    java.io.File[] lv1 = root.listFiles();
+                    if (lv1 != null) {
+                        for (java.io.File d1 : lv1) {
+                            if (!d1.isDirectory()) continue;
+                            java.io.File direct = new java.io.File(d1, "vsp_automation.json");
+                            if (candFileExists(direct)) { file = direct; break; }
+                            java.io.File[] lv2 = d1.listFiles();
+                            if (lv2 != null) {
+                                for (java.io.File d2 : lv2) {
+                                    if (!d2.isDirectory()) continue;
+                                    java.io.File cand = new java.io.File(d2, "vsp_automation.json");
+                                    if (candFileExists(cand)) { file = cand; break; }
+                                }
+                            }
+                            if (file != null) break;
+                        }
+                    }
+                }
+            }
+            if (file == null) {
+                java.io.File internal = new java.io.File(app.getFilesDir(), "vsp_automation.json");
+                if (candFileExists(internal)) file = internal;
+            }
+            if (file == null) return out;
+            java.io.FileInputStream fis = new java.io.FileInputStream(file);
+            try {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                JSONObject root = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                JSONArray arr = root.optJSONArray("subscriptions");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o != null) out.add(Sub.from(o));
+                    }
+                }
+            } finally {
+                try { fis.close(); } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static boolean candFileExists(java.io.File f) {
+        return f != null && f.isFile() && f.length() > 0;
+    }
 
     static List<Sub> listSubscriptions(Context context) throws Exception {
         PyObject vsp = ensureEngine(context);
@@ -1071,30 +1141,129 @@ final class Automation {
     private static final int INBOX_LIMIT = 200;
     private static final Object INBOX_LOCK = new Object();
 
-    private static JSONArray readInboxLocked(Context app) {
-        if (app == null) return new JSONArray();
+    // 收件箱内存缓存：所有读写都在 INBOX_LOCK 下进行，持久化由单线程后台合并写入，
+    // 避免多次刷新/对账时反复解析 JSON 并在主线程序列化整表。
+    @android.annotation.SuppressLint("StaticFieldLeak")
+    private static Context inboxCacheApp;
+    private static JSONArray inboxCache;
+    private static boolean inboxWriteScheduled;
+    private static boolean inboxWriteDirty;
+    private static final java.util.concurrent.ExecutorService INBOX_WRITER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "vsp-inbox-writer");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static JSONArray loadInboxFromDisk(Context app) {
+        JSONArray out = new JSONArray();
+        if (app == null) return out;
         try {
             SharedPreferences sp = app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE);
             String raw = sp.getString(INBOX_KEY, "");
-            if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+            if (raw == null || raw.trim().isEmpty()) return out;
             JSONArray arr = new JSONArray(raw);
-            JSONArray out = new JSONArray();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o != null) out.put(o);
             }
-            return out;
         } catch (Throwable ignored) {
-            return new JSONArray();
         }
+        return out;
+    }
+
+    /** 获取内部可写收件箱数组（调用方必须持有 INBOX_LOCK）。 */
+    private static JSONArray readInboxLocked(Context app) {
+        if (app == null) return new JSONArray();
+        if (inboxCache == null || inboxCacheApp != app) {
+            inboxCacheApp = app.getApplicationContext() != null ? app.getApplicationContext() : app;
+            inboxCache = loadInboxFromDisk(app);
+            inboxWriteDirty = false;
+        }
+        return inboxCache;
     }
 
     private static void writeInboxLocked(Context app, JSONArray arr) {
         if (app == null) return;
+        inboxCacheApp = app.getApplicationContext() != null ? app.getApplicationContext() : app;
+        inboxCache = arr == null ? new JSONArray() : arr;
+        scheduleInboxPersistLocked(app);
+    }
+
+    private static void scheduleInboxPersistLocked(final Context app) {
+        inboxWriteDirty = true;
+        if (inboxWriteScheduled) return;
+        inboxWriteScheduled = true;
         try {
-            SharedPreferences sp = app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE);
-            sp.edit().putString(INBOX_KEY, arr == null ? "[]" : arr.toString()).apply();
+            INBOX_WRITER.execute(() -> {
+                while (true) {
+                    String payload;
+                    synchronized (INBOX_LOCK) {
+                        if (!inboxWriteDirty || inboxCacheApp != app) {
+                            inboxWriteDirty = false;
+                            inboxWriteScheduled = false;
+                            return;
+                        }
+                        inboxWriteDirty = false;
+                        try {
+                            payload = inboxCache == null ? "[]" : inboxCache.toString();
+                        } catch (Throwable t) {
+                            payload = "[]";
+                        }
+                    }
+                    try {
+                        SharedPreferences sp = app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE);
+                        sp.edit().putString(INBOX_KEY, payload).commit();
+                    } catch (Throwable ignored) {
+                    }
+                    synchronized (INBOX_LOCK) {
+                        if (!inboxWriteDirty) {
+                            inboxWriteScheduled = false;
+                            return;
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            inboxWriteScheduled = false;
+        }
+    }
+
+    /** 切后台前兜底：在写入单线程末尾同步 commit 一次未落盘快照，防止进程被杀丢变更。 */
+    public static void flushInboxAsync(Context context) {
+        final Context app = appContext(context);
+        if (app == null) return;
+        try {
+            INBOX_WRITER.execute(() -> {
+                String payload = null;
+                synchronized (INBOX_LOCK) {
+                    if (inboxCacheApp == app && inboxCache != null && inboxWriteDirty) {
+                        try {
+                            payload = inboxCache.toString();
+                        } catch (Throwable ignored) {
+                        }
+                        inboxWriteDirty = false;
+                    }
+                }
+                if (payload != null) {
+                    try {
+                        app.getSharedPreferences(INBOX_PREFS, Context.MODE_PRIVATE)
+                                .edit().putString(INBOX_KEY, payload).commit();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 返回独立副本，避免外部持有内部缓存引用；读取不会触发磁盘 I/O。 */
+    private static JSONArray snapshotInboxLocked(Context app) {
+        JSONArray arr = readInboxLocked(app);
+        try {
+            return new JSONArray(arr.toString());
+        } catch (Throwable ignored) {
+            return new JSONArray();
         }
     }
 
@@ -1244,18 +1413,28 @@ final class Automation {
     static JSONArray listInbox(Context context) {
         Context app = appContext(context);
         synchronized (INBOX_LOCK) {
-            return readInboxLocked(app);
+            return snapshotInboxLocked(app);
         }
     }
 
-    static int inboxUnreadCount(Context context) {
-        JSONArray arr = listInbox(context);
-        int n = 0;
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o != null && "unread".equals(o.optString("status", ""))) n++;
+    /** 一次读取同时返回 {未读数, 总数}，避免刷新角标时重复解析收件箱 JSON。 */
+    static int[] inboxCounts(Context context) {
+        int[] out = new int[]{0, 0};
+        Context app = appContext(context);
+        if (app == null) return out;
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            out[1] = arr.length();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && "unread".equals(o.optString("status", ""))) out[0]++;
+            }
         }
-        return n;
+        return out;
+    }
+
+    static int inboxUnreadCount(Context context) {
+        return inboxCounts(context)[0];
     }
 
     private static boolean updateInboxStatus(Context context, String id, String status, boolean remove) {
@@ -1298,6 +1477,66 @@ final class Automation {
         return updateInboxStatus(context, id, "", true);
     }
 
+    /**
+     * 批量更新收件箱状态：整表只读取/保存一次，避免逐条操作反复解析并写回整份 JSON。
+     * ids 为 null 表示全部条目；fromStatus 非空时只处理该状态的条目。
+     */
+    private static int updateInboxBatch(Context context, java.util.Collection<String> ids,
+                                        String status, boolean remove, String fromStatus) {
+        Context app = appContext(context);
+        if (app == null) return 0;
+        java.util.HashSet<String> targets = null;
+        if (ids != null) {
+            targets = new java.util.HashSet<>();
+            for (String id : ids) {
+                if (id != null && !id.trim().isEmpty()) targets.add(id.trim());
+            }
+            if (targets.isEmpty()) return 0;
+        }
+        synchronized (INBOX_LOCK) {
+            JSONArray arr = readInboxLocked(app);
+            JSONArray next = new JSONArray();
+            int changed = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                boolean match = targets == null || targets.contains(id);
+                if (match && fromStatus != null
+                        && !fromStatus.equals(o.optString("status", ""))) {
+                    match = false;
+                }
+                if (match) {
+                    changed++;
+                    if (remove) continue;
+                    try {
+                        o.put("status", status);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                next.put(o);
+            }
+            if (changed > 0) writeInboxLocked(app, next);
+            return changed;
+        }
+    }
+
+    static int markInboxReadBatch(Context context, java.util.Collection<String> ids) {
+        return updateInboxBatch(context, ids, "read", false, "unread");
+    }
+
+    static int markAllInboxRead(Context context) {
+        return updateInboxBatch(context, null, "read", false, "unread");
+    }
+
+    static int markInboxIgnoredBatch(Context context, java.util.Collection<String> ids) {
+        return updateInboxBatch(context, ids, "ignored", false, null);
+    }
+
+    static int removeInboxItems(Context context, java.util.Collection<String> ids) {
+        return updateInboxBatch(context, ids, "", true, null);
+    }
+
     static void clearInbox(Context context) {
         Context app = appContext(context);
         synchronized (INBOX_LOCK) {
@@ -1307,26 +1546,61 @@ final class Automation {
 
     /** 撤销删除：把条目按原下标放回收件箱，已存在同 id 的条目会跳过。 */
     static boolean restoreInboxItem(Context context, JSONObject item, int index) {
-        Context app = appContext(context);
-        if (app == null || item == null) return false;
-        String id = item.optString("id", "");
-        if (id.isEmpty()) return false;
-        synchronized (INBOX_LOCK) {
-            JSONArray arr = readInboxLocked(app);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o != null && id.equals(o.optString("id", ""))) return false;
-            }
-            int pos = Math.max(0, Math.min(index, arr.length()));
-            try {
-                arr.put(pos, item);
-            } catch (Throwable ignored) {
-                return false;
-            }
-            while (arr.length() > INBOX_LIMIT) arr.remove(arr.length() - 1);
-            writeInboxLocked(app, arr);
-            return true;
+        if (item == null) return false;
+        try {
+            JSONObject snap = new JSONObject();
+            snap.put("index", index);
+            snap.put("item", item);
+            JSONArray one = new JSONArray();
+            one.put(snap);
+            return restoreInboxItems(context, one) > 0;
+        } catch (Throwable ignored) {
+            return false;
         }
+    }
+
+    /** 批量撤销删除：一次读取/写回收件箱，按各自快照下标插回并跳过已存在的 id。 */
+    static int restoreInboxItems(Context context, JSONArray snapshots) {
+        Context app = appContext(context);
+        if (app == null || snapshots == null || snapshots.length() == 0) return 0;
+        int restored = 0;
+        synchronized (INBOX_LOCK) {
+            JSONArray items = readInboxLocked(app);
+            java.util.HashSet<String> existing = new java.util.HashSet<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject o = items.optJSONObject(i);
+                if (o != null) existing.add(o.optString("id", ""));
+            }
+            for (int k = 0; k < snapshots.length(); k++) {
+                JSONObject snap = snapshots.optJSONObject(k);
+                if (snap == null) continue;
+                JSONObject item = snap.optJSONObject("item");
+                if (item == null) continue;
+                String id = item.optString("id", "");
+                if (id.isEmpty() || !existing.add(id)) continue;
+                int index = snap.optInt("index", items.length());
+                int pos = Math.max(0, Math.min(index, items.length()));
+                // 收件箱已满且恢复位置在末尾时，宁可挤掉最旧一条也要保留刚恢复的条目。
+                if (pos >= INBOX_LIMIT) pos = INBOX_LIMIT - 1;
+                if (pos < 0) pos = 0;
+                try {
+                    // JSONArray.put(index, value) 是覆盖而非插入，需要重建数组保留原有条目。
+                    JSONArray next = new JSONArray();
+                    for (int i = 0; i < items.length(); i++) {
+                        if (i == pos) next.put(item);
+                        next.put(items.opt(i));
+                    }
+                    if (pos >= items.length()) next.put(item);
+                    while (next.length() > INBOX_LIMIT) next.remove(next.length() - 1);
+                    items = next;
+                    restored++;
+                } catch (Throwable ignored) {
+                    existing.remove(id);
+                }
+            }
+            if (restored > 0) writeInboxLocked(app, items);
+        }
+        return restored;
     }
 
     /** 整体替换收件箱（用于清空后的撤销恢复）。 */
@@ -1391,23 +1665,28 @@ final class Automation {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null || !target.equals(o.optString("id", ""))) continue;
-                try {
-                    o.put("status", status);
-                    if (taskId != null && !taskId.isEmpty()) o.put("taskId", taskId);
-                    if (isQueuedStatus(status)) {
-                        o.put("queuedAt", now);
-                        o.put("lastError", "");
-                    } else if ("failed".equals(status)) {
-                        o.put("lastError", error == null || error.isEmpty() ? "下载失败" : error);
-                    } else {
-                        o.put("lastError", "");
-                    }
-                    changed = true;
-                } catch (Throwable ignored) {
-                }
+                applyInboxDownloadState(o, status, taskId, error, now);
+                changed = true;
             }
             if (changed) writeInboxLocked(app, arr);
             return changed;
+        }
+    }
+
+    private static void applyInboxDownloadState(JSONObject o, String status, String taskId,
+                                                String error, long now) {
+        try {
+            o.put("status", status);
+            if (taskId != null && !taskId.isEmpty()) o.put("taskId", taskId);
+            if (isQueuedStatus(status)) {
+                o.put("queuedAt", now);
+                o.put("lastError", "");
+            } else if ("failed".equals(status)) {
+                o.put("lastError", error == null || error.isEmpty() ? "下载失败" : error);
+            } else {
+                o.put("lastError", "");
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1420,21 +1699,35 @@ final class Automation {
     static int reconcileInboxWithTasks(Context context, JSONArray tasks) {
         Context app = appContext(context);
         if (app == null) return 0;
-        Map<String, String[]> taskInfo = new HashMap<>();
-        if (tasks != null) {
-            for (int i = 0; i < tasks.length(); i++) {
-                JSONObject t = tasks.optJSONObject(i);
-                if (t == null) continue;
-                String tid = t.optString("taskId", "").trim();
-                if (tid.isEmpty()) continue;
-                taskInfo.put(tid, new String[]{
-                        t.optString("status", ""), t.optString("error", "")});
-            }
-        }
         long now = System.currentTimeMillis();
         synchronized (INBOX_LOCK) {
             JSONArray arr = readInboxLocked(app);
+            // 绝大多数时候收件箱里没有排队/下载中的条目，先快速扫一遍，
+            // 没有待对账项就不必再建任务索引表。
+            boolean hasPending = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String st = o.optString("status", "");
+                if ("queued".equals(st) || "downloading".equals(st)) {
+                    hasPending = true;
+                    break;
+                }
+            }
+            if (!hasPending) return 0;
+            Map<String, String[]> taskInfo = new HashMap<>();
+            if (tasks != null) {
+                for (int i = 0; i < tasks.length(); i++) {
+                    JSONObject t = tasks.optJSONObject(i);
+                    if (t == null) continue;
+                    String tid = t.optString("taskId", "").trim();
+                    if (tid.isEmpty()) continue;
+                    taskInfo.put(tid, new String[]{
+                            t.optString("status", ""), t.optString("error", "")});
+                }
+            }
             int changed = 0;
+            boolean dirty = false;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
@@ -1459,6 +1752,7 @@ final class Automation {
                         long queuedAt = o.optLong("queuedAt", 0L);
                         if (queuedAt <= 0L) {
                             o.put("queuedAt", now);
+                            dirty = true;
                         } else if (now - queuedAt > 10 * 60 * 1000L) {
                             o.put("status", "failed");
                             o.put("lastError", "下载任务已结束或不存在");
@@ -1468,7 +1762,7 @@ final class Automation {
                 } catch (Throwable ignored) {
                 }
             }
-            if (changed > 0) writeInboxLocked(app, arr);
+            if (changed > 0 || dirty) writeInboxLocked(app, arr);
             return changed;
         }
     }
@@ -1518,6 +1812,113 @@ final class Automation {
             if (t instanceof Exception) throw (Exception) t;
             throw new Exception(msg);
         }
+    }
+
+    /**
+     * 批量开始收件箱下载：一次读取条目、集中调用引擎，最后统一写回收件箱状态，
+     * 避免「全部下载」时逐条反复解析/写回整份收件箱。
+     * 返回 {"ok": 成功数, "failed": 失败数, "error": 首个错误}。
+     */
+    static JSONObject startInboxDownloads(Context context, java.util.Collection<String> ids,
+                                          String nameTemplate) {
+        JSONObject out = new JSONObject();
+        int ok = 0;
+        int failed = 0;
+        int total = 0;
+        String firstErr = "";
+        try {
+            Context app = appContext(context);
+            if (app == null) throw new Exception("应用上下文不可用");
+            List<String> order = new ArrayList<>();
+            if (ids != null) {
+                for (String id : ids) {
+                    String s = id == null ? "" : id.trim();
+                    if (!s.isEmpty()) order.add(s);
+                }
+            }
+            total = order.size();
+            if (total == 0) {
+                out.put("ok", 0);
+                out.put("failed", 0);
+                out.put("error", "");
+                return out;
+            }
+            Map<String, JSONObject> byId = new HashMap<>();
+            synchronized (INBOX_LOCK) {
+                JSONArray arr = readInboxLocked(app);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null) byId.put(o.optString("id", ""), o);
+                }
+            }
+            String tpl = nameTemplate == null ? "" : nameTemplate.trim();
+            PyObject vsp = ensureEngine(app);
+            Map<String, String[]> updates = new LinkedHashMap<>();
+            for (String target : order) {
+                JSONObject item = byId.get(target);
+                if (item == null) {
+                    failed++;
+                    if (firstErr.isEmpty()) firstErr = "收件箱条目不存在";
+                    continue;
+                }
+                String url = item.optString("url", "").trim();
+                String fmt = item.optString("formatId", "best").trim();
+                if (fmt.isEmpty()) fmt = "best";
+                String title = item.optString("title", "").trim();
+                if (title.isEmpty()) title = "自动化下载";
+                String source = item.optString("source", "").trim();
+                if (source.isEmpty()) source = "automation";
+                String uploader = item.optString("uploader", "");
+                try {
+                    if (url.isEmpty()) throw new Exception("链接为空");
+                    String taskId = String.valueOf(vsp.callAttr("start_download",
+                            url, fmt, title, "", false, "", uploader, source, tpl));
+                    if (taskId == null || taskId.trim().isEmpty() || "None".equals(taskId)) {
+                        throw new Exception("下载引擎没有返回任务编号");
+                    }
+                    updates.put(target, new String[]{"queued", taskId.trim(), ""});
+                    ok++;
+                } catch (Throwable t) {
+                    String msg = friendlyError(t);
+                    updates.put(target, new String[]{"failed", "", msg});
+                    failed++;
+                    if (firstErr.isEmpty()) firstErr = msg;
+                }
+            }
+            if (!updates.isEmpty()) {
+                long now = System.currentTimeMillis();
+                synchronized (INBOX_LOCK) {
+                    JSONArray arr = readInboxLocked(app);
+                    boolean changed = false;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String[] u = updates.get(o.optString("id", ""));
+                        if (u == null) continue;
+                        applyInboxDownloadState(o, u[0], u[1], u[2], now);
+                        changed = true;
+                    }
+                    if (changed) writeInboxLocked(app, arr);
+                }
+            }
+            if (ok > 0) {
+                try {
+                    DownloadService.ensureStarted(app);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            String msg = friendlyError(t);
+            failed = Math.max(failed, total - ok);
+            if (firstErr.isEmpty()) firstErr = msg;
+        }
+        try {
+            out.put("ok", ok);
+            out.put("failed", failed);
+            out.put("error", firstErr);
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
 

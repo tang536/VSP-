@@ -334,7 +334,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="解析视频链接并下载后，文件会显示在这里"
+                android:text=""
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp" />

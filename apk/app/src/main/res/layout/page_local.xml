@@ -113,27 +113,6 @@
                 android:contentDescription="清空搜索" />
         </FrameLayout>
 
-        <TextView
-            android:id="@+id/local_filter"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="10dp"
-            android:minWidth="0dp"
-            android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="排序"
-            android:textColor="#1c1c1a"
-            android:tag="soft_btn"
-            android:textSize="13sp"
-            android:drawableEnd="@drawable/ic_chevron_down"
-            android:drawableTint="#75756f"
-            android:drawablePadding="3dp"
-            android:background="#f1f1ee"
-            android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone"
-            android:contentDescription="筛选类型" />
     </LinearLayout>
 
     <HorizontalScrollView
@@ -159,6 +138,39 @@
         android:layout_height="wrap_content"
         android:paddingStart="12dp"
         android:paddingEnd="12dp" />
+
+    <LinearLayout
+        android:id="@+id/local_list_toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="2dp">
+        <TextView
+            android:id="@+id/local_filter"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
+            android:minWidth="0dp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="排序"
+            android:textColor="#1c1c1a"
+            android:tag="soft_btn"
+            android:textSize="13sp"
+            android:drawableEnd="@drawable/ic_chevron_down"
+            android:drawableTint="#75756f"
+            android:drawablePadding="3dp"
+            android:background="#f1f1ee"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone"
+            android:contentDescription="筛选类型" />
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -209,7 +221,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="扫描手机中的视频、音频和图片，开始整理本地媒体"
+                android:text=""
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp" />
@@ -231,4 +243,5 @@
                 android:elevation="0dp" />
         </LinearLayout>
     </FrameLayout>
+
 </LinearLayout>

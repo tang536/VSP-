@@ -143,17 +143,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center"
-                android:text="已比对下载目录中的文件内容与相似图片"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp" />
-
-            <Button
+<Button
                 android:id="@+id/dup_empty_rescan"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"

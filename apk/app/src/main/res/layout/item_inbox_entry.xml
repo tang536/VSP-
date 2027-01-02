@@ -1,109 +1,91 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
-    android:background="#ffffff"
-    android:clickable="true"
-    android:focusable="true"
+    android:layout_marginStart="14dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginEnd="14dp"
+    android:layout_marginBottom="6dp"
     android:foreground="?android:attr/selectableItemBackground"
-    android:orientation="vertical"
-    android:paddingStart="14dp"
-    android:paddingEnd="12dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="8dp"
-    android:tag="panel">
+    android:tag="card">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:paddingStart="14dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="12dp">
 
-        <CheckBox
-            android:id="@+id/inbox_item_check"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:clickable="false"
-            android:focusable="false"
-            android:visibility="gone" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/inbox_item_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="#1c1c1a"
-            android:tag="text"
-            android:textSize="14.5sp"
-            android:textStyle="bold" />
+            <CheckBox
+                android:id="@+id/inbox_item_check"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:buttonTint="#e5a000"
+                android:tag="accent"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/inbox_item_status"
-            android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/inbox_item_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:tag="text"
+                android:textColor="#202020"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/inbox_item_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:tag="dim"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:textColor="#75756f"
-            android:tag="dim"
-            android:textSize="11sp" />
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/inbox_item_meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:tag="dim"
+                android:textColor="#8b8b85"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/inbox_item_download"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="10dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:tag="accent_bg"
+                android:text="下载"
+                android:textColor="#ffffff"
+                android:textSize="12sp" />
+        </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/inbox_item_meta"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#75756f"
-        android:tag="dim"
-        android:textSize="11.5sp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="end|center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/inbox_item_ignore"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:minWidth="52dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="忽略"
-            android:textColor="#75756f"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/inbox_item_delete"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:minWidth="52dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="删除"
-            android:textColor="#b42336"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/inbox_item_download"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:minWidth="64dp"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="下载"
-            android:textColor="#1d1b13"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-</LinearLayout>
+</FrameLayout>

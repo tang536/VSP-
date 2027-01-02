@@ -278,7 +278,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="订阅与定时任务运行后，执行结果会记录在这里"
+                android:text=""
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp" />

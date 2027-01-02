@@ -1621,6 +1621,10 @@ public final class LanCore {
             Map<String, String> p = new HashMap<>();
             p.put("path", e.path);
             long have = local.exists() ? local.length() : 0;
+            if (have > 0 && e.size > 0 && have >= e.size) {
+                if (progress != null) progress.onProgress(1.0);
+                return true;
+            }
             Map<String, String> headers = new HashMap<>();
             if (have > 0) headers.put("Range", "bytes=" + have + "-");
             r = rawHttpRequest(signedUrl(d, "/dl", p, "GET", null), "GET", null, headers, 15000, 30000);

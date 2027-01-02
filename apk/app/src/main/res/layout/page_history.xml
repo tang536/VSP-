@@ -50,18 +50,6 @@
         </LinearLayout>
 
         <ImageButton
-            android:id="@+id/history_fav_star_btn"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="112dp"
-            android:src="@drawable/ic_star_border"
-            android:scaleType="fitCenter"
-            android:padding="11dp"
-            android:background="@android:color/transparent"
-            android:contentDescription="只看收藏" />
-
-        <ImageButton
             android:id="@+id/history_search_btn"
             android:layout_width="48dp"
             android:layout_height="48dp"
@@ -142,20 +130,6 @@
                 android:visibility="gone"
                 android:contentDescription="清空搜索" />
         </FrameLayout>
-
-        <TextView
-            android:id="@+id/history_fav"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="10dp"
-            android:gravity="center"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="只看收藏"
-            android:textColor="#1c1c1a"
-            android:textSize="13sp"
-            android:clickable="true"
-            android:focusable="true" />
     </LinearLayout>
 
     <HorizontalScrollView
@@ -170,6 +144,28 @@
 
         <LinearLayout
             android:id="@+id/history_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:tag="bg" />
+
+    </HorizontalScrollView>
+
+    <HorizontalScrollView
+        android:id="@+id/history_filter_chips_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingStart="16dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/history_filter_chips"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal" />
@@ -230,7 +226,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="解析视频链接后，解析记录会自动保存在这里"
+                android:text=""
                 android:textColor="#8b909a"
                 android:tag="dim"
                 android:textSize="12sp" />

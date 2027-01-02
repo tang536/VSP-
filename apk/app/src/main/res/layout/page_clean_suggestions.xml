@@ -126,17 +126,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center"
-                android:text="已检查大文件、30 天前的下载、临时与空文件以及回收站"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp" />
-
-            <Button
+<Button
                 android:id="@+id/clean_empty_rescan"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"

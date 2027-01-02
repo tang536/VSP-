@@ -13,19 +13,11 @@
         android:paddingTop="10dp"
         android:paddingBottom="4dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="下载完成后自动执行的整理动作，对所有新完成的下载任务生效。"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="12sp" />
-
-        <TextView
+<TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="归档目录（留空不归档）"
+            android:text="归档目录"
             android:textColor="#1c1c1a"
             android:tag="text"
             android:textSize="13sp"
@@ -52,7 +44,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="清理临时文件保留时长（小时）"
+            android:text="临时文件保留时长"
             android:textColor="#1c1c1a"
             android:tag="text"
             android:textSize="13sp"
@@ -227,13 +219,5 @@
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="归档目录必须是可写的本地路径；不存在的目录会自动创建。"
-            android:textColor="#8b8b85"
-            android:tag="dim"
-            android:textSize="11sp" />
-    </LinearLayout>
+</LinearLayout>
 </ScrollView>

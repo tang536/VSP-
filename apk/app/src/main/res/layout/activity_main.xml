@@ -40,6 +40,18 @@
             android:layout_height="1dp"
             android:layout_weight="1" />
         <ImageButton
+            android:id="@+id/btn_global_search"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
+            android:src="@drawable/ic_search"
+            android:tag="icon"
+            android:scaleType="fitCenter"
+            android:padding="12dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="全局搜索"
+            android:visibility="gone" />
+        <ImageButton
             android:id="@+id/btn_history"
             android:layout_width="48dp"
             android:layout_height="48dp"
@@ -48,7 +60,7 @@
             android:scaleType="fitCenter"
             android:padding="12dp"
             android:background="@android:color/transparent"
-            android:contentDescription="最近解析" />
+            android:contentDescription="解析历史" />
         <ImageButton
             android:id="@+id/btn_lan_refresh"
             android:layout_width="48dp"

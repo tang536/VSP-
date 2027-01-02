@@ -197,6 +197,10 @@
             android:name=".SleepTimerReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".QueueStartReceiver"
+            android:exported="false" />
+
          
         <receiver
             android:name=".VspWidgetProvider"

@@ -1,262 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
- 
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:scrollbars="none">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="18dp"
-        android:paddingBottom="10dp">
-
-        <TextView
-            android:id="@+id/auto_sched_heading"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="新建定时下载"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="下载链接"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="16dp" />
-
-        <EditText
-            android:id="@+id/auto_sched_url"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:hint="https://…"
-            android:inputType="textUri"
-            android:singleLine="true"
-            android:imeOptions="actionNext"
-            android:importantForAutofill="no"
-            android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="8dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="显示标题"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="16dp" />
-
-        <EditText
-            android:id="@+id/auto_sched_title"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:textColor="#e8eaed"
-            android:textSize="13sp"
-            android:inputType="text"
-            android:singleLine="true"
-            android:imeOptions="actionNext"
-            android:importantForAutofill="no"
-            android:background="#171a21"
-            android:tag="input"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="8dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="下载类型"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="16dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:background="#f1f1ee"
-            android:tag="segmented"
-            android:padding="3dp"
-            android:layout_marginTop="8dp">
-            <TextView
-                android:id="@+id/auto_sched_kind_video"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="视频"
-                android:textSize="13sp" />
-            <TextView
-                android:id="@+id/auto_sched_kind_audio"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="仅音频"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="触发方式"
-            android:textColor="#e8eaed"
-            android:tag="text"
-            android:textSize="14sp"
-            android:layout_marginTop="16dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:background="#f1f1ee"
-            android:tag="segmented"
-            android:padding="3dp"
-            android:layout_marginTop="8dp">
-            <TextView
-                android:id="@+id/auto_sched_mode_once"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="单次"
-                android:textSize="13sp" />
-            <TextView
-                android:id="@+id/auto_sched_mode_cron"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="重复（cron）"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/auto_sched_once_panel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="执行时间（本机时区）"
-                android:textColor="#e8eaed"
-                android:tag="text"
-                android:textSize="14sp"
-                android:layout_marginTop="14dp" />
-
-            <TextView
-                android:id="@+id/auto_sched_time_value"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:textColor="#e8eaed"
-                android:tag="input"
-                android:textSize="14sp"
-                android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:background="#171a21"
-                android:clickable="true"
-                android:focusable="true"
-                android:layout_marginTop="8dp" />
-
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/auto_sched_cron_panel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="cron 表达式"
-                android:textColor="#e8eaed"
-                android:tag="text"
-                android:textSize="14sp"
-                android:layout_marginTop="14dp" />
-
-            <EditText
-                android:id="@+id/auto_sched_cron"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:textColor="#e8eaed"
-                android:textSize="13sp"
-                android:hint="0 20 * * *"
-                android:inputType="textNoSuggestions"
-                android:singleLine="true"
-                android:imeOptions="actionNext"
-                android:importantForAutofill="no"
-                android:background="#171a21"
-                android:tag="input"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:layout_marginTop="8dp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="时区"
-                android:textColor="#e8eaed"
-                android:tag="text"
-                android:textSize="14sp"
-                android:layout_marginTop="12dp" />
-
-            <EditText
-                android:id="@+id/auto_sched_timezone"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:text="Asia/Shanghai"
-                android:textColor="#e8eaed"
-                android:textSize="13sp"
-                android:inputType="textNoSuggestions"
-                android:singleLine="true"
-                android:imeOptions="actionDone"
-                android:importantForAutofill="no"
-                android:background="#171a21"
-                android:tag="input"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:layout_marginTop="8dp" />
-
-            <TextView
-                android:id="@+id/auto_sched_cron_preview"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#8b909a"
-                android:tag="dim"
-                android:textSize="12sp"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginTop="10dp"
-                android:visibility="gone" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/auto_sched_error"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="#b42336"
-            android:tag="error"
-            android:textSize="12sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="12dp"
-            android:visibility="gone" />
-    </LinearLayout>
-</ScrollView>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="18dp">
+<TextView android:id="@+id/auto_sched_heading" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="新建定时下载"/>
+<EditText android:id="@+id/auto_sched_url" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+<EditText android:id="@+id/auto_sched_title" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+<TextView android:id="@+id/auto_sched_kind_video" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" android:gravity="center" android:text="视频"/>
+<TextView android:id="@+id/auto_sched_kind_audio" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" android:gravity="center" android:text="仅音频"/>
+</LinearLayout>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+<TextView android:id="@+id/auto_sched_mode_once" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" android:gravity="center" android:text="单次执行"/>
+<TextView android:id="@+id/auto_sched_mode_cron" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" android:gravity="center" android:text="重复执行"/>
+</LinearLayout>
+<LinearLayout android:id="@+id/auto_sched_once_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+<TextView android:id="@+id/auto_sched_time_value" android:layout_width="match_parent" android:layout_height="48dp" android:text=""/>
+</LinearLayout>
+<LinearLayout android:id="@+id/auto_sched_cron_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+<LinearLayout android:id="@+id/auto_freq_host" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"/>
+<LinearLayout android:id="@+id/auto_sub_daily" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+<LinearLayout android:id="@+id/auto_sub_weekly" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+<LinearLayout android:id="@+id/auto_sub_monthly" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+<LinearLayout android:id="@+id/auto_sub_interval" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+<TextView android:id="@+id/auto_human_desc" android:layout_width="match_parent" android:layout_height="wrap_content" android:text=""/>
+<TextView android:id="@+id/auto_human_next" android:layout_width="match_parent" android:layout_height="wrap_content" android:text=""/>
+<TextView android:id="@+id/auto_advanced_toggle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="高级：自定义 cron 规则 ›"/>
+<EditText android:id="@+id/auto_sched_cron" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="0 20 * * *"/>
+<TextView android:id="@+id/auto_sched_cron_preview" android:layout_width="match_parent" android:layout_height="wrap_content" android:text=""/>
+<EditText android:id="@+id/auto_sched_timezone" android:layout_width="0dp" android:layout_height="0dp" android:text="Asia/Shanghai" android:visibility="gone"/>
+</LinearLayout>
+<TextView android:id="@+id/auto_sched_error" android:layout_width="match_parent" android:layout_height="wrap_content" android:text=""/>
+</LinearLayout></ScrollView>

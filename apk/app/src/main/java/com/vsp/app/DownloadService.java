@@ -89,6 +89,16 @@ public class DownloadService extends Service {
     private String lastDoneFilename = "";
     private long lastAutomationCheck;
     private static final long AUTOMATION_CHECK_INTERVAL_MS = 12_000L;
+    /** 缓存的 vsp 模块引用，避免每次操作都重新走一遍 Python 导入。 */
+    private volatile com.chaquo.python.PyObject vspModule;
+
+    private com.chaquo.python.PyObject vsp() {
+        com.chaquo.python.PyObject m = vspModule;
+        if (m != null) return m;
+        m = Python.getInstance().getModule("vsp");
+        vspModule = m;
+        return m;
+    }
 
                                               
     public static void sync(Context context, int activeCount) {
@@ -288,9 +298,8 @@ public class DownloadService extends Service {
                                          
     private void handleNotificationAction(String action) {
         if (!EngineRuntime.ensureStarted(getApplicationContext()) || !Python.isStarted()) return;
-        Python py = Python.getInstance();
         try {
-            JSONArray arr = new JSONArray(py.getModule("vsp").callAttr("get_tasks").toString());
+            JSONArray arr = new JSONArray(vsp().callAttr("get_tasks").toString());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
@@ -299,16 +308,16 @@ public class DownloadService extends Service {
                 String st = o.optString("status", "running");
                 String err = o.optString("error", "");
                 if (ACTION_PAUSE_ALL.equals(action)) {
-                    if ("running".equals(st)) py.getModule("vsp").callAttr("pause_task", id);
+                    if ("running".equals(st)) vsp().callAttr("pause_task", id);
                 } else if (ACTION_RESUME_ALL.equals(action)) {
-                    if ("paused".equals(st)) py.getModule("vsp").callAttr("resume_task", id);
+                    if ("paused".equals(st)) vsp().callAttr("resume_task", id);
                 } else if (ACTION_CANCEL_ALL.equals(action)) {
                     if ("running".equals(st) || "paused".equals(st) || "queued".equals(st)) {
-                        py.getModule("vsp").callAttr("cancel_task", id);
+                        vsp().callAttr("cancel_task", id);
                     }
                 } else if (ACTION_RETRY_FAILED.equals(action)) {
                     if ("error".equals(st) && !"已取消".equals(err)) {
-                        py.getModule("vsp").callAttr("retry_task", id);
+                        vsp().callAttr("retry_task", id);
                     }
                 }
             }
@@ -342,14 +351,13 @@ public class DownloadService extends Service {
         timedOut = true;
         releaseWakeLock();
         try {
-            Python py = Python.getInstance();
-            JSONArray arr = new JSONArray(py.getModule("vsp").callAttr("get_tasks").toString());
+            JSONArray arr = new JSONArray(vsp().callAttr("get_tasks").toString());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 if ("running".equals(o.optString("status", ""))) {
                     try {
-                        py.getModule("vsp").callAttr("pause_task", o.optString("taskId", ""));
+                        vsp().callAttr("pause_task", o.optString("taskId", ""));
                     } catch (Throwable ignored) {
                     }
                 }
@@ -383,17 +391,16 @@ public class DownloadService extends Service {
             }
         }
         String json;
-        Python py = Python.getInstance();
         if (networkRetryPending.compareAndSet(true, false)) {
             try {
                 if (DownloadPolicy.isAllowed(this)) {
-                    py.getModule("vsp").callAttr("retry_network_failed_tasks");
+                    vsp().callAttr("retry_network_failed_tasks");
                 }
             } catch (Throwable ignored) {
             }
         }
         try {
-            json = py.getModule("vsp").callAttr("get_tasks").toString();
+            json = vsp().callAttr("get_tasks").toString();
         } catch (Throwable t) {
             return;
         }
@@ -434,7 +441,7 @@ public class DownloadService extends Service {
                 if (id.isEmpty()) continue;
                 if ("running".equals(effectiveStatus.get(id))) {
                     try {
-                        py.getModule("vsp").callAttr("pause_task", id);
+                        vsp().callAttr("pause_task", id);
                     } catch (Throwable ignored) {
                     }
                     conditionPaused.add(id);
@@ -452,7 +459,7 @@ public class DownloadService extends Service {
                 }
                 if ("paused".equals(st)) {
                     try {
-                        py.getModule("vsp").callAttr("resume_task", id);
+                        vsp().callAttr("resume_task", id);
                         effectiveStatus.put(id, "running");
                     } catch (Throwable ignored) {
                     }
